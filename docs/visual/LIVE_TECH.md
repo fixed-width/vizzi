@@ -23,9 +23,10 @@ visible call actions, the first calls page, and source windows/header origins fo
 or missing display buffers. Unchanged documents require no source reads. Work shares the
 existing native structural index and operation allowance; no parse or repository build
 is started by refresh itself.
-The cache is shared within an observation. A new observation reconstructs the structural
-index on its first structural operation; the working-set bounds do not bound that
-repository-wide cost. Large-repository refresh latency still needs separate qualification.
+The cache is shared within an observation. An empty refresh accepts the current observation
+without preparing a structural projection. A nonempty refresh prepares the structural
+evidence it needs. Requests that need the repository projection can incur its construction
+cost on first use in a new observation.
 
 Reading hints are presentation-only, not function identifiers. For changed source, a
 bounded 96-line neighbourhood matches one unchanged complete line. Missing/duplicate

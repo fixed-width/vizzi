@@ -121,16 +121,7 @@ impl StructureHost {
                 ));
             }
         };
-        if cache
-            .as_ref()
-            .is_none_or(|cache| cache.snapshot != snapshot.id().as_str())
-        {
-            let previous = cache.take();
-            *cache = Some(Cached::rebuild(snapshot, previous));
-        }
-        let cache = cache
-            .as_mut()
-            .ok_or_else(|| invalid("Captured structure is unavailable"))?;
+        let cache = Cached::prepare(&mut cache, snapshot);
         let scoped = if let Selection::Invocation(_, Some(file)) = selection {
             let doc = snapshot
                 .file(file)
@@ -139,13 +130,14 @@ impl StructureHost {
         } else {
             None
         };
-        let index = scoped.as_deref().unwrap_or(&cache.index);
+        let repository = cache.repository(snapshot);
+        let index = scoped.as_deref().unwrap_or(repository);
         let call = match selection {
             Selection::Position(path, byte) => index
                 .call_at(path, byte)
                 .ok_or_else(|| invalid("Place the cursor on a captured call name"))?,
             Selection::Invocation(call, file) => index
-                .call_with_candidates(call, scoped.as_ref().map(|_| &cache.index))
+                .call_with_candidates(call, scoped.as_ref().map(|_| repository))
                 .filter(|call| file.is_none_or(|file| call.invocation.source.file == file))
                 .ok_or_else(|| invalid("The selected call is absent from this observation"))?,
         };

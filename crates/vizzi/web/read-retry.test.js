@@ -44,7 +44,7 @@ test('permanent admission failure terminates and cancellation prevents another r
  const abort=new AbortController();await assert.rejects(fetchRead('/api/window',{signal:abort.signal},async()=>new Response('busy',{status:503}),async()=>abort.abort()),e=>e.name==='AbortError');
 });
 test('all source read interfaces recover while successful and nonbusy responses return directly',async()=>{
- for(const path of ['/api/window','/api/dependency/window','/api/function-history/window','/api/function-history/confirm','/api/function-comparisons/window','/api/captured-functions','/api/structure','/api/visual/refresh','/api/references']){let busy=true;const response=await fetchRead(path,{},async()=>{if(busy){busy=false;return new Response('busy',{status:503});}return new Response('source');},async()=>{});assert.equal(await response.text(),'source');}
+ for(const path of ['/api/window','/api/dependency/window','/api/function-history/window','/api/function-history/confirm','/api/function-comparisons/window','/api/captured-functions','/api/structure','/api/file-functions','/api/visual/refresh','/api/references']){let busy=true;const response=await fetchRead(path,{},async()=>{if(busy){busy=false;return new Response('busy',{status:503});}return new Response('source');},async()=>{});assert.equal(await response.text(),'source');}
  for(const path of ['/api/window','/api/captured-functions']){
   const response=await fetchRead(path,{},async()=>new Response('conflict',{status:409}),()=>{throw Error('Conflict must not retry');});
   assert.equal(response.status,409);

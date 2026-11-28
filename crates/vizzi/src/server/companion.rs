@@ -48,6 +48,7 @@ pub(super) fn router(
     let comparison_windows = history.clone();
     let captured_calls = history.clone();
     let refresh = structure.clone();
+    let file_functions = structure.clone();
     let definitions = structure.clone();
     let java_project = structure.clone();
     let java_import = structure.clone();
@@ -77,6 +78,10 @@ pub(super) fn router(
         .route("/api/investigation", get(view).post(edit))
         .route("/api/discovery", get(discover))
         .route("/api/structure", get(move || {let capabilities=capabilities.clone();async move {Json(serde_json::json!({"trial":true,"resolution":"candidate_only","call_languages":capabilities.call_languages(),"definition_provider":capabilities.definitions_available(),"java_project_import":capabilities.supports_java_project_import()}))}}).post(move |Json(request):Json<crate::structural::Request>| {let structure=structure.clone();async move {work(move ||structure.query(&request)).await}}))
+        .route("/api/file-functions", post(move |Json(request):Json<crate::structural::FileFunctionsRequest>| {
+            let structure=file_functions.clone();
+            async move {work(move || structure.file_functions(&request)).await}
+        }))
         .route("/api/java-project", get(move || {let java_project=java_project.clone();async move {Json(java_project.java_project())}})
             .post(move |headers:HeaderMap,Json(request):Json<JavaProjectImport>| {let java_import=java_import.clone();async move{
                 if !same_loopback_origin(&headers) {

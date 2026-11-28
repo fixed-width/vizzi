@@ -51,12 +51,18 @@ process-memory cap. Preserve per-language/context/coverage provenance.
 
 ## Native and browser adapters
 
-A native application lazily caches one projection by current SnapshotId. Snapshot acquisition
-and publication checks are brief; construction/query run outside the HTTP event loop under
-existing bounded blocking work. Check expected current snapshot before publication. Expose
-one typed structure operation route; reuse existing preview/current-only pin/editor routes.
-Unknown fields and input/body bounds fail clearly. No executable or source bytes arrive
-through the operation request.
+A native application caches module bindings and one exact-file structural projection by
+current SnapshotId. It prepares the repository projection when an operation needs
+repository evidence. Snapshot acquisition and publication checks are brief. Construction
+and queries run outside the HTTP event loop under bounded blocking work. Unknown fields
+and input/body bounds fail clearly.
+
+The Call workspace uses `POST /api/file-functions` for the exact-file chooser. The
+request contains `snapshot`, normalized `path`, `search`, and `offset`. It returns
+the ranked `Page<Entry>` with the selected file's `coverage`. An unavailable file path
+returns 400, and an obsolete observation returns 409. The repository inventory at
+`/api/structure` reports repository coverage and includes `scope_coverage` on scoped
+inventory pages. The two searches share ranking and captured symbol identity.
 
 The browser trial has one area/name search plus explicit inventory/call-site operations.
 It renders source labels as text, a bounded inventory and a short reader-selected trail.
@@ -64,6 +70,24 @@ Candidate destination buttons are visually distinguished from the captured call 
 Reuse existing source drawer and saved investigation; no generic graph renderer or second
 IDE outline is introduced. Responses use sequence/abort guards and source updates invalidate
 old actions. The ordinary companion and question-search routes retain their defaults.
+
+## Exact-file chooser measurements
+
+An optimized Chromium run searched for `mutex_lock` in a 66,594-file Linux archive
+at `cbbddb6b`. Each build had six timed samples after unrelated edits. Each chooser
+started in a fresh browser context. The empty-refresh samples used separate loopback
+requests on new observations.
+
+| Step | Previous median | Updated median |
+| --- | ---: | ---: |
+| Submit search to matching row | 254.9 ms | 65.2 ms |
+| Open result to source and calls ready | 17.2 ms | 197.7 ms |
+| Submit search to source and calls ready | 272.0 ms | 263.6 ms |
+| Empty refresh round trip | 252.37 ms | 0.97 ms |
+
+The chooser shows results earlier. Opening the first bubble incurs repository preparation
+when its structural requests need that projection. These samples measure browser DOM
+readiness and loopback response time on one host.
 
 ## Validation and stopping condition
 
