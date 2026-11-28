@@ -34,6 +34,15 @@ The navigation trail restores both search options when revisiting a result. The 
 applies a destination after checking its captured identity. The companion uses its existing
 preview for direct structural trial sessions.
 
+The Matches list grows the scrollbar as new result pages arrive. It renders the visible
+rows, four extra ranks on each side, and any focused match. It keeps up to six pages and
+refetches an evicted page when a reader scrolls back. A failed page can be retried while
+other pages remain available. Rows expose their absolute positions in the ranked results.
+The row height follows the rendered name and path typography. The same-snapshot browser
+session stores the result count, visited extent, and a reading anchor with rank and pixel
+inset. Restoration can extend the visited extent when a taller viewport needs more room
+to reach the saved position.
+
 ## Validation
 
 Exercise exact and qualified matching, duplicate declarations, path-only hits,
@@ -68,6 +77,14 @@ The projected results agreed before and after the change.
 
 Each cell represents 12 timed stdio requests on one host, including transport and JSON
 decoding. The first request and return after a different query both build a ranking.
+
+The Matches list windowing probe used the same Linux archive and `init` query. A
+1,440×900 headless Chromium session visited 100 pages in each build. At that point,
+the list had 2,400 mounted rows before windowing and 14 after. Saving the reading
+position went from 2,373 row measurements and a discarded 765,277-character
+serialization to a rank and pixel inset with no row measurements. Chromium's measured
+page embedder heap after collection was 30.4 MiB before and 1.9 MiB after. These are
+point samples of the page on one host.
 
 The focused ranking-reuse mutation run caught 22 distinct variants after adding the
 invalid-pattern file-type regression. One additional variant failed to build.

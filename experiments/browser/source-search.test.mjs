@@ -8,6 +8,8 @@ const files = {
     Array.from({length:53}, (_, i) => `fn paged_name_${String(i).padStart(2,'0')}() {}\n`).join(''),
   'tools/ReadFile.rs': '// CamelHumps file match\n',
   'tools/run.py': 'def read_file():\n    pass\n',
+  'zz-many.rs': Array.from({length:600}, (_, i) =>
+    `fn window_probe_${String(i).padStart(3,'0')}() {}\n`).join(''),
 };
 let deepDirectory = 'z-deep';
 for (let depth = 0; depth < 12; depth++) {
@@ -81,13 +83,13 @@ try {
   await matches.getByRole('button', {name:/file input\.rs engine\/input\.rs/}).waitFor();
   assert.equal(await matches.getByRole('button').count(), 1);
   await search.fill('paged_name');
-  await matches.getByText('paged_name_23', {exact:true}).waitFor();
-  assert.equal(await matches.getByRole('button').count(), 24);
+  await matches.getByText('paged_name_00', {exact:true}).waitFor();
+  await page.locator('#match-count').getByText(/^24 of 53/).waitFor();
   const searchVisit = await page.evaluate(() => history.state);
   await matches.hover();
   await page.mouse.wheel(0, 2000);
   await matches.getByText('paged_name_24', {exact:true}).waitFor();
-  assert.equal(await matches.getByRole('button').count(), 48);
+  await page.locator('#match-count').getByText('48 of 53', {exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(() => history.state), searchVisit);
   assert.deepEqual(await page.evaluate(() => window.vizziMetrics.scene.files.map(file => file.path)), ['engine/input.rs']);
   await search.fill('');
@@ -193,6 +195,87 @@ try {
     assert.equal(await matchCase.isChecked(), true);
   }));
 
+  await test('long searches bound mounted rows and refetch old ranks', () => withSearch(async (page, search, matches) => {
+    const offsets = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/matches') offsets.push(Number(url.searchParams.get('results_offset')));
+    });
+    await search.fill('window_probe_');
+    await matches.getByText('window_probe_000', {exact:true}).waitFor();
+    const scrollThrough = async (first, last) => {
+      for (let visited=first; visited<=last; visited+=24) {
+        await matches.evaluate(list => list.scrollTop = list.scrollHeight);
+        await page.locator('#match-count').getByText(`${visited} of 600`, {exact:true}).waitFor();
+      }
+    };
+    await scrollThrough(48, 168);
+    await matches.press('Home');
+    await matches.getByText('window_probe_000', {exact:true}).waitFor();
+    assert.equal(offsets.at(-1), 0, 'the seventh page evicts the first');
+    await scrollThrough(192, 336);
+    assert.ok(await matches.getByRole('button').count() <= 20, 'mounted rows stay close to the viewport');
+    await matches.press('Home');
+    await matches.getByText('window_probe_000', {exact:true}).waitFor();
+    assert.equal(offsets.at(-1), 0);
+    const first = matches.getByRole('button', {name:/window_probe_000/});
+    await first.focus();
+    await matches.evaluate(list => list.scrollTop = list.scrollHeight);
+    await matches.getByText('window_probe_335', {exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.querySelector('code')?.textContent), 'window_probe_000');
+    await first.press('Tab');
+    await page.waitForFunction(() => document.activeElement?.querySelector('code')?.textContent === 'window_probe_001');
+  }));
+
+  await test('a failed refetch leaves other match pages available', () => withSearch(async (page, search, matches) => {
+    let failures = 0;
+    await page.route('**/api/matches?**', async route => {
+      if (new URL(route.request().url()).searchParams.get('results_offset') !== '0') return route.continue();
+      failures++;
+      await route.fulfill({status:503,body:'First page unavailable'});
+    });
+    await search.fill('window_probe_');
+    await matches.getByText('window_probe_000', {exact:true}).waitFor();
+    const height = await matches.locator('.match-slot').first().evaluate(row => row.offsetHeight);
+    for (let visited=48; visited<=240; visited+=24) {
+      await matches.evaluate(list => list.scrollTop = list.scrollHeight);
+      await page.locator('#match-count').getByText(`${visited} of 600`, {exact:true}).waitFor();
+    }
+    await matches.evaluate(list => list.scrollTo({top:0,behavior:'instant'}));
+    await page.getByRole('button', {name:'Retry loading matches',exact:true}).waitFor();
+    const otherPage = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return response.ok() && url.pathname === '/api/matches' && url.searchParams.get('results_offset') === '24';
+    });
+    await matches.evaluate((list,height) => list.scrollTo({top:25*height,behavior:'instant'}), height);
+    await otherPage;
+    await matches.getByText('window_probe_025', {exact:true}).waitFor();
+    await matches.evaluate(list => list.scrollTo({top:list.scrollHeight,behavior:'instant'}));
+    await page.locator('#match-count').getByText(/^264 of 600/).waitFor();
+    assert.equal(failures, 1);
+  }));
+
+  await test('larger match text fits both lines and keeps the reading rank', () => withSearch(async (page, search, matches) => {
+    await search.fill('paged_name');
+    await matches.getByText('paged_name_00', {exact:true}).waitFor();
+    const anchor = matches.locator('li[aria-posinset="8"]');
+    await matches.evaluate(list => {
+      list.scrollTop = 7 * list.querySelector('.match-slot').offsetHeight + 7;
+    });
+    const inset = () => anchor.evaluate(row => row.getBoundingClientRect().top - row.parentElement.getBoundingClientRect().top);
+    await anchor.waitFor();
+    const before = await inset();
+    await page.addStyleTag({content:'#match-list { font-size:26px }'});
+    await paint(page);
+    const geometry = await anchor.evaluate(row => {
+      const box = row.getBoundingClientRect();
+      return {height:box.height, overflow:row.querySelector('small').getBoundingClientRect().bottom - box.bottom};
+    });
+    assert.ok(geometry.height > 40, 'larger text expands the match row');
+    assert.ok(geometry.overflow <= 1, 'path fits below the name');
+    assert.ok(Math.abs(await inset() - before) <= 1, 'resizing keeps the same rank and inset');
+  }));
+
   await test('keyboard scrolling appends ranked results and opening a match preserves the list', () => withSearch(async (page, search, matches) => {
     const offsets = [];
     page.on('request', request => {
@@ -201,14 +284,15 @@ try {
       if (offset) offsets.push({path:url.pathname,offset});
     });
     await search.fill('paged_name');
-    await matches.getByText('paged_name_23', {exact:true}).waitFor();
+    await matches.getByText('paged_name_00', {exact:true}).waitFor();
     await matches.press('End');
     await matches.getByText('paged_name_24', {exact:true}).waitFor();
     await matches.press('End');
+    await page.locator('#match-count').getByText('53', {exact:true}).waitFor();
+    await matches.press('End');
     const last = matches.getByRole('button', {name:/function paged_name_52 /});
     await last.waitFor();
-    assert.deepEqual(await matches.locator('code').allTextContents(),
-      Array.from({length:53}, (_, i) => `paged_name_${String(i).padStart(2,'0')}`));
+    assert.equal(await last.locator('..').getAttribute('aria-posinset'), '53');
     const expected = [24, 48].map(offset => ({path:'/api/matches',offset}));
     assert.deepEqual(offsets, expected);
     assert.equal(await page.getByRole('navigation', {name:'Source match pages'}).count(), 0);
@@ -224,7 +308,7 @@ try {
     await page.getByRole('button', {name:'Back',exact:true}).click();
     await page.waitForFunction(() => document.querySelector('#navigation').getAttribute('aria-busy') === 'false' &&
       !document.querySelector('#match-list [aria-current="location"]'));
-    assert.equal(await matches.getByRole('button').count(), 53);
+    await last.waitFor();
     assert.deepEqual(offsets, expected);
   }));
 
@@ -243,9 +327,9 @@ try {
     });
     try {
       await search.fill('paged_name');
-      await matches.getByText('paged_name_23', {exact:true}).waitFor();
+      await matches.getByText('paged_name_00', {exact:true}).waitFor();
       await scrollToBottom();
-      await matches.getByText('paged_name_47', {exact:true}).waitFor();
+      await page.locator('#match-count').getByText('48 of 53', {exact:true}).waitFor();
       await scrollToBottom();
       await pending.promise;
       await matches.evaluate(list => list.scrollTo({top:0, behavior:'instant'}));
@@ -258,7 +342,7 @@ try {
       await matches.getByText('paged_name_47', {exact:true}).waitFor({state:'detached'});
       release.resolve();
       await paint(page);
-      assert.equal(await matches.getByRole('button').count(), 24);
+      await page.locator('#match-count').getByText('24 of 53', {exact:true}).waitFor();
       assert.equal(await matches.evaluate(list => list.scrollTop), 0);
     } finally {
       release.resolve();
@@ -279,16 +363,16 @@ try {
     });
     try {
       await search.fill('paged_name');
-      await matches.getByText('paged_name_23', {exact:true}).waitFor();
+      await matches.getByText('paged_name_00', {exact:true}).waitFor();
       await matches.evaluate(list => list.scrollTop = list.scrollHeight);
       await pending.promise;
       await matches.evaluate(list => list.scrollTop = 0);
       release.resolve();
       const retry = page.getByRole('button', {name:'Retry loading matches',exact:true});
       await retry.waitFor();
-      assert.equal(await matches.getByRole('button').count(), 24);
+      await page.locator('#match-count').getByText(/^24 of 53/).waitFor();
       await retry.tap();
-      await matches.getByText('paged_name_24', {exact:true}).waitFor();
+      await page.locator('#match-count').getByText('48 of 53', {exact:true}).waitFor();
       await retry.waitFor({state:'hidden'});
       assert.equal(await matches.evaluate(list => list.scrollTop), 0);
       assert.equal(attempts, 2);
@@ -315,7 +399,7 @@ try {
     });
     try {
       await search.fill('paged_name');
-      await matches.getByText('paged_name_23', {exact:true}).waitFor();
+      await matches.getByText('paged_name_00', {exact:true}).waitFor();
       await matches.evaluate(list => list.scrollTop = list.scrollHeight);
       await pageReady.promise;
       const otherSearch = page.waitForRequest(request => {
@@ -326,7 +410,7 @@ try {
       await otherSearch;
       releasePage.resolve();
       await page.waitForFunction(() => document.querySelector('#match-list').getAttribute('aria-busy') === 'false');
-      assert.equal(await matches.getByRole('button').count(), 24);
+      await page.locator('#match-count').getByText(/^24 of 53/).waitFor();
 
       await search.fill('paged_name');
       await matches.getByText('paged_name_24', {exact:true}).waitFor();
@@ -398,7 +482,7 @@ try {
     await matches.getByText('deep_candidate', {exact:true}).click();
     await page.locator('#file-title').getByText(deepFile, {exact:true}).waitFor();
     assert.equal(await page.evaluate(path => window.vizziMetrics.scene.files.some(file => file.path === path), deepFile), true);
-    assert.equal(await matches.getByRole('button').count(), 13);
+    await page.locator('#match-count').getByText('13', {exact:true}).waitFor();
   }));
 
   await test('reopening the selected match keeps one visit in the reading trail', () => withSearch(async (page, search, matches) => {

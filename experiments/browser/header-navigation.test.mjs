@@ -48,11 +48,13 @@ try {
  const scope=page.getByRole('checkbox',{name:/In this directory/});
  const destination=matches.getByRole('button',{name:/function retained_match_29 /});
  await search.fill('retained_match');
- await matches.getByText('retained_match_23',{exact:true}).waitFor();
+ await matches.getByText('retained_match_00',{exact:true}).waitFor();
  await matchCase.check();
  await scope.check();
  await page.waitForFunction(()=>document.querySelector('#navigation').getAttribute('aria-busy')==='false');
  await matches.press('End');
+ await page.locator('#match-count').getByText('48 of 53', {exact:true}).waitFor();
+ await matches.evaluate(list => list.scrollTop = 27 * list.querySelector('li[aria-posinset]').offsetHeight);
  await destination.click();
  await page.locator('#outline [aria-current="true"]').getByText('retained_match_29',{exact:true}).waitFor();
  await page.locator('#source').evaluate(source=>source.scrollTop+=176);
@@ -90,8 +92,9 @@ try {
    assert.equal(await search.inputValue(),'retained_match');
    assert.equal(await matchCase.isChecked(),true);
    assert.equal(await scope.isChecked(),true);
+   await destination.waitFor();
    assert.equal(await destination.getAttribute('aria-current'),'location');
-   assert.equal(await matches.getByRole('button').count(),48);
+   await page.locator('#match-count').getByText('48 of 53', {exact:true}).waitFor();
    const restored=await sourcePosition();
    for(const pane of ['source','outline','matches'])assert.equal(restored[pane],reading[pane]);
    for(const key of ['x','y','scale'])assert.ok(Math.abs(restored.camera[key]-reading.camera[key])<0.01,`restored camera ${key}`);
@@ -145,7 +148,7 @@ try {
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).waitFor();
   const search=page.getByRole('searchbox',{name:'Find source'});
   await search.fill('retained_match');
-  await page.getByRole('list',{name:'Source matches'}).getByText('retained_match_23',{exact:true}).waitFor();
+  await page.getByRole('list',{name:'Source matches'}).getByText('retained_match_00',{exact:true}).waitFor();
   await selectView('Review changes');
   await selectView('Source browser');
   await ready();
@@ -154,23 +157,28 @@ try {
   assert.equal(await page.evaluate(()=>vizziMetrics.scene.files.some(file=>file.path==='src/reader.rs')),true);
  }));
 
- await test('a search that exceeds the session cache returns to its previous result',()=>withSource(async (page,selectView,ready)=>{
+ await test('a long search restores its rank and inset across views',()=>withSource(async (page,selectView,ready)=>{
   const matches=page.getByRole('list',{name:'Source matches'});
   await page.getByRole('searchbox',{name:'Find source'}).fill('overflow_match');
-  await matches.getByText(overflowName(23),{exact:true}).waitFor();
-  for(let offset=24;offset<=240;offset+=24){
+  await matches.getByText(overflowName(0),{exact:true}).waitFor();
+  for(let visited=48;visited<=264;visited+=24){
    await matches.evaluate(list=>list.scrollTop=list.scrollHeight);
-   await matches.getByText(overflowName(offset),{exact:true}).waitFor();
+   await page.locator('#match-count').getByText(`${visited} of 288`,{exact:true}).waitFor();
   }
-  assert.ok((await matches.getByRole('button').count()-24)*overflowPath.length>256*1024);
+  assert.ok(await matches.getByRole('button').count()<=20);
+  const goToRank=rank=>matches.evaluate((list,rank)=>{
+   const row=list.querySelector('li[aria-posinset]');
+   list.scrollTop=rank*row.offsetHeight+7;
+  },rank);
   const anchor=matches.getByText(overflowName(237),{exact:true});
-  await anchor.evaluate(name=>name.closest('li').scrollIntoView({block:'start',behavior:'instant'}));
+  await goToRank(237);
+  await anchor.waitFor();
   const rowTop=()=>anchor.evaluate(name=>name.closest('li').getBoundingClientRect().top-name.closest('ul').getBoundingClientRect().top);
   const top=await rowTop();
   const offsets=[];
   page.on('request',request=>{
    const url=new URL(request.url());
-   if(url.pathname==='/api/matches' && url.searchParams.has('results_offset'))offsets.push(Number(url.searchParams.get('results_offset')));
+   if(url.pathname==='/api/matches')offsets.push(Number(url.searchParams.get('results_offset')));
   });
   await selectView('Saved locations');
   await selectView('Source browser');
@@ -179,6 +187,9 @@ try {
   await paint(page);
   assert.ok(Math.abs(await rowTop()-top)<=1);
   assert.equal(offsets[0],216);
+  const saved=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vizzi.source-browser.v1')).matches);
+  assert.deepEqual(Object.keys(saved).sort(),['anchor','extent','total']);
+  assert.equal(saved.anchor.rank,237);
   const release=Promise.withResolvers();
   const lastPage=url=>url.pathname==='/api/matches' && url.searchParams.get('results_offset')==='264';
   await page.route(lastPage,async route=>{await release.promise;await route.continue();});
@@ -188,15 +199,52 @@ try {
    await pending;
    await matches.evaluate(list=>list.scrollTop=0);
   }finally{release.resolve();}
-  await matches.getByText(overflowName(287),{exact:true}).waitFor();
-  await matches.getByText(overflowName(192),{exact:true}).waitFor();
-  await anchor.evaluate(name=>name.closest('li').scrollIntoView({block:'start',behavior:'instant'}));
+  await page.locator('#match-count').getByText('288',{exact:true}).waitFor();
+  await matches.getByText(overflowName(0),{exact:true}).waitFor();
+  await goToRank(237);
+  await anchor.waitFor();
+  await page.locator('#source-matches summary').click();
   await selectView('Review changes');
   await selectView('Source browser');
   await ready();
+  assert.equal(await page.locator('#source-matches').evaluate(panel=>panel.open),false);
+  await page.locator('#source-matches summary').click();
   await anchor.waitFor();
   assert.ok(Math.abs(await rowTop()-top)<=1);
   assert.equal(await matches.getByText(overflowName(0),{exact:true}).count(),0);
+ }));
+
+ await test('restoring into a taller viewport waits for the saved match anchor to fit',()=>withSource(async (page,selectView,ready)=>{
+  await page.setViewportSize({width:1440,height:440});
+  const matches=page.getByRole('list',{name:'Source matches'});
+  await page.getByRole('searchbox',{name:'Find source'}).fill('overflow_match');
+  await matches.getByText(overflowName(0),{exact:true}).waitFor();
+  const pending=Promise.withResolvers(), release=Promise.withResolvers();
+  let first=true;
+  await page.route('**/api/matches?**',async route=>{
+   const offset=new URL(route.request().url()).searchParams.get('results_offset');
+   if(offset==='24' && first){
+    first=false;
+    pending.resolve();
+    await release.promise;
+    await route.abort().catch(()=>{});
+   }else await route.continue();
+  });
+  try{
+   const position=await matches.evaluate(list=>{
+    list.scrollTop=21*list.querySelector('.match-slot').offsetHeight+7;
+    return list.scrollTop;
+   });
+   await pending.promise;
+   await selectView('Review changes');
+   await page.setViewportSize({width:1440,height:1000});
+   release.resolve();
+   await selectView('Source browser');
+   await ready();
+   await page.locator('#match-count').getByText('48 of 288',{exact:true}).waitFor();
+   await paint(page);
+   assert.equal(await matches.evaluate(list=>list.scrollTop),position);
+  }finally{release.resolve();}
  }));
 
  await test('a fitted map refits to the narrower pane on return',()=>withSource(async (page,selectView,ready)=>{

@@ -149,6 +149,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/review-windows.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/review-windows.js")) }))
         .route("/review.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/review.css")) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/app.js")) }))
+        .route("/matches.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/matches.js")) }))
         .route("/startup.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/startup.js")) }))
         .route("/controller.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/controller.js")) }))
         .route("/navigation.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/navigation.js")) }))
