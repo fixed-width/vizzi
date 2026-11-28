@@ -17,15 +17,23 @@ import { createStartup } from "/startup.js";
 import {installWorkspaceDelivery} from "/editor-delivery.js";
 import {createCallMenu,requestSourceActions} from "/call-actions.js";
 import {fetchRead} from "/read-retry.js";
+import {createMatches} from "/matches.js";
 
 const header = document.querySelector('body > header');
 installAppHeader(header);
 const element = id => document.getElementById(id);
 const pathFilter = element("filter"), clearFilters = element("clear-filters");
 const searchWithin = element("search-within"), matchPanel = element("source-matches");
-const matchList = element("match-list"), matchCount = element("match-count");
-const matchRetry = element("retry-matches");
-const MATCH_SCROLL_MARGIN = 96;
+const matches = createMatches({
+  list:element("match-list"),panel:matchPanel,count:element("match-count"),
+  retry:element("retry-matches"),focusSearch:pathFilter,
+  isCurrent:()=>!searchChanged(draftSearch()),
+  readPage:(results,offset,signal)=>fetchMatchPage(results,offset,draftSearch(),signal),
+  open(result,snapshot) {
+    void navigate({file:result.file,entity:result.entity,reveal_match:true},
+      {snapshot,file:result.file,version:result.version,entity:result.entity,line:result.line});
+  },
+});
 const searchRegex = element("search-regex"), searchCase = element("search-match-case");
 const searchError = element("search-error");
 const canvas = element("map"), context = canvas.getContext("2d");
@@ -76,7 +84,6 @@ let updates, viewFilter = "",mapModel,scene,mapWorkspace;
 let viewTypes = "", selectedTypes = new Set();
 let browseMap, searchOrigin, viewSearchDirectory = null;
 let viewSearchRegex = false, viewSearchCase = false;
-let matchResults;
 const dismissible=new Set(["navigation-notice","error","map-notice"]);
 const messages=Object.fromEntries([["status","workspace status"],["navigation-notice","navigation notice"],["coverage","source status"],["diagnostics","source diagnostics"],["error","workspace error"],["map-notice","map notice"]].map(([id,label])=>[id,dismissible.has(id)?createMessage(element(id),{label:`Dismiss ${label}`}):textRow(element(id))]));
 let palette=mapPalette(canvas);
@@ -251,17 +258,7 @@ window.addEventListener("pagehide", () => {
       const browsingMap = browseMap.preferences();
       if (JSON.stringify(browsingMap).length <= 65536) saved.browseMap=browsingMap;
     }
-    if (matchResults) {
-      const {total,start,items}=matchResults;
-      const matches={total,start,anchor:matchReading(matchResults)};
-      saved.matches=matches;
-      const extra=start===0 ? items.slice(view.matches.items.length) : items;
-      const withMatches = JSON.stringify({...saved,matches:{...matches,extra}});
-      if (withMatches.length <= SOURCE_SESSION_LIMIT) {
-        sessionStorage.setItem(SOURCE_SESSION_KEY,withMatches);
-        return;
-      }
-    }
+    saved.matches=matches.reading();
     sessionStorage.setItem(SOURCE_SESSION_KEY,JSON.stringify(saved));
   } catch {}
 });
@@ -293,7 +290,7 @@ function navigate(patch, anchor, {fromOutline = false} = {}) {
   if(filter && !searchOrigin)searchOrigin={directory:scene?.focus ?? ".",offset:view?.browse?.offset ?? 0,position:mapPosition()};
   const query=draftSearch(), changed=searchChanged(query);
   if(changed)renderSearchError();
-  else void loadMoreMatches();
+  else matches.resume();
   const map=filter && changed ? {directory:query.search_directory ?? ".",offset:0}
     : !filter && searchOrigin ? {directory:searchOrigin.directory,offset:searchOrigin.offset} : {};
   return navigation.navigate({...query, ...map, ...patch},anchor,{replaceHistory:false,fromOutline});
@@ -530,115 +527,7 @@ function renderMatches(next,saved) {
   const key=matchPanel.hidden ? undefined : JSON.stringify([
     next.workspace,next.snapshot,viewFilter,viewTypes,viewSearchDirectory,viewSearchRegex,viewSearchCase,
   ]);
-  if(matchResults?.key!==key){
-    matchResults?.request?.abort();
-    matchList.scrollTo({top:0,behavior:"instant"});
-    matchList.replaceChildren();
-    matchResults=key ? {key,snapshot:next.snapshot,total:page.total,size:page.size,start:0,items:[],selection:next.selection} : undefined;
-    if(matchResults){
-      const start=saved?.start ?? 0, extra=saved?.extra;
-      const cached=saved?.total===page.total && Number.isSafeInteger(start) && start>=0 && start%page.size===0 &&
-        Array.isArray(extra) && (!start || extra.length>0) && start+(start ? 0 : page.items.length)+extra.length<=page.total &&
-        extra.every(result=>typeof result?.file==="string" && typeof result.name==="string");
-      if(cached && start)matchResults.start=start;
-      else insertMatches(matchResults,page.items);
-      if(cached)insertMatches(matchResults,extra);
-      const anchor=saved?.anchor;
-      if(saved?.total===page.total && Number.isSafeInteger(anchor?.rank) && anchor.rank>=0 && anchor.rank<page.total && Number.isFinite(anchor.inset)){
-        matchResults.anchor=anchor;
-      }else if(cached && Number.isFinite(saved.scrollTop)){
-        matchList.scrollTop=saved.scrollTop;
-      }
-    }
-    renderMatchProgress();
-    resumeMatchReading();
-  }else if(matchResults && (matchResults.selection.file!==next.selection.file || matchResults.selection.entity!==next.selection.entity)){
-    matchResults.selection=next.selection;
-    matchResults.items.forEach((result,index)=>markCurrentMatch(matchList.children[index].firstElementChild,result,next.selection));
-  }
-}
-
-function markCurrentMatch(button,result,selection) {
-  const active=result.file===selection.file && result.entity===selection.entity;
-  button.setAttribute("aria-current",active?"location":"false");
-}
-
-function insertMatches(results,items,before=false) {
-  const {snapshot,selection}=results;
-  const rows=items.map(result=>{
-    const row=document.createElement("li"),button=document.createElement("button");
-    button.type="button";
-    button.className="match-row";
-    const kind=document.createElement("span"),name=document.createElement("code"),path=document.createElement("small");
-    kind.classList.add("kind-badge");
-    if(["function","module","type","constant"].includes(result.kind))kind.classList.add(`kind-${result.kind}`);
-    kind.textContent=result.kind;
-    name.textContent=result.name;
-    path.textContent=result.entity ? `${result.path}:${result.line}` : result.path;
-    button.title=`${result.name}\n${path.textContent}`;
-    button.append(kind,name,path);
-    markCurrentMatch(button,result,selection);
-    button.onclick=()=>{
-      if(searchChanged(draftSearch()))return;
-      void navigate({file:result.file,entity:result.entity,reveal_match:true},
-        {snapshot,file:result.file,version:result.version,entity:result.entity,line:result.line});
-    };
-    row.append(button);
-    return row;
-  });
-  if(before){
-    matchList.prepend(...rows);
-    results.items.unshift(...items);
-  }else{
-    matchList.append(...rows);
-    results.items.push(...items);
-  }
-}
-
-function matchReading(results) {
-  if(results.anchor)return results.anchor;
-  const top=matchList.getBoundingClientRect().top+matchList.clientTop;
-  const index=Array.prototype.findIndex.call(matchList.children,row=>row.getBoundingClientRect().bottom>top);
-  if(index>=0)return {rank:results.start+index,inset:top-matchList.children[index].getBoundingClientRect().top};
-}
-
-function matchRowOffset(row) {
-  return row.getBoundingClientRect().top-matchList.getBoundingClientRect().top-matchList.clientTop+matchList.scrollTop;
-}
-
-function restoreMatchReading(results) {
-  const {rank,inset}=results.anchor;
-  const row=matchList.children[rank-results.start];
-  if(!row || !matchList.clientHeight)return;
-  const top=matchRowOffset(row)+inset;
-  if(results.start+results.items.length<results.total && top+matchList.clientHeight>matchList.scrollHeight)return;
-  results.anchor=undefined;
-  matchList.scrollTop=top;
-}
-
-function resumeMatchReading() {
-  const results=matchResults;
-  if(!results?.anchor || results.request || !matchList.clientHeight)return;
-  restoreMatchReading(results);
-  void loadMoreMatches();
-}
-
-function renderMatchProgress() {
-  const busy=String(Boolean(matchResults?.request));
-  const failed=matchResults?.failedOffset!==undefined;
-  matchList.setAttribute("aria-busy",busy);
-  matchRetry.setAttribute("aria-disabled",busy);
-  if(!failed && document.activeElement===matchRetry){
-    (matchResults?.items.length ? matchList : pathFilter).focus({preventScroll:true});
-  }
-  matchRetry.hidden=!failed;
-  if(!matchResults){matchCount.textContent="";return;}
-  const {total,start,items,request}=matchResults;
-  const count=start>0 ? `${(start+1).toLocaleString()}–${(start+items.length).toLocaleString()} of ${total.toLocaleString()}`
-    : items.length<total ? `${items.length.toLocaleString()} of ${total.toLocaleString()}`
-    : total ? total.toLocaleString() : "No matches";
-  const status=request ? " · Loading more…" : failed ? " · Could not load more matches." : "";
-  if(matchCount.textContent!==count+status)matchCount.textContent=count+status;
+  matches.update(key ? {key,snapshot:next.snapshot,page,selection:next.selection} : undefined,saved);
 }
 
 async function fetchMatchPage(results,offset,query,signal) {
@@ -649,52 +538,6 @@ async function fetchMatchPage(results,offset,query,signal) {
   if(next.schema!==1 || next.snapshot!==results.snapshot || !page || page.error || page.offset!==offset ||
     page.total!==results.total || page.items?.length!==Math.min(results.size,results.total-offset))throw new Error("Mismatched search results");
   return page.items;
-}
-
-async function loadMoreMatches({retry=false}={}) {
-  const results=matchResults;
-  if(!results || results.request || !matchPanel.open || !matchList.clientHeight || retry!==(results.failedOffset!==undefined))return;
-  const query=draftSearch();
-  if(searchChanged(query))return;
-  const {start,size,anchor,total}=results;
-  const end=start+results.items.length;
-  let offset=results.failedOffset;
-  if(anchor)offset=Math.floor(anchor.rank/size)*size;
-  else if(!retry && start>0 && matchList.scrollTop<=MATCH_SCROLL_MARGIN)offset=start-size;
-  else if(!retry && end<total && matchList.scrollHeight-matchList.scrollTop-matchList.clientHeight<=MATCH_SCROLL_MARGIN)offset=end;
-  if(offset===undefined)return;
-  const request=results.request=new AbortController();
-  renderMatchProgress();
-  let loaded=false;
-  try{
-    const items=await fetchMatchPage(results,offset,query,request.signal);
-    if(matchResults!==results || searchChanged(draftSearch()))return;
-    if(anchor){
-      if(offset+size<total)items.push(...await fetchMatchPage(results,offset+size,query,request.signal));
-      if(matchResults!==results || searchChanged(draftSearch()))return;
-      matchList.replaceChildren();
-      results.items=[];
-      results.start=offset;
-      insertMatches(results,items);
-      restoreMatchReading(results);
-    }else if(offset<start){
-      const first=matchList.firstElementChild;
-      const inset=matchList.scrollTop-matchRowOffset(first);
-      insertMatches(results,items,true);
-      results.start=offset;
-      matchList.scrollTop=matchRowOffset(first)+inset;
-    }else insertMatches(results,items);
-    results.failedOffset=undefined;
-    loaded=true;
-  }catch{
-    if(matchResults===results && !searchChanged(draftSearch()))results.failedOffset=offset;
-  }finally{
-    results.request=undefined;
-    if(matchResults===results){
-      renderMatchProgress();
-      if(loaded && !results.anchor)void loadMoreMatches();
-    }
-  }
 }
 
 function renderFileList() {
@@ -882,9 +725,6 @@ pathFilter.addEventListener("input", () => {
   filterTimer = setTimeout(() => navigate({}), 160);
 });
 for(const option of [searchWithin,searchRegex,searchCase])option.addEventListener("change",()=>void navigate({}));
-matchList.addEventListener("scroll",()=>void loadMoreMatches());
-matchPanel.addEventListener("toggle",resumeMatchReading);
-matchRetry.addEventListener("click",()=>void loadMoreMatches({retry:true}));
 clearFilters.addEventListener("click", () => {
   const hadTypeFilters = selectedTypes.size > 0;
   pathFilter.value = "";
