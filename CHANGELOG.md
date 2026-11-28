@@ -6,6 +6,8 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+## 0.3.0 - 2026-11-28
+
 ### Added
 
 - Search file paths and declaration names from **Find source**. The repository map
@@ -59,12 +61,11 @@ remains in Git and the project documentation.
 
 ### Changed
 
-- Keep long **Matches** lists responsive with bounded rows and result pages as you scroll.
+- Load more **Find source** matches as you scroll and keep long result lists responsive.
 - Search an exact file from **Add bubble** without preparing the repository-wide call projection.
 - Reuse the existing source snapshot after verifying file notifications that leave it unchanged.
 - Reuse **Find source** rankings when scrolling results, opening a match, or paging
   the filtered map.
-- Load more **Find source** matches as you scroll the list, keeping earlier matches available.
 - Place **Fit width** before **Fit height** on code bubbles.
 - Color and smart-wrap captured excerpts in the Saved locations inspector. Excerpts
   use the shared **Code layout** setting.
@@ -101,7 +102,6 @@ remains in Git and the project documentation.
   Restore package references after restart and preserve VS Code package aliases.
 - Managed TypeScript preserves alias precedence, scopes config errors to affected
   projects, and handles BOM-marked configs and lookups in large source files.
-
 - Structural capabilities report written-call support from the host's registered analyzers.
 - Follow VS Code definitions to quoted JavaScript and TypeScript methods. Past package
   labels in nested projects use the nearest manifest from the selected commit.
