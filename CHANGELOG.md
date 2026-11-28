@@ -59,6 +59,7 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Search an exact file from **Add bubble** without preparing the repository-wide call projection.
 - Reuse the existing source snapshot after verifying file notifications that leave it unchanged.
 - Reuse **Find source** rankings when scrolling results, opening a match, or paging
   the filtered map.

@@ -7,7 +7,7 @@ use vizzi::{
     engine::Engine,
     host::{Host, HostOptions},
     source::Directory,
-    structural::{DefinitionRequest, Request, StructureHost},
+    structural::{DefinitionRequest, FileFunctionsRequest, Request, StructureHost},
 };
 use vizzi_core::{
     model::Snapshot,
@@ -192,6 +192,35 @@ async fn structural_http_caps_schema_and_source_conflicts_are_bounded() {
         .unwrap();
         assert_eq!(response.status, status, "{}", response.body);
     }
+    for (id, path, search, status) in [
+        (snapshot.as_str(), "main.rs", "start", 200),
+        (snapshot.as_str(), "main.rs", "unmatched", 200),
+        (snapshot.as_str(), "missing.rs", "", 400),
+        (snapshot.as_str(), "../escape", "", 400),
+        ("expired", "main.rs", "start", 409),
+    ] {
+        let response = diagnostic_request(
+            router.clone(),
+            json!(1),
+            "POST",
+            "/api/file-functions",
+            Some(json!({"snapshot":id,"path":path,"search":search,"offset":0})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status, status, "{}", response.body);
+        if status == 200 {
+            let page: Value = serde_json::from_str(&response.body).unwrap();
+            assert_eq!(page["snapshot"], snapshot);
+            assert_eq!(page["coverage"]["indexed_files"], 1);
+            if search == "start" {
+                assert_eq!(page["items"][0]["symbol"]["name"], "start");
+            } else {
+                assert_eq!(page["matching"], 0);
+                assert_eq!(page["items"], json!([]));
+            }
+        }
+    }
 }
 
 #[test]
@@ -274,6 +303,14 @@ fn exact_file_function_search_survives_global_declaration_exhaustion() {
     let snapshot = host.application().snapshot().unwrap();
     let doc = snapshot.file_by_path("z.rs").unwrap();
     let app = StructureHost::new(host);
+    let exact = app
+        .file_functions(&FileFunctionsRequest {
+            snapshot: snapshot.id().as_str().into(),
+            path: "z.rs".into(),
+            search: "Meter::start".into(),
+            offset: 0,
+        })
+        .unwrap();
     let query = |query| {
         app.query(
             &serde_json::from_value(json!({"snapshot":snapshot.id().as_str(),"query":query}))
@@ -296,6 +333,12 @@ fn exact_file_function_search_survives_global_declaration_exhaustion() {
     assert_eq!(scoped["coverage"], global["coverage"]);
     assert_eq!(scoped["scope_coverage"]["available_files"], 1);
     assert_eq!(scoped["scope_coverage"]["omitted_symbols"], 0);
+    assert_eq!(exact.matching, 1);
+    assert_eq!(serde_json::to_value(&exact.items).unwrap(), scoped["items"]);
+    assert_eq!(
+        serde_json::to_value(&exact.coverage).unwrap(),
+        scoped["scope_coverage"]
+    );
     let symbol = &scoped["items"][0]["symbol"];
     assert_eq!(symbol["source"]["file"], doc.id().as_str());
     assert_eq!(symbol["source"]["version"], doc.version().as_str());

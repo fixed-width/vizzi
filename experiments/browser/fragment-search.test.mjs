@@ -13,7 +13,26 @@ const input=await workspace({files:{
 }});let host,chromium;
 try{
  host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));await page.getByRole('button',{name:'Add bubble',exact:true}).click();
- const search=async query=>{await page.getByLabel('Find a function',{exact:true}).fill(query);const result=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/structure'&&r.request().method()==='POST'&&r.request().postDataJSON().query.kind==='inventory');await page.getByRole('button',{name:'Find functions',exact:true}).click();const response=await result;await page.waitForFunction(()=>document.querySelector('#fragment-search-status').textContent.includes('matching functions'));return response.json();};
+ const path=page.getByLabel('Source file path (optional)',{exact:true});
+ const search=async query=>{
+  await page.getByLabel('Find a function',{exact:true}).fill(query);
+  const file=await path.inputValue();
+  const endpoint=file?'/api/file-functions':'/api/structure';
+  const result=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST'&&(file||r.request().postDataJSON().query.kind==='inventory'));
+  await page.getByRole('button',{name:'Find functions',exact:true}).click();
+  const response=await result;
+  assert.equal(response.status(),200);
+  await page.waitForFunction(()=>document.querySelector('#fragment-search-status').textContent.includes('matching functions'));
+  return response.json();
+ };
+ await path.fill(scopedPath);
+ const first=await search('omitted_start');
+ assert.equal(first.coverage.indexed_files,1);
+ assert.equal(first.items[0].symbol.source.path,scopedPath);
+ await path.fill('missing.rs');
+ await page.getByRole('button',{name:'Find functions',exact:true}).click();
+ await page.getByText('No captured file at this path.',{exact:true}).waitFor();
+ await path.clear();
  const ranked=await search('process');assert.equal(ranked.matching,32);assert.equal(ranked.items[0].symbol.name,'process');await page.waitForFunction(()=>document.querySelector('[data-add-symbol]')?.dataset.name==='process');assert.equal(await page.locator('[data-add-symbol]').count(),24);assert.equal(await page.getByRole('button',{name:'Next results',exact:true}).isVisible(),true);
  const abbreviated=await search('ps');assert.deepEqual(abbreviated.items.map(item=>item.symbol.name),['process_sample']);await page.locator('[data-add-symbol][data-name="process_sample"]').waitFor();
  const qualified=await search('LufsMeter::process_sample');assert.equal(qualified.matching,1);await page.waitForFunction(()=>document.querySelectorAll('[data-add-symbol]').length===1);assert.equal(await page.getByRole('button',{name:'Next results',exact:true}).isVisible(),false);await page.locator('[data-add-symbol][data-name="process_sample"]').click();await page.locator('[data-view][data-name="process_sample"] .code-line').first().waitFor();assert.match(await page.locator('.fragment-heading strong').textContent(),/LufsMeter::process_sample/);
@@ -22,13 +41,12 @@ try{
  const global=await search('omitted_start');
  assert.equal(global.matching,0);
  assert.equal(global.coverage.omitted_files,2);
- const path=page.getByLabel('Source file path (optional)',{exact:true});
  await path.fill('zz/second.rs');
  assert.equal((await search('another_omitted')).matching,1);
  await path.fill(scopedPath);
  const scoped=await search('omitted_start');
  assert.equal(scoped.matching,1);
- assert.deepEqual(scoped.coverage,global.coverage);
+ assert.deepEqual(scoped.coverage,first.coverage);
  assert.equal(scoped.items[0].symbol.source.path,scopedPath);
  await page.locator('[data-add-symbol][data-name="omitted_start"]').click();
  const start=page.locator('[data-view][data-name="omitted_start"]');

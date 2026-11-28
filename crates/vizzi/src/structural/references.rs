@@ -282,16 +282,7 @@ impl StructureHost {
                 .cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if cache
-                .as_ref()
-                .is_none_or(|c| c.snapshot != request.snapshot)
-            {
-                let previous = cache.take();
-                *cache = Some(Cached::rebuild(&snapshot, previous));
-            }
-            let cache = cache
-                .as_mut()
-                .ok_or_else(|| unavailable("Structure unavailable"))?;
+            let cache = Cached::prepare(&mut cache, &snapshot);
             let repository_doc = || snapshot.file(request.file.as_deref()?).map(AsRef::as_ref);
             let scoped = if external.is_none() {
                 cache.for_tracking(
@@ -307,7 +298,7 @@ impl StructureHost {
                 .as_ref()
                 .map(|s| &s.index)
                 .or(scoped.as_deref())
-                .unwrap_or(&cache.index);
+                .unwrap_or_else(|| cache.repository(&snapshot));
             let target = index
                 .resolve(request.tracking.as_deref(), &request.symbol)
                 .or_else(|| {
@@ -432,7 +423,7 @@ impl StructureHost {
             } else {
                 None
             };
-            let index = &cache.index;
+            let index = cache.repository(&snapshot);
             let captures = self
                 .definitions
                 .as_ref()

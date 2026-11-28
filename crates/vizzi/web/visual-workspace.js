@@ -1018,15 +1018,16 @@ function revealBubble(id,prepared){
 async function findFragments(offset=0){
  resetFragmentResults();
  const ticket=paletteTicket,snapshot=model?.snapshot;
- const status=el('fragment-search-status'),area=el('fragment-path').value,search=el('fragment-search').value.trim();
+ const status=el('fragment-search-status'),path=el('fragment-path').value,search=el('fragment-search').value.trim();
  try{
   if(!snapshot||model.stale)throw new Error('Wait for current source or start a new workspace.');
-  const data=await post('/api/structure',{snapshot,query:{kind:'inventory',area,search,offset,functions_only:true}});
+  const data=path
+   ? await post('/api/file-functions',{snapshot,path,search,offset})
+   : await post('/api/structure',{snapshot,query:{kind:'inventory',area:'',search,offset,functions_only:true}});
   if(ticket!==paletteTicket)return;
   if(model.stale||model.snapshot!==snapshot||data.snapshot!==snapshot)throw new Error('Source changed. Search again.');
-  if(area&&!data.scope_coverage){status.textContent='No captured file at this path.';return;}
-  const coverage=data.scope_coverage??data.coverage;
-  const detail=area?(coverage.omitted_symbols||coverage.partial_files?' File search has partial coverage.':'')
+  const coverage=data.coverage;
+  const detail=path?(coverage.omitted_symbols||coverage.partial_files?' File search has partial coverage.':'')
    :(coverage.omitted_files||coverage.omitted_symbols?' Repository search is limited. Enter a source file path to search that file.':'');
   status.textContent=`${data.matching} matching functions.${detail}`;
   for(const {symbol} of data.items){

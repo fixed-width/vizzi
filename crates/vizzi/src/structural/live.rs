@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use vizzi_core::{
-    model::Document,
+    model::{Document, Snapshot},
     projection::{SOURCE_ROWS, WindowQuery},
     structure::Symbol,
 };
@@ -21,6 +21,7 @@ pub struct Anchor {
     /// Earlier complete line text, at most 1024 bytes.
     pub text: String,
 }
+
 /// Native source binding and presentation position of one live bubble.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -207,20 +208,14 @@ impl StructureHost {
                 "Source changed before refresh".into(),
             ));
         }
+        if request.views.is_empty() && request.links.is_empty() {
+            return self.finish_refresh(&snapshot, Vec::new(), Vec::new());
+        }
         let mut cache = self
             .cache
             .try_lock()
             .map_err(|_| unavailable("Another structural operation is running; retry"))?;
-        if cache
-            .as_ref()
-            .is_none_or(|c| c.snapshot != request.snapshot)
-        {
-            let previous = cache.take();
-            *cache = Some(Cached::rebuild(&snapshot, previous));
-        }
-        let cache = cache
-            .as_mut()
-            .ok_or_else(|| unavailable("Structure unavailable"))?;
+        let cache = Cached::prepare(&mut cache, &snapshot);
         let mut resolved = BTreeMap::new();
         let mut views = Vec::new();
         for view in &request.views {
@@ -248,7 +243,7 @@ impl StructureHost {
                 .as_ref()
                 .map(|s| &s.index)
                 .or(scoped.as_deref())
-                .unwrap_or(&cache.index);
+                .unwrap_or_else(|| cache.repository(&snapshot));
             let symbol = view_index
                 .resolve(view.tracking.as_deref(), &view.symbol)
                 .or_else(|| {
@@ -333,7 +328,7 @@ impl StructureHost {
                         &view.area
                     },
                     0,
-                    scoped.as_ref().map(|_| &cache.index),
+                    scoped.as_ref().map(|_| cache.repository(&snapshot)),
                 )
                 .map_err(|e| invalid(&e.to_string()))?;
             if let Some(s) = &external {
@@ -358,7 +353,9 @@ impl StructureHost {
                 }
                 (Some(from), Some(to)) => {
                     let scoped = cache.for_symbol(&snapshot, &from.id, Some(&from.source.path))?;
-                    let index = scoped.as_deref().unwrap_or(&cache.index);
+                    let index = scoped
+                        .as_deref()
+                        .unwrap_or_else(|| cache.repository(&snapshot));
                     Some(
                         index
                             .check_link_to(&from.id, to, &link.spelling, &link.kind)
@@ -369,6 +366,15 @@ impl StructureHost {
             };
             links.push(json!({"id":link.id,"check":check}));
         }
+        self.finish_refresh(&snapshot, views, links)
+    }
+
+    fn finish_refresh(
+        &self,
+        snapshot: &Snapshot,
+        views: Vec<Value>,
+        links: Vec<Value>,
+    ) -> Result<Value, CompanionError> {
         if self
             .host
             .application()
@@ -379,6 +385,6 @@ impl StructureHost {
                 "Source changed during refresh".into(),
             ));
         }
-        Ok(json!({"snapshot":request.snapshot,"views":views,"links":links}))
+        Ok(json!({"snapshot":snapshot.id(),"views":views,"links":links}))
     }
 }

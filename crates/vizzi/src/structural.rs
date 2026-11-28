@@ -8,11 +8,14 @@ use crate::{companion::CompanionError, host::Host};
 use serde::Deserialize;
 pub mod editor;
 use serde_json::Value;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::{
+    cell::OnceCell,
+    sync::{Arc, Mutex, MutexGuard, TryLockError},
+};
 use vizzi_core::{
     model::{Document, EntityId, Snapshot},
     modules::{ModuleCache, ModuleIndex},
-    structure::Structure,
+    structure::{Entry, Page, Structure},
 };
 const SEMANTIC_FILE_PROJECTIONS: usize = 16;
 /// One structural operation bound to the visible native observation.
@@ -27,6 +30,21 @@ pub struct Request {
     /// Explicit operation; no natural-language intent is inferred.
     pub query: Operation,
 }
+
+/// Function search in one exact captured file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileFunctionsRequest {
+    /// Expected current observation.
+    pub snapshot: String,
+    /// Normalized workspace-relative file path.
+    pub path: String,
+    /// Function name, qualified name, or abbreviation.
+    pub search: String,
+    /// Continuation offset in the file's ranked results.
+    pub offset: usize,
+}
+
 /// Finite structural query operations.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -111,24 +129,40 @@ pub enum Operation {
 }
 struct Cached {
     snapshot: String,
-    index: Structure,
+    repository: OnceCell<Structure>,
     modules: ModuleIndex,
     module_cache: ModuleCache,
     scoped: Option<(String, Arc<Structure>)>,
 }
 impl Cached {
-    fn rebuild(snapshot: &Snapshot, previous: Option<Self>) -> Self {
+    fn prepare<'a>(slot: &'a mut Option<Self>, snapshot: &Snapshot) -> &'a mut Self {
+        if slot
+            .as_ref()
+            .is_some_and(|cached| cached.snapshot != snapshot.id().as_str())
+        {
+            *slot = Some(Self::new(snapshot, slot.take()));
+        }
+        slot.get_or_insert_with(|| Self::new(snapshot, None))
+    }
+
+    fn new(snapshot: &Snapshot, previous: Option<Self>) -> Self {
         let mut module_cache = previous.map(|c| c.module_cache).unwrap_or_default();
         let modules = ModuleIndex::new(snapshot, &mut module_cache);
-        let index = Structure::with_modules(snapshot, &modules);
         Self {
             snapshot: snapshot.id().as_str().into(),
-            index,
+            repository: OnceCell::new(),
             modules,
             module_cache,
             scoped: None,
         }
     }
+
+    fn repository(&self, snapshot: &Snapshot) -> &Structure {
+        debug_assert_eq!(self.snapshot, snapshot.id().as_str());
+        self.repository
+            .get_or_init(|| Structure::with_modules(snapshot, &self.modules))
+    }
+
     fn for_file(
         &mut self,
         snapshot: &Snapshot,
@@ -155,7 +189,7 @@ impl Cached {
         file: Option<&str>,
     ) -> Result<Option<Arc<Structure>>, CompanionError> {
         if let Some(path) = self
-            .index
+            .repository(snapshot)
             .resolve(tracking, symbol)
             .map(|s| s.source.path.clone())
         {
@@ -175,7 +209,7 @@ impl Cached {
     ) -> Result<Option<Arc<Structure>>, CompanionError> {
         if snapshot
             .file_by_path(path)
-            .is_some_and(|doc| self.index.omits_file_facts(doc))
+            .is_some_and(|doc| self.repository(snapshot).omits_file_facts(doc))
         {
             self.for_file(snapshot, path)
         } else {
@@ -188,7 +222,10 @@ impl Cached {
         id: &str,
         path_hint: Option<&str>,
     ) -> Result<Option<Arc<Structure>>, CompanionError> {
-        let known = self.index.resolve(None, id).map(|s| s.source.path.clone());
+        let known = self
+            .repository(snapshot)
+            .resolve(None, id)
+            .map(|s| s.source.path.clone());
         let scoped = match known.as_deref().or(path_hint) {
             Some(path) => self.for_evidence(snapshot, path)?,
             None => self.scoped.as_ref().map(|(_, index)| index.clone()),
@@ -202,8 +239,9 @@ impl Cached {
         remaining: &mut usize,
         project: impl FnOnce(&Structure) -> T,
     ) -> Result<Option<T>, CompanionError> {
-        if !self.index.omits_file_facts(doc) {
-            return Ok(Some(project(&self.index)));
+        let repository = self.repository(snapshot);
+        if !repository.omits_file_facts(doc) {
+            return Ok(Some(project(repository)));
         }
         if self
             .scoped
@@ -375,37 +413,67 @@ impl StructureHost {
             ModuleIndex::new(snapshot, &mut ModuleCache::default()).for_file(path)
         })
     }
-    /// Runs one bounded operation, refusing stale captures before returning results.
-    pub fn query(&self, request: &Request) -> Result<Value, CompanionError> {
+    fn query_snapshot(&self, expected: &str) -> Result<Arc<Snapshot>, CompanionError> {
         let snapshot = self
             .host
             .application()
             .snapshot()
             .ok_or_else(|| CompanionError::Unavailable("Wait for source indexing".into()))?;
-        if snapshot.id().as_str() != request.snapshot {
+        if snapshot.id().as_str() != expected {
             return Err(CompanionError::Conflict(
                 "Source changed; choose the area again".into(),
             ));
         }
-        let mut cache = match self.cache.try_lock() {
-            Ok(g) => g,
-            Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err(CompanionError::Unavailable(
-                    "Another structural query is running; retry".into(),
-                ));
-            }
-        };
-        if cache
-            .as_ref()
-            .is_none_or(|c| c.snapshot != request.snapshot)
+        Ok(snapshot)
+    }
+
+    fn check_query_snapshot(&self, snapshot: &Snapshot) -> Result<(), CompanionError> {
+        if self
+            .host
+            .application()
+            .snapshot()
+            .is_none_or(|current| current.id() != snapshot.id())
         {
-            let previous = cache.take();
-            *cache = Some(Cached::rebuild(&snapshot, previous));
+            return Err(CompanionError::Conflict(
+                "Source changed during exploration; choose the area again".into(),
+            ));
         }
-        let cache = cache
-            .as_mut()
-            .ok_or_else(|| CompanionError::Unavailable("Structure is unavailable".into()))?;
+        Ok(())
+    }
+
+    fn query_cache(&self) -> Result<MutexGuard<'_, Option<Cached>>, CompanionError> {
+        match self.cache.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::Poisoned(error)) => Ok(error.into_inner()),
+            Err(TryLockError::WouldBlock) => Err(CompanionError::Unavailable(
+                "Another structural query is running; retry".into(),
+            )),
+        }
+    }
+
+    /// Searches a captured file with its own projection and coverage.
+    pub fn file_functions(
+        &self,
+        request: &FileFunctionsRequest,
+    ) -> Result<Page<Entry>, CompanionError> {
+        let snapshot = self.query_snapshot(&request.snapshot)?;
+        let index = {
+            let mut cache = self.query_cache()?;
+            Cached::prepare(&mut cache, &snapshot).for_file(&snapshot, &request.path)?
+        }
+        .ok_or_else(|| CompanionError::Invalid("No captured file at this path.".into()))?;
+        let page = index
+            .functions(&request.path, &request.search, request.offset)
+            .map_err(|error| CompanionError::Invalid(error.to_string()))?;
+        self.check_query_snapshot(&snapshot)?;
+        Ok(page)
+    }
+
+    /// Runs one bounded operation, refusing stale captures before returning results.
+    pub fn query(&self, request: &Request) -> Result<Value, CompanionError> {
+        let snapshot = self.query_snapshot(&request.snapshot)?;
+        let mut cache = self.query_cache()?;
+        let cache = Cached::prepare(&mut cache, &snapshot);
         let source_doc = match &request.query {
             Operation::SourceActions { file, .. }
             | Operation::Function { file, .. }
@@ -431,13 +499,18 @@ impl StructureHost {
                 Some(doc) => cache.for_evidence(&snapshot, doc.path())?,
                 None => None,
             },
-            Operation::Uses { symbol, .. } if cache.index.resolve(None, symbol).is_some() => None,
+            Operation::Uses { symbol, .. }
+                if cache.repository(&snapshot).resolve(None, symbol).is_some() =>
+            {
+                None
+            }
             Operation::Calls { symbol, area, .. } | Operation::Uses { symbol, area, .. } => {
                 cache.for_symbol(&snapshot, symbol, request.path.as_deref().or(Some(area)))?
             }
             _ => None,
         };
-        let index = scoped.as_deref().unwrap_or(&cache.index);
+        let repository = cache.repository(&snapshot);
+        let index = scoped.as_deref().unwrap_or(repository);
         let foreign = match &request.query {
             Operation::Actions { symbol, .. }
             | Operation::Calls { symbol, .. }
@@ -523,7 +596,7 @@ impl StructureHost {
                 if scoped.is_some() {
                     let scope = serde_json::to_value(&page.coverage)
                         .map_err(|e| CompanionError::Unavailable(e.to_string()))?;
-                    page.coverage = cache.index.coverage().clone();
+                    page.coverage = repository.coverage().clone();
                     serde_json::to_value(page).map(|mut value| {
                         value["scope_coverage"] = scope;
                         value
@@ -553,7 +626,7 @@ impl StructureHost {
                         symbol,
                         area,
                         *offset,
-                        scoped.as_ref().map(|_| &cache.index),
+                        scoped.as_ref().map(|_| repository),
                     )
                     .map_err(|e| CompanionError::Invalid(e.to_string()))?,
             ),
@@ -571,16 +644,7 @@ impl StructureHost {
         if foreign.is_some() {
             value["snapshot"] = request.snapshot.clone().into();
         }
-        if self
-            .host
-            .application()
-            .snapshot()
-            .is_none_or(|current| current.id() != snapshot.id())
-        {
-            return Err(CompanionError::Conflict(
-                "Source changed during exploration; choose the area again".into(),
-            ));
-        }
+        self.check_query_snapshot(&snapshot)?;
         Ok(value)
     }
 }
@@ -703,17 +767,8 @@ impl StructureHost {
                 .cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if cache
-                .as_ref()
-                .is_none_or(|c| c.snapshot != request.snapshot)
-            {
-                let previous = cache.take();
-                *cache = Some(Cached::rebuild(&snapshot, previous));
-            }
-            let cache = cache
-                .as_mut()
-                .ok_or_else(|| CompanionError::Unavailable("Structure is unavailable".into()))?;
-            let local = cache.index.call(&request.call);
+            let cache = Cached::prepare(&mut cache, &snapshot);
+            let local = cache.repository(&snapshot).call(&request.call);
             let path = local
                 .as_ref()
                 .map(|call| call.invocation.source.path.as_str());
@@ -722,7 +777,9 @@ impl StructureHost {
                 None => cache.scoped.as_ref().map(|(_, index)| index.clone()),
             };
             let local = scoped
-                .and_then(|index| index.call_with_candidates(&request.call, Some(&cache.index)))
+                .and_then(|index| {
+                    index.call_with_candidates(&request.call, Some(cache.repository(&snapshot)))
+                })
                 .or(local);
             let foreign = if local.is_none() {
                 self.external(&request.call)?
@@ -891,5 +948,112 @@ impl StructureHost {
             invocation,
             detail,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        cache::Cache,
+        engine::Engine,
+        host::{Host, HostOptions},
+        source::Directory,
+    };
+    use std::{sync::Arc, time::Duration};
+
+    fn fixture() -> (tempfile::TempDir, tempfile::TempDir, StructureHost) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let text = (0..26)
+            .map(|n| format!("fn item_{n:02}() {{}}\n"))
+            .collect::<String>();
+        std::fs::write(root.path().join("a.rs"), text).unwrap();
+        let host = Arc::new(
+            Host::start_with_options(
+                Engine::new(
+                    Directory::open(root.path()).unwrap(),
+                    Cache::new(cache.path().into()),
+                    1,
+                )
+                .unwrap(),
+                HostOptions {
+                    watch: false,
+                    reconcile_interval: Duration::from_secs(3600),
+                    idle_maintenance: false,
+                },
+            )
+            .unwrap(),
+        );
+        (root, cache, StructureHost::new(host))
+    }
+
+    #[test]
+    fn file_search_pages_without_preparing_the_repository() {
+        let (_root, _cache, structure) = fixture();
+        let snapshot = structure.host.application().snapshot().unwrap();
+        let request = FileFunctionsRequest {
+            snapshot: snapshot.id().as_str().into(),
+            path: "a.rs".into(),
+            search: "item".into(),
+            offset: 0,
+        };
+        let first = structure.file_functions(&request).unwrap();
+        assert_eq!(first.matching, 26);
+        assert_eq!(first.next, Some(24));
+        let second = structure
+            .file_functions(&FileFunctionsRequest {
+                offset: 24,
+                ..request
+            })
+            .unwrap();
+        assert_eq!(second.items[0].symbol.name, "item_24");
+        assert_eq!(second.next, None);
+        let cache = structure.cache.lock().unwrap();
+        assert!(cache.as_ref().unwrap().repository.get().is_none());
+    }
+
+    #[test]
+    fn empty_refresh_accepts_current_capture_while_projection_is_busy() {
+        let (_root, _cache, structure) = fixture();
+        let snapshot = structure.host.application().snapshot().unwrap();
+        let busy = structure.cache.lock().unwrap();
+        let request = live::Request {
+            snapshot: snapshot.id().as_str().into(),
+            views: vec![],
+            links: vec![],
+        };
+        assert_eq!(
+            structure.refresh(&request).unwrap(),
+            serde_json::json!({"snapshot":snapshot.id(),"views":[],"links":[]})
+        );
+        let stale = live::Request {
+            snapshot: "0".repeat(64),
+            ..request
+        };
+        assert!(matches!(
+            structure.refresh(&stale),
+            Err(CompanionError::Conflict(_))
+        ));
+        let links_only = live::Request {
+            snapshot: snapshot.id().as_str().into(),
+            views: vec![],
+            links: vec![live::Link {
+                id: "retained".into(),
+                from: "v1".into(),
+                to: "v2".into(),
+                spelling: "item_00".into(),
+                kind: "candidate".into(),
+            }],
+        };
+        assert!(matches!(
+            structure.refresh(&links_only),
+            Err(CompanionError::Unavailable(_))
+        ));
+        drop(busy);
+        assert_eq!(
+            structure.refresh(&links_only).unwrap()["links"],
+            serde_json::json!([{"id":"retained","check":null}])
+        );
     }
 }
