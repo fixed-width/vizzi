@@ -16,6 +16,8 @@ fn failed_handoff() {}
 `,
  'long.rs':`fn long_line() { /*${'x'.repeat(33000)}🙂*/ tail(); }\nfn tail() {}\n`,
  'wrap.rs':['fn wrap_all() {',...Array.from({length:240},(_,i)=>i%4===0?wrappedLine:'    // context'),'}','fn finish_wrap() {}',''].join('\r\n'),
+ 'Program.cs':'\ufeff#if FEATURE\nnamespace Demo;\nclass Program { static void Main() => Counter.Next(); }\n#endif\n',
+ 'Counter.cs':'namespace Demo;\nclass Counter { public static int Next() => 42; }\n',
 }});
 let host,chrome;
 try{
@@ -170,6 +172,14 @@ try{
  await page.reload();
  await bubble('retained').locator('.code-line').waitFor();
  assert.equal(await bubble('failed_handoff').count(),0);
+
+ await browseCode('Program.cs');
+ await page.locator('#map-legend').getByRole('button',{name:'C#',exact:true}).waitFor();
+ await page.locator('#outline .declaration-name').getByText('Main',{exact:true}).waitFor();
+ await source.locator('.syntax-keyword').getByText('namespace',{exact:true}).waitFor();
+ await action('call','Next').click({modifiers:['Control']});
+ await bubble('Next').locator('.code-line').getByText('42',{exact:true}).waitFor();
+
  assert.deepEqual(errors,[]);
  console.log('Source browser smart wrapping, copying and paging, plus handoffs, highlighting, long-line actions, bubble reuse, and ambiguous destinations passed.');
 }finally{

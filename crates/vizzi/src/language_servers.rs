@@ -117,7 +117,7 @@ impl Servers {
                 connection,
                 servers.sources.clone(),
             ));
-            for language in ["rust", "python", "ruby", "c", "cpp", "java"]
+            for language in ["rust", "python", "ruby", "c", "cpp", "java", "csharp"]
                 .into_iter()
                 .chain(ECMASCRIPT_LANGUAGES.iter().copied())
             {

@@ -20,6 +20,7 @@ are separate capabilities; recognising a declaration does not imply resolving it
 | Rust | Top-level `fn main` without parameters or generics, including async runtime attributes |
 | C and C++ | Global `int main` definitions with the conventional no-argument or `argc`/`argv` signatures |
 | Java | Non-private `void main` methods with a body and either no arguments or a single `String[]` or varargs parameter. Instance entry points require a class that needs no enclosing instance. No-argument and instance entry points require a compatible Java runtime. |
+| C# | Top-level statements and conventional static `Main` methods with a body, a supported return type, and either no parameters or a single `string[]` parameter |
 | Python | `__main__.py` and top-level `if` guards that require `__name__ == "__main__"`, including guards joined with other conditions by `and` |
 | Ruby | Top-level guards comparing `__FILE__` with `$PROGRAM_NAME` or `$0` |
 | JavaScript and TypeScript | Top-level `if (require.main === module)` and `if (import.meta.main)` guards |
@@ -74,6 +75,21 @@ descriptors and local caches. A
 uses the editor's project configuration. Vizzi checks results against captured
 workspace files. Managed JDT LS and VS Code sharing can open local JDK and dependency
 source archives in independent bubbles. [Configure Java library source](../how-to/configure-language-servers.md#open-java-library-source)
+
+## C#
+
+Vizzi captures `.cs` files by default. Syntax coloring and declaration outlines work
+without the .NET SDK or a project build. Outlines include block-scoped and file-scoped
+namespaces, named types, members, and local functions. Methods, explicit constructors,
+and local functions with block or expression bodies can open in **Add bubble**.
+
+Written invocations and explicit `new Type(...)` expressions supply name candidates.
+Overloads remain separate candidates. Opening calls directly from source requires an
+enclosing declaration. Target-typed `new()` and implicit operator calls do not supply
+written names. A shared VS Code C# provider can resolve definitions and references in
+captured workspace source. Vizzi uses raw syntax for browsing and does not evaluate
+MSBuild inputs, conditional symbols, or source generators.
+[Configure C# with VS Code](../how-to/configure-language-servers.md#c-with-vs-code)
 
 ## Python
 

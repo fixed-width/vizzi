@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {savedSource} = require('./editor-source.cjs');
+const {savedSource,sourceRepresentation,offsetFirstLine} = require('./editor-source.cjs');
 const {isJavaArchive,javaAttachment,verifyJavaDocument} = require('./java-archive.cjs');
 
 const FILE_BYTES = 4 * 1024 * 1024;
@@ -46,18 +46,22 @@ function createProvider(vscode, root, editorRoot = root) {
       const bytes = await savedSource(file);
       total += bytes.length;
       if (total > 128*1024*1024) throw new Error('Editor workspace exceeds byte allowance');
-      if (!bytes.equals(Buffer.from(document.getText(),'utf8'))) {
+      if (!sourceRepresentation(bytes,document.getText())) {
         throw new Error('Editor buffers differ from saved source; synchronise the editor before retrying');
       }
     }
   }
-  async function verifyDocument(document,file,text=document.getText()) {
+  async function verifyDocument(document,file,expected) {
     if (document.isDirty) throw new Error('Save dependency and workspace buffers before using Vizzi editor analysis');
-    if (!(await savedSource(file)).equals(Buffer.from(text,'utf8')) || document.getText() !== text) {
+    const editorText = document.getText();
+    const source = sourceRepresentation(await savedSource(file),editorText);
+    if (!source || document.isDirty || document.getText() !== editorText
+        || expected && (source.text !== expected.text || source.firstLineOffset !== expected.firstLineOffset)) {
       throw new Error('Editor buffers differ from saved source; synchronise the editor before retrying');
     }
+    return source;
   }
-  async function functionRange(document,position) {
+  async function functionRange(document,position,firstLineOffset) {
     let symbols;
     try {symbols = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider',document.uri);}
     catch {return;}
@@ -81,7 +85,7 @@ function createProvider(vscode, root, editorRoot = root) {
           || !before(position,selection.end) || position.character===selection.end.character) continue;
       const name = document.lineAt(selection.start.line).text.slice(selection.start.character,selection.end.character);
       if (!name || Buffer.byteLength(name)>128) continue;
-      const point = value=>({line:value.line,character:value.character});
+      const point = value=>offsetFirstLine(value,firstLineOffset);
       return {name,range:{start:point(range.start),end:point(range.end)},
         selection:{start:point(selection.start),end:point(selection.end)}};
     }
@@ -126,11 +130,13 @@ function createProvider(vscode, root, editorRoot = root) {
       }
     }
     const document = await vscode.workspace.openTextDocument(uri);
+    let source;
     if (archive) await verifyJavaDocument(vscode,document,request,request.text);
-    else await verifyDocument(document,file);
-    if (document.getText() !== request.text) throw new Error('Editor query differs from captured source');
-    if (!validPosition(document,request.position)) throw new Error('Invalid editor source position');
-    const position = new vscode.Position(request.position.line,request.position.character);
+    else source = await verifyDocument(document,file);
+    if ((source?.text ?? document.getText()) !== request.text) throw new Error('Editor query differs from captured source');
+    const point = offsetFirstLine(request.position,-(source?.firstLineOffset ?? 0));
+    if (!validPosition(document,point)) throw new Error('Invalid editor source position');
+    const position = new vscode.Position(point.line,point.character);
     const command = method === 'definition' ? 'vscode.executeDefinitionProvider' : 'vscode.executeReferenceProvider';
     const raw = await vscode.commands.executeCommand(command,uri,position);
     if (!Array.isArray(raw)) throw new Error('No language provider answered the editor request');
@@ -141,7 +147,7 @@ function createProvider(vscode, root, editorRoot = root) {
     let bytes = 0;
     const archiveDocuments = new Map();
     const witnesses = [archive ? {doc:document,archive:request,text:request.text} :
-      {doc:document,file,text:request.text,alias:request.providerUri === undefined ? undefined : uri.fsPath}];
+      {doc:document,file,source,alias:request.providerUri === undefined ? undefined : uri.fsPath}];
     for (const location of raw) {
       const target = location.targetUri || location.uri;
       const start = (location.targetSelectionRange || location.targetRange || location.range)?.start;
@@ -200,15 +206,15 @@ function createProvider(vscode, root, editorRoot = root) {
       seen.add(key);
       const doc = await vscode.workspace.openTextDocument(target);
       if (!validPosition(doc,start)) throw new Error('Invalid editor target position');
-      const text = doc.getText();
+      const targetSource = await verifyDocument(doc,canonical);
+      const {text,firstLineOffset} = targetSource;
       const size = Buffer.byteLength(text);
       bytes += size;
       if (size > FILE_BYTES || bytes > 8 * 1024 * 1024) throw new Error('Editor target text exceeds allowance');
-      await verifyDocument(doc,canonical,text);
-      const declaration = external && method==='definition' && doc.languageId==='rust' ? await functionRange(doc,start):undefined;
-      locations.push({path:canonical,position:{line:start.line,character:start.character},text,
+      const declaration = external && method==='definition' && doc.languageId==='rust' ? await functionRange(doc,start,firstLineOffset):undefined;
+      locations.push({path:canonical,position:offsetFirstLine(start,firstLineOffset),text,
         ...(declaration?{declaration}:{}), ...(installed?{providerUri:target.toString()}:{})});
-      witnesses.push({doc,file:canonical,text,alias:installed?target.fsPath:undefined});
+      witnesses.push({doc,file:canonical,source:targetSource,alias:installed?target.fsPath:undefined});
     }
     await clean();
     for (const witness of witnesses) {
@@ -219,7 +225,7 @@ function createProvider(vscode, root, editorRoot = root) {
       if (witness.alias && await fs.realpath(witness.alias).catch(()=>null) !== witness.file) {
         throw new Error('Package resolution path changed during editor analysis');
       }
-      await verifyDocument(witness.doc,witness.file,witness.text);
+      await verifyDocument(witness.doc,witness.file,witness.source);
     }
     if (before !== epoch || disposed) throw new Error('Editor workspace or configuration changed during analysis; retry navigation');
     return {epoch,locations,outside};

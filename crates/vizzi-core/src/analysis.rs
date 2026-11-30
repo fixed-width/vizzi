@@ -3,6 +3,7 @@
 pub use crate::syntax_state::{AnalysisResult, SyntaxState};
 use crate::{
     c_family::{CAdapter, CppAdapter},
+    csharp::CSharpAdapter,
     ecmascript::Dialect,
     java::JavaAdapter,
     model::{Analysis, Context, ModelError},
@@ -126,6 +127,7 @@ impl Languages {
             Arc::new(PythonAdapter),
             Arc::new(RubyAdapter),
             Arc::new(JavaAdapter),
+            Arc::new(CSharpAdapter),
             Arc::new(CAdapter),
             Arc::new(CppAdapter),
             Arc::new(Dialect::JavaScript),

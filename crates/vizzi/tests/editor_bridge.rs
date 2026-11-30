@@ -196,48 +196,76 @@ fn editor_definitions_and_references_reuse_the_connection_with_captured_position
 
 #[test]
 fn editor_java_queries_preserve_overload_and_utf16_positions() {
-    const PATH: &str = "Engine.java";
-    const JAVA: &str = r#"class Engine {
+    assert_editor_overload(
+        "Engine.java",
+        r#"class Engine {
     static int speak(int value) { return value; }
     static int speak(String value) { return value.length(); }
     static void run() { /* 😀 */ Engine.speak("hello"); }
 }
 
-"#;
-    let fixture = Fixture::with_source(PATH, JAVA);
+"#,
+        (2, 15),
+        (3, 40),
+    );
+}
+
+#[test]
+fn editor_csharp_queries_preserve_overload_and_first_line_bom_positions() {
+    assert_editor_overload(
+        "Engine.cs",
+        concat!(
+            "\u{feff}class Engine { /* 😀 */ ",
+            "static int speak(int value) => value; ",
+            "static int speak(string value) => value.Length; ",
+            "static void run() { Engine.speak(\"hello\"); } }\n",
+        ),
+        (0, 74),
+        (0, 138),
+    );
+}
+
+fn assert_editor_overload(
+    path: &str,
+    text: &str,
+    definition: (usize, usize),
+    usage: (usize, usize),
+) {
+    let fixture = Fixture::with_source(path, text);
     let provider = fixture.provider();
     let index = Structure::new(&fixture.snapshot);
     let run = index
-        .functions(PATH, "run", 0)
+        .functions(path, "run", 0)
         .unwrap()
         .items
         .remove(0)
         .symbol;
-    let site = index.outgoing(&run.id, PATH, 0).unwrap().items.remove(0);
+    let site = index.outgoing(&run.id, path, 0).unwrap().items.remove(0);
     let call = index.call(&site.id).unwrap();
     assert_eq!(call.invocation.candidate_count, 2);
 
-    let definition = json!({"line":2,"character":15});
-    let usage = json!({"line":3,"character":40});
+    let definition_line = definition.0 + 1;
+    let definition = json!({"line":definition.0,"character":definition.1});
+    let usage = json!({"line":usage.0,"character":usage.1});
     let reply = |position: &Value| {
-        json!({"version":1,"status":"ok","session":"java","epoch":0,"outside":0,
-            "locations":[{"path":fixture.root.join(PATH),"position":position,"text":JAVA}]})
+        json!({"version":1,"status":"ok","session":"overload","epoch":0,"outside":0,
+            "locations":[{"path":fixture.root.join(path),"position":position,"text":text}]})
     };
     let response = reply(&definition);
     let peer = Peer::start(&fixture, move |_| frame(response));
     let answer = provider.resolve(fixture.snapshot.clone(), &call).unwrap();
     let request = peer.finish();
     assert_eq!(request["method"], "definition");
-    assert_eq!(request["path"], PATH);
-    assert_eq!(request["text"], JAVA);
+    assert_eq!(request["path"], path);
+    assert_eq!(request["text"], text);
     assert_eq!(request["position"], usage);
     let [target] = answer.locations.as_slice() else {
-        panic!("expected one captured Java definition");
+        panic!("expected one captured definition");
     };
     assert_eq!(serde_json::to_value(target.position).unwrap(), definition);
-    let identifier = vizzi::definitions::byte_offset(JAVA, target.position).unwrap();
-    let declaration = index.definition(PATH, identifier).unwrap();
-    assert_eq!(declaration.source.line, 3);
+    let identifier = vizzi::definitions::byte_offset(text, target.position).unwrap();
+    let declaration = index.definition(path, identifier).unwrap();
+    assert_eq!(declaration.source.line, definition_line);
 
     let response = reply(&usage);
     let peer = Peer::start(&fixture, move |_| frame(response));
@@ -248,7 +276,7 @@ fn editor_java_queries_preserve_overload_and_utf16_positions() {
     assert_eq!(request["method"], "references");
     assert_eq!(request["position"], definition);
     let [reference] = answer.locations.as_slice() else {
-        panic!("expected one captured Java reference");
+        panic!("expected one captured reference");
     };
     assert_eq!(serde_json::to_value(reference.position).unwrap(), usage);
 }

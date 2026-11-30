@@ -3,6 +3,7 @@
   container: map-panel / inline-size;
   --map-c-light: #b8c6db; --map-c-dark: #3c516a;
   --map-cpp-light: #c8bef0; --map-cpp-dark: #56467b;
+  --map-csharp-light: #cfdbb6; --map-csharp-dark: #455738;
   --map-cuda-light: #d3dd9c; --map-cuda-dark: #4c592f;
   --map-java-light: #edb9ad; --map-java-dark: #723f3e;
   --map-javascript-light: #f1d389; --map-javascript-dark: #685424;

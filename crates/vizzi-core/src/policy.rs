@@ -73,6 +73,12 @@ const DEFAULT_SOURCE_RULES: &[DefaultSourceRules] = &[
         metadata_language: Some(JAVA_PROJECT_METADATA),
     },
     DefaultSourceRules {
+        language: "csharp",
+        suffixes: &["cs"],
+        files: &[],
+        metadata_language: None,
+    },
+    DefaultSourceRules {
         language: "javascript",
         suffixes: &["js", "jsx", "mjs", "cjs"],
         files: &[

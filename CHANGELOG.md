@@ -6,6 +6,12 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Added
+
+- Browse C# source with syntax coloring, declaration outlines, and entry-point landmarks.
+  Follow written calls between method and constructor bubbles or use a shared VS Code
+  provider for project-aware definitions and references.
+
 ## 0.3.0 - 2026-11-28
 
 ### Added

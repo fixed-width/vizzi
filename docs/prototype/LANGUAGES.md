@@ -40,6 +40,7 @@ written-call support. Individual files still report their own analysis coverage.
 | JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` | Named functions, function-valued variable declarators, named classes and their methods | Raw syntax, including JSX, with written-call candidates |
 | TypeScript and TSX | `.ts`, `.mts`, `.cts`, `.tsx` | JavaScript forms plus interfaces, enums and type aliases | Distinct grammars with shared extraction and candidate behavior. See the [adapter contract](ECMASCRIPT_TECH.md). |
 | Java | `.java` | Named classes, interfaces, enums, records, annotation types, methods, and constructors | Raw syntax and written-call candidates. VS Code sharing can resolve calls and references in verified workspace source. |
+| C# | `.cs` | Namespaces, named types, methods, explicit constructors, local functions, properties, fields, and events | Raw syntax and written-call candidates. VS Code sharing can resolve calls and references in verified workspace source. |
 
 Java browsing works without a JDK or a project build. Methods and constructors with
 bodies open as function bubbles. Bodyless methods appear in the outline and can be

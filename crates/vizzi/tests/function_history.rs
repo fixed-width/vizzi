@@ -584,6 +584,12 @@ fn historical_cross_file_names_use_the_same_commit_in_every_written_call_adapter
             "class Callee { static int helper() { return 17; } }\n",
         ),
         (
+            "csharp",
+            "cs",
+            "namespace Demo; class Caller { void target() => Callee.helper(); }\n",
+            "namespace Demo; class Callee { static int helper() => 17; }\n",
+        ),
+        (
             "c",
             "c",
             "void target() { helper(); }\n",

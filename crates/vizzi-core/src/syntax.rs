@@ -65,6 +65,7 @@ pub(crate) type ScopeFacts = BTreeMap<usize, ScopeFact>;
 type Collector = fn(tree_sitter::Node<'_>, &str, &mut Vec<Declaration>);
 type Scope = fn(tree_sitter::Node<'_>, &str) -> Option<(&'static str, String)>;
 type EntryPoint = fn(tree_sitter::Node<'_>, &str) -> bool;
+type FollowingScope = fn(tree_sitter::Node<'_>) -> Option<(tree_sitter::Node<'_>, usize)>;
 
 pub(crate) fn unparenthesized(mut node: tree_sitter::Node<'_>) -> tree_sitter::Node<'_> {
     while matches!(
@@ -114,6 +115,7 @@ pub(crate) struct SyntaxAnalyzer {
     scope: Scope,
     calls: CallRules,
     entry_point: Option<EntryPoint>,
+    following_scope: Option<FollowingScope>,
 }
 impl SyntaxAnalyzer {
     pub(crate) fn new(
@@ -137,11 +139,17 @@ impl SyntaxAnalyzer {
             scope,
             calls,
             entry_point: None,
+            following_scope: None,
         })
     }
 
     pub(crate) fn with_entry_point(mut self, entry_point: EntryPoint) -> Self {
         self.entry_point = Some(entry_point);
+        self
+    }
+
+    pub(crate) fn with_following_scope(mut self, scope: FollowingScope) -> Self {
+        self.following_scope = Some(scope);
         self
     }
 }
@@ -309,6 +317,7 @@ impl SyntaxAnalyzer {
         let mut declarations = Vec::new();
         let mut calls = (!self.calls.expressions.is_empty()).then(CallFacts::default);
         let mut scope_facts = ScopeFacts::new();
+        let mut following_scopes = BTreeMap::new();
         let mut checkpoints = Checkpoints {
             cancelled,
             ticks: 0,
@@ -331,11 +340,19 @@ impl SyntaxAnalyzer {
                 let mut scope = Vec::new();
                 let mut parent = node.parent();
                 let mut parent_fact = None;
+                let following = self.following_scope.and_then(|extent| extent(node));
                 while let Some(ancestor) = parent {
                     if checkpoints.poll() {
                         return Ok(None);
                     }
-                    if let Some(fact) = scope_facts.get(&ancestor.id()) {
+                    let scope_id = following_scopes
+                        .get(&ancestor.id())
+                        .filter(|&&(_, end)| {
+                            node.end_byte() <= end
+                                && following.is_none_or(|(container, _)| container != ancestor)
+                        })
+                        .map_or(ancestor.id(), |&(id, _)| id);
+                    if let Some(fact) = scope_facts.get(&scope_id) {
                         parent_fact.get_or_insert(fact.ordinal);
                         let declared = &analysis.facts[fact.ordinal];
                         let name = fact.identity.as_ref().unwrap_or(&declared.name);
@@ -347,7 +364,7 @@ impl SyntaxAnalyzer {
                 }
                 scope.reverse();
                 let own_scope = (self.scope)(node, text);
-                for declaration in declarations.drain(..) {
+                for mut declaration in declarations.drain(..) {
                     if checkpoints.poll() {
                         return Ok(None);
                     }
@@ -360,6 +377,10 @@ impl SyntaxAnalyzer {
                         .as_ref()
                         .is_some_and(|(kind, name)| *kind == declaration.kind && name == identity)
                     {
+                        if let Some((container, end)) = following {
+                            declaration.span.end = end;
+                            following_scopes.insert(container.id(), (node.id(), end));
+                        }
                         scope_facts.insert(
                             node.id(),
                             ScopeFact {

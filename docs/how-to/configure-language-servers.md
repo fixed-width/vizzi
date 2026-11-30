@@ -131,6 +131,17 @@ library source. Follow calls and references from those bubbles and use **Open in
 VS Code** to return to the verified source line in the launching window.
 [Install and use the Vizzi extension](../../editors/vscode/INSTALL.md)
 
+## C# with VS Code
+
+Open a trusted local folder in VS Code with the Vizzi extension and a C# extension
+that provides definitions and references. Let the C# extension load the project,
+save your files, and run **Vizzi: Open Workspace** to share the editor's providers.
+
+Right-click a saved C# call name and choose **Vizzi: Explore Call**, or follow the call
+from a method bubble. Use **Find references** on a declaration to query the same
+provider. Vizzi checks returned locations against captured workspace source.
+[Install and use the Vizzi extension](../../editors/vscode/INSTALL.md)
+
 ## Python with Pyright
 
 Install Pyright outside Vizzi using its [installation instructions](https://github.com/microsoft/pyright#installation).

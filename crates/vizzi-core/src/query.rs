@@ -273,6 +273,7 @@ fn map_file_type(classification: &Classification) -> &'static str {
         (_, Some(SourceOnlyReason::ProjectMetadata)) => "metadata",
         (Some("c"), _) => "c",
         (Some("cpp"), _) => "cpp",
+        (Some("csharp"), _) => "csharp",
         (Some("cuda"), _) => "cuda",
         (Some("java"), _) => "java",
         (Some("javascript"), _) => "javascript",
@@ -1073,6 +1074,7 @@ mod tests {
     #[test]
     fn map_tiles_expose_classified_types_for_legend_colors() {
         let expected = [
+            ("Example.cs", "csharp"),
             ("Example.java", "java"),
             ("README", "documentation"),
             ("config.toml", "toml"),

@@ -81,6 +81,7 @@ fn builtins_advertise_written_calls_in_registration_order() {
             "python",
             "ruby",
             "java",
+            "csharp",
             "c",
             "cpp",
             "javascript",

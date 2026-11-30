@@ -61,7 +61,7 @@ integration is required for these lessons.
 - Browse source, compare Git revisions or working changes, and keep source locations and
   notes. Hand off a current location to VS Code or Neovim when you want to work on it.
 
-Rust, Python, Ruby, Java, JavaScript, and TypeScript are selected by default, including
+Rust, Python, Ruby, Java, C#, JavaScript, and TypeScript are selected by default, including
 JSX and TSX. Raw C/C++ browsing uses explicit source scopes.
 Language support and call resolution have [important differences](docs/reference/languages.md);
 a candidate match is not proof of a runtime call.

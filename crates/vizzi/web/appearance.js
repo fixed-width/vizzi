@@ -31,6 +31,7 @@ export function installCodeLayout(select,onChange,onError) {
 export const mapFileTypes = {
   c: 'C',
   cpp: 'C++',
+  csharp: 'C#',
   cuda: 'CUDA',
   java: 'Java',
   javascript: 'JavaScript',
