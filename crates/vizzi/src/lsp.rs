@@ -122,12 +122,14 @@ pub(crate) enum DocumentSync {
     Diagnostics,
     ReopenWithSymbols,
     Ordered,
+    Disk,
 }
 
 pub(crate) enum Readiness {
     Immediate,
     RustAnalyzer,
     Progress(String),
+    CSharpProject(Option<String>),
     JdtLs,
 }
 
@@ -256,7 +258,10 @@ impl Client {
             ready,
             version: String::new(),
         };
-        let progress = matches!(client.readiness, Readiness::Progress(_));
+        let progress = matches!(
+            client.readiness,
+            Readiness::Progress(_) | Readiness::CSharpProject(_)
+        );
         let rust_status = matches!(client.readiness, Readiness::RustAnalyzer);
         let result=client.request("initialize",json!({"processId":null,"rootUri":uri(root)?,"workspaceFolders":[{"uri":uri(root)?,"name":"captured source"}],"capabilities":{"general":{"positionEncodings":["utf-16"]},"textDocument":{"definition":{"linkSupport":true},"references":{},"publishDiagnostics":{"versionSupport":true}},"window":{"workDoneProgress":progress},"experimental":{"serverStatusNotification":rust_status},"workspace":{"configuration":true}},"initializationOptions":client.initialization}),Duration::from_secs(20))?;
         if !result["capabilities"]["definitionProvider"].is_object()
@@ -303,7 +308,7 @@ impl Client {
             return Ok(());
         };
         let params = &message["params"];
-        match (&self.readiness, method) {
+        match (&mut self.readiness, method) {
             (Readiness::RustAnalyzer, "experimental/serverStatus") => {
                 self.ready = params["quiescent"] == true;
             }
@@ -311,6 +316,27 @@ impl Client {
                 if params["token"] == token.as_str() && params["value"]["kind"] == "end" =>
             {
                 self.ready = true;
+            }
+            (Readiness::CSharpProject(loading), "$/progress") => {
+                let value = &params["value"];
+                if let Some(token) = params["token"].as_str() {
+                    if loading.is_none()
+                        && value["kind"] == "begin"
+                        && value["title"]
+                            .as_str()
+                            .is_some_and(|title| title.starts_with("Loading "))
+                    {
+                        *loading = Some(token.into());
+                    } else if loading.as_deref() == Some(token) && value["kind"] == "end" {
+                        if !value["message"]
+                            .as_str()
+                            .is_some_and(|message| message.starts_with("Loaded "))
+                        {
+                            return Err("csharp-ls could not load the captured C# project".into());
+                        }
+                        self.ready = true;
+                    }
+                }
             }
             (Readiness::JdtLs, "language/status") if params["type"] == "ServiceReady" => {
                 self.ready = true;
@@ -443,7 +469,7 @@ impl Client {
     }
     pub(crate) fn wait_document(&mut self, path: &Path, version: i32) -> Result<(), String> {
         match self.document_sync {
-            DocumentSync::Ordered => return self.wait_ready(),
+            DocumentSync::Ordered | DocumentSync::Disk => return self.wait_ready(),
             DocumentSync::ReopenWithSymbols => {
                 self.wait_ready()?;
                 self.request(
@@ -495,7 +521,11 @@ impl Client {
         position: Position,
         references: bool,
     ) -> Result<Vec<(Url, Position)>, String> {
-        self.wait_ready()?;
+        // csharp-ls loads the project when the first lookup requests a document.
+        let loading_csharp = matches!(self.readiness, Readiness::CSharpProject(_)) && !self.ready;
+        if !loading_csharp {
+            self.wait_ready()?;
+        }
         let mut params = json!({"textDocument":{"uri":uri},"position":position});
         let (method, limit) = if references {
             params["context"] = json!({"includeDeclaration":false});
@@ -503,10 +533,12 @@ impl Client {
         } else {
             ("textDocument/definition", 64)
         };
-        locations_with_limit(
-            self.request(method, params, Duration::from_secs(10))?,
-            limit,
-        )
+        let timeout = Duration::from_secs(if loading_csharp { 120 } else { 10 });
+        let result = self.request(method, params, timeout)?;
+        if loading_csharp && !self.ready {
+            return Err("csharp-ls replied before loading the captured project".into());
+        }
+        locations_with_limit(result, limit)
     }
 }
 fn file_locations(locations: Vec<(Url, Position)>) -> Vec<(Option<PathBuf>, Position)> {

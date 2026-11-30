@@ -43,6 +43,14 @@ pub(super) trait Profile: Send + Sync {
         self.includes_path(doc.path()) && language(doc).is_some_and(|lang| self.accepts(lang))
     }
 
+    fn checks_mirror_source(&self) -> bool {
+        false
+    }
+
+    fn omits_utf8_bom(&self) -> bool {
+        false
+    }
+
     fn inputs<'a>(&'a self, root: &'a Path, snapshot: &'a Snapshot) -> Result<Inputs<'a>, String>;
     fn java_project_kind(&self, _snapshot: &Snapshot) -> Option<&'static str> {
         None
@@ -256,7 +264,7 @@ fn verify_mirror_source(reader: &mut DirectoryInput, doc: &Document) -> Result<(
         return Ok(());
     }
     Err(format!(
-        "Java project source differs from the capture: {}",
+        "Mirrored project source differs from the capture: {}",
         doc.path()
     ))
 }
@@ -265,7 +273,7 @@ fn language(doc: &Document) -> Option<&str> {
         .first()
         .map(|analysis| analysis.context.language.as_str())
 }
-fn write(root: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write(root: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
     if path.is_empty()
         || path.contains('\\')
         || path.split('/').any(|part| matches!(part, "" | "." | ".."))
@@ -473,6 +481,17 @@ impl ProjectServer {
         if !self.profile.accepts(lang) {
             return Err("Unsupported semantic language".into());
         }
+        let (text, byte) = if self.profile.omits_utf8_bom()
+            && let Some(text) = text.strip_prefix('\u{feff}')
+        {
+            (
+                text,
+                byte.checked_sub(3)
+                    .ok_or("Semantic location is inside the UTF-8 BOM")?,
+            )
+        } else {
+            (text, byte)
+        };
         let position = definitions::position(text, byte)?;
         let archived = external.filter(|capture| capture.input.archive.is_some());
         let mut state = self
@@ -563,11 +582,11 @@ impl ProjectServer {
         let configuration = workspace.configuration.clone();
         let archived = external.filter(|capture| capture.input.archive.is_some());
         workspace.sync(snapshot, self.profile.as_ref())?;
-        let mut imported_source = imported
+        let mut mirror_source = (imported || self.profile.checks_mirror_source())
             .then(|| DirectoryInput::open(workspace.directory.path()))
             .transpose()
             .map_err(|e| e.to_string())?;
-        if let Some(reader) = &mut imported_source
+        if let Some(reader) = &mut mirror_source
             && external.is_none()
         {
             verify_mirror_source(reader, doc)?;
@@ -661,11 +680,17 @@ impl ProjectServer {
             let raw = workspace
                 .client
                 .lookup_locations(&request_uri, position, references)?;
+            if let Some(reader) = &mut mirror_source
+                && external.is_none()
+            {
+                verify_mirror_source(reader, doc)?;
+            }
             locations.clear();
             outside = 0;
             signatures = 0;
             let mut changed = false;
-            for (target, position) in raw {
+            let mut verified = BTreeSet::new();
+            for (target, mut position) in raw {
                 let Ok(reported) = target.to_file_path() else {
                     let caller_source = match (references, external) {
                         (false, None) => Some(ArchiveCallerSource::Repository {
@@ -735,8 +760,26 @@ impl ProjectServer {
                     if self.profile.includes_path(&relative)
                         && let Some(document) = snapshot.file_by_path(&relative)
                     {
-                        if let Some(reader) = &mut imported_source {
+                        if let Some(reader) = &mut mirror_source
+                            && verified.insert(document.path())
+                        {
                             verify_mirror_source(reader, document)?;
+                        }
+                        if self.profile.omits_utf8_bom()
+                            && position.line == 0
+                            && document.bytes() >= 3
+                            && document
+                                .captured()
+                                .reader()
+                                .read(0..3, 3)
+                                .map_err(|e| e.to_string())?
+                                .as_ref()
+                                == b"\xef\xbb\xbf"
+                        {
+                            position.character = position
+                                .character
+                                .checked_add(1)
+                                .ok_or("C# semantic column exceeds UTF-16 bounds")?;
                         }
                         locations.push(Location {
                             capture: None,
@@ -1108,6 +1151,9 @@ impl Workspace {
         Ok(())
     }
     fn open(&mut self, path: &Path, language: &str, text: &str) -> Result<bool, String> {
+        if self.client.document_sync == DocumentSync::Disk {
+            return Ok(false);
+        }
         // Versioned text, rather than didOpen count, decides whether an external capture changed.
         let version = blake3::hash(text.as_bytes()).to_hex().to_string();
         let key = path.to_string_lossy().to_string();
@@ -1136,6 +1182,9 @@ impl Workspace {
         Ok(true)
     }
     fn sync(&mut self, snapshot: &Snapshot, profile: &dyn Profile) -> Result<(), String> {
+        if self.client.document_sync == DocumentSync::Disk {
+            return Ok(());
+        }
         let docs = snapshot
             .documents()
             .iter()

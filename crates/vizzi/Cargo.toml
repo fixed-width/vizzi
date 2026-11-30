@@ -22,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 jsonc-parser.workspace = true
+roxmltree.workspace = true
 shlex.workspace = true
 notify.workspace = true
 tempfile.workspace = true

@@ -4,7 +4,7 @@ Contributor reference for [the behaviour contract](LANGUAGE_SERVERS_PRODUCT.md).
 
 `definitions::Provider` remains the definition/reference seam. `language_servers::Servers`
 routes by native captured language and owns the shared dependency catalog. Rust retains
-its Cargo-specific adapter. Python, Ruby, C-family, Java and TypeScript profiles use a shared captured-project
+its Cargo-specific adapter. Python, Ruby, C-family, Java, C# and TypeScript profiles use a shared captured-project
 mirror and lookup implementation. Executables are chosen by native launch configuration,
 never browser input.
 
@@ -64,6 +64,19 @@ never restart an import-enabled server.
 Virtual Java destinations can enter the dependency catalog through a verified
 local source archive. LSP positions recognize LF, CRLF, and CR line endings in
 captured bytes.
+
+The C# profile uses csharp-ls 0.29 project-loading progress over stdio. It copies
+captured solutions, C# projects, MSBuild imports, and .NET configuration into the shared
+private mirror. It validates explicit imports transitively before launching csharp-ls.
+The captured C# paths, contents, and project input digests identify a session.
+The configured executable can run a design-time build and restore on the mirror.
+The mirror is a source snapshot and the executable runs with the user's privileges.
+Use disk-backed requests so opening a loose C# buffer cannot change MSBuild project
+membership. Wait up to two minutes for project-load progress. Verify caller and returned
+source bytes against the capture before admitting results.
+Virtual and external C# results count as outside. Exercise project selection, load
+readiness, project conditions, and cross-file definitions and references with a
+protocol fixture and a real csharp-ls installation.
 
 Semantic locations map to exact captured identifiers. Returned external local files enter
 the bounded catalog, are synchronized and verified, and lookup repeats before trusting a

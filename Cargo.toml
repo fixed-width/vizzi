@@ -52,5 +52,6 @@ toml = { version = "1.2.1", default-features = false, features = ["std", "parse"
 toml_parser = "1.1.6"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 jsonc-parser = { version = "0.34.0", features = ["serde", "cst", "serde_json"] }
+roxmltree = "0.21.2"
 shlex = "2.0.1"
 directories = "6.0.0"

@@ -57,6 +57,7 @@ These keys appear under `[language-servers]` and accept strings:
 | `ruby-lsp` | Executable for Vizzi-managed Ruby definitions/references |
 | `clangd` | Executable for Vizzi-managed C/C++ definitions/references |
 | `typescript-server` | Installed TypeScript 7 or newer `tsc` executable for Vizzi-managed definitions/references |
+| `csharp-solution` | Optional captured `.sln` or `.slnx` relative to the workspace root. Requires the `--csharp-ls` CLI option. |
 | `python-path` | Python executable/environment; requires `pyright` |
 | `compile-commands` | Compilation database path; requires `clangd` |
 | `vscode-connection` | VS Code plugin connection file; equivalent to `--vscode-connection FILE` |

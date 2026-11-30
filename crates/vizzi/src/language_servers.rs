@@ -10,6 +10,7 @@ use vizzi_core::{
     structure::{CallLookup, Symbol},
 };
 mod c_family;
+mod csharp;
 mod gradle;
 mod inputs;
 mod java;
@@ -34,6 +35,11 @@ pub struct Configuration {
     pub ruby_lsp: Option<PathBuf>,
     /// Optional TypeScript compiler executable with the native LSP.
     pub typescript_server: Option<PathBuf>,
+    /// Optional csharp-ls executable for trusted C# projects.
+    #[serde(skip)]
+    pub csharp_ls: Option<PathBuf>,
+    /// Captured solution path relative to the source root.
+    pub csharp_solution: Option<String>,
     /// Optional Eclipse JDT LS launcher.
     pub jdtls: Option<PathBuf>,
     /// Java source roots relative to the workspace, defaulting to the workspace root.
@@ -57,6 +63,8 @@ impl Configuration {
                 || self.ruby_lsp.is_some()
                 || self.clangd.is_some()
                 || self.typescript_server.is_some()
+                || self.csharp_ls.is_some()
+                || self.csharp_solution.is_some()
                 || self.jdtls.is_some()
                 || !self.java_source_roots.is_empty()
                 || !self.java_libraries.is_empty()
@@ -80,6 +88,12 @@ impl Configuration {
         if !self.java_libraries.is_empty() && self.jdtls.is_none() {
             return Err("--java-library requires --jdtls".into());
         }
+        if let Some(solution) = &self.csharp_solution {
+            if self.csharp_ls.is_none() {
+                return Err("--csharp-solution requires --csharp-ls".into());
+            }
+            csharp::validate_solution(solution)?;
+        }
         Ok(())
     }
     /// Whether no semantic language server has been selected.
@@ -90,6 +104,7 @@ impl Configuration {
             && self.clangd.is_none()
             && self.ruby_lsp.is_none()
             && self.typescript_server.is_none()
+            && self.csharp_ls.is_none()
             && self.jdtls.is_none()
     }
 }
@@ -172,6 +187,16 @@ impl Servers {
                 java::JdtLs {
                     roots: java::source_roots(&configuration.java_source_roots)?,
                     libraries: configuration.java_libraries,
+                },
+            );
+        }
+        if let Some(executable) = configuration.csharp_ls {
+            servers.add_project(
+                root.clone(),
+                cache.join("csharp"),
+                executable,
+                csharp::CSharp {
+                    solution: configuration.csharp_solution,
                 },
             );
         }

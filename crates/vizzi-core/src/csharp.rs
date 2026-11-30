@@ -100,7 +100,7 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
             }
         }
         "method_declaration" | "constructor_declaration" | "local_function_statement" => {
-            if node.child_by_field_name("body").is_some() {
+            if has_function_body(node) {
                 "function"
             } else {
                 "signature"
@@ -168,11 +168,48 @@ fn has_modifier(node: Node<'_>, text: &str, modifier: &str) -> bool {
         .any(|child| child.kind() == "modifier" && text.get(child.byte_range()) == Some(modifier))
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+fn has_function_body(node: Node<'_>) -> bool {
+    node.child_by_field_name("body").is_some()
+        || std::iter::successors(child(node, "preproc_if"), |branch| {
+            branch.child_by_field_name("alternative")
+        })
+        .any(|branch| branch.child_by_field_name("body").is_some())
+}
+
+fn is_conditional_branch(node: Node<'_>) -> bool {
+    matches!(node.kind(), "preproc_if" | "preproc_elif" | "preproc_else")
+}
+
+fn is_top_level_statement(node: Node<'_>) -> bool {
+    let Some(mut parent) = node.parent() else {
+        return false;
+    };
     if node.kind() == "global_statement" {
-        return node
-            .parent()
-            .is_some_and(|parent| parent.kind() == "compilation_unit");
+        return parent.kind() == "compilation_unit";
+    }
+    if !is_conditional_branch(parent) || is_conditional_branch(node) {
+        return false;
+    }
+    let language = node.language();
+    let statement = language.id_for_node_kind("statement", true);
+    if !language
+        .subtypes_for_supertype(statement)
+        .contains(&node.kind_id())
+    {
+        return false;
+    }
+    while is_conditional_branch(parent) {
+        let Some(container) = parent.parent() else {
+            return false;
+        };
+        parent = container;
+    }
+    parent.kind() == "compilation_unit"
+}
+
+fn entry_point(node: Node<'_>, text: &str) -> bool {
+    if is_top_level_statement(node) {
+        return true;
     }
     if node.kind() != "method_declaration"
         || !matches!(
@@ -180,7 +217,7 @@ fn entry_point(node: Node<'_>, text: &str) -> bool {
                 .and_then(|name| text.get(name.byte_range())),
             Some("Main" | "@Main")
         )
-        || node.child_by_field_name("body").is_none()
+        || !has_function_body(node)
         || node.child_by_field_name("type_parameters").is_some()
         || child(node, "explicit_interface_specifier").is_some()
         || !has_modifier(node, text, "static")

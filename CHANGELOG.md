@@ -11,6 +11,8 @@ remains in Git and the project documentation.
 - Browse C# source with syntax coloring, declaration outlines, and entry-point landmarks.
   Follow written calls between method and constructor bubbles or use a shared VS Code
   provider for project-aware definitions and references.
+- Use a managed csharp-ls server for C# definitions and references. Vizzi discovers
+  captured projects and solutions and supports selecting a specific solution.
 
 ## 0.3.0 - 2026-11-28
 

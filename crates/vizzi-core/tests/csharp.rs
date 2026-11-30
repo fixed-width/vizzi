@@ -307,6 +307,75 @@ fn recognizes_csharp_entry_point_conventions() {
 }
 
 #[test]
+fn conditional_method_bodies_open_as_functions_and_mark_main() {
+    let source = r#"class Program {
+    static int Main()
+#if FAST
+        => Fast();
+#elif SLOW
+        => Slow();
+#else
+        { return Slow(); }
+#endif
+    static partial void Declaration()
+#if FAST
+        ;
+#else
+        ;
+#endif
+}
+"#;
+    let analysis = parser().analyze(source.as_bytes()).unwrap();
+    assert_eq!(analysis.coverage, Coverage::Syntax);
+    assert!(analysis.has_entry_point);
+    let main = analysis
+        .facts
+        .iter()
+        .position(|fact| fact.name == "Main")
+        .unwrap();
+    let fact = &analysis.facts[main];
+    assert_eq!(fact.kind, "function");
+    assert!(source[fact.declaration_span.clone().unwrap()].ends_with("#endif"));
+    assert_eq!(
+        analysis
+            .facts
+            .iter()
+            .find(|fact| fact.name == "Declaration")
+            .unwrap()
+            .kind,
+        "signature"
+    );
+    let calls = analysis.calls.unwrap();
+    assert_eq!(calls.sites.len(), 3);
+    assert!(calls.sites.iter().all(|call| call.owner == Some(main)));
+}
+
+#[test]
+fn top_level_directive_branches_recognize_statements_but_not_nested_code() {
+    let mut parser = parser();
+    for (source, expected) in [
+        ("#if FLAG\nStart();\n#else\nStop();\n#endif\n", true),
+        (
+            "#if A\nclass A {}\n#elif B\n#if C\nStart();\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "#if FLAG\nusing System;\n#else\nclass Program {}\n#endif\n",
+            false,
+        ),
+        ("#if A\n#if B\nclass Program {}\n#endif\n#endif\n", false),
+        (
+            "class Program { void Run() {\n#if FLAG\nStart();\n#endif\n} }",
+            false,
+        ),
+    ] {
+        let analysis = parser.analyze(source.as_bytes()).unwrap();
+        assert_eq!(analysis.coverage, Coverage::Syntax, "{source}");
+        assert_eq!(analysis.has_entry_point, expected, "{source}");
+    }
+}
+
+#[test]
 fn recognizes_nullable_main_parameter_and_still_checks_array_shape() {
     let mut parser = parser();
     for (parameters, expected) in [

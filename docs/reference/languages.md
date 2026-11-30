@@ -82,14 +82,16 @@ Vizzi captures `.cs` files by default. Syntax coloring and declaration outlines 
 without the .NET SDK or a project build. Outlines include block-scoped and file-scoped
 namespaces, named types, members, and local functions. Methods, explicit constructors,
 and local functions with block or expression bodies can open in **Add bubble**.
+Bodies inside preprocessor branches are included in these outlines and bubbles.
 
 Written invocations and explicit `new Type(...)` expressions supply name candidates.
 Overloads remain separate candidates. Opening calls directly from source requires an
 enclosing declaration. Target-typed `new()` and implicit operator calls do not supply
-written names. A shared VS Code C# provider can resolve definitions and references in
-captured workspace source. Vizzi uses raw syntax for browsing and does not evaluate
-MSBuild inputs, conditional symbols, or source generators.
-[Configure C# with VS Code](../how-to/configure-language-servers.md#c-with-vs-code)
+written names. A managed csharp-ls server or a shared VS Code C# provider can resolve
+definitions and references in captured workspace source. The configured server's
+project evaluation determines conditional symbols and generated dependencies for
+semantic lookup. Raw browsing continues to show the captured syntax.
+[Configure C# navigation](../how-to/configure-language-servers.md#c-with-a-managed-server)
 
 ## Python
 

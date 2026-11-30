@@ -4,8 +4,8 @@ For contributors extending the visual call workspace. Semantic language-server n
 is a core capability. Written-name matches remain a fallback, not the intended substitute
 for language analysis in Python or C/C++.
 
-One host can configure rust-analyzer, Pyright, Ruby LSP, clangd, JDT LS and
-the native TypeScript server together. Server selection uses
+One host can configure rust-analyzer, Pyright, Ruby LSP, clangd, JDT LS, csharp-ls
+and the native TypeScript server together. Server selection uses
 the captured document's language, including in mixed-language repositories. Existing
 `--rust-analyzer` launches remain compatible. Python, Ruby and C-family providers are explicitly
 configured with `--pyright`, `--ruby-lsp` and `--clangd`; C-family capture scopes remain explicit.
@@ -70,3 +70,20 @@ Gradle projects with a Wrapper use the distribution identified by the captured
 Wrapper properties and the completed local cache. This lookup does not run
 the Wrapper or provision a distribution. A project without a Wrapper uses a
 local Gradle installation. A configured Gradle JVM may differ from the JDT LS JVM.
+
+## C# with a managed server
+
+1. Pass `--csharp-ls` on the command line to enable managed definitions and references
+   for a trusted C# workspace. This selection authorizes the server to
+   load projects with MSBuild and restore packages when required. The server starts on
+   the first semantic lookup. Ordinary capture and browsing work without .NET tooling.
+2. Select a captured `.sln` or `.slnx` with `--csharp-solution`. Without a selector,
+   the only solution at the root takes precedence. Otherwise a sole captured solution
+   is used. With multiple remaining choices the lookup asks for a selector. Without
+   any solution, the server discovers captured `.csproj` files.
+3. Definitions and references point to verified C# files in the loaded project.
+   Looking up a captured file excluded by MSBuild leaves the project's membership
+   intact. Saved changes to source or project inputs load a fresh semantic session.
+4. Local imports must resolve to captured inputs. Missing or unverifiable imports,
+   unavailable destinations and project errors leave written-name navigation available.
+   Project loading has a two-minute deadline.

@@ -55,7 +55,7 @@ integration is required for these lessons.
 
 - Follow calls into neighbouring bubbles, inspect callers and references, and keep branches
   visible. Configured language servers resolve typed receivers, imports and references
-  for Python, Rust, Ruby, C/C++, and Java.
+  for Python, Rust, Ruby, C/C++, Java, and C#.
 - Arrange related views into groups and save browser-local tasks. Follow saved file changes
   live or pin an earlier source view.
 - Browse source, compare Git revisions or working changes, and keep source locations and
