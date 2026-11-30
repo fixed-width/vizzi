@@ -174,7 +174,7 @@ configured = False
 while not (first_query and configured):
     message = receive()
     if message.get("id") == "settings":
-        assert message["result"][0]["useMetadataUris"] is False
+        assert message["result"][0]["useMetadataUris"] is True
         configured = True
     else:
         assert message["method"] == "textDocument/definition"
@@ -188,18 +188,60 @@ def position(path, word):
     return {"line":0,"character":len(line.split(word)[0].encode("utf-16-le")) // 2}
 
 caller, service = root / "Caller.cs", root / "Service.cs"
+library_caller = root / "LibraryCaller.cs"
+library_uri = "csharp:" + root.as_uri().removeprefix("file://") + "/App.csproj/decompiled/Library.Entry.cs"
+library_text = "public static class Entry { public static int Read() => Helper(); public static int Mismatch() => Helper(); private static int Helper() => 42; }"
+library_at = {"line":0,"character":library_text.index("Read")}
+helper_at = {"line":0,"character":library_text.rindex("Helper")}
+mismatch_at = library_text.index("Helper", library_text.index("Mismatch"))
+overload_caller = root / "OverloadCaller.cs"
+overload_uri = library_uri.replace("Library.Entry.cs","Library.Overloads.cs")
+overload_lines = ["public static class Overloads {"] + [f"static void Read({ty} value) {{}}" for ty in
+    ("int","long","short","float","double","uint","ulong","decimal")] + ["}"]
+metadata_fetches = 0
+drift = None
 definitions = 0
 while True:
     message = first_query or receive()
     first_query = None
     method = message["method"]
-    if method == "textDocument/definition":
+    if method == "textDocument/definition" and message["params"]["textDocument"]["uri"] == library_caller.as_uri():
+        assert message["params"]["position"] == position(library_caller, "Read")
+        send(id=message["id"], result=[{"uri":library_uri,"range":{"start":library_at}}])
+    elif method == "textDocument/definition" and message["params"]["textDocument"]["uri"] == overload_caller.as_uri():
+        send(id=message["id"], result=[{"uri":overload_uri,"range":{"start":{"line":line,"character":code.index("Read")}}}
+            for line,code in enumerate(overload_lines) if "Read" in code])
+    elif method == "textDocument/definition" and any(message["params"]["textDocument"]["uri"] == (root / name).as_uri() for name in ("CallerDrift.cs","ProjectDrift.cs")):
+        drift = "CallerDrift.cs" if message["params"]["textDocument"]["uri"] == (root / "CallerDrift.cs").as_uri() else "App.csproj"
+        send(id=message["id"], result=[{"uri":library_uri,"range":{"start":library_at}}])
+    elif method == "textDocument/definition" and message["params"]["textDocument"]["uri"] == library_uri:
+        send(id=message["id"], result=[])
+    elif method == "textDocument/hover":
+        assert message["params"]["textDocument"]["uri"] == library_uri
+        at = message["params"]["position"]["character"]
+        assert at in [library_text.index("Helper"),mismatch_at,helper_at["character"]]
+        container = "Other" if at == mismatch_at else "Entry"
+        send(id=message["id"], result={"contents":{"kind":"markdown","value":f"```csharp\nint {container}.Helper()\n```"}})
+    elif method == "csharp/metadata":
+        if message["params"]["textDocument"]["uri"] == overload_uri:
+            metadata_fetches += 1
+            assert metadata_fetches == 1
+            send(id=message["id"], result={"assemblyName":"Fixture.Library","symbolName":"Library.Overloads","source":"\n".join(overload_lines)})
+        else:
+            assert message["params"]["textDocument"]["uri"] == library_uri
+            if drift:
+                (root / drift).write_text("changed by the server")
+            send(id=message["id"], result={"assemblyName":"Fixture.Library","symbolName":"Library.Entry","source":library_text})
+    elif method == "textDocument/definition":
         assert message["params"]["position"] == position(caller, "Value")
         at = position(service, "Value")
         definitions += 1
         if definitions == 2:
             service.write_text("class Changed {}")
         send(id=message["id"], result=[{"uri":service.as_uri(),"range":{"start":at}}])
+    elif method == "textDocument/references" and message["params"]["textDocument"]["uri"] == library_caller.as_uri():
+        assert message["params"]["position"] == position(library_caller, "Read")
+        send(id=message["id"], result=[{"uri":library_caller.as_uri(),"range":{"start":position(library_caller, "Read")}}])
     elif method == "textDocument/references":
         assert message["params"]["position"] == position(service, "Value")
         send(id=message["id"], result=[{"uri":caller.as_uri(),"range":{"start":position(caller, "Value")}}])
@@ -215,6 +257,22 @@ while True:
     let props = r#"<Project><Import Project="$(MSBuildThisFileDirectory)build/BuildFlags.props" /></Project>"#;
     for (path, text) in [
         (CALLER_PATH, CALLER),
+        (
+            "LibraryCaller.cs",
+            "class LibraryCaller { static int Run() => Entry.Read(); }",
+        ),
+        (
+            "OverloadCaller.cs",
+            "class OverloadCaller { static void Run() => Overloads.Read(0); }",
+        ),
+        (
+            "CallerDrift.cs",
+            "class CallerDrift { static int Run() => Entry.Read(); }",
+        ),
+        (
+            "ProjectDrift.cs",
+            "class ProjectDrift { static int Run() => Entry.Read(); }",
+        ),
         (
             "Service.cs",
             "\u{feff}class Service { static int Value() => 42; }",
@@ -262,7 +320,116 @@ while True:
     fs::remove_file(root.path().join("samples/Other.slnx")).unwrap();
     fs::write(root.path().join("App.csproj"), "<Project />").unwrap();
     let project_only = capture(root.path(), &cache.path().join("raw"));
-    assert_definition_and_reference(&servers, project_only, "Service.cs");
+    assert_definition_and_reference(&servers, project_only.clone(), "Service.cs");
+    let answer = servers
+        .resolve(
+            project_only.clone(),
+            &call_at(&project_only, "LibraryCaller.cs"),
+        )
+        .unwrap();
+    let [destination] = answer.locations.as_slice() else {
+        panic!("expected one decompiled definition, got {answer:?}");
+    };
+    let catalog = servers.dependencies().unwrap();
+    let source = catalog
+        .get(destination.capture.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    let text = source.doc().resident_source().unwrap();
+    let byte = definitions::byte_offset(text, destination.position).unwrap();
+    let symbol = source.symbol(source.index.definition(&destination.path, byte).unwrap());
+    let found = servers
+        .references(project_only.clone(), &symbol, byte)
+        .unwrap();
+    assert_eq!(found.locations.len(), 1, "{found:?}");
+    assert_eq!(found.locations[0].path, "LibraryCaller.cs");
+    let helper_call = source.calls(&symbol.id, 0).unwrap().items.remove(0);
+    let helper = source.index.call(&helper_call.id).unwrap();
+    let answer = servers.resolve(project_only.clone(), &helper).unwrap();
+    let [helper_location] = answer.locations.as_slice() else {
+        panic!("expected a same-document helper, got {answer:?}");
+    };
+    assert_eq!(helper_location.capture, destination.capture);
+    let helper_byte = definitions::byte_offset(text, helper_location.position).unwrap();
+    assert!(text[helper_byte..].starts_with("Helper()"));
+    let mismatch = &source
+        .index
+        .functions(source.doc().path(), "Mismatch", 0)
+        .unwrap()
+        .items[0]
+        .symbol;
+    let mismatched_call = source.calls(&mismatch.id, 0).unwrap().items.remove(0);
+    assert!(
+        servers
+            .resolve(
+                project_only.clone(),
+                &source.index.call(&mismatched_call.id).unwrap()
+            )
+            .unwrap()
+            .locations
+            .is_empty()
+    );
+
+    let overloads = servers
+        .resolve(
+            project_only.clone(),
+            &call_at(&project_only, "OverloadCaller.cs"),
+        )
+        .unwrap();
+    assert_eq!(overloads.locations.len(), 8, "{overloads:?}");
+    assert!(
+        overloads
+            .locations
+            .iter()
+            .all(|loc| loc.capture == overloads.locations[0].capture)
+    );
+    let overload = &overloads.locations[0];
+    let overload_source = catalog
+        .get(overload.capture.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    let offset = definitions::byte_offset(
+        overload_source.doc().resident_source().unwrap(),
+        overload.position,
+    )
+    .unwrap();
+    let ambiguous = overload_source.symbol(
+        overload_source
+            .index
+            .definition(&overload.path, offset)
+            .unwrap(),
+    );
+    let error = servers
+        .references(project_only.clone(), &ambiguous, offset)
+        .unwrap_err();
+    assert!(error.contains("verified, unambiguous use"), "{error}");
+
+    fs::write(root.path().join("App.csproj"), "<Project>\n</Project>").unwrap();
+    let edited = capture(root.path(), &cache.path().join("raw"));
+    assert!(
+        servers
+            .references(edited, &symbol, byte)
+            .unwrap_err()
+            .contains("configuration changed")
+    );
+    assert_eq!(source.doc().resident_source(), Some(text));
+    let caller_drift = servers.resolve(
+        project_only.clone(),
+        &call_at(&project_only, "CallerDrift.cs"),
+    );
+    assert!(
+        caller_drift
+            .unwrap_err()
+            .contains("differs from the capture")
+    );
+    let project_drift = servers
+        .resolve(
+            project_only.clone(),
+            &call_at(&project_only, "ProjectDrift.cs"),
+        )
+        .unwrap();
+    assert!(project_drift.locations.is_empty());
+    assert_eq!(project_drift.outside, 1);
 }
 
 #[test]
@@ -353,4 +520,64 @@ fn assert_definition_and_reference(
         CALLER[definitions::byte_offset(CALLER, usage.position).unwrap()..].starts_with("Value(")
     );
     answer.context
+}
+
+#[test]
+fn managed_csharp_opens_decompiled_framework_source_as_a_dependency() {
+    let Some(executable) = std::env::var_os("VIZZI_CSHARP_LS") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join(CALLER_PATH),
+        "class Runner { static bool Run() => string.IsNullOrEmpty(\"x\"); }",
+    )
+    .unwrap();
+    fs::write(root.path().join("App.csproj"),
+        r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"#).unwrap();
+    let captured = capture(root.path(), &cache.path().join("raw"));
+    let servers = Servers::new(
+        root.path().into(),
+        cache.path().join("semantic"),
+        Configuration {
+            csharp_ls: Some(executable.into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let answer = servers.resolve(captured.clone(), &call(&captured)).unwrap();
+    let [destination] = answer.locations.as_slice() else {
+        panic!("expected one decompiled destination, got {answer:?}");
+    };
+    let catalog = servers.dependencies().unwrap();
+    let source = catalog
+        .get(destination.capture.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    let text = source.doc().resident_source().unwrap();
+    let offset = definitions::byte_offset(text, destination.position).unwrap();
+    assert_eq!(
+        source
+            .index
+            .definition(&destination.path, offset)
+            .unwrap()
+            .name,
+        "IsNullOrEmpty"
+    );
+    let symbol = source.symbol(source.index.definition(&destination.path, offset).unwrap());
+    let references = servers
+        .references(captured.clone(), &symbol, offset)
+        .unwrap();
+    assert_eq!(references.locations.len(), 1, "{references:?}");
+    assert_eq!(references.locations[0].path, CALLER_PATH);
+    assert!(source.origin.label.starts_with("System."));
+    assert!(source.origin.decompiled);
+    assert!(source.path().is_none());
+    assert!(
+        !captured
+            .documents()
+            .iter()
+            .any(|document| document.path() == destination.path)
+    );
 }

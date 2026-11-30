@@ -4,7 +4,7 @@ use crate::{
     definitions::{self, Answer, Location, Position, Provider},
     dependency_sources::{
         ARCHIVE_REPLAY_DEPTH, ArchiveCaller, ArchiveCallerSource, Capture, Catalog,
-        FILES as DEPENDENCY_FILES, Input,
+        DecompiledDocument, FILES as DEPENDENCY_FILES, Input,
     },
     ecmascript_dependencies::manifest_id,
     lsp::{Client, DocumentSync},
@@ -27,6 +27,7 @@ use vizzi_core::{
 const FILE_BYTES: usize = 8 * 1024 * 1024;
 const WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
 const ARCHIVES_PER_LOOKUP: usize = 4;
+const DECOMPILED_USE_LIMIT: usize = 512;
 
 pub(super) trait Profile: Send + Sync {
     fn languages(&self) -> &'static [&'static str];
@@ -122,6 +123,25 @@ pub(super) trait Profile: Send + Sync {
         Err("Archive lookup is unavailable for this language".into())
     }
 
+    fn decompiled_document(
+        &self,
+        _client: &mut Client,
+        _mirror: &Path,
+        _snapshot: &Snapshot,
+        _uri: &url::Url,
+    ) -> Result<Option<DecompiledDocument>, String> {
+        Ok(None)
+    }
+
+    fn decompiled_local_definition(
+        &self,
+        _client: &mut Client,
+        _capture: &Capture,
+        _position: Position,
+    ) -> Result<Option<Position>, String> {
+        Ok(None)
+    }
+
     fn document_language<'a>(&self, _path: &Path, language: &'a str) -> &'a str {
         language
     }
@@ -178,8 +198,16 @@ struct Workspace {
     opened: BTreeSet<PathBuf>,
     external: BTreeSet<PathBuf>,
     archives: BTreeMap<String, String>,
+    decompiled_uses: BTreeMap<String, DecompiledUse>,
     reached_manifests: BTreeMap<PathBuf, ContentId>,
     next: i32,
+}
+
+#[derive(Clone)]
+struct DecompiledUse {
+    path: String,
+    position: Position,
+    destination: Position,
 }
 
 struct Lookup<'a> {
@@ -249,7 +277,10 @@ fn source(doc: &Document) -> Result<String, String> {
         .map(|text| text.into_owned())
         .ok_or_else(|| "Captured semantic source is not UTF-8".into())
 }
-fn verify_mirror_source(reader: &mut DirectoryInput, doc: &Document) -> Result<(), String> {
+pub(super) fn verify_mirror_source(
+    reader: &mut DirectoryInput,
+    doc: &Document,
+) -> Result<(), String> {
     let path = ReviewPath::parse(doc.path().as_bytes().to_vec()).map_err(|e| e.to_string())?;
     let entry = reader
         .read(&path, FILE_BYTES, &|| false)
@@ -339,6 +370,7 @@ impl ProjectServer {
             opened: BTreeSet::new(),
             external: BTreeSet::new(),
             archives: BTreeMap::new(),
+            decompiled_uses: BTreeMap::new(),
             reached_manifests: BTreeMap::new(),
             next: 0,
         })
@@ -468,6 +500,98 @@ impl ProjectServer {
             self.profile.inputs(&self.root, snapshot)
         }
     }
+
+    fn verified_decompiled_use<'a>(
+        &self,
+        workspace: &mut Workspace,
+        snapshot: &'a Snapshot,
+        source: &Capture,
+        uri: &url::Url,
+        position: Position,
+    ) -> Result<(&'a Document, String, Position), String> {
+        let usage = source
+            .decompiled_definition(position)
+            .and_then(|symbol| workspace.decompiled_uses.get(&symbol.id))
+            .cloned()
+            .ok_or(
+                "Semantic references need a verified, unambiguous use of this assembly declaration",
+            )?;
+        let caller = snapshot
+            .file_by_path(&usage.path)
+            .filter(|doc| self.profile.includes_document(doc))
+            .ok_or("The verified assembly caller is outside the capture")?;
+        let mirror = workspace.directory.path();
+        let mut reader = DirectoryInput::open(mirror).map_err(|e| e.to_string())?;
+        verify_mirror_source(&mut reader, caller)?;
+        let caller_uri = crate::lsp::uri(&mirror.join(caller.path()))?;
+        let definitions = workspace
+            .client
+            .lookup_locations(&caller_uri, usage.position, false)?;
+        verify_mirror_source(&mut reader, caller)?;
+        if definitions.as_slice() != [(uri.clone(), usage.destination)] {
+            return Err(
+                "The assembly caller no longer resolves unambiguously to this declaration".into(),
+            );
+        }
+        Ok((caller, caller_uri, usage.position))
+    }
+
+    fn capture_decompiled_locations(
+        &self,
+        workspace: &mut Workspace,
+        snapshot: &Snapshot,
+        request_doc: Option<&Document>,
+        locations: &[(url::Url, Position)],
+    ) -> Result<BTreeMap<url::Url, Arc<Capture>>, String> {
+        let mirror = workspace.directory.path();
+        let mut pending = BTreeMap::<_, (Vec<_>, _)>::new();
+        for (uri, position) in locations.iter().filter(|(uri, _)| uri.scheme() == "csharp") {
+            if let Some((positions, _)) = pending.get_mut(uri) {
+                positions.push(*position);
+            } else if pending.len() < ARCHIVES_PER_LOOKUP {
+                let document = self
+                    .profile
+                    .decompiled_document(&mut workspace.client, mirror, snapshot, uri)
+                    .ok()
+                    .flatten();
+                pending.insert(uri.clone(), (vec![*position], document));
+            }
+        }
+        if pending.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut reader = DirectoryInput::open(mirror).map_err(|error| error.to_string())?;
+        if let Some(doc) = request_doc {
+            verify_mirror_source(&mut reader, doc)?;
+        }
+        let mut projects = BTreeSet::new();
+        for (_, doc) in pending.values() {
+            if let Some(doc) = doc
+                && projects.insert(doc.project.as_str())
+            {
+                let project = snapshot
+                    .file_by_path(&doc.project)
+                    .ok_or("Decompiled project is outside the capture")?;
+                verify_mirror_source(&mut reader, project)?;
+            }
+        }
+        Ok(pending
+            .into_iter()
+            .filter_map(|(uri, (positions, document))| {
+                let source = self
+                    .sources
+                    .capture_decompiled(
+                        mirror,
+                        &workspace.configuration,
+                        uri.clone(),
+                        document?,
+                        &positions,
+                    )
+                    .ok()?;
+                Some((uri, source))
+            })
+            .collect())
+    }
     fn lookup(
         &self,
         snapshot: Arc<Snapshot>,
@@ -482,6 +606,7 @@ impl ProjectServer {
             return Err("Unsupported semantic language".into());
         }
         let (text, byte) = if self.profile.omits_utf8_bom()
+            && external.is_none_or(|capture| capture.decompiled_uri.is_none())
             && let Some(text) = text.strip_prefix('\u{feff}')
         {
             (
@@ -532,6 +657,12 @@ impl ProjectServer {
             previous if imported => {
                 state.workspace = previous;
                 return Err("Java build configuration changed; import the project again".into());
+            }
+            previous if external.is_some_and(|capture| capture.decompiled_uri.is_some()) => {
+                state.workspace = previous;
+                return Err(
+                    "Reopen decompiled source from its caller in the current project".into(),
+                );
             }
             previous if archived.is_some_and(|capture| capture.archive_caller.is_none()) => {
                 state.workspace = previous;
@@ -598,7 +729,53 @@ impl ProjectServer {
                 .as_ref()
                 .and_then(|package| package.importer.as_deref())
         });
-        let (path, request_uri) = if let Some(capture) = archived {
+        let mut request_doc = external.is_none().then_some(doc);
+        let mut request_position = position;
+        let mut decompiled_project = None;
+        let (path, request_uri) = if let Some(capture) = external
+            && let Some(uri) = &capture.decompiled_uri
+        {
+            let mirror = workspace.directory.path();
+            if capture.input.root != mirror {
+                *keep_on_error = workspace.client.is_open();
+                return Err(
+                    "Reopen decompiled source from its caller in the current project".into(),
+                );
+            }
+            let original_use = if references {
+                Some(
+                    self.verified_decompiled_use(workspace, snapshot, capture, uri, position)
+                        .inspect_err(|_| *keep_on_error = workspace.client.is_open())?,
+                )
+            } else {
+                None
+            };
+            let mirror = workspace.directory.path();
+            let document = self
+                .profile
+                .decompiled_document(&mut workspace.client, mirror, snapshot, uri)?
+                .filter(|doc| {
+                    doc.path == capture.doc().path()
+                        && doc.assembly == capture.origin.label
+                        && doc.text == text
+                });
+            let Some(document) = document else {
+                *keep_on_error = workspace.client.is_open();
+                return Err("Decompiled source changed; reopen it from its caller".into());
+            };
+            decompiled_project = Some(
+                snapshot
+                    .file_by_path(&document.project)
+                    .ok_or("Decompiled project is outside the capture")?,
+            );
+            if let Some((caller, caller_uri, caller_position)) = original_use {
+                request_doc = Some(caller);
+                request_position = caller_position;
+                (None, caller_uri)
+            } else {
+                (None, uri.to_string())
+            }
+        } else if let Some(capture) = archived {
             let uri = self
                 .archive_uri(
                     workspace,
@@ -677,20 +854,53 @@ impl ProjectServer {
         let mut stable = false;
         let caller_position = position;
         for _ in 0..3 {
-            let raw = workspace
-                .client
-                .lookup_locations(&request_uri, position, references)?;
-            if let Some(reader) = &mut mirror_source
-                && external.is_none()
-            {
-                verify_mirror_source(reader, doc)?;
+            let raw =
+                workspace
+                    .client
+                    .lookup_locations(&request_uri, request_position, references)?;
+            if let (Some(reader), Some(request_doc)) = (&mut mirror_source, request_doc) {
+                verify_mirror_source(reader, request_doc)?;
             }
             locations.clear();
             outside = 0;
             signatures = 0;
             let mut changed = false;
             let mut verified = BTreeSet::new();
+            if raw.is_empty()
+                && !references
+                && let Some(source) = external.filter(|source| source.decompiled_uri.is_some())
+                && let Some(position) = self.profile.decompiled_local_definition(
+                    &mut workspace.client,
+                    source,
+                    position,
+                )?
+            {
+                locations.push(Location {
+                    capture: Some(source.origin.capture.clone()),
+                    path: source.doc().path().into(),
+                    position,
+                });
+            }
+            let decompiled = if references {
+                BTreeMap::new()
+            } else {
+                self.capture_decompiled_locations(workspace, snapshot, request_doc, &raw)?
+            };
             for (target, mut position) in raw {
+                if target.scheme() == "csharp" {
+                    if let Some(capture) = decompiled.get(&target)
+                        && capture.decompiled_definition(position).is_some()
+                    {
+                        locations.push(Location {
+                            capture: Some(capture.origin.capture.clone()),
+                            path: capture.doc().path().into(),
+                            position,
+                        });
+                    } else {
+                        outside += 1;
+                    }
+                    continue;
+                }
                 let Ok(reported) = target.to_file_path() else {
                     let caller_source = match (references, external) {
                         (false, None) => Some(ArchiveCallerSource::Repository {
@@ -837,12 +1047,17 @@ impl ProjectServer {
         if !stable {
             return Err("Dependency source did not stabilize during semantic lookup".into());
         }
+        if let (Some(reader), Some(project)) = (&mut mirror_source, decompiled_project) {
+            verify_mirror_source(reader, project)?;
+        }
         let mut verified = Vec::with_capacity(locations.len());
         for location in locations {
             if let Some(id) = &location.capture
                 && !self.sources.get(id)?.is_some_and(|source| {
                     source.verify().is_ok()
                         && (source.input.archive.is_some()
+                            || source.decompiled_uri.is_some()
+                                && source.input.root == workspace.directory.path()
                             || workspace.dependency_path(&source).is_ok())
                 })
             {
@@ -900,6 +1115,28 @@ impl ProjectServer {
         }
         if self.inputs(snapshot, imported)?.digest() != configuration {
             return Err("Project inputs changed during semantic lookup".into());
+        }
+        if !references
+            && external.is_none()
+            && outside == 0
+            && let [location] = locations.as_slice()
+            && let Some(id) = &location.capture
+            && let Some(source) = self
+                .sources
+                .get(id)?
+                .filter(|source| source.decompiled_uri.is_some())
+            && let Some(symbol) = source.decompiled_definition(location.position)
+            && (workspace.decompiled_uses.len() < DECOMPILED_USE_LIMIT
+                || workspace.decompiled_uses.contains_key(&symbol.id))
+        {
+            workspace.decompiled_uses.insert(
+                symbol.id,
+                DecompiledUse {
+                    path: doc.path().into(),
+                    position,
+                    destination: location.position,
+                },
+            );
         }
         let mut hash = blake3::Hasher::new();
         hash.update(include_bytes!("project.rs"));

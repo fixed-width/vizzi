@@ -157,7 +157,10 @@ cannot verify them against the capture. The managed mirror skips `bin` and `obj`
 
 Managed lookups use MSBuild's project file set, including `Compile Remove`.
 The first lookup allows up to two minutes for project load. Definitions and references
-can open captured workspace files. [C# language coverage](../reference/languages.md#c)
+can open captured workspace files. A definition in a locally resolved assembly can
+open a **Decompiled** bubble with the assembly name. After a server restart or project
+change, follow the original call to get a capture for the new session.
+[C# language coverage](../reference/languages.md#c)
 
 ## C# with VS Code
 

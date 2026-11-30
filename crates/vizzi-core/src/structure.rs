@@ -72,6 +72,9 @@ pub struct SourceOrigin {
     /// A Java archive with a virtual document available through VS Code.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub editor_archive: bool,
+    /// Decompiled source supplied by the managed C# server.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub decompiled: bool,
 }
 /// Projection allowances and unavailable capability, not a completeness guarantee.
 #[derive(Default, Clone, Debug, Serialize)]

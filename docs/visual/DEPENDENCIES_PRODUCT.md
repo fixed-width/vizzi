@@ -47,6 +47,16 @@ Validate exact source/location binding, dependency-to-dependency call steps, sam
 files, stale replies/configuration, unavailable sources, bounded retention, reload and
 verified editor handoff with small fixtures and a real installed provider.
 
+Managed csharp-ls can open a definition in a locally resolved NuGet or .NET assembly
+as a dependency bubble. The bubble shows the assembly name and identifies the text
+as decompiled code. The definition must identify a declaration in the returned text.
+The bubble stays readable while the capture is retained. Calls in decompiled code can
+use the active server session while its project and text match. For a same-type helper,
+matching server signatures can confirm a unique declaration in the same document.
+Semantic references require a repository use that resolves unambiguously to the assembly
+declaration. Follow the original call again after a server restart or project change.
+These bubbles have no physical source file for editor navigation.
+
 Declaration extraction remains a capability limit. In particular, some recent Rust
 `[const]` trait-bound syntax is not recognized by the pinned Tree-sitter grammar even
 when rust-analyzer resolves its location. Without a checked editor range, such a target stays outside admitted declarations;

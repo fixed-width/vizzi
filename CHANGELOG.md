@@ -13,6 +13,8 @@ remains in Git and the project documentation.
   provider for project-aware definitions and references.
 - Use a managed csharp-ls server for C# definitions and references. Vizzi discovers
   captured projects and solutions and supports selecting a specific solution.
+- Open decompiled C# definitions from assemblies resolved by managed csharp-ls in
+  dependency bubbles labeled with the assembly name.
 
 ## 0.3.0 - 2026-11-28
 

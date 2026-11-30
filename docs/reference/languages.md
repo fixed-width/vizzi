@@ -91,6 +91,8 @@ written names. A managed csharp-ls server or a shared VS Code C# provider can re
 definitions and references in captured workspace source. The configured server's
 project evaluation determines conditional symbols and generated dependencies for
 semantic lookup. Raw browsing continues to show the captured syntax.
+Managed csharp-ls can open decompiled NuGet and .NET assembly definitions in
+dependency bubbles. Reference assemblies can yield declarations with stub bodies.
 [Configure C# navigation](../how-to/configure-language-servers.md#c-with-a-managed-server)
 
 ## Python

@@ -2,16 +2,25 @@
 
 use super::{
     inputs::{InputFiles, Inputs},
-    project::{Profile, write},
+    project::{Profile, verify_mirror_source, write},
 };
-use crate::lsp::{DocumentSync, Readiness, Setup};
+use crate::{
+    definitions::{self, Position},
+    dependency_sources::{Capture, DecompiledDocument, FILE_BYTES},
+    lsp::{Client, DocumentSync, Readiness, Setup},
+    review_source::DirectoryInput,
+};
+use percent_encoding::percent_decode_str;
+use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    time::Duration,
 };
+use url::Url;
 use vizzi_core::{
-    model::{Document, Snapshot},
+    model::{Coverage, Document, Snapshot},
     policy::{CSHARP_PROJECT_METADATA, Classification, SourceOnlyReason},
 };
 
@@ -37,6 +46,83 @@ impl Profile for CSharp {
 
     fn omits_utf8_bom(&self) -> bool {
         true
+    }
+
+    fn decompiled_document(
+        &self,
+        client: &mut Client,
+        mirror: &Path,
+        snapshot: &Snapshot,
+        uri: &Url,
+    ) -> Result<Option<DecompiledDocument>, String> {
+        let Some((project, filename)) = decompiled_path(uri, mirror) else {
+            return Ok(None);
+        };
+        let Some(doc) = snapshot
+            .file_by_path(&project)
+            .filter(|doc| is_project_input(doc))
+        else {
+            return Ok(None);
+        };
+        let mut source = DirectoryInput::open(mirror).map_err(|error| error.to_string())?;
+        verify_mirror_source(&mut source, doc)?;
+        let response = client.request(
+            "csharp/metadata",
+            json!({"textDocument":{"uri":uri.as_str()}}),
+            Duration::from_secs(10),
+        )?;
+        verify_mirror_source(&mut source, doc)?;
+        let Some(metadata) = serde_json::from_value::<Option<Metadata>>(response)
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        if filename.strip_suffix(".cs") != Some(metadata.symbol_name.as_str())
+            || metadata.source.len() > FILE_BYTES
+        {
+            return Err("Invalid csharp-ls metadata source".into());
+        }
+        Ok(Some(DecompiledDocument {
+            path: format!("{project}/decompiled/{filename}"),
+            project,
+            assembly: metadata.assembly_name,
+            text: metadata.source,
+        }))
+    }
+
+    fn decompiled_local_definition(
+        &self,
+        client: &mut Client,
+        capture: &Capture,
+        position: Position,
+    ) -> Result<Option<Position>, String> {
+        let Some(uri) = &capture.decompiled_uri else {
+            return Ok(None);
+        };
+        let doc = capture.doc();
+        let Some(text) = doc.resident_source() else {
+            return Ok(None);
+        };
+        let offset = definitions::byte_offset(text, position)?;
+        let Some((container, name, target)) = same_type_method(doc, offset) else {
+            return Ok(None);
+        };
+        let target = definitions::position(text, target)?;
+        let Some(signature) = hover_signature(client, uri, position)? else {
+            return Ok(None);
+        };
+        let qualified = format!("{container}.{name}");
+        if signature
+            .split_once('(')
+            .and_then(|(method, _)| method.split_whitespace().last())
+            != Some(qualified.as_str())
+        {
+            return Ok(None);
+        }
+        Ok(
+            (hover_signature(client, uri, target)?.as_deref() == Some(signature.as_str()))
+                .then_some(target),
+        )
     }
 
     fn inputs<'a>(&'a self, _root: &'a Path, snapshot: &'a Snapshot) -> Result<Inputs<'a>, String> {
@@ -73,7 +159,7 @@ impl Profile for CSharp {
                 Ok(Setup {
                     arguments: solution.map_or_else(Vec::new, |path| vec!["--solution".into(), path.into()]),
                     initialization: json!(null),
-                    configuration: json!({"csharp":{"analyzersEnabled":false,"useMetadataUris":false,"razorSupport":false}}),
+                    configuration: json!({"csharp":{"analyzersEnabled":false,"useMetadataUris":true,"razorSupport":false}}),
                     readiness: Readiness::CSharpProject(None),
                     document_sync: DocumentSync::Disk,
                     environment: [
@@ -89,6 +175,106 @@ impl Profile for CSharp {
             },
         ))
     }
+}
+
+fn same_type_method(doc: &Document, offset: usize) -> Option<(&str, &str, usize)> {
+    let analysis = doc
+        .analyses()
+        .first()
+        .filter(|analysis| analysis.coverage == Coverage::Syntax)?;
+    let call = analysis.calls.as_ref()?.sites.iter().find(|call| {
+        call.name_span
+            .as_ref()
+            .is_some_and(|span| span.start == offset)
+    })?;
+    let name = call.name.as_deref()?;
+    if call.spelling != name && call.spelling.strip_prefix("this.") != Some(name) {
+        return None;
+    }
+    let owner = analysis.facts.get(call.owner?)?;
+    if owner.kind != "function" {
+        return None;
+    }
+    let parent = owner.parent?;
+    let container = analysis.facts.get(parent)?;
+    if !matches!(container.kind.as_str(), "class" | "struct" | "record") {
+        return None;
+    }
+    let mut candidates = analysis
+        .facts
+        .iter()
+        .filter(|fact| fact.parent == Some(parent) && fact.name == name);
+    let target = candidates.next()?;
+    if target.kind != "function" || candidates.next().is_some() {
+        return None;
+    }
+    Some((&container.name, name, target.name_span.as_ref()?.start))
+}
+
+fn hover_signature(
+    client: &mut Client,
+    uri: &Url,
+    position: Position,
+) -> Result<Option<String>, String> {
+    let response = client.request(
+        "textDocument/hover",
+        json!({"textDocument":{"uri":uri.as_str()},"position":position}),
+        Duration::from_secs(10),
+    )?;
+    let signature = response["contents"]["value"].as_str().and_then(|markdown| {
+        let mut lines = markdown.lines();
+        if lines.next()? != "```csharp" {
+            return None;
+        }
+        let signature = lines.next()?;
+        (lines.next()? == "```").then(|| signature.to_owned())
+    });
+    Ok(signature)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Metadata {
+    assembly_name: String,
+    symbol_name: String,
+    source: String,
+}
+
+fn decompiled_path(uri: &Url, mirror: &Path) -> Option<(String, String)> {
+    if uri.scheme() != "csharp"
+        || uri.has_authority()
+        || uri.query().is_some()
+        || uri.fragment().is_some()
+        || uri.as_str().len() > 4096
+    {
+        return None;
+    }
+    let (project, filename) = uri.path().rsplit_once("/decompiled/")?;
+    let filename = percent_decode_str(filename).decode_utf8().ok()?;
+    let symbol = filename.strip_suffix(".cs")?;
+    if symbol.is_empty()
+        || filename.contains(['/', '\\', ':'])
+        || filename.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let project_path = Url::parse(&format!("file://{project}"))
+        .ok()?
+        .to_file_path()
+        .ok()?;
+    let relative = project_path
+        .strip_prefix(mirror)
+        .ok()?
+        .to_str()?
+        .replace('\\', "/");
+    if !relative.ends_with(".csproj")
+        || relative
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
+    }
+    Some((relative, filename.into_owned()))
 }
 
 fn captured_input_path(path: &str) -> bool {
@@ -243,5 +429,42 @@ fn select_solution<'a>(
         }
         _ if inputs.iter().any(|doc| doc.path().ends_with(".csproj")) => Ok(None),
         _ => Err("No captured C# project or solution".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_locations_are_decompiled_files_in_the_current_mirror() {
+        let temp = tempfile::tempdir().unwrap();
+        let mirror = temp.path().join("captured source");
+        let project = Url::from_file_path(mirror.join("nested/Some Project.csproj")).unwrap();
+        let uri = |suffix| Url::parse(&format!("csharp:{}{suffix}", project.path())).unwrap();
+        assert_eq!(
+            decompiled_path(&uri("/decompiled/Library.Entry%601.cs"), &mirror),
+            Some((
+                "nested/Some Project.csproj".into(),
+                "Library.Entry`1.cs".into()
+            ))
+        );
+        for suffix in [
+            "/generated/Entry.cs",
+            "/decompiled/.cs",
+            "/decompiled/Library%2FEntry.cs",
+            "/decompiled/Entry.cs?ignored=yes",
+        ] {
+            assert!(decompiled_path(&uri(suffix), &mirror).is_none(), "{suffix}");
+        }
+        assert!(
+            decompiled_path(
+                &uri("/decompiled/Entry.cs"),
+                temp.path().join("previous").as_path()
+            )
+            .is_none()
+        );
+        let remote = Url::parse("csharp://remote/App.csproj/decompiled/Entry.cs").unwrap();
+        assert!(decompiled_path(&remote, &mirror).is_none());
     }
 }
