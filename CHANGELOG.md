@@ -15,6 +15,8 @@ remains in Git and the project documentation.
   captured projects and solutions and supports selecting a specific solution.
 - Open decompiled C# definitions from assemblies resolved by managed csharp-ls in
   dependency bubbles labeled with the assembly name.
+- Show namespace and enclosing project cues on C# bubbles, including captured
+  calls, function history, and comparisons.
 
 ## 0.3.0 - 2026-11-28
 

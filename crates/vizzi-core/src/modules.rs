@@ -10,6 +10,7 @@ use std::{
 };
 use tree_sitter::{Node, Parser};
 
+mod csharp;
 mod java;
 mod package;
 
@@ -55,6 +56,15 @@ pub trait ModuleEvidence {
     /// Reports the requested paths that exist as regular files in the revision.
     fn regular_paths(&self, paths: &mut dyn Iterator<Item = String>) -> Option<BTreeSet<String>>;
 
+    /// Finds up to two matching regular files in the closest enclosing directory.
+    fn nearest_regular_files(
+        &self,
+        _path: &str,
+        _matches: fn(&str, &Classification) -> bool,
+    ) -> Option<Vec<String>> {
+        None
+    }
+
     /// Captures one regular file from the revision, subject to the source policy and byte limit.
     fn captured_file(&self, path: &str, limit: usize) -> Option<Document>;
 }
@@ -99,7 +109,14 @@ const RUBY: ModuleRule = ModuleRule {
     fact: |index, _, analysis, ordinal| index.ruby_fact(analysis, ordinal),
     history: None,
 };
-const MODULE_RULES: &[&ModuleRule] = &[&RUST, &PYTHON, &RUBY, &java::RULE, &package::RULE];
+const MODULE_RULES: &[&ModuleRule] = &[
+    &RUST,
+    &PYTHON,
+    &RUBY,
+    &java::RULE,
+    &csharp::RULE,
+    &package::RULE,
+];
 
 fn module_rule(language: &str) -> Option<&'static ModuleRule> {
     MODULE_RULES
@@ -151,6 +168,7 @@ pub struct ModuleIndex {
     rust: BTreeMap<String, Option<Base>>,
     python: BTreeMap<String, Module>,
     java: BTreeMap<String, Module>,
+    csharp_projects: BTreeMap<String, Arc<str>>,
     packages: BTreeMap<String, Arc<Module>>,
 }
 
@@ -585,6 +603,7 @@ impl ModuleIndex {
             rust: BTreeMap::new(),
             python: BTreeMap::new(),
             java: BTreeMap::new(),
+            csharp_projects: BTreeMap::new(),
             packages: BTreeMap::new(),
         }
     }
@@ -609,6 +628,12 @@ impl ModuleIndex {
                 .java
                 .get_key_value(path)
                 .map(|(k, v)| (k.clone(), v.clone()))
+                .into_iter()
+                .collect(),
+            csharp_projects: self
+                .csharp_projects
+                .get(path)
+                .map(|project| (path.into(), project.clone()))
                 .into_iter()
                 .collect(),
             packages: self
@@ -744,6 +769,7 @@ impl ModuleIndex {
             rust,
             python,
             java: java::bindings(snapshot, docs.values().copied(), &mut cache.java),
+            csharp_projects: csharp::projects(snapshot, docs.values().copied()),
             packages: package::bindings(snapshot, docs.into_values()),
         }
     }

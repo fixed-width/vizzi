@@ -831,7 +831,8 @@ mod tests {
         let references = root.join("references.json");
         let catalog = Catalog::new(references.clone());
         let uri = url::Url::parse("csharp:/mirror/App.csproj/decompiled/Helper.cs").unwrap();
-        let code = "public static class Helper { public static int Value() => 42; }";
+        let code =
+            "namespace Fixture; public static class Helper { public static int Value() => 42; }";
         let text = |text: &str| DecompiledDocument {
             project: "App.csproj".into(),
             path: "App.csproj/decompiled/Helper.cs".into(),
@@ -854,6 +855,13 @@ mod tests {
         let first = admit(position).unwrap();
         assert!(first.origin.decompiled);
         assert!(first.path().is_none());
+        let module = first
+            .decompiled_definition(position)
+            .unwrap()
+            .module
+            .unwrap();
+        assert_eq!(module.label, "Fixture");
+        assert_eq!(module.root, ".");
         assert_eq!(
             admit(position).unwrap().origin.capture,
             first.origin.capture

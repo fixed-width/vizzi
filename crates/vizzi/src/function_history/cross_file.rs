@@ -293,7 +293,20 @@ impl FunctionHistory {
         {
             return Err(invalid("Declaration analysis is unavailable for this file"));
         }
-        let modules = Arc::new(ModuleIndex::empty(snapshot.workspace()));
+        let doc = &snapshot.documents()[0];
+        let modules = Arc::new(
+            if doc.classification().assigned_language() == Some("csharp") {
+                module_context::for_commit(
+                    &repository,
+                    context.commit,
+                    self.host.source_policy(),
+                    doc,
+                    "csharp",
+                )
+            } else {
+                ModuleIndex::empty(snapshot.workspace())
+            },
+        );
         Ok(FileCapture { snapshot, modules })
     }
 }

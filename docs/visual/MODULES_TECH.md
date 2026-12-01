@@ -33,6 +33,18 @@ the label while preserving the ID. The repository root uses `.` as a display pat
 Conflicting contexts,
 missing/capped/nonresident inputs and unsupported languages return no membership.
 
+C# walks captured lexical parents to build the declared namespace. It normalizes
+qualified names, including directive trivia, verbatim identifiers and Unicode escapes,
+and removes identifier formatting characters. A unique captured `.csproj` in the nearest
+enclosing project directory supplies its file stem
+and path. The workspace, project path and namespace determine the cue identity.
+Live and historical lookup exclude paths with control characters or paths over 4,096 bytes
+before counting project candidates.
+Ambiguous or unavailable project context leaves the namespace cue available.
+Namespace-free source can use a project-only cue. Project paths describe source
+context without evaluating project files or loading MSBuild.
+[C# identifier rules](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/lexical-structure#643-identifiers)
+
 Rust module IDs bind the workspace, language, source root/target and qualified module path.
 Python module IDs bind the exact module file; their labels reflect the captured explicit
 package chain. Neither identity depends on source bytes, observation IDs or line numbers. The descriptor includes
@@ -71,6 +83,9 @@ JavaScript and TypeScript history checks the ancestor paths for regular package
 manifests, then reads the closest eligible manifest with a 128 KiB limit.
 Java history reads the selected file's package and checks the one corresponding
 `module-info.java` path in the same Git commit.
+C# history checks regular files in up to 64 ancestor directories of the selected
+commit. The closest directory with captured project files determines the qualifier.
+Cross-file C# calls from a commit use the same lookup for their destination.
 Each history source observation is bound to its commit. History and comparison owners retain
 the selected file's module bindings for captured calls.
 

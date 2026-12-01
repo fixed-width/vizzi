@@ -84,6 +84,10 @@ namespaces, named types, members, and local functions. Methods, explicit constru
 and local functions with block or expression bodies can open in **Add bubble**.
 Bodies inside preprocessor branches are included in these outlines and bubbles.
 
+Bubbles use declared namespaces for shared labels and accents. A sole eligible captured
+`.csproj` in the nearest project directory adds a project qualifier. History and
+comparison cues use the selected capture's project context. [Module cues](../visual/MODULES_PRODUCT.md)
+
 Written invocations and explicit `new Type(...)` expressions supply name candidates.
 Overloads remain separate candidates. Opening calls directly from source requires an
 enclosing declaration. Target-typed `new()` and implicit operator calls do not supply

@@ -1344,6 +1344,96 @@ fn historical_java_package_cues_use_the_descriptor_from_each_revision() {
 }
 
 #[test]
+fn historical_csharp_cues_use_the_project_and_namespace_from_each_capture() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-q"]);
+    let path = "src/service/Service.cs";
+    let helper_path = "src/engine/Engine.cs";
+    let previous = "src/Previous.csproj";
+    let live = "src/Current.csproj";
+    let source = |value| {
+        format!(
+            "namespace Demo.Engine; class Service {{ static int target() => Engine.helper({value}); }}\n"
+        )
+    };
+    std::fs::create_dir_all(repo.join("src/service")).unwrap();
+    std::fs::create_dir_all(repo.join("src/engine")).unwrap();
+    std::fs::write(repo.join(path), source(0)).unwrap();
+    std::fs::write(repo.join(helper_path), "namespace Demo { namespace Engine { class Engine { public static int helper(int n) => n; } } }").unwrap();
+    git(repo, &["add", "--", path, helper_path]);
+    commit_staged(repo);
+    std::fs::write(repo.join(previous), "<Project />").unwrap();
+    std::fs::write(repo.join(path), source(1)).unwrap();
+    git(repo, &["add", "--", path, previous]);
+    commit_staged(repo);
+    std::fs::rename(repo.join(previous), repo.join(live)).unwrap();
+    std::fs::write(repo.join(path), source(2)).unwrap();
+
+    let host = history_host(repo, cache.path(), None);
+    let (request, module) = module_request(&host, path);
+    assert_eq!(module["label"], "Current/Demo.Engine");
+    assert_eq!(module["root"], live);
+    let history = FunctionHistory::new(host);
+    let pair = history.compare(&compare_current(&request)).unwrap();
+    assert_eq!(pair["newer"]["symbol"]["module"], module);
+    let old = &pair["older"]["symbol"]["module"];
+    assert_eq!(old["label"], "Previous/Demo.Engine");
+    assert_eq!(old["root"], previous);
+    assert_ne!(old["id"], module["id"]);
+    let captured = captured_source(
+        &pair["older"],
+        json!({"kind":"comparison","token":pair["token"],"side":"older"}),
+    );
+    let call = call_named(&history, &captured, "helper");
+    let choices = captured_query(
+        &history,
+        &captured,
+        json!({"kind":"candidates","call":call["id"],"path":helper_path,"offset":0}),
+    )
+    .unwrap();
+    let opened = captured_query(
+        &history,
+        &captured,
+        json!({"kind":"open_file","call":call["id"],"path":helper_path,"snapshot":choices["snapshot"],"target":choices["items"][0]["id"]}),
+    ).unwrap();
+    assert_eq!(&opened["frame"]["symbol"]["module"], old);
+    let first = history.start(&request).unwrap();
+    let earliest = history.step(&step(&first["token"], 1)).unwrap();
+    assert_eq!(earliest["symbol"]["module"]["label"], "Demo.Engine");
+    assert_eq!(earliest["symbol"]["module"]["root"], ".");
+}
+
+#[test]
+#[cfg(unix)]
+fn csharp_live_and_history_apply_the_same_project_path_eligibility() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-q"]);
+    let path = "src/Service.cs";
+    let source = |value| {
+        format!("namespace Demo.Wire; class Service {{ static int target() => {value}; }}\n")
+    };
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/App.csproj"), "<Project />").unwrap();
+    std::fs::write(repo.join("src/Hidden\tName.csproj"), "<Project />").unwrap();
+    std::fs::write(repo.join(path), source(1)).unwrap();
+    git(repo, &["add", "--", "src"]);
+    commit_staged(repo);
+    std::fs::write(repo.join(path), source(2)).unwrap();
+    let host = history_host(repo, cache.path(), None);
+    let (request, module) = module_request(&host, path);
+    let history = FunctionHistory::new(host);
+    let pair = history.compare(&compare_current(&request)).unwrap();
+    assert_eq!(pair["older"]["symbol"]["module"], module);
+    assert_eq!(pair["newer"]["symbol"]["module"], module);
+    assert_eq!(module["label"], "App/Demo.Wire");
+    assert_eq!(module["root"], "src/App.csproj");
+}
+
+#[test]
 fn ruby_history_and_captured_calls_use_the_declared_namespace() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
