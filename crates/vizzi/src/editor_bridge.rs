@@ -410,6 +410,7 @@ impl Bridge {
         byte: usize,
         method: &str,
         dependency: Option<&Capture>,
+        repository_only: bool,
     ) -> Result<Answer, String> {
         let _active = self
             .active
@@ -504,6 +505,10 @@ impl Bridge {
         let mut captured_targets = vec![];
         for target in targets {
             if let Some(binary) = &target.archive_binary {
+                if repository_only {
+                    outside += 1;
+                    continue;
+                }
                 let captured = if doc.classification().assigned_language() == Some("java") {
                     self.archive_target(&target, binary, configuration.as_str())?
                 } else {
@@ -539,6 +544,10 @@ impl Bridge {
                 .as_deref()
                 .and_then(|path| snapshot.file_by_path(path))
             else {
+                if repository_only {
+                    outside += 1;
+                    continue;
+                }
                 if let Some(captured) =
                     self.dependency_target(&target, configuration.as_str(), &connection.root)?
                 {
@@ -584,7 +593,11 @@ impl Bridge {
                 session.as_bytes(),
                 &epoch.to_le_bytes(),
                 snapshot.id().as_str().as_bytes(),
-                doc.version().as_str().as_bytes(),
+                if repository_only {
+                    b""
+                } else {
+                    doc.version().as_str().as_bytes()
+                },
             ])
             .as_str()
             .to_owned(),
@@ -592,6 +605,25 @@ impl Bridge {
     }
 }
 impl Provider for Bridge {
+    fn supports_repository_definitions(&self, document: &Document) -> bool {
+        matches!(
+            document.classification().assigned_language(),
+            Some("java" | "csharp")
+        )
+    }
+
+    fn repository_definition(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+    ) -> Result<Answer, String> {
+        let doc = snapshot
+            .file_by_path(path)
+            .ok_or("Repository editor source is unavailable")?;
+        self.lookup(&snapshot, doc, byte, "definition", None, true)
+    }
+
     fn dependencies(&self) -> Option<&Catalog> {
         Some(&self.sources)
     }
@@ -629,6 +661,7 @@ impl Provider for Bridge {
             identifier.start,
             "definition",
             external.as_deref(),
+            false,
         )
     }
     fn references(
@@ -680,6 +713,7 @@ impl Provider for Bridge {
             identifier + definitions::reference_offset(language, &fact.name),
             "references",
             external.as_deref(),
+            false,
         )
     }
 }

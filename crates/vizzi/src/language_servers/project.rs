@@ -210,6 +210,13 @@ struct DecompiledUse {
     destination: Position,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LookupKind {
+    Definition,
+    References,
+    RepositoryDefinition,
+}
+
 struct Lookup<'a> {
     snapshot: &'a Snapshot,
     doc: &'a Document,
@@ -217,7 +224,7 @@ struct Lookup<'a> {
     position: Position,
     language: &'a str,
     external: Option<&'a Capture>,
-    references: bool,
+    kind: LookupKind,
     imported: bool,
 }
 
@@ -599,7 +606,7 @@ impl ProjectServer {
         text: &str,
         byte: usize,
         external: Option<&Capture>,
-        references: bool,
+        kind: LookupKind,
     ) -> Result<Answer, String> {
         let lang = language(doc).ok_or("Semantic language is unavailable")?;
         if !self.profile.accepts(lang) {
@@ -680,7 +687,7 @@ impl ProjectServer {
                 position,
                 language: lang,
                 external,
-                references,
+                kind,
                 imported,
             },
             &mut keep_on_error,
@@ -707,9 +714,11 @@ impl ProjectServer {
             position,
             language: lang,
             external,
-            references,
+            kind,
             imported,
         } = query;
+        let references = kind == LookupKind::References;
+        let repository_only = kind == LookupKind::RepositoryDefinition;
         let configuration = workspace.configuration.clone();
         let archived = external.filter(|capture| capture.input.archive.is_some());
         workspace.sync(snapshot, self.profile.as_ref())?;
@@ -881,7 +890,7 @@ impl ProjectServer {
                     position,
                 });
             }
-            let decompiled = if references {
+            let decompiled = if references || repository_only {
                 BTreeMap::new()
             } else {
                 self.capture_decompiled_locations(workspace, snapshot, request_doc, &raw)?
@@ -902,6 +911,10 @@ impl ProjectServer {
                     continue;
                 }
                 let Ok(reported) = target.to_file_path() else {
+                    if repository_only {
+                        outside += 1;
+                        continue;
+                    }
                     let caller_source = match (references, external) {
                         (false, None) => Some(ArchiveCallerSource::Repository {
                             path: doc.path().into(),
@@ -999,6 +1012,8 @@ impl ProjectServer {
                     } else {
                         outside += 1;
                     }
+                } else if repository_only {
+                    outside += 1;
                 } else {
                     let mut input = match self.profile.dependency_input(
                         &self.root,
@@ -1174,6 +1189,30 @@ impl ProjectServer {
     }
 }
 impl Provider for ProjectServer {
+    fn supports_repository_definitions(&self, document: &Document) -> bool {
+        self.profile.includes_document(document)
+    }
+
+    fn repository_definition(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+    ) -> Result<Answer, String> {
+        let doc = snapshot
+            .file_by_path(path)
+            .ok_or("Repository source is unavailable")?;
+        let text = self.lookup_source(doc, false)?;
+        self.lookup(
+            snapshot.clone(),
+            doc,
+            &text,
+            byte,
+            None,
+            LookupKind::RepositoryDefinition,
+        )
+    }
+
     fn supports_java_project_import(&self) -> bool {
         self.profile.accepts("java")
     }
@@ -1259,7 +1298,7 @@ impl Provider for ProjectServer {
             &text,
             span.start,
             external.as_deref(),
-            false,
+            LookupKind::Definition,
         )
     }
     fn references(
@@ -1309,7 +1348,7 @@ impl Provider for ProjectServer {
             &text,
             identifier + offset,
             external.as_deref(),
-            true,
+            LookupKind::References,
         )
     }
 }

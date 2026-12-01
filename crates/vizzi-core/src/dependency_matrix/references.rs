@@ -122,6 +122,7 @@ impl Rules {
                     spelling.strip_prefix("r#").unwrap_or(spelling),
                 )),
             },
+            Kind::JavaType | Kind::JavaCall | Kind::CSharpType | Kind::CSharpCall => None,
         });
         Some(Reference {
             kind,

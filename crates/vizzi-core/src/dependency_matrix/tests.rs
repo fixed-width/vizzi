@@ -306,3 +306,127 @@ fn dependency_matrix_opens_captured_directory_names_with_tabs() {
     let children = project(&source, root.axes[0].label, 0).unwrap();
     assert_eq!(children.axes[0].label, "entry.py");
 }
+
+#[test]
+fn dependency_matrix_projects_verified_java_and_csharp_types_and_calls() {
+    let languages = crate::analysis::Languages::builtin().unwrap();
+    let workspace = WorkspaceId::derive(&[b"semantic-matrix"]);
+    let docs = [
+        ("app/Main.java", "java", "import lib.Service; class Main { /* 😀 */ Service field; void start() { field.work(); new Service(); } }"),
+        ("app/Main.cs", "csharp", "using Alias = Lib.Service; class Main { Service field; Missing absent; void Start() { field.Work(); new Service(); var cast = field as Service; } }"),
+        ("app/Peer.java", "java", "class Peer { Service field; }"),
+        ("lib/Service.java", "java", "package lib; class Service { void work() {} }"),
+        ("lib/Service.cs", "csharp", "namespace Lib; class Service { void Work() {} }"),
+    ].into_iter().map(|(path, language, text)| {
+        let analysis = languages.select(language).unwrap().create().unwrap().analyze(text.as_bytes()).unwrap();
+        Arc::new(crate::model::fixture_document(workspace.clone(), path.into(), text.as_bytes(), vec![analysis]).unwrap())
+    }).collect();
+    let source = fixture_snapshot(workspace, docs).unwrap();
+
+    struct Mock;
+    impl SemanticResolver for Mock {
+        fn supports(&self, document: &Document) -> bool {
+            matches!(
+                document.classification().assigned_language(),
+                Some("java" | "csharp")
+            )
+        }
+        fn resolve(&mut self, doc: &Document, byte: usize) -> SemanticTarget {
+            let tail = &doc.resident_source().unwrap()[byte..];
+            let word = tail.split(|ch: char| !ch.is_alphanumeric()).next().unwrap();
+            if word == "Missing" {
+                return SemanticTarget::External;
+            }
+            if !matches!(word, "Service" | "work" | "Work") || !doc.path().starts_with("app/") {
+                return SemanticTarget::Unmatched;
+            }
+            let extension = doc.path().rsplit_once('.').unwrap().1;
+            SemanticTarget::Captured {
+                path: format!("lib/Service.{extension}"),
+                context: "configured-provider".into(),
+            }
+        }
+    }
+    let no_provider = project(&source, ".", 0).unwrap();
+    assert_eq!(no_provider.coverage["java"].unsupported, 3);
+    assert_eq!(no_provider.coverage["csharp"].unsupported, 2);
+    let matrix = project_with_semantics(&source, ".", 0, Some(&mut Mock)).unwrap();
+    assert_eq!(matrix.coverage["csharp"].external, 1);
+    assert_eq!(matrix.cells.len(), 1);
+    let cell = &matrix.cells[0];
+    assert_eq!((cell.row, cell.column, cell.count), (0, 1, 10));
+    assert_eq!(cell.kinds[&Kind::JavaType], 3);
+    assert_eq!(cell.kinds[&Kind::CSharpType], 3);
+    assert_eq!(cell.kinds[&Kind::JavaCall], 2);
+    assert_eq!(cell.kinds[&Kind::CSharpCall], 2);
+    assert!(
+        cell.evidence
+            .iter()
+            .all(|item| item.semantic_context.as_deref() == Some("configured-provider"))
+    );
+}
+
+#[test]
+fn dependency_matrix_bounds_semantic_queries_per_file() {
+    struct Deferred(usize);
+    impl SemanticResolver for Deferred {
+        fn supports(&self, document: &Document) -> bool {
+            document.classification().assigned_language() == Some("java")
+        }
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            self.0 += 1;
+            SemanticTarget::Deferred
+        }
+    }
+    let text = format!("class Main {{ {} }}", "Type value;\n".repeat(35));
+    let source = snapshot(&[("Main.java", "java", &text)]);
+    let mut resolver = Deferred(0);
+    let matrix = project_with_semantics(&source, ".", 0, Some(&mut resolver)).unwrap();
+    assert_eq!(resolver.0, 24);
+    assert_eq!(matrix.coverage["java"].deferred, 24);
+    assert_eq!(matrix.coverage["java"].partial, 1);
+    assert!(matrix.cells.is_empty());
+}
+
+#[test]
+fn semantic_files_do_not_consume_the_lexical_file_allowance() {
+    struct Configured;
+    impl SemanticResolver for Configured {
+        fn supports(&self, document: &Document) -> bool {
+            document.classification().assigned_language() == Some("java")
+        }
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            panic!("empty files have no semantic positions");
+        }
+    }
+    let names: Vec<_> = (0..MAX_PARSED_FILES)
+        .map(|index| format!("a/File{index:04}.java"))
+        .collect();
+    let mut files: Vec<_> = names
+        .iter()
+        .map(|path| (path.as_str(), "java", ""))
+        .collect();
+    files.extend([
+        ("z/source.ts", "typescript", "import './target.ts'"),
+        ("z/target.ts", "typescript", ""),
+    ]);
+    let source = snapshot(&files);
+    let lexical = project(&source, ".", 0).unwrap();
+    assert_eq!(lexical.cells[0].count, 1);
+    let configured = project_with_semantics(&source, ".", 0, Some(&mut Configured)).unwrap();
+    assert_eq!(configured.cells[0].count, 1);
+    assert_eq!(configured.coverage["typescript"].scanned, 2);
+}
+
+#[test]
+fn semantic_admission_only_considers_provider_sources_on_the_selected_page() {
+    let source = snapshot(&[
+        ("app/Main.java", "java", ""),
+        ("outside/Other.java", "java", ""),
+        ("web/Main.ts", "typescript", ""),
+    ]);
+    let supports = |doc: &Document| !doc.path().starts_with("outside/");
+    assert!(has_semantic_sources(&source, ".", 0, supports).unwrap());
+    assert!(!has_semantic_sources(&source, "outside", 0, supports).unwrap());
+    assert!(!has_semantic_sources(&source, "web", 0, supports).unwrap());
+}

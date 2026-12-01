@@ -27,11 +27,28 @@ spot cycles in those observations and find the source behind an unexpected conne
    change actual dependencies.
 6. The matrix uses one immutable workspace observation. A new observation is offered
    through Refresh so spatial context remains stable while the reader is inspecting it.
-   Expired observations or removed scopes get an explicit recovery path. If indexing
-   could not start, the reader can retry from the header.
+   Browsing a scope that uses language-server evidence after a new capture prompts
+   the reader to Refresh and keeps the displayed matrix. Lexical scopes can still
+   open while the old capture is retained. If indexing could not start, the reader
+   can retry from the header.
 7. The table provides named axes, counts and keyboard controls for populated cells
    and directory navigation. Headers stay visible while scrolling. The evidence
    inspector remains reachable on narrow screens. Use Vizzi's shared light and dark
    palettes. No Figma mock was supplied.
 8. In the editor tab, a reveal action keeps the matrix open. Editor actions that
    open a file, call or review switch the tab to the corresponding view.
+
+## Java and C# evidence
+
+9. When a Java or C# language server is configured, the matrix automatically asks it
+   about written type references and calls in the displayed scope. Ordinary Java
+   type imports and C# aliases or static imports can also contribute evidence. The
+   matrix identifies each resolved occurrence by language and relationship kind.
+10. Managed Java analysis follows the configured source roots. Other Java files
+    remain visible with unsupported outgoing analysis.
+11. A semantic cell requires a unique captured destination file. Destinations
+    outside the capture, competing files, unresolved references, unavailable
+    lookups and work deferred by the query budget appear in coverage. Java and C#
+    files remain visible when no provider is configured. Requests use the same
+    provider and project context as source navigation, including an explicitly
+    imported Java project when active.

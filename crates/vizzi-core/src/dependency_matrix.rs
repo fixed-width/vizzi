@@ -5,10 +5,11 @@ use crate::{
     policy::Classification,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use tree_sitter::Parser;
 
 mod references;
+mod semantic;
 use references::{Rules, TargetMatch};
 
 const PAGE_SIZE: usize = 32;
@@ -36,6 +37,14 @@ pub enum Kind {
     RustModule,
     /// Rust literal source include.
     RustInclude,
+    /// Java type position resolved by the configured language server.
+    JavaType,
+    /// Java call resolved by the configured language server.
+    JavaCall,
+    /// C# type position resolved by the configured language server.
+    CSharpType,
+    /// C# call resolved by the configured language server.
+    CSharpCall,
 }
 
 /// A physical file or directory on both axes of the matrix.
@@ -66,6 +75,9 @@ pub struct Evidence<'a> {
     pub kind: Kind,
     /// Spelling in source.
     pub written: &'a str,
+    /// Provider context for verified semantic evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic_context: Option<String>,
 }
 
 /// One populated cell in path-order coordinates.
@@ -100,6 +112,12 @@ pub struct Coverage {
     pub ambiguous: usize,
     /// Written references without a supported captured target.
     pub unmatched: usize,
+    /// Semantic destinations outside the captured repository.
+    pub external: usize,
+    /// Semantic positions for which the provider could not answer.
+    pub unavailable: usize,
+    /// Semantic positions deferred by the page budget.
+    pub deferred: usize,
     /// Matched references whose target lies beyond the displayed axes.
     pub outside: usize,
 }
@@ -125,28 +143,58 @@ pub struct Matrix<'a> {
     pub page_size: usize,
 }
 
-/// Projects the observed dependencies in a captured directory.
+/// Outcome of resolving one captured semantic position.
+pub enum SemanticTarget {
+    /// Exactly one captured file.
+    Captured {
+        /// Normalized path in the supplied snapshot.
+        path: String,
+        /// Provider and project context for the result.
+        context: String,
+    },
+    /// Reported destinations lie outside the snapshot.
+    External,
+    /// Competing destinations could not be resolved to one captured file.
+    Ambiguous,
+    /// No destination was returned.
+    Unmatched,
+    /// The provider could not answer.
+    Unavailable,
+    /// Query budget or cancellation prevented the lookup.
+    Deferred,
+}
+
+/// Resolves captured byte positions for a matrix projection.
+pub trait SemanticResolver {
+    /// Whether a provider includes this document in its analysis scope.
+    fn supports(&self, document: &Document) -> bool;
+    /// Resolves a position in the current source capture.
+    fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget;
+}
+
+/// Projects syntax-based dependencies in a captured directory.
 pub fn project<'a>(
     snapshot: &'a Snapshot,
     scope: &str,
     offset: usize,
 ) -> Result<Matrix<'a>, ModelError> {
-    let prefix = scope_prefix(scope)?;
-    let docs = snapshot.documents();
-    let start = docs.partition_point(|doc| doc.path() < prefix.as_str());
-    let available = &docs[start..];
-    let end = available.partition_point(|doc| doc.path().starts_with(&prefix));
-    if end == 0 && scope != "." {
-        return Err(ModelError("Directory is absent from this capture".into()));
-    }
+    project_with_semantics(snapshot, scope, offset, None)
+}
+
+/// Projects dependencies using syntax and optional captured-source semantic analysis.
+pub fn project_with_semantics<'a>(
+    snapshot: &'a Snapshot,
+    scope: &str,
+    offset: usize,
+    mut semantics: Option<&mut dyn SemanticResolver>,
+) -> Result<Matrix<'a>, ModelError> {
+    let Page {
+        prefix,
+        groups,
+        total,
+        offset,
+    } = page(snapshot, scope, offset)?;
     let prefix_length = prefix.len();
-    let groups = available[..end].chunk_by(|a, b| {
-        immediate_label(&a.path()[prefix_length..]) == immediate_label(&b.path()[prefix_length..])
-    });
-    let total = groups.clone().count();
-    let last_offset = total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
-    let offset = (offset / PAGE_SIZE * PAGE_SIZE).min(last_offset);
-    let groups: Vec<_> = groups.skip(offset).take(PAGE_SIZE).collect();
     let axes: Vec<_> = groups
         .iter()
         .map(|files| {
@@ -166,45 +214,43 @@ pub fn project<'a>(
     let mut cells = BTreeMap::<(usize, usize), Cell>::new();
     let mut coverage = BTreeMap::<&str, Coverage>::new();
     let mut parser = Parser::new();
-    let mut bytes = MAX_SOURCE_BYTES;
-    let mut files = MAX_PARSED_FILES;
+    let mut lexical_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    let mut semantic_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
     let mut extra_samples = EXTRA_SAMPLES;
     for (row, group) in groups.into_iter().enumerate() {
         for doc in group {
             let coverage = coverage.entry(language(doc)).or_default();
-            let Some(rules) = doc
-                .classification()
-                .assigned_language()
-                .and_then(Rules::for_language)
-            else {
+            let assigned = doc.classification().assigned_language();
+            let lexical = assigned.and_then(Rules::for_language);
+            let semantic = semantic::LanguageRules::for_document(doc).filter(|_| {
+                semantics
+                    .as_ref()
+                    .is_some_and(|provider| provider.supports(doc))
+            });
+            if lexical.is_none() && semantic.is_none() {
                 coverage.unsupported += 1;
                 continue;
+            }
+            let (files, bytes) = if lexical.is_some() {
+                &mut lexical_budget
+            } else {
+                &mut semantic_budget
             };
             let Some(text) = doc
                 .resident_source()
-                .filter(|s| files > 0 && s.len() <= MAX_FILE_BYTES && s.len() <= bytes)
+                .filter(|s| *files > 0 && s.len() <= MAX_FILE_BYTES && s.len() <= *bytes)
             else {
                 coverage.skipped += 1;
                 continue;
             };
-            bytes -= text.len();
-            files -= 1;
-            let Some(tree) = rules.parse(&mut parser, text) else {
-                coverage.skipped += 1;
-                continue;
-            };
-            let scanned = rules.visit(&tree, text, |reference| {
-                let target = match reference.captured_target(snapshot, doc.path()) {
-                    TargetMatch::Matched(target) => target,
-                    TargetMatch::Missing => {
-                        coverage.unmatched += 1;
-                        return;
-                    }
-                    TargetMatch::Ambiguous => {
-                        coverage.ambiguous += 1;
-                        return;
-                    }
-                };
+            *bytes -= text.len();
+            *files -= 1;
+            let mut admit = |coverage: &mut Coverage,
+                             target: &'a str,
+                             kind,
+                             span,
+                             written,
+                             semantic_context| {
                 let Some(column) = target.strip_prefix(&prefix).and_then(|relative| {
                     let label = immediate_label(relative);
                     positions.get(label).copied()
@@ -221,7 +267,7 @@ pub fn project<'a>(
                     evidence: vec![],
                 });
                 cell.count += 1;
-                *cell.kinds.entry(reference.kind).or_default() += 1;
+                *cell.kinds.entry(kind).or_default() += 1;
                 if cell.evidence.is_empty()
                     || (extra_samples > 0 && cell.evidence.len() < CELL_SAMPLES)
                 {
@@ -231,13 +277,78 @@ pub fn project<'a>(
                         target,
                         file: doc.id(),
                         version: doc.version(),
-                        line: doc.lines(&reference.span).start,
-                        kind: reference.kind,
-                        written: reference.spelling,
+                        line: doc.lines(&span).start,
+                        kind,
+                        written,
+                        semantic_context,
                     });
                 }
-            });
-            if scanned.is_break() || tree.root_node().has_error() {
+            };
+            let partial = if let Some(rules) = lexical {
+                let Some(tree) = rules.parse(&mut parser, text) else {
+                    coverage.skipped += 1;
+                    continue;
+                };
+                let scanned = rules.visit(&tree, text, |reference| {
+                    match reference.captured_target(snapshot, doc.path()) {
+                        TargetMatch::Matched(target) => admit(
+                            coverage,
+                            target,
+                            reference.kind,
+                            reference.span,
+                            reference.spelling,
+                            None,
+                        ),
+                        TargetMatch::Missing => coverage.unmatched += 1,
+                        TargetMatch::Ambiguous => coverage.ambiguous += 1,
+                    }
+                });
+                scanned.is_break() || tree.root_node().has_error()
+            } else if let (Some(rules), Some(resolver)) = (semantic, semantics.as_deref_mut()) {
+                let Some((sites, mut partial)) = rules.sites(&mut parser, doc, text) else {
+                    coverage.skipped += 1;
+                    continue;
+                };
+                for site in sites {
+                    let Some(written) = text.get(site.span.clone()) else {
+                        partial = true;
+                        continue;
+                    };
+                    match resolver.resolve(doc, site.span.start) {
+                        SemanticTarget::Captured { path, context } => {
+                            if let Some(target) = snapshot.file_by_path(&path) {
+                                if target.path() != doc.path() {
+                                    admit(
+                                        coverage,
+                                        target.path(),
+                                        site.kind,
+                                        site.span,
+                                        written,
+                                        Some(context),
+                                    );
+                                }
+                            } else {
+                                coverage.external += 1;
+                            }
+                        }
+                        SemanticTarget::External => coverage.external += 1,
+                        SemanticTarget::Ambiguous => coverage.ambiguous += 1,
+                        SemanticTarget::Unmatched => coverage.unmatched += 1,
+                        SemanticTarget::Unavailable => {
+                            coverage.unavailable += 1;
+                            partial = true;
+                        }
+                        SemanticTarget::Deferred => {
+                            coverage.deferred += 1;
+                            partial = true;
+                        }
+                    }
+                }
+                partial
+            } else {
+                continue;
+            };
+            if partial {
                 coverage.partial += 1;
             } else {
                 coverage.scanned += 1;
@@ -255,6 +366,52 @@ pub fn project<'a>(
         total,
         offset,
         page_size: PAGE_SIZE,
+    })
+}
+
+/// Whether the displayed page contains a Java or C# document admitted by its provider.
+pub fn has_semantic_sources(
+    snapshot: &Snapshot,
+    scope: &str,
+    offset: usize,
+    supports: impl Fn(&Document) -> bool,
+) -> Result<bool, ModelError> {
+    Ok(page(snapshot, scope, offset)?
+        .groups
+        .into_iter()
+        .flatten()
+        .any(|doc| semantic::LanguageRules::for_document(doc).is_some() && supports(doc)))
+}
+
+struct Page<'a> {
+    prefix: String,
+    groups: Vec<&'a [Arc<Document>]>,
+    total: usize,
+    offset: usize,
+}
+
+fn page<'a>(snapshot: &'a Snapshot, scope: &str, offset: usize) -> Result<Page<'a>, ModelError> {
+    let prefix = scope_prefix(scope)?;
+    let docs = snapshot.documents();
+    let start = docs.partition_point(|doc| doc.path() < prefix.as_str());
+    let available = &docs[start..];
+    let end = available.partition_point(|doc| doc.path().starts_with(&prefix));
+    if end == 0 && scope != "." {
+        return Err(ModelError("Directory is absent from this capture".into()));
+    }
+    let prefix_length = prefix.len();
+    let groups = available[..end].chunk_by(|a, b| {
+        immediate_label(&a.path()[prefix_length..]) == immediate_label(&b.path()[prefix_length..])
+    });
+    let total = groups.clone().count();
+    let last_offset = total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
+    let offset = (offset / PAGE_SIZE * PAGE_SIZE).min(last_offset);
+    let groups: Vec<_> = groups.skip(offset).take(PAGE_SIZE).collect();
+    Ok(Page {
+        prefix,
+        groups,
+        total,
+        offset,
     })
 }
 

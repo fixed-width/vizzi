@@ -1368,3 +1368,44 @@ fn editor_and_native_root_spellings_can_share_one_physical_workspace() {
     assert_eq!(result.unwrap().locations[0].path, "a.py");
     peer.finish();
 }
+
+#[test]
+fn repository_definitions_keep_one_editor_context_across_files_and_count_external_targets() {
+    let mut fixture = Fixture::with_source("One.java", "class One { /* 😀 */ Target value; }");
+    fs::write(fixture.root.join("Two.java"), "class Two { Target value; }").unwrap();
+    let target = "class Target {}";
+    fs::write(fixture.root.join("Target.java"), target).unwrap();
+    fixture.recapture();
+    let provider = fixture.provider();
+    let mut contexts = Vec::new();
+    for path in ["One.java", "Two.java"] {
+        let response = json!({"version":1,"status":"ok","session":"semantic-matrix","epoch":9,"outside":0,
+        "locations":[
+            {"path":fixture.root.join("Target.java"),"position":{"line":0,"character":6},"text":target},
+            {"path":fixture.directory.path().join("External.java"),"position":{"line":0,"character":0},"text":"class External {}"}
+        ]});
+        let peer = Peer::start(&fixture, move |_| frame(response));
+        let source = fixture
+            .snapshot
+            .file_by_path(path)
+            .unwrap()
+            .resident_source()
+            .unwrap();
+        let byte = source.find("Target").unwrap();
+        let answer = provider
+            .repository_definition(fixture.snapshot.clone(), path, byte)
+            .unwrap();
+        assert_eq!(answer.outside, 1);
+        assert_eq!(answer.locations.len(), 1);
+        assert_eq!(answer.locations[0].path, "Target.java");
+        contexts.push(answer.context);
+        let request = peer.finish();
+        assert_eq!(request["method"], "definition");
+        assert_eq!(request["path"], path);
+        assert_eq!(
+            request["position"],
+            serde_json::to_value(vizzi::definitions::position(source, byte).unwrap()).unwrap(),
+        );
+    }
+    assert_eq!(contexts[0], contexts[1]);
+}

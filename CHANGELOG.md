@@ -10,6 +10,8 @@ remains in Git and the project documentation.
 
 - Inspect captured dependencies in a matrix with directory drill-down, cycle highlighting,
   language coverage and links to the source behind each populated cell.
+- Resolve Java and C# type and call dependencies in the matrix through a configured
+  language server or an editor-shared provider.
 - Browse C# source with syntax coloring, declaration outlines, and entry-point landmarks.
   Follow written calls between method and constructor bubbles or use a shared VS Code
   provider for project-aware definitions and references.

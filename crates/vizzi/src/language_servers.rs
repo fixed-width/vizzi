@@ -6,7 +6,7 @@ use crate::{
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use vizzi_core::{
     analysis::ECMASCRIPT_LANGUAGES,
-    model::Snapshot,
+    model::{Document, Snapshot},
     structure::{CallLookup, Symbol},
 };
 mod c_family;
@@ -237,6 +237,30 @@ impl Servers {
     }
 }
 impl Provider for Servers {
+    fn supports_repository_definitions(&self, document: &Document) -> bool {
+        document
+            .classification()
+            .assigned_language()
+            .is_some_and(|language| {
+                self.provider(language)
+                    .is_ok_and(|provider| provider.supports_repository_definitions(document))
+            })
+    }
+
+    fn repository_definition(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+    ) -> Result<Answer, String> {
+        let language = snapshot
+            .file_by_path(path)
+            .and_then(|doc| doc.classification().assigned_language())
+            .ok_or("Repository definition source is unavailable")?;
+        self.provider(language)?
+            .repository_definition(snapshot, path, byte)
+    }
+
     fn resolve(&self, snapshot: Arc<Snapshot>, call: &CallLookup) -> Result<Answer, String> {
         self.provider(&call.language)?.resolve(snapshot, call)
     }

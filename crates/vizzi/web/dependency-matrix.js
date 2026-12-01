@@ -40,6 +40,10 @@ const kindLabels = {
   ruby_relative: 'Written Ruby require_relative',
   rust_module: 'Rust module-file candidate',
   rust_include: 'Literal Rust include!',
+  java_type: 'Java type or import, language-server definition',
+  java_call: 'Java call, language-server definition',
+  c_sharp_type: 'C# type or import, language-server definition',
+  c_sharp_call: 'C# call, language-server definition',
 };
 const coverageLabels = {
   scanned: 'Scanned',
@@ -48,6 +52,9 @@ const coverageLabels = {
   unsupported: 'Unsupported',
   unmatched: 'Unmatched references',
   ambiguous: 'Ambiguous references',
+  external: 'Outside repository',
+  unavailable: 'Provider unavailable',
+  deferred: 'Deferred lookups',
   outside: 'Matches outside view',
 };
 
@@ -145,7 +152,7 @@ async function load(snapshot, scope, offset = 0) {
     const restoreFocus = region.contains(document.activeElement);
     renderMatrix();
     if (restoreFocus) region.focus({ preventScroll: true });
-    renderCoverage(data.coverage);
+    renderCoverage(data.coverage, data.semantic_errors);
     renderEvidence();
     region.scrollTo(0, 0);
     element('matrix-view').hidden = false;
@@ -366,7 +373,7 @@ function updateSourceLinks() {
   }
 }
 
-function renderCoverage(coverage) {
+function renderCoverage(coverage, errors = {}) {
   const table = node('table');
   table.setAttribute('aria-label', 'Evidence coverage by language');
   const headings = table.createTHead().insertRow();
@@ -388,7 +395,9 @@ function renderCoverage(coverage) {
     limited += counts.partial + counts.skipped + counts.unsupported;
   }
   summary.textContent = 'Coverage · ' + scanned + ' scanned' + (limited ? ', ' + limited + ' limited' : '');
-  element('coverage-table').replaceChildren(table);
+  const details = Object.entries(errors).map(([language, error]) => node('p',
+    (mapFileTypes[language] ?? language) + ': ' + error));
+  element('coverage-table').replaceChildren(table, ...details);
 }
 
 element('matrix-scope').addEventListener('submit', event => {

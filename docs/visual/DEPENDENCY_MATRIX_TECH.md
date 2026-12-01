@@ -11,7 +11,7 @@ syntax recognition and a deliberately restricted rule for mapping the written re
 to paths. The common pipeline admits only captured targets and retains kind, written
 text, path, line, file ID and version. It builds sparse cells and keeps ordering and
 grouping independent of evidence identity. Directory membership comes from captured
-paths. Existing namespace and package cues do not establish a dependency.
+paths.
 
 | Source family | Evidence admitted |
 | --- | --- |
@@ -20,19 +20,21 @@ paths. Existing namespace and package cues do not establish a dependency.
 | Python | Explicit relative from-import module names within a captured package chain, including a package at the workspace root. Ambiguous module/package pairs and imports whose module name is omitted remain unsettled. |
 | Ruby | Unqualified written `require_relative` with a single simple string argument and a unique captured Ruby path. The relation records the call's spelling. |
 | Rust | File-scope external module declarations and literal file-scope `include!`. A plain module name checks the two possible file layout origins, yielding evidence only for a unique captured candidate. A literal path attribute narrows the search, including when its name uses a raw identifier. Build-conditioned paths remain unsettled. |
+| Java and C# | Written type and call positions resolved by the configured provider to captured files. |
 | Other languages | Files remain visible as axes and count as unsupported for outgoing evidence. |
 
 The query runs on demand over resident capture bytes with standalone reuse of the
-registered Tree-sitter grammars. It avoids changes to the live declaration index,
-semantic provider sessions, package managers and project builds. Coverage is specific
-to these rules. A provider can supply a new typed kind later with its own evidence
-contract without changing matrix grouping or source navigation.
+registered Tree-sitter grammars. Lexical rules run independently of semantic providers.
+The Java and C# rules use their configured provider and its existing project context.
+Each rule defines its coverage and evidence without changing matrix grouping or
+source navigation.
 
-A page has at most 32 axes. Each query admits at most 1,024 source files for parsing,
-256 KiB per file and 8 MiB total. It considers at most 128 recognized references per
+A page has at most 32 axes. Lexical and semantic parsing each admit up to 1,024
+source files and 8 MiB per query, with a 256 KiB limit per file. It considers at most 128 recognized references per
 file and retains at most 12 source samples per cell, with a first sample guaranteed
 for each populated cell and a shared allowance of 1,024 additional samples. Coverage
-reports parsing recovery, truncation, unavailable source, ambiguous targets and misses. The HTTP route runs one query at a time outside
+reports parsing recovery, truncation, unavailable source, ambiguous targets and
+misses. The HTTP route queues lexical-only and semantic work separately outside
 publication locks. The browser discards superseded responses and uses the existing
 pinned source-window route for excerpts. Current evidence also links to Source browser.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
@@ -72,3 +74,42 @@ import-equals in both dialects, raw Rust path attributes and captured directorie
 tab characters. Six focused mutations across those paths were caught. The Chromium
 fixture uses the editor iframe sandbox and checks reveal, file and call delivery plus
 same-frame source links. A separate fixture retries a failed index-start request.
+
+## Java and C# semantic evidence
+
+The portable projector selects bounded written type and call positions. The native
+host resolves them using the configured provider's captured-source definition seam.
+Native providers verify the snapshot and return repository locations through their
+ordinary semantic transport. The matrix query uses a repository-only lookup, so a
+reported archive, virtual or dependency location contributes to coverage without
+admitting source. Evidence retains the provider context from the lookup. If the
+provider context shifts for a language during a query, the host rejects the projection.
+
+A query admits at most 24 semantic requests per file and 48 per language per page.
+Each language has four seconds to start further lookups after its first lookup.
+Client cancellation stops new lookups. A server already handling a request uses its
+existing startup and request timeouts. Replacement semantic queries wait for that
+work to finish. Lexical-only scopes can load independently. Managed provider admission
+uses the same source rules as navigation. Semantic scope changes require the current
+capture, and a superseded capture asks the reader to refresh.
+
+The mixed-language Chromium fixture exercised both managed protocols, verified type
+and call evidence, and checked external and competing destinations. The editor bridge
+fixture verified UTF-16 positions and one provider context across files. An installed
+csharp-ls smoke test resolved both a type and a call across files in a temporary .NET
+project. Workspace tests and Clippy passed, and the focused mutation run caught all
+four mutations.
+
+Installed JDT LS 1.9.0 verified a same-package type, an imported type and a cross-file
+call. After a saved edit, the next capture showed the new call and provider context.
+The distribution's launcher left the JVM running on shutdown. A temporary launcher
+that replaced itself with the JVM exited cleanly. The Java matrix and the managed
+overload and reference test both passed with OpenJDK 17 and that launcher. With
+OpenJDK 21 the matrix passed and the overload-reference test returned no references.
+The same reference failure reproduced at commit `9689358`.
+
+Review regressions cover Java files outside the configured roots, independent lexical
+admission, cast and constructor classification, and capture refresh after a saved edit.
+The Node-based Chromium fixture holds a provider lookup open while a lexical scope
+loads and a replacement semantic request waits. The installed csharp-ls smoke test
+verified a cast type, constructor and method call. Four targeted mutations were caught.

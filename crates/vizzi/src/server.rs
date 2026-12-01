@@ -72,7 +72,7 @@ pub fn router_with_definitions(
     definitions: Option<Arc<dyn crate::definitions::Provider>>,
 ) -> Router {
     let search = Arc::new(crate::question_search::QuestionSearch::new(host.clone()));
-    let structure = Arc::new(match definitions {
+    let structure = Arc::new(match definitions.clone() {
         Some(provider) => {
             crate::structural::StructureHost::with_definitions(host.clone(), provider)
         }
@@ -83,9 +83,13 @@ pub fn router_with_definitions(
         host.clone(),
         structure.clone(),
     ));
-    router_with_host(host, reviews)
+    let router = router_with_host(host, reviews)
         .merge(companion::router(investigation, search, structure, history))
-        .merge(handoffs)
+        .merge(handoffs);
+    match definitions {
+        Some(provider) => router.layer(axum::Extension(provider)),
+        None => router,
+    }
 }
 
 /// Adds comparison operations to the live workspace router without sharing status schemas.
