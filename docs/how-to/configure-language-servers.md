@@ -266,7 +266,6 @@ For a C++ project, for example:
 ./target/release/vizzi \
   --root /path/to/cpp-project \
   --workers 1 \
-  --c-family-root . \
   --syntax-language include=cpp \
   --clangd clangd \
   --compile-commands /path/to/build/compile_commands.json

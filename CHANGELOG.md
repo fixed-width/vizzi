@@ -21,6 +21,11 @@ remains in Git and the project documentation.
   statements. Follow target-typed constructors and operator tokens through the
   configured language provider.
 
+### Changed
+
+- Browse C/C++ source by default. Use `--c-family-root` to narrow capture and
+  `--syntax-language` to add outlines for ambiguous headers.
+
 ## 0.3.0 - 2026-11-28
 
 ### Added

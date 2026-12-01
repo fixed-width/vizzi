@@ -62,9 +62,8 @@ Remove managed-server options such as `pyright` or `rust-analyzer` from that fil
 Save changed buffers, launch Vizzi with `--config`, and follow calls or find references.
 VS Code supplies those results through its existing providers. It may activate a
 language extension on the first query; Vizzi does not launch another language server.
-For C/C++, keep the explicit source scopes and syntax assignments from the
-[language-server guide](configure-language-servers.md#cc-with-clangd); sharing replaces
-the semantic provider while source selection remains a Vizzi setting.
+Vizzi still applies any configured C/C++ capture limits and header syntax assignments
+when sharing the editor's language providers. See [C/C++ source settings](browse-source.md#show-cc-source).
 
 The connection file stays in VS Code's extension storage outside the project. Keep its
 credential private. Stop sharing with **Vizzi: Stop Sharing Language Providers**.

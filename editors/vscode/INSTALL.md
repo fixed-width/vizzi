@@ -134,8 +134,8 @@ port = 7474
 exclude-source = [".venv", "vendor"]
 ```
 
-For a C/C++ project, also add `c-family-root = ["."]`. Mixed C/C++ projects may need
-[header syntax assignments](https://github.com/fixed-width/vizzi/blob/main/docs/how-to/configure-language-servers.md#cc-with-clangd).
+C/C++ source is included by default. Use `c-family-root` to restrict C/C++ capture
+or [assign syntax to ambiguous headers](https://github.com/fixed-width/vizzi/blob/main/docs/how-to/browse-source.md#show-cc-source).
 
 **Open Workspace** reads this file at launch and supplies the selected project root
 and editor connection. Leave `[language-servers]` out when using shared editor analysis;
@@ -162,8 +162,8 @@ VS Code notifications.
 - **Address already in use:** set `port = 7475` in your project's `vizzi.toml` and reopen
   the workspace. Keep a stable port when returning to saved browser tasks.
 - **The browser does not open:** use the workspace address printed in Vizzi Output.
-- **A function is missing:** check the selected project and source scopes. C/C++ needs
-  `c-family-root`. See the
+- **A function is missing:** check the selected project, any capture limits, and syntax
+  assignments for ambiguous C/C++ headers. See the
   [language reference](https://github.com/fixed-width/vizzi/blob/main/docs/reference/languages.md).
 - **Definitions or references are unavailable:** save changed files, check VS Code's
   own navigation, and let Vizzi refresh its source. Shared analysis requires captured

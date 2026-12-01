@@ -78,9 +78,9 @@ are explicit metadata-only/unsupported-path records, never omitted or normalised
 another path. Native locators are private; query tokens cannot supply arbitrary paths.
 
 Both sides freeze compatible source-selection/analysis configuration. Review inventory
-covers the selected Git subtree independently of language policy. Rust/Python and
-explicit raw C/C++ assignment rules continue through existing adapters; other text
-remains source-only. In particular, LPC files are not assigned to C/C++ by extension.
+covers the selected Git subtree independently of language policy. The workspace's
+[source policy](SOURCE_POLICY.md) selects files for analysis. Other text remains
+source-only.
 Analysis reuse remains content/context/implementation bound. Policy mismatch requires
 recapture/reanalysis, not rebinding stale facts. Capture/analysis gaps remain separate
 from the content-change result.

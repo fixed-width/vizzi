@@ -124,8 +124,11 @@ set `VIZZI_NVIM_BROWSER=1` to exercise the browser's **Editor** button.
   rejects dirty or disk-divergent open documents in the workspace, validates query text,
   and rejects any editor/document/configuration/filesystem epoch change during lookup.
   Native admission checks returned target text and positions against captured source.
-  Browse-only JSON is verified by streaming saved bytes under its own file-count and
-  aggregate byte limits. The 4 MiB query and target limit applies to transmitted source.
+  Native verification streams saved bytes for C-family source and browse-only JSON.
+  Their allowances are independent of the 8,192 files and 128 MiB for other captured
+  source. C-family verification allows 131,072 files and 128 MiB, and browse-only JSON
+  allows 1,024 files and 16 MiB. The 4 MiB query and target limit applies to transmitted
+  source.
   Context identities include editor session, epoch and snapshot; old captured versions
   cannot acquire current-editor answers. This is conservative live-editor analysis;
   it cannot freeze an editor's full transitive dependency/configuration universe.

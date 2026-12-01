@@ -5,7 +5,7 @@ are separate capabilities; recognising a declaration does not imply resolving it
 
 | Capability | Python | Rust | Ruby | C/C++ |
 | --- | --- | --- | --- | --- |
-| Default source selection | `.py`, `.pyi` | `.rs` | `.rb`, `.rake`, `.gemspec`, `.ru`, Gemfile, Rakefile | Explicit C-family scopes required |
+| Default source selection | `.py`, `.pyi` | `.rs` | `.rb`, `.rake`, `.gemspec`, `.ru`, Gemfile, Rakefile | [C-family suffixes](#cc) |
 | Syntax-coloured source and declaration outlines | Supported within parser/view bounds | Supported within parser/view bounds | Modules, classes, explicit methods and constants | Raw syntax for assigned C/C++; ambiguous headers can be source-only |
 | Written-call navigation | Semantic with Pyright; otherwise name candidates | Semantic with rust-analyzer; source-local bindings and candidate fallback | Semantic with Ruby LSP; otherwise name candidates | Semantic with clangd and compilation context; candidate fallback |
 | Project-aware definitions and semantic references | Pyright provider | rust-analyzer provider | Ruby LSP; reference destinations cross-checked | clangd provider |
@@ -156,16 +156,17 @@ alongside the other supported languages in the same repository.
 
 ## C/C++
 
-Explicit scopes enable source capture and raw declaration/type outlines. Unassigned `.h`
-files can remain readable without an outline because their language is ambiguous. CUDA
-is an unavailable dialect in this implementation. Raw syntax does not consume build
-configuration. The optional clangd provider consumes a frozen compilation database or
-flags file for semantic lookup; it does not run a build to obtain one. Ordinary function
-prototypes and method declarations are admitted for navigation. Implicit constructor/operator
-calls and some generated/unsupported syntax remain outside written-call capture.
+C/C++ source capture is enabled by default. Vizzi assigns C to `.c` and C++ to
+`.cc`, `.cpp`, `.cxx`, `.C`, `.c++`, `.hh`, `.hpp`, `.hxx`, and `.h++`.
+Ambiguous headers (`.h`, `.H`) and fragments (`.inc`, `.inl`, `.ipp`, `.tpp`) are
+source-only until assigned a language. CUDA (`.cu`, `.cuh`) is source-only.
+Raw syntax works without build configuration. The optional clangd provider uses an
+existing compilation database or flags file for semantic lookup. Ordinary function
+prototypes and method declarations are available for navigation. Implicit constructor
+and operator calls and some generated or unsupported syntax fall outside written-call capture.
 
-Other languages can share `.c`/`.h` suffixes. Exclude their paths instead of treating them
-as C-family source. See [source-scope examples](../how-to/browse-source.md#show-cc-source).
+See [C/C++ source settings](../how-to/browse-source.md#show-cc-source) to narrow capture
+or assign header syntax.
 
 [Configure language servers](../how-to/configure-language-servers.md) for setup and
 project-context requirements. Returned declarations can be stubs or headers rather than
@@ -176,9 +177,9 @@ implementation bodies.
 Vizzi uses its own source policy. Capture excludes root `.git` and `target`, and
 `node_modules` at any depth. Other paths ignored by Git are not automatically excluded;
 use `--exclude-source` for virtual environments, generated source or vendor trees you
-do not want in the reading scope. Cargo lockfiles, Python project settings and enabled
-C-family compilation metadata participate in change detection. Ruby lockfiles and runtime
-selection metadata are captured as project context without execution.
+do not want in the reading scope. Cargo lockfiles and Python project settings participate
+in change detection. Ruby lockfiles and runtime selection metadata are captured as
+project context without execution.
 
 Vizzi captures `.json` files by default and colors keys, strings, numbers, booleans, and
 `null`. Comments are colored in JSON configuration files that use them. Known project
@@ -186,6 +187,8 @@ files such as `package.json` and `tsconfig.json` also supply project context.
 The live Source browser admits other JSON files in order of depth, then path, up to
 8 MiB per file, 16 MiB total, and 1,024 files. These files use resident storage,
 including when source spooling is enabled.
+`compile_commands.json` uses these same browsing limits. Managed clangd reads its
+selected compilation inputs separately.
 
 Workspace capture does not follow source-file symlinks. Unsupported encodings, parser
 recovery, deferred analysis, projection limits and missing dependency source are distinct

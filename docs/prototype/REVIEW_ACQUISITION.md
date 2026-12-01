@@ -27,11 +27,10 @@ candidate. Per-path IO gaps remain explicit. Verified absence omits that side's 
 unknown presence is never converted into absence. Source and inventory are validated
 together by the portable observation constructor.
 
-Regular files retain verified `CapturedSource` and source-only `Document` values,
-including unsupported encodings. `AnalysisNotRequested` explicitly distinguishes
-this phase from missing analyser support. No Rust, Python, C/C++ or LPC parser runs;
-there is no new worker pool or analysis-cache path. An eventual analysis bridge must
-use the existing scheduler/admission and freeze the same analysis policy on both sides.
+Regular files retain verified `CapturedSource` and source-only `Document` values
+marked `AnalysisNotRequested`, including files with unsupported encodings. An
+eventual analysis bridge must use the existing scheduler and admission policy and
+freeze the same analysis policy for both sides.
 This capture cannot be substituted for a live analysed snapshot merely because paths match.
 
 Symlink targets and canonical external-reference bytes are hashed for inventory and

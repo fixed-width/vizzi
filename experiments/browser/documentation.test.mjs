@@ -12,7 +12,7 @@ try{
   const names=cpp?['process_sample','prepare_sample','clamp_sample','apply_gain']:['greet','prepare_name','message'];
   const group=cpp?'Signal path':'Greeting',task=cpp?'Read sample processing':'Read the greeting';
   const source=join(project,'docs/tutorials','first-call-trail-'+kind);
-  const input=await workspace({source,name:kind+'-tutorial'});let host,page;if(cpp)input.sourceArguments.push('--c-family-root','.');if(kind==='python')input.sourceArguments.push('--investigation-file',join(dirname(input.cache),'state','locations.json'));
+  const input=await workspace({source,name:kind+'-tutorial'});let host,page;if(kind==='python')input.sourceArguments.push('--investigation-file',join(dirname(input.cache),'state','locations.json'));
   try{
    if(kind==='python')assert.equal(execFileSync('python3',[join(input.root,'greeting.py')],{encoding:'utf8'}).trim(),'Hello, Ada!');
    else if(kind==='ruby')assert.equal(execFileSync('ruby',[join(input.root,'greeting.rb')],{encoding:'utf8'}).trim(),'Hello, Ada!');

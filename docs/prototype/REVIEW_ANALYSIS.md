@@ -40,10 +40,10 @@ cache remains shared because facts are content/context bound.
 
 ## Selection, source and plan identity
 
-The engine's source policy selects Rust/Python and explicitly configured raw C/C++.
+The engine's source policy includes raw C/C++ analysis by default.
 Other captured review paths remain source-only with `OutsideAnalysisScope`, including
-documentation, analysis exclusions, unsupported path representations and LPC inputs
-outside selected C-family scope. Existing unassigned-header/dialect/analyser reasons
+documentation, analysis exclusions, unsupported path representations and paths
+outside the selected C-family scope. Existing unassigned-header/dialect/analyser reasons
 remain distinct. Byte inventory and analysis coverage do not have the same scope.
 
 Analysis consumes the already admitted `CapturedSource` owners. It never rereads a

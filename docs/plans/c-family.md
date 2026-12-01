@@ -1,10 +1,8 @@
 # C-family implementation and validation plan
 
 This plan sequences the [C-family policy](../prototype/C_FAMILY_POLICY.md). The policy
-is defined; stages 1 and 2 are implemented. Rust/Python remain the default capture
-scope; explicit C-family scopes analyze assigned C/C++ inputs and retain source-only
-ambiguity/dialect coverage. No stage below is
-an implicit approval to execute analyzed-project tooling.
+is defined. Stages 1 and 2 are implemented, and C-family capture now defaults to the
+workspace root. No stage below is an implicit approval to execute analyzed-project tooling.
 
 ## 1. Separate source policy from analyzer registration
 
@@ -47,8 +45,8 @@ the final test/mutation scope, scoped checks, and remaining limits.
 
 Use safe grammar wrappers, current stable compatible dependencies, and one shared
 worker budget. Establish declaration extraction on small C/C++ fixtures before
-enabling reference-corpus profiles. Keep the lpc-rs profile Rust/Python only; explicitly
-verify that its `.c`/`.h` fixtures never enter C/C++ analysis.
+enabling reference-corpus profiles. When measuring lpc-rs as a Rust/Python workload,
+exclude fixture paths that share C-family suffixes.
 
 The correctness matrix includes a header with no assignment, explicit C/C++ header
 assignments, C++ in a `.c` file, CUDA rejection, fragments, macro/conditional recovery,

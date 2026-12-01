@@ -30,7 +30,7 @@ and launch examples without starting the server or creating cache data.
 | `--pyright EXECUTABLE` | Disabled | Pyright-compatible Python stdio language server. |
 | `--ruby-lsp EXECUTABLE` | Disabled | Installed Ruby LSP executable. Uses a private bundle configuration and local gems; project add-ons are disabled. |
 | `--python-path INTERPRETER` | Server default | Python interpreter/environment; requires `--pyright`. |
-| `--clangd EXECUTABLE` | Disabled | C/C++ language server; source scopes and compilation context remain explicit. |
+| `--clangd EXECUTABLE` | Disabled | C/C++ language server. Requires existing compilation context. |
 | `--typescript-server EXECUTABLE` | Disabled | Native language server from the installed TypeScript 7 or newer `tsc` executable. |
 | `--jdtls EXECUTABLE` | Disabled | Eclipse JDT LS launcher for Java definitions and references over captured source. |
 | `--java-source-root SCOPE` | `.` | Repeatable source directory relative to `--root`. Requires `--jdtls`. |
@@ -52,13 +52,13 @@ package version.
 
 | Option | Meaning |
 | --- | --- |
-| `--c-family-root SCOPE` | Admit C-family candidate source in a relative file/directory scope. `.` selects the whole root. |
+| `--c-family-root SCOPE` | Limit C/C++ candidate source to the specified relative files or directories. The default is the whole workspace (`.`). |
 | `--syntax-language SCOPE=c` or `SCOPE=cpp` | Assign raw C/C++ syntax for a scope, including ambiguous headers. |
 | `--exclude-source SCOPE` | Exclude a file/subtree from capture across all languages. |
 
 These options are repeatable. Scopes are relative to `--root`; absolute paths and traversal
-are rejected. More specific language assignments win; conflicting assignments at the same
-scope fail startup. Flag ordering does not determine precedence. The
+are rejected. Language assignments must overlap a selected C/C++ scope. More specific
+assignments win, and conflicting assignments at the same scope fail startup. The
 [language reference](languages.md) describes the resulting coverage.
 
 ## Resource controls
