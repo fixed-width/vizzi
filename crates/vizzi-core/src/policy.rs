@@ -219,10 +219,10 @@ pub struct Assignment {
     /// Requested raw language for supported C-family candidates.
     pub language: FamilyLanguage,
 }
-/// Frozen source-selection configuration, including default suffixes and opt-in C-family scopes.
+/// Frozen source-selection configuration, including default suffixes and optional C-family limits.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PolicyConfig {
-    /// Explicitly enabled C-family candidate subtrees.
+    /// C-family file or directory scopes. An empty list selects the whole workspace.
     pub c_family_roots: Vec<String>,
     /// Excluded relative paths/subtrees, taking precedence over assignments.
     pub exclusions: Vec<String>,
@@ -287,6 +287,22 @@ pub enum Classification {
     },
 }
 impl Classification {
+    /// Whether this is a C-family source candidate, including unassigned headers and CUDA.
+    pub fn is_c_family(&self) -> bool {
+        match self {
+            Self::Assigned { language, .. } => matches!(language.as_str(), "c" | "cpp"),
+            Self::SourceOnly {
+                language, reason, ..
+            } => {
+                matches!(language.as_deref(), Some("c" | "cpp" | "cuda"))
+                    || matches!(
+                        reason,
+                        SourceOnlyReason::LanguageUnassigned | SourceOnlyReason::FragmentUnassigned
+                    )
+            }
+        }
+    }
+
     /// Whether this is generic JSON for browsing, with no project metadata role.
     pub fn is_browse_only_json(&self) -> bool {
         matches!(
@@ -322,7 +338,10 @@ impl SourcePolicy {
         config: PolicyConfig,
         available: impl IntoIterator<Item = String>,
     ) -> Result<Self, ModelError> {
-        let roots = scopes(config.c_family_roots)?;
+        let mut roots = scopes(config.c_family_roots)?;
+        if roots.is_empty() {
+            roots.insert(String::new());
+        }
         let exclusions = scopes(config.exclusions)?;
         let available: BTreeSet<_> = available.into_iter().collect();
         let mut requested = BTreeMap::new();
@@ -419,11 +438,6 @@ impl SourcePolicy {
                             .is_some_and(|suffix| !suffix.is_empty())
                     })
                     .then_some(ECMASCRIPT_PROJECT_METADATA)
-            })
-            .or_else(|| {
-                (!self.roots.is_empty()
-                    && matches!(filename, "compile_commands.json" | "compile_flags.txt"))
-                .then_some("c-project")
             });
         if let Some(language) = metadata {
             return Ok(Some(Classification::SourceOnly {

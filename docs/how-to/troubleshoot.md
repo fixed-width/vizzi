@@ -30,10 +30,10 @@ Return to the original address to recover its saved tasks.
 
 ## Source is ready but a file or function is missing
 
-Check the root and [language coverage](../reference/languages.md). C/C++ needs explicit
-source scopes. Exclusions, unsupported extensions,
-source-file symlinks, parser recovery and deferred analysis can remove or limit results.
-Macro-generated functions may not have a captured declaration to open.
+Check the root, any configured source scopes, and [language coverage](../reference/languages.md).
+Exclusions, unsupported extensions, source-file symlinks, parser recovery and deferred analysis
+can remove or limit results. Ambiguous C/C++ headers need a syntax assignment to show
+declarations, and macro-generated functions may lack a captured declaration.
 
 In the Source browser, clear path filters or expand the relevant directory. In the call
 workspace, search by a function's qualified name. Reading a repository does not require

@@ -84,7 +84,8 @@ fn mixed_review_facts_and_cache_reuse_keep_all_source_and_ownership() {
             ("a.rs", "fn before() {}"),
             ("tool.py", "def helper(): pass\n"),
             ("guide.md", "documentation\n"),
-            ("legacy.c", "LPC source stays unassigned"),
+            ("helper.c", "int helper(void) { return 0; }"),
+            ("legacy.lpc", "LPC source stays unassigned"),
         ],
     );
     let mut working = Input::files(
@@ -93,7 +94,8 @@ fn mixed_review_facts_and_cache_reuse_keep_all_source_and_ownership() {
             ("a.rs", "fn after() {}"),
             ("tool.py", "def helper(): pass\n"),
             ("guide.md", "documentation\n"),
-            ("legacy.c", "LPC source stays unassigned"),
+            ("helper.c", "int helper(void) { return 0; }"),
+            ("legacy.lpc", "LPC source stays unassigned"),
         ],
     );
     let store = ReviewStore::open(1024).unwrap();
@@ -113,9 +115,9 @@ fn mixed_review_facts_and_cache_reuse_keep_all_source_and_ownership() {
         .unwrap();
     let before = account.stats();
     let measured = candidate.analyze(&engine, &|| false).unwrap();
-    assert_eq!(measured.base.unwrap().parsed, 2);
+    assert_eq!(measured.base.unwrap().parsed, 3);
     assert_eq!(measured.working.parsed, 1);
-    assert_eq!(measured.working.cache_hits, 1);
+    assert_eq!(measured.working.cache_hits, 2);
     assert_eq!(account.stats(), before);
     let token = candidate.publish().unwrap();
     let lease = store.query(&token).unwrap();
@@ -142,6 +144,12 @@ fn mixed_review_facts_and_cache_reuse_keep_all_source_and_ownership() {
             .language,
         "python"
     );
+    assert_eq!(
+        lease.analyses(Side::Working, &path("helper.c")).unwrap()[0]
+            .context
+            .language,
+        "c"
+    );
     assert!(matches!(
         lease
             .classification(Side::Working, &path("guide.md"))
@@ -156,11 +164,11 @@ fn mixed_review_facts_and_cache_reuse_keep_all_source_and_ownership() {
     );
     assert!(
         lease
-            .analyses(Side::Working, &path("legacy.c"))
+            .analyses(Side::Working, &path("legacy.lpc"))
             .unwrap()
             .is_empty()
     );
-    assert_eq!(lease.entries().count(), 4);
+    assert_eq!(lease.entries().count(), 5);
 }
 
 #[test]

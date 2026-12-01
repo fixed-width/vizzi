@@ -5,10 +5,10 @@ The built-in registry includes `CAdapter` (`c`) and `CppAdapter` (`cpp`) from
 Tree-sitter wrappers. They perform no filesystem reads, preprocessing, compiler
 invocation, or project execution.
 
-Source policy still selects inputs. C-family scopes are opt-in; default discovery
-remains Rust/Python. `.c` selects C and recognized C++ suffixes select C++ within enabled
-scopes. Ambiguous `.h`/`.H` files require explicit assignments. CUDA and unassigned
-fragments remain source-only. An explicit assignment can select C++ for a `.c` file.
+Source policy captures C-family inputs by default. `.c` selects C and recognized C++
+suffixes select C++. Ambiguous `.h`/`.H` files and fragments are source-only until
+assigned a language. CUDA is source-only. An explicit assignment can select C++ for a
+`.c` file.
 The [policy reference](SOURCE_POLICY.md) defines precedence.
 
 ## Extracted facts

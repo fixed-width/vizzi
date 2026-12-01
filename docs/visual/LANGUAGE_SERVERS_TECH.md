@@ -84,8 +84,9 @@ new capture. Captures evicted by the catalog become outside results rather than 
 local choices. Retired external documents close in the server; semantic context includes
 known external versions. No analysis claims runtime dispatch.
 
-Native Python project metadata, Cargo lockfiles and enabled C-family build metadata are
-captured for change detection. Python stubs participate in source capture. C/C++ call
+Native Python project metadata and Cargo lockfiles are captured for change detection.
+Clangd fingerprints its compilation database or flags independently of source capture.
+Python stubs participate in source capture. C/C++ call
 facts and declaration identifiers use the shared source-position model; raw declarations
 do not become semantic bindings by name. Compilation coverage remains separate from raw
 syntax classification.

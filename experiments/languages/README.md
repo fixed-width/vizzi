@@ -117,9 +117,9 @@ python3 experiments/prototype/measure.py \
   --output /tmp/vizzi-c-family-pytorch-c10.json
 ```
 
-The explicit root assignments select raw header grammars for these samples. They do
-not import or establish compiler build configurations. Repeat the default lpc-rs run
-without C-family options and confirm the captured inventory contains only `.rs`/`.py`.
-The driver edits temporary copies and compares each incremental result with a complete
-capture using the same policy arguments. Inspect reported grammar recovery separately
-from source-only files and unsupported encoding.
+The explicit root assignments select raw header grammars for these samples. Default
+capture now includes C-family suffixes in lpc-rs. Use `--exclude-source` for LPC paths
+when comparing against the earlier Rust/Python measurements. The driver edits temporary
+copies and compares each incremental result with a complete capture using the same
+policy arguments. Inspect reported grammar recovery separately from source-only files
+and unsupported encoding.

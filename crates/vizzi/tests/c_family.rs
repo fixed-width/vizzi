@@ -44,7 +44,6 @@ fn explicit_headers_and_cpp_in_c_are_analyzed_while_cuda_ambiguous_headers_and_l
         std::fs::write(target, bytes).unwrap();
     }
     let config = PolicyConfig {
-        c_family_roots: vec![".".into()],
         exclusions: vec!["lpc".into()],
         assignments: vec![
             Assignment {
@@ -64,6 +63,7 @@ fn explicit_headers_and_cpp_in_c_are_analyzed_while_cuda_ambiguous_headers_and_l
                 language: FamilyLanguage::Cpp,
             },
         ],
+        ..Default::default()
     };
     let engine = engine(root.path(), cache.path(), config);
     let captured = engine.refresh(None, &|| false).unwrap().unwrap();

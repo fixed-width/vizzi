@@ -58,7 +58,7 @@ their × button; dismissing a message does not cancel its operation.
   type-aware calls, references and locally available dependency source.
 - [Keep saved locations between server runs](investigate-with-vscode.md) with an external
   `--investigation-file`. Visual task layouts already use browser storage.
-- [Enable C/C++ source scopes](browse-source.md#show-cc-source) for raw source browsing.
+- [Limit C/C++ capture or assign header syntax](browse-source.md#show-cc-source).
 
 Vizzi does not build the inspected project. Analysis support varies by language and
 configuration; see [language coverage](../reference/languages.md). If startup or source

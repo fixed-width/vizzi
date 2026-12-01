@@ -398,12 +398,13 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("a.rs"), "fn rust() {}").unwrap();
         std::fs::write(source.path().join("b.py"), "def python(): pass\n").unwrap();
-        std::fs::write(source.path().join("skip.h"), "ambiguous header").unwrap();
+        std::fs::write(source.path().join("shared.h"), "ambiguous header").unwrap();
         std::fs::write(source.path().join("skip.lpc"), "LPC").unwrap();
         let engine = engine(source.path(), cache.path(), 2);
         let first = engine.refresh(None, &|| false).unwrap().unwrap();
-        assert_eq!(first.measurements.files, 2);
+        assert_eq!(first.measurements.files, 3);
         assert_eq!(first.measurements.parsed, 2);
+        assert_eq!(first.measurements.source_only, 1);
         assert_eq!(
             first.snapshot.documents()[0].analyses()[0].context.language,
             "rust"
@@ -427,7 +428,7 @@ mod tests {
         assert!(!edited.measurements.reconciled);
         assert_eq!(edited.measurements.read_files, 1);
         assert_eq!(edited.measurements.parsed, 1);
-        assert_eq!(edited.measurements.retained, 1);
+        assert_eq!(edited.measurements.retained, 2);
         assert_eq!(
             edited.snapshot.documents()[1].analyses()[0].facts[0].name,
             "edited"
@@ -451,7 +452,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(renamed.measurements.read_files, 1);
-        assert_eq!(renamed.measurements.retained, 1);
+        assert_eq!(renamed.measurements.retained, 2);
         let clean = engine.refresh(None, &|| false).unwrap().unwrap();
         assert_eq!(renamed.snapshot.id(), clean.snapshot.id());
         assert_eq!(
@@ -461,7 +462,7 @@ mod tests {
                 .iter()
                 .map(|doc| doc.path())
                 .collect::<Vec<_>>(),
-            ["a.rs", "c.py"]
+            ["a.rs", "c.py", "shared.h"]
         );
     }
 

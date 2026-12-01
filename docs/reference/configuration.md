@@ -35,7 +35,7 @@ current directory. No `~`, shell-command or environment-variable expansion is pe
 | `syntax-cache-mib` | Nonnegative integer | `--syntax-cache-mib`; 0 |
 | `analysis-input-mib` | Nonnegative integer | `--analysis-input-mib`; 0 |
 | `source-spool-mib` | Nonnegative integer | `--source-spool-mib`; 0 |
-| `c-family-root` | Array of strings | Repeated `--c-family-root`; empty |
+| `c-family-root` | Array of strings | Repeated `--c-family-root`. An omitted or empty list selects the whole workspace. |
 | `exclude-source` | Array of strings | Repeated `--exclude-source`; empty |
 | `syntax-language` | Array of `"SCOPE=c"`/`"SCOPE=cpp"` strings | Repeated `--syntax-language`; empty |
 

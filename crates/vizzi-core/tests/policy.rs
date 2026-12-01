@@ -209,32 +209,19 @@ fn toml_markdown_and_json_files_are_source_only_and_respect_exclusions() {
 }
 
 #[test]
-fn c_family_project_metadata_requires_an_enabled_scope() {
-    let plain = policy(PolicyConfig::default());
-    let c_family = policy(PolicyConfig {
+fn compilation_databases_use_the_browse_json_budget_with_or_without_explicit_scopes() {
+    let default = policy(PolicyConfig::default());
+    let scoped = policy(PolicyConfig {
         c_family_roots: vec!["src".into()],
         ..PolicyConfig::default()
     });
-    assert_eq!(
-        plain.classify("compile_commands.json").unwrap(),
-        Some(Classification::SourceOnly {
-            language: Some("json".into()),
-            provenance: Provenance::Extension {
-                extension: "json".into(),
-            },
-            reason: SourceOnlyReason::AnalysisNotRequested,
-        })
-    );
-    assert_eq!(plain.classify("compile_flags.txt").unwrap(), None);
-    for path in ["compile_commands.json", "compile_flags.txt"] {
-        assert_eq!(
-            c_family.classify(path).unwrap(),
-            Some(Classification::SourceOnly {
-                language: Some("c-project".into()),
-                provenance: Provenance::ExplicitScope { scope: path.into() },
-                reason: SourceOnlyReason::ProjectMetadata,
-            }),
-            "{path}"
+    for rules in [default, scoped] {
+        assert!(
+            rules
+                .classify("compile_commands.json")
+                .unwrap()
+                .unwrap()
+                .is_browse_only_json()
         );
     }
 }
@@ -353,14 +340,13 @@ fn normalized_rules_have_stable_identity_and_conflicts_and_bad_paths_fail() {
     ] {
         assert!(p.classify(path).is_err(), "{path}");
     }
-    assert!(
+    assert_eq!(
+        p.id(),
         policy(PolicyConfig {
             c_family_roots: vec![".".into()],
             ..Default::default()
         })
-        .classify("a.c")
-        .unwrap()
-        .is_some()
+        .id()
     );
 }
 
@@ -439,6 +425,7 @@ fn specific_assignments_override_parents_and_redundant_rules_do_not_change_ident
     assert!(
         SourcePolicy::new(
             PolicyConfig {
+                c_family_roots: vec!["src".into()],
                 assignments: vec![Assignment {
                     scope: "elsewhere".into(),
                     language: FamilyLanguage::C
@@ -453,22 +440,30 @@ fn specific_assignments_override_parents_and_redundant_rules_do_not_change_ident
 
 #[test]
 fn dotfiles_are_not_suffixes_and_all_candidate_suffixes_keep_case_sensitive_meanings() {
-    let p = policy(PolicyConfig {
-        c_family_roots: vec![".".into()],
-        ..Default::default()
-    });
+    let p = policy(PolicyConfig::default());
     for path in [
         ".rs", ".py", ".c", "src/.cpp", "a.PY", "a.RS", "a.lpc", "a.",
     ] {
         assert!(p.classify(path).unwrap().is_none(), "{path}");
     }
-    for suffix in ["cc", "cpp", "cxx", "C", "c++", "hh", "hpp", "hxx", "h++"] {
+    for (suffix, language) in [
+        ("c", "c"),
+        ("cc", "cpp"),
+        ("cpp", "cpp"),
+        ("cxx", "cpp"),
+        ("C", "cpp"),
+        ("c++", "cpp"),
+        ("hh", "cpp"),
+        ("hpp", "cpp"),
+        ("hxx", "cpp"),
+        ("h++", "cpp"),
+    ] {
         assert_eq!(
             p.classify(&format!("a.{suffix}"))
                 .unwrap()
                 .unwrap()
                 .assigned_language(),
-            Some("cpp")
+            Some(language)
         );
     }
     for suffix in ["h", "H"] {

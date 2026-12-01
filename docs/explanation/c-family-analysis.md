@@ -33,15 +33,15 @@ The pinned corpora make a global extension-to-parser map unsuitable:
 
 These are file candidates, not established language assignments. In lpc-rs,
 `tests/fixtures/mudlib/std/room.c` contains LPC constructs, and the `.c`/`.h` candidates
-span fixtures, examples, and `ulib`. A rule that enables C everywhere would violate
-the project's explicit LPC exclusion. Linux also contains a small amount of C++ in
-tools/scripts; repository-wide majority voting would lose that distinction.
+span fixtures, examples, and `ulib`. Linux also contains a small amount of C++ in
+tools and scripts alongside its much larger C codebase.
 
 The [inventory report](../../experiments/languages/results/c-family-inventory-2026-11-01.json)
 records source revisions, byte counts, examples, and content-manifest hashes. The
 [reproduction procedure](../../experiments/languages/README.md#inspect-c-family-candidates)
-explains the scope. These observations motivate scoped C-family enablement, explicit
-exclusions, and source-only ambiguous headers. They are not parsing-accuracy results.
+explains the scope. Vizzi now discovers C/C++ candidates by default. Explicit scopes
+and exclusions can narrow capture in a mixed repository. Ambiguous headers remain
+source-only until assigned a language, since one header can be used by both C and C++.
 
 ## Raw exploration and configured analysis serve different needs
 

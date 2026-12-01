@@ -43,8 +43,8 @@ with the same provider-free limits as other captured calls.
 | Rust | `.rs` | Functions, types, modules, constants, statics, implementations, macro definitions | Raw source; no macro expansion, generated declarations or compiler resolution |
 | Python | `.py`, `.pyi` | Classes and functions, including methods, nested and async functions | Raw syntax with written-call candidates |
 | Ruby | `.rb`, `.rake`, `.gemspec`, `.ru`, Gemfile, Rakefile | Modules, classes, methods and constants | Raw syntax with lexical local-variable checks for bare calls |
-| C | `.c` or explicit assignment inside enabled family scopes | Function/type definitions and every typedef alias | No preprocessing, include/type resolution, or compiler configuration |
-| C++ | C++ suffix hints or explicit assignment inside enabled family scopes | C forms plus named classes/namespaces, using aliases, methods/operators with bodies | No template instantiation or overload resolution |
+| C | `.c` or explicit C assignment | Function/type definitions and every typedef alias | No preprocessing, include/type resolution, or compiler configuration |
+| C++ | C++ suffix hints or explicit C++ assignment | C forms plus named classes/namespaces, using aliases, methods/operators with bodies | No template instantiation or overload resolution |
 | JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` | Named functions, function-valued variable declarators, named classes and their methods | Raw syntax, including JSX, with written-call candidates |
 | TypeScript and TSX | `.ts`, `.mts`, `.cts`, `.tsx` | JavaScript forms plus interfaces, enums and type aliases | Distinct grammars with shared extraction and candidate behavior. See the [adapter contract](ECMASCRIPT_TECH.md). |
 | Java | `.java` | Named classes, interfaces, enums, records, annotation types, methods, and constructors | Raw syntax and written-call candidates. VS Code sharing can resolve calls and references in verified workspace source. |
@@ -63,10 +63,10 @@ remains a captured file. `syntax` describes grammar acceptance, not runtime vali
 Shared traversal generates lexical qualification, byte spans, and duplicate ambiguity.
 Unique declaration identities survive position changes in either language.
 
-The default host omits other extensions. Explicit C-family scopes capture C/C++
-candidates, ambiguous headers, fragments, and CUDA source without inventing analysis.
-Assigned C/C++ inputs now receive raw declaration analysis; ambiguous headers and CUDA
-retain source-only coverage. Notebooks and LPC remain outside scope.
+The default host captures C/C++ candidates, ambiguous headers, fragments, and CUDA
+source across the workspace. Explicit C-family scopes can narrow capture. Assigned
+C/C++ inputs receive raw declaration analysis. Unassigned headers and fragments,
+and CUDA, remain source-only. Notebook and LPC analysis are outside scope.
 Counts describe selected capture scope, not every repository file. The
 [C/C++ extraction reference](C_FAMILY_SYNTAX.md) defines exact forms, spans, and limits.
 

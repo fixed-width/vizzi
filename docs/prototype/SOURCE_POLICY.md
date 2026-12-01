@@ -6,18 +6,20 @@ apply the same frozen policy during discovery, hint verification, and event filt
 
 ## Configuration and classification
 
-`PolicyConfig` contains enabled `c_family_roots`, `exclusions`, and explicit C/C++
+`PolicyConfig` contains optional `c_family_roots`, `exclusions`, and explicit C/C++
 `assignments`. Rust, Python, Ruby, Java, JavaScript, and TypeScript (including TSX) are
 selected by default through exact filenames and suffixes defined in `vizzi_core::policy`. See the
-[language reference](../reference/languages.md) for the supported names. Family scopes
-add the candidate suffixes in [the C-family policy](C_FAMILY_POLICY.md), including
-`.c++` and `.h++`. Assigned C/C++ inputs receive [raw declaration extraction](C_FAMILY_SYNTAX.md).
+[language reference](../reference/languages.md) for the supported names. By default,
+the workspace root is the C-family scope. The [C-family policy](C_FAMILY_POLICY.md)
+lists candidate suffixes, including `.c++` and `.h++`. Assigned C/C++ inputs receive
+[raw declaration extraction](C_FAMILY_SYNTAX.md).
 Ambiguous headers, unassigned fragments, and CUDA remain source-only. An unavailable
 factory in a custom registry still preserves source without fake analysis.
 
 Project metadata is captured by exact filename as immutable, source-only input.
 `Cargo.toml` supplies [native module identity](../visual/MODULES_TECH.md). Exclusions
-apply to project metadata, and C/C++ metadata requires at least one enabled family scope.
+apply to project metadata. Compilation databases use the ordinary browse-only JSON
+policy. The optional clangd provider reads its compilation inputs separately.
 Recognized project metadata takes precedence over source filename and suffix rules.
 
 `SourcePolicy::new(config, available_languages)` validates and freezes the configuration.
@@ -44,12 +46,13 @@ attach analysis records to source-only documents.
 
 Rules match complete path components. Exclusions override assignments. CUDA cannot be
 reclassified by a general C++ assignment. More specific assignments override parent
-rules; conflicting rules at the same normalized scope fail construction. Assignments
-outside enabled family scopes fail. Capture excludes root `.git` and `target`.
+rules. Conflicting rules at the same normalized scope fail construction. Assignments must
+overlap a selected C-family scope. Capture excludes root `.git` and `target`.
 It excludes `node_modules` at every depth, including when workspaces contain several packages.
 Dotfiles such as `.rs` are not suffix matches, while `a.C` is distinct from `a.c`.
 
-Scopes use `.` for the root. They accept redundant separators, `.` components, and
+Scopes use `.` for the root. An empty C-family root list normalizes to the same policy as
+an explicit `.`. Scopes accept redundant separators, `.` components, and
 trailing separators, but reject empty input, absolute paths, traversal, backslashes,
 and drive-prefixed paths. Normalized duplicate/nested roots and exclusions collapse.
 Same-scope duplicate assignments and child assignments redundant with their effective

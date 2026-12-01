@@ -99,6 +99,7 @@ fn browse_only_json_cannot_exhaust_the_source_spool() {
         .with_spool(spool.clone())
         .unwrap();
     std::fs::write(root.path().join("a.rs"), "fn first() {}").unwrap();
+    std::fs::write(root.path().join("compile_commands.json"), b" ".repeat(64)).unwrap();
     std::fs::write(root.path().join("fixture.json"), b" ".repeat(64)).unwrap();
     let capture = directory.capture().unwrap();
     assert_eq!(
@@ -107,7 +108,11 @@ fn browse_only_json_cannot_exhaust_the_source_spool() {
             .iter()
             .map(|file| (file.path.as_str(), file.source.len()))
             .collect::<Vec<_>>(),
-        [("a.rs", 13), ("fixture.json", 64)]
+        [
+            ("a.rs", 13),
+            ("compile_commands.json", 64),
+            ("fixture.json", 64)
+        ]
     );
     assert_eq!(spool.stats().written_bytes, 13);
 }

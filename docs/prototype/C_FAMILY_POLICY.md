@@ -26,15 +26,14 @@ relationships, CUDA analysis, and variability-aware parsing are separate later w
 
 ## Capture and assignment
 
-C-family discovery is enabled for explicitly selected workspace-relative subtrees.
-Existing Rust/Python discovery remains the default. Enabling a family subtree exposes
-candidate files, including source-only headers and unsupported dialects. It does not
-assign every file in that subtree to one grammar.
+C-family discovery covers the workspace by default. An explicit list of
+workspace-relative files or directories limits C-family discovery to those scopes.
+Selected paths can contain source-only headers and unsupported dialects.
 
 Selection is deterministic and independent of directory iteration order:
 
 1. Root exclusions, symlink rules, and explicit path exclusions take precedence.
-2. Within an enabled family subtree, recognized unsupported dialects remain source-only.
+2. Within the selected C-family scope, recognized unsupported dialects remain source-only.
 3. An explicit C/C++ language assignment selects a raw grammar for matching supported
    candidates. The most specific path scope wins; conflicting assignments at the same
    scope are configuration errors. Matching uses complete path components.
@@ -48,7 +47,7 @@ root-exclusion behavior. Normalize redundant equivalent rule encodings before ha
 Unsupported dialect evidence includes a selected profile explicitly declaring CUDA,
 even when the filename ends in `.c` or `.cpp`.
 
-| Candidate suffix | Raw assignment within an enabled family subtree |
+| Candidate suffix | Raw assignment within the selected scope |
 | --- | --- |
 | `.c` | C, with extension provenance |
 | `.cc`, `.cpp`, `.cxx`, `.C`, `.c++` | C++, with extension provenance |
@@ -60,9 +59,8 @@ even when the filename ends in `.c` or `.cpp`.
 An explicit assignment can override a supported suffix hint, for example C++ for a
 `.c` input. It cannot override an exclusion or silently turn a recognized CUDA input
 into ordinary C++. Other extensions remain outside this delivery. `.lpc` is excluded.
-LPC can also use `.c` and `.h`; the lpc-rs reference profile never enables C-family
-analysis. Mixed repositories can exclude LPC paths before any suffix/profile assignment.
-Do not identify an LPC subtree by repository name or by trying several grammars.
+LPC can also use `.c` and `.h`. Exclude LPC paths to keep them outside C-family
+discovery. Any future LPC support should require explicit configuration.
 
 A header is never classified by its nearest `.c`/`.cpp` filename, the repository's
 majority language, or whichever grammar reports fewer errors. Raw assignment remains
@@ -70,11 +68,11 @@ explicit when evidence is ambiguous. Missing profiles do not trigger compiler pr
 
 | Example | Required result |
 | --- | --- |
-| lpc-rs reference profile, `tests/fixtures/mudlib/std/room.c` | Outside C-family scope; no C analysis |
-| Enabled subtree, `src/a.c` | Raw C, extension provenance, unknown build coverage |
-| Enabled subtree, `include/shared.h`, no assignment | Captured source-only, language unassigned |
+| `tests/fixtures/mudlib/std/room.c`, with `tests/fixtures/mudlib` excluded | Outside capture scope |
+| `src/a.c`, default policy | Raw C, extension provenance, unknown build coverage |
+| `include/shared.h`, no assignment | Captured source-only, language unassigned |
 | Same header with an explicit C++ assignment | Raw C++ with rule provenance; no preprocessing claim |
-| Enabled subtree, `kernel.cu`, a general C++ assignment | Source-only CUDA; assignment does not erase dialect |
+| `kernel.cu`, a general C++ assignment | Source-only CUDA |
 | `a.c`, explicitly selected profile declaring C++ | Raw C++ language hint; configured results require a separate analysis |
 
 ## Source-only files and visible coverage

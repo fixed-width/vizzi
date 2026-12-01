@@ -70,6 +70,18 @@ impl Fixture {
         )
         .unwrap();
     }
+    fn recapture(&mut self) {
+        self.snapshot = Engine::new(
+            Directory::open(&self.root).unwrap(),
+            Cache::new(self.directory.path().join("cache")),
+            1,
+        )
+        .unwrap()
+        .refresh(None, &|| false)
+        .unwrap()
+        .unwrap()
+        .snapshot;
+    }
     fn provider(&self) -> Servers {
         Servers::new(
             self.root.clone(),
@@ -1046,22 +1058,18 @@ fn metadata(
 }
 
 #[test]
-fn editor_verifies_large_browse_only_json_before_and_after_a_lookup() {
+fn editor_verifies_an_unused_compilation_database_before_and_after_a_lookup() {
     let mut fixture = Fixture::new();
-    let path = fixture.root.join("fixture.json");
+    let path = fixture.root.join("compile_commands.json");
     let mut bytes = vec![b' '; 4 * 1024 * 1024 + 1];
     fs::write(&path, &bytes).unwrap();
-    fixture.snapshot = Engine::new(
-        Directory::open(&fixture.root).unwrap(),
-        Cache::new(fixture.directory.path().join("cache")),
-        1,
-    )
-    .unwrap()
-    .refresh(None, &|| false)
-    .unwrap()
-    .unwrap()
-    .snapshot;
-    assert!(fixture.snapshot.file_by_path("fixture.json").is_some());
+    fixture.recapture();
+    assert!(
+        fixture
+            .snapshot
+            .file_by_path("compile_commands.json")
+            .is_some()
+    );
     let call = fixture.call();
     let provider = fixture.provider();
     let response = fixture.answer();
@@ -1082,6 +1090,51 @@ fn editor_verifies_large_browse_only_json_before_and_after_a_lookup() {
             .contains("match saved files")
     );
     peer.finish();
+}
+
+#[test]
+fn editor_verifies_a_large_c_family_inventory_during_other_language_lookups() {
+    let mut fixture = Fixture::new();
+    let headers = fixture.root.join("include");
+    fs::create_dir(&headers).unwrap();
+    let header = headers.join("0000.h");
+    fs::write(&header, b"").unwrap();
+    for index in 1..8192 {
+        fs::hard_link(&header, headers.join(format!("{index:04}.h"))).unwrap();
+    }
+    let large_header = headers.join("large.h");
+    let mut bytes = vec![b' '; 4 * 1024 * 1024 + 1];
+    fs::write(&large_header, &bytes).unwrap();
+    fs::write(fixture.root.join("worker.cpp"), "void worker() {}").unwrap();
+    fixture.recapture();
+    assert_eq!(fixture.snapshot.documents().len(), 8195);
+
+    let call = fixture.call();
+    let provider = fixture.provider();
+    let response = fixture.answer();
+    let peer = Peer::start(&fixture, move |_| frame(response));
+    assert!(provider.resolve(fixture.snapshot.clone(), &call).is_ok());
+    peer.finish();
+
+    let response = fixture.answer();
+    bytes[0] = b'/';
+    let peer = Peer::start(&fixture, move |_| {
+        fs::write(large_header, bytes).unwrap();
+        frame(response)
+    });
+    assert!(
+        provider
+            .resolve(fixture.snapshot.clone(), &call)
+            .unwrap_err()
+            .contains("match saved files")
+    );
+    peer.finish();
+    assert!(
+        provider
+            .resolve(fixture.snapshot.clone(), &call)
+            .unwrap_err()
+            .contains("match saved files")
+    );
 }
 
 #[test]

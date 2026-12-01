@@ -25,19 +25,19 @@ fn expanding_an_empty_snapshot_discovers_unhinted_headers() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("a.h"), "struct A;").unwrap();
-    let initial = engine(root.path(), cache.path(), PolicyConfig::default())
-        .refresh(None, &|| false)
-        .unwrap()
-        .unwrap();
-    assert!(initial.snapshot.documents().is_empty());
-    let expanded_engine = engine(
+    let initial = engine(
         root.path(),
         cache.path(),
         PolicyConfig {
-            c_family_roots: vec![".".into()],
+            c_family_roots: vec!["include".into()],
             ..Default::default()
         },
-    );
+    )
+    .refresh(None, &|| false)
+    .unwrap()
+    .unwrap();
+    assert!(initial.snapshot.documents().is_empty());
+    let expanded_engine = engine(root.path(), cache.path(), PolicyConfig::default());
     let expanded = expanded_engine
         .refresh_scoped(
             Some(&initial.snapshot),
@@ -155,18 +155,18 @@ fn reducing_scope_discovers_removal_without_losing_raw_analysis() {
     let cache = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("a.rs"), "fn rust() {}").unwrap();
     std::fs::write(root.path().join("b.h"), "struct Header;").unwrap();
-    let initial = engine(
+    let initial = engine(root.path(), cache.path(), PolicyConfig::default())
+        .refresh(None, &|| false)
+        .unwrap()
+        .unwrap();
+    let reduced_engine = engine(
         root.path(),
         cache.path(),
         PolicyConfig {
-            c_family_roots: vec![".".into()],
+            c_family_roots: vec!["include".into()],
             ..Default::default()
         },
-    )
-    .refresh(None, &|| false)
-    .unwrap()
-    .unwrap();
-    let reduced_engine = engine(root.path(), cache.path(), PolicyConfig::default());
+    );
     let reduced = reduced_engine
         .refresh_scoped(
             Some(&initial.snapshot),
@@ -240,12 +240,7 @@ fn cli_scopes_are_repeatable_and_invalid_assignments_fail_at_startup() {
     assert_eq!(status["measurements"]["analyzed"], 3);
     assert_eq!(status["measurements"]["source_only"], 0);
     for options in [
-        vec![
-            "--c-family-root",
-            "include",
-            "--syntax-language",
-            "include=c",
-        ],
+        vec!["--syntax-language", "include=cpp"],
         vec!["--port", "0"],
     ] {
         let output = run(&options);
@@ -268,7 +263,12 @@ fn cli_scopes_are_repeatable_and_invalid_assignments_fail_at_startup() {
     assert!(!run(&["--port", "70000"]).status.success());
     for options in [
         vec!["--c-family-root"],
-        vec!["--syntax-language", "include=cpp"],
+        vec![
+            "--c-family-root",
+            "b.c++",
+            "--syntax-language",
+            "include=cpp",
+        ],
         vec![
             "--c-family-root",
             "include",

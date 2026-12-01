@@ -96,25 +96,23 @@ explains notes, editor handoff and optional persistence.
 
 ## Show C/C++ source
 
-Enable capture for a relative source scope when starting the server:
+Vizzi captures C/C++ source by default. To give ambiguous headers an outline,
+assign their language when starting the server:
 
 ```sh
 ./target/release/vizzi \
   --root /path/to/project \
   --workers 1 \
-  --c-family-root src \
-  --syntax-language src/include=cpp \
+  --syntax-language include=cpp \
   --exclude-source src/vendor
 ```
 
-Use `.` for the whole project. The syntax assignment chooses raw C or C++ for ambiguous
-source such as headers. Unassigned `.h` files remain source-only; unsupported dialects
-such as CUDA are identified. Exclusions apply to all languages.
+Unassigned `.h` files and unsupported dialects such as CUDA remain readable as plain
+source. To limit C/C++ capture, pass one or more scopes, such as `--c-family-root src`
+and `--c-family-root include`. Use `.` to select the whole project. Exclusions apply to
+all languages.
 
-These are relative paths under `--root`, not revisions or arbitrary host paths. Repeat
-options to add scopes. No compiler, compilation database, build or project script is
-invoked. The outlines describe raw syntax rather than a configured compiler view.
+Scopes are relative to `--root`. Raw outlines work without a compiler or build configuration.
 
-Check the [language coverage table](../reference/languages.md) before relying on navigation.
-Some unrelated languages also use `.c`/`.h`; exclude those directories rather than
-classifying them as C/C++.
+Some unrelated languages also use `.c` and `.h`. Use `--exclude-source` for those
+directories. See the [language coverage table](../reference/languages.md) for navigation limits.

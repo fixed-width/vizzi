@@ -18,8 +18,28 @@ use vizzi_core::{
 
 const FRAME: usize = 16 * 1024 * 1024;
 const FILE_BYTES: usize = 4 * 1024 * 1024;
+const WORKSPACE_FILES: usize = 8192;
+const C_FAMILY_FILES: usize = 128 * 1024;
 const WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
 const RESULTS: usize = 256;
+
+struct VerificationAllowance {
+    files: usize,
+    bytes: usize,
+}
+impl VerificationAllowance {
+    fn charge(&mut self, bytes: usize) -> Result<(), String> {
+        self.files = self
+            .files
+            .checked_sub(1)
+            .ok_or("Editor workspace exceeds file allowance")?;
+        self.bytes = self
+            .bytes
+            .checked_sub(bytes)
+            .ok_or("Editor workspace exceeds byte allowance")?;
+        Ok(())
+    }
+}
 
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -111,7 +131,7 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-fn browse_json_matches(path: &Path, doc: &Document) -> Result<bool, String> {
+fn streamed_source_matches(path: &Path, doc: &Document) -> Result<bool, String> {
     let limit = doc.bytes().saturating_add(1) as u64;
     let mut disk = BufReader::new(open_regular(path)?.take(limit));
     let mut verifier = doc.captured().verifier();
@@ -290,33 +310,37 @@ impl Bridge {
         Ok(())
     }
     fn verify(&self, snapshot: &Snapshot) -> Result<(), String> {
-        let browse_files = snapshot
-            .documents()
-            .iter()
-            .filter(|doc| doc.classification().is_browse_only_json())
-            .count();
-        if snapshot.documents().len() - browse_files > 8192 || browse_files > BROWSE_JSON_FILES {
-            return Err("Editor workspace exceeds file allowance".into());
-        }
-        let mut total = 0usize;
-        let mut browse_total = 0usize;
+        let mut source = VerificationAllowance {
+            files: WORKSPACE_FILES,
+            bytes: WORKSPACE_BYTES,
+        };
+        let mut c_family = VerificationAllowance {
+            files: C_FAMILY_FILES,
+            bytes: WORKSPACE_BYTES,
+        };
+        let mut browse_json = VerificationAllowance {
+            files: BROWSE_JSON_FILES,
+            bytes: BROWSE_JSON_BYTES,
+        };
         for doc in snapshot.documents() {
-            let browse_json = doc.classification().is_browse_only_json();
-            let (charged, limit) = if browse_json {
-                (&mut browse_total, BROWSE_JSON_BYTES)
+            let classification = doc.classification();
+            let allowance = if classification.is_browse_only_json() {
+                &mut browse_json
+            } else if classification.is_c_family() {
+                &mut c_family
             } else {
-                (&mut total, WORKSPACE_BYTES)
+                &mut source
             };
-            *charged = charged.saturating_add(doc.bytes());
-            if *charged > limit {
-                return Err("Editor workspace exceeds byte allowance".into());
-            }
+            allowance.charge(doc.bytes())?;
+        }
+        for doc in snapshot.documents() {
+            let classification = doc.classification();
             let path = self.root.join(doc.path());
             if path.canonicalize().map_err(|e| e.to_string())? != path {
                 return Err("Editor source path changed or uses a symlink".into());
             }
-            let matches = if browse_json {
-                browse_json_matches(&path, doc)?
+            let matches = if classification.is_browse_only_json() || classification.is_c_family() {
+                streamed_source_matches(&path, doc)?
             } else {
                 let current = read_file(&path, FILE_BYTES)?;
                 let captured = doc

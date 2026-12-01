@@ -7,8 +7,8 @@ for language analysis in Python or C/C++.
 One host can configure rust-analyzer, Pyright, Ruby LSP, clangd, JDT LS, csharp-ls
 and the native TypeScript server together. Server selection uses
 the captured document's language, including in mixed-language repositories. Existing
-`--rust-analyzer` launches remain compatible. Python, Ruby and C-family providers are explicitly
-configured with `--pyright`, `--ruby-lsp` and `--clangd`; C-family capture scopes remain explicit.
+`--rust-analyzer` launches remain compatible. Configure Python, Ruby and C-family providers
+with `--pyright`, `--ruby-lsp` and `--clangd`.
 Standalone JavaScript and TypeScript use `--typescript-server` with an installed
 TypeScript 7 or newer `tsc` executable. Their project settings come from the capture.
 
