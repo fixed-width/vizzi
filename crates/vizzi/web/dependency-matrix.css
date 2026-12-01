@@ -1,0 +1,72 @@
+* { box-sizing:border-box; }
+body { margin:0; font:13px "Noto Sans","DejaVu Sans",sans-serif; color:var(--text); background:var(--background); }
+main { max-width:1500px; margin:auto; padding:24px 22px 32px; }
+h1 { margin:0; font-size:26px; font-weight:700; letter-spacing:-.025em; }
+h2 { margin:0; font-size:16px; }
+.description { margin:5px 0 16px; color:var(--muted); }
+button,input,select { font:inherit; color:var(--text); }
+button,input,select { min-height:28px; border:1px solid var(--border); border-radius:4px; padding:4px 8px; background:var(--paper); }
+button { cursor:pointer; }
+button:hover:not(:disabled) { background:var(--hover); }
+button:disabled { opacity:.5; cursor:default; }
+:where(button,input,select,a,summary,[tabindex]):focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+a { color:var(--link); }
+.matrix-controls,.matrix-controls form,.matrix-pages { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.matrix-controls { justify-content:space-between; margin-bottom:12px; }
+#directory { width:min(44vw,320px); }
+#matrix-error { padding:8px 12px; margin:0 0 12px; color:var(--error-text); background:var(--error-bg); border:1px solid var(--error-border); border-radius:4px; }
+.matrix-layout:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,28%); gap:12px; align-items:start; }
+.matrix-panel,.matrix-evidence { min-width:0; border:1px solid var(--border); border-radius:6px; background:var(--paper); overflow:hidden; }
+.matrix-legend,.matrix-pages { padding:9px 12px; }
+.matrix-legend { display:flex; gap:8px 16px; justify-content:space-between; flex-wrap:wrap; color:var(--muted); }
+.legend-cycle { display:inline-block; width:11px; height:11px; border:2px solid var(--warning-text); vertical-align:-1px; border-radius:2px; }
+.matrix-scroll { overflow:auto; max-height:clamp(280px,61vh,780px); min-height:44px; border-block:1px solid var(--faint-border); }
+.matrix-scroll:focus-visible { outline-offset:-2px; }
+.matrix-scroll > p { margin:12px; color:var(--muted); }
+.matrix-grid { border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; }
+.matrix-grid :is(th,td) { border-right:1px solid var(--faint-border); border-bottom:1px solid var(--faint-border); }
+.matrix-grid :is(th,td):last-child { border-right-color:var(--border); }
+.matrix-grid tr:last-child td { border-bottom-color:var(--border); }
+.matrix-grid th { background:var(--surface); }
+.matrix-grid thead th { position:sticky; top:0; z-index:2; vertical-align:bottom; padding:4px; height:110px; }
+.matrix-grid thead th:first-child { left:0; z-index:3; text-align:left; color:var(--muted); padding:8px; }
+.matrix-grid tbody th { position:sticky; left:0; z-index:1; width:clamp(104px,24vw,200px); min-width:clamp(104px,24vw,200px); padding:2px 6px; text-align:left; }
+.matrix-grid .axis { font:12px ui-monospace,"DejaVu Sans Mono",monospace; font-weight:500; color:var(--text); }
+.matrix-grid button.axis { color:var(--link); text-decoration:underline; text-underline-offset:3px; min-height:0; border:0; padding:2px; border-radius:2px; background:transparent; }
+.matrix-grid button.axis:hover { background:var(--hover); }
+.matrix-grid tbody .axis { display:block; max-width:calc(clamp(104px,24vw,200px) - 14px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.matrix-grid thead .axis { writing-mode:vertical-rl; transform:rotate(180deg); display:block; margin:auto; max-height:102px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.matrix-grid td { width:42px; min-width:42px; height:34px; padding:2px; text-align:center; }
+.matrix-grid tbody tr:nth-child(even) td { background:var(--background); }
+.matrix-grid td.diagonal { background:repeating-linear-gradient(135deg,var(--surface) 0 1px,var(--paper) 1px 5px) !important; }
+.matrix-grid td button { width:100%; height:100%; min-height:28px; padding:0 2px; border:1px solid transparent; font:inherit; font-weight:650; color:var(--selected-text); background:var(--selected-bg); border-radius:3px; }
+.matrix-grid td button[data-cycle] { border:2px solid var(--warning-text); }
+.matrix-grid td button[aria-pressed="true"] { color:var(--on-accent); background:var(--accent-fill); }
+.matrix-grid td button:focus-visible { position:relative; outline-offset:0; z-index:1; }
+.matrix-pages { justify-content:flex-end; }
+#matrix-coverage { padding:8px 12px; border-top:1px solid var(--faint-border); }
+#matrix-coverage summary { cursor:pointer; font-weight:650; }
+#matrix-coverage p,.matrix-evidence p { margin:7px 0 10px; color:var(--muted); }
+#coverage-table { overflow:auto; }
+#coverage-table table { border-collapse:collapse; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#coverage-table :is(th,td) { padding:4px 10px; text-align:right; border-bottom:1px solid var(--faint-border); }
+#coverage-table tr > :first-child { text-align:left; padding-left:0; }
+.matrix-evidence { padding:14px; max-height:clamp(280px,73vh,940px); overflow:auto; }
+.matrix-evidence h2, #evidence-status, #evidence-list { overflow-wrap:anywhere; }
+#evidence-list { margin:0; padding:0; list-style:none; }
+#evidence-list li { padding:9px 0; border-top:1px solid var(--faint-border); }
+#evidence-list :is(a,code,span) { display:block; }
+#evidence-list span { margin-top:2px; color:var(--muted); }
+#evidence-list code { margin-top:4px; white-space:pre-wrap; }
+#evidence-list [hidden] { display:none; }
+.evidence-location { text-align:left; padding:2px 4px; margin-left:-4px; border-color:transparent; color:var(--link); overflow-wrap:anywhere; }
+.evidence-preview { margin-top:8px; }
+.evidence-preview pre { padding:6px 0; margin:0 0 6px; overflow:auto; background:var(--background); }
+#evidence-list .evidence-preview pre span { margin:0; padding:2px 6px; color:var(--text); width:max-content; min-width:100%; }
+#evidence-list .evidence-preview .reference-line { background:var(--selected-bg); color:var(--selected-text); }
+@media(max-width:780px) {
+  main { padding:18px 12px 24px; }
+  .matrix-layout:not([hidden]) { grid-template-columns:minmax(0,1fr); }
+  .matrix-scroll { max-height:58vh; }
+  .matrix-evidence { max-height:none; }
+}

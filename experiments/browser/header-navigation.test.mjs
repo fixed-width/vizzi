@@ -19,14 +19,14 @@ try {
  page.on('pageerror',error=>errors.push(error.message));
  if(process.argv.includes('--source-assets'))await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  const html={'/':'index.html','/workspace':'visual.html','/review':'review.html','/explore':'index.html','/investigate':'companion.html'};
+  const html={'/':'index.html','/workspace':'visual.html','/review':'review.html','/dependency-matrix':'dependency-matrix.html','/explore':'index.html','/investigate':'companion.html'};
   const file=html[path]??(/^\/[a-z-]+\.(?:js|css)$/.test(path)?path.slice(1):null);
   if(!file)return route.continue();
   await route.fulfill({contentType:file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript',body:await readFile('crates/vizzi/web/'+file,'utf8')});
  });
  await page.goto(host.url);
  await page.waitForFunction(()=>document.querySelector('#snapshot')?.textContent.length===8);
- const modes=[['Source browser','/','source'],['Call workspace','/workspace','calls'],['Review changes','/review','review'],['Saved locations','/investigate#saved','locations']];
+ const modes=[['Source browser','/','source'],['Call workspace','/workspace','calls'],['Dependency matrix','/dependency-matrix','matrix'],['Review changes','/review','review'],['Saved locations','/investigate#saved','locations']];
  async function checkHeader(mode){
   const navigation=page.getByRole('navigation',{name:'View modes',exact:true});
   await navigation.waitFor({timeout:5000});
@@ -292,5 +292,5 @@ try {
  await page.locator('#file-title').getByText('Choose a file',{exact:true}).waitFor();
  assert.equal(await search.inputValue(),'retained_match');
  assert.deepEqual(errors,[]);
- console.log('shared header: four-view navigation, source and task restoration, missing source, settings, keyboard dismissal, theme persistence and narrow layout');
+ console.log('shared header: five-view navigation, source and task restoration, missing source, settings, keyboard dismissal, theme persistence and narrow layout');
 }finally{await chrome?.close();await host?.close();await input.close();}

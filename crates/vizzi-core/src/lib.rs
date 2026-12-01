@@ -8,6 +8,7 @@ mod captured_source;
 pub mod coloring;
 pub mod comparison;
 mod csharp;
+pub mod dependency_matrix;
 pub mod discovery;
 mod document_coloring;
 mod ecmascript;

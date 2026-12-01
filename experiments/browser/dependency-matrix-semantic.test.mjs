@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { browser, buildHost, startHost, workspace } from './support.mjs';
+
+if (process.platform === 'win32') process.exit(0);
+if (!process.argv.includes('--no-build')) buildHost();
+
+const tools = await mkdtemp(join(tmpdir(), 'vizzi-matrix-servers-'));
+const jdtls = join(tools, 'jdtls');
+const csharp = join(tools, 'csharp-ls');
+const server = fileURLToPath(new URL('./fixtures/dependency-matrix-server.mjs', import.meta.url));
+const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+let input, host, chrome;
+try {
+  for (const [executable, language] of [[jdtls, 'java'], [csharp, 'csharp']]) {
+    const command = [process.execPath, server, language, tools].map(quote).join(' ');
+    await writeFile(executable, '#!/bin/sh\nexec ' + command + '\n');
+    await chmod(executable, 0o700);
+  }
+  input = await workspace({
+    sourceArguments: ['--jdtls', jdtls, '--java-source-root', 'app', '--java-source-root', 'lib', '--csharp-ls', csharp],
+    files: {
+      'Matrix.csproj': '<Project />',
+      '00-outside/Outside.java': 'class Outside { Service field; }',
+      'app/Main.java': 'import lib.Service; class Main { /* 😀 */ Service obj; External foreign; Ambiguous uncertain; void run() { obj.work(); } }',
+      'app/Main.cs': 'using T = Lib.Service; class Main { T obj; External foreign; void Run() { obj.Work(); } }',
+      'lib/Service.java': 'package lib; class Service { void work() {} }',
+      'lib/Other.java': 'package lib; class Other {}',
+      'lib/Service.cs': 'namespace Lib; class Service { void Work() {} }',
+      'lexical/entry.ts': "import './target.ts';",
+      'lexical/target.ts': '',
+      'slow/Slow.cs': 'class Slow { SlowService field; }',
+    },
+  });
+  host = await startHost(input, 1);
+  chrome = await browser({ desktopBus: false });
+  const page = await chrome.newPage({ viewport: { width: 1200, height: 850 } });
+  page.setDefaultTimeout(10000);
+  const matrixResponse = () => page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/dependency-matrix' && response.status() !== 429);
+  const go = async scope => {
+    await page.getByLabel('Directory', { exact: true }).fill(scope);
+    await page.getByRole('button', { name: 'Go', exact: true }).click();
+  };
+
+  const matrix = matrixResponse();
+  await page.goto(host.url + '/dependency-matrix');
+  const response = await matrix;
+  assert.equal(response.status(), 200);
+  const data = await response.json();
+  assert.deepEqual(data.semantic_errors, {});
+  const appToLib = data.cells.find(cell => data.axes[cell.row].label === 'app' && data.axes[cell.column].label === 'lib');
+  assert.deepEqual(appToLib.kinds, { java_type: 2, java_call: 1, c_sharp_type: 1, c_sharp_call: 1 });
+  assert.ok(appToLib.evidence.every(item => /^[0-9a-f]{64}$/.test(item.semantic_context)));
+  assert.equal(data.coverage.java.unsupported, 1);
+  assert.equal(data.coverage.java.ambiguous, 1);
+  assert.equal(data.coverage.csharp.external, 1);
+  assert.equal(data.coverage.java.external, 1);
+  const originalCell = page.getByRole('button', { name: 'app → lib, 5 references' });
+  await originalCell.click();
+  await page.locator('#evidence-list').getByText('C# call, language-server definition', { exact: true }).waitFor();
+  await page.locator('#evidence-list').getByText('Java call, language-server definition', { exact: true }).waitFor();
+
+  await writeFile(join(tools, 'enable'), '');
+  await go('slow');
+  const deadline = Date.now() + 5000;
+  while (!(await stat(join(tools, 'started')).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  }))) {
+    assert.ok(Date.now() < deadline, 'The slow language-server query did not start');
+    await pause(20);
+  }
+  await go('lexical');
+  await page.getByRole('button', { name: 'entry.ts → target.ts, 1 reference', exact: true }).waitFor({ timeout: 5000 });
+  const endpoint = (snapshot, scope) => host.url + '/api/dependency-matrix?' +
+    new URLSearchParams({ snapshot, scope });
+  let settled = false;
+  const waiting = fetch(endpoint(data.snapshot, 'app')).finally(() => { settled = true; });
+  await pause(1800);
+  assert.equal(settled, false, 'A semantic scope should wait for the busy provider');
+  await writeFile(join(tools, 'release'), '');
+  assert.equal((await waiting).status, 200);
+
+  await go('.');
+  await originalCell.waitFor();
+  await writeFile(join(input.root, 'lexical', 'extra.ts'), '');
+  const refresh = page.getByRole('button', { name: 'Refresh to latest', exact: true });
+  await refresh.waitFor();
+  const retained = await fetch(endpoint(data.snapshot, 'lexical'));
+  assert.equal(retained.status, 200);
+  assert.deepEqual((await retained.json()).axes.map(axis => axis.label), ['entry.ts', 'target.ts']);
+  const stale = matrixResponse();
+  await go('app');
+  assert.equal((await stale).status(), 409);
+  await page.getByRole('alert').getByText('Refresh the matrix to analyze current source', { exact: false }).waitFor();
+  assert.equal(await originalCell.count(), 1);
+  const replacement = matrixResponse();
+  await refresh.click();
+  const updated = await replacement;
+  assert.equal(updated.status(), 200);
+  assert.notEqual((await updated.json()).snapshot, data.snapshot);
+
+  console.log('Java and C# matrix: configured roots, mixed evidence, cancelled lookup replacement and retained capture refresh');
+} finally {
+  await writeFile(join(tools, 'release'), '');
+  await chrome?.close();
+  await host?.close();
+  await input?.close();
+  await rm(tools, { recursive: true, force: true });
+}

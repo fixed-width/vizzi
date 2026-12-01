@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use vizzi_core::{
-    model::Snapshot,
+    model::{Document, Snapshot},
     structure::{CallLookup, Symbol},
 };
 
@@ -36,6 +36,19 @@ pub struct Answer {
 }
 /// An editor-neutral definition seam over one immutable source observation.
 pub trait Provider: Send + Sync {
+    /// Whether this provider resolves written positions in this captured document.
+    fn supports_repository_definitions(&self, _document: &Document) -> bool {
+        false
+    }
+    /// Resolves a captured byte position without admitting external dependency source.
+    fn repository_definition(
+        &self,
+        _snapshot: Arc<Snapshot>,
+        _path: &str,
+        _byte: usize,
+    ) -> Result<Answer, String> {
+        Err("Repository definition analysis is unavailable for this language".into())
+    }
     /// Finds semantic references to a captured declaration identifier.
     fn references(
         &self,

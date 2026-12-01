@@ -22,6 +22,7 @@ use vizzi_core::{
 
 type ApiError = (StatusCode, String);
 mod companion;
+mod dependency_matrix;
 mod handoff;
 mod review;
 
@@ -71,7 +72,7 @@ pub fn router_with_definitions(
     definitions: Option<Arc<dyn crate::definitions::Provider>>,
 ) -> Router {
     let search = Arc::new(crate::question_search::QuestionSearch::new(host.clone()));
-    let structure = Arc::new(match definitions {
+    let structure = Arc::new(match definitions.clone() {
         Some(provider) => {
             crate::structural::StructureHost::with_definitions(host.clone(), provider)
         }
@@ -82,9 +83,13 @@ pub fn router_with_definitions(
         host.clone(),
         structure.clone(),
     ));
-    router_with_host(host, reviews)
+    let router = router_with_host(host, reviews)
         .merge(companion::router(investigation, search, structure, history))
-        .merge(handoffs)
+        .merge(handoffs);
+    match definitions {
+        Some(provider) => router.layer(axum::Extension(provider)),
+        None => router,
+    }
 }
 
 /// Adds comparison operations to the live workspace router without sharing status schemas.
@@ -104,6 +109,10 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/inspection", get(inspection))
         .route("/", get(source_browser))
         .route("/workspace", get(visual_workspace))
+        .route("/api/dependency-matrix", get(dependency_matrix::load))
+        .route("/dependency-matrix", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/dependency-matrix.html")) }))
+        .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
+        .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))
         .route("/visual.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/visual.css")) }))
         .route("/reflow.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/reflow.js")) }))
         .route("/reflow-text.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/reflow-text.js")) }))

@@ -3,10 +3,11 @@
 For contributors maintaining Vizzi's shared browser interface.
 
 The shared navigation row places the Vizzi home link before **Source browser**, **Call
-workspace**, **Review changes**, and **Saved locations**, followed by the **Settings** cog. The
+workspace**, **Dependency matrix**, **Review changes**, and **Saved locations**, followed by the
+**Settings** cog. The
 current view is visibly selected and exposed with `aria-current="page"`. Links navigate
 in the same tab. Source browser opens at the launch URL and at `/explore`. Call workspace
-opens at `/workspace`. A newly opened VS Code tab also defaults to Source browser when
+opens at `/workspace`. Dependency matrix opens at `/dependency-matrix`. A newly opened VS Code tab also defaults to Source browser when
 no specific destination was requested. Opening the tab is confirmed as soon as the header
 is visible. Opening a specific file waits for captured source and space in the code pane.
 Saved locations opens `/investigate#saved`. The bare `/investigate` route shows the same view.
@@ -40,7 +41,7 @@ On wide screens, navigation sits between the brand and Settings. On narrow scree
 wraps onto its own row; actions wrap independently. Links, menus and settings stay inside
 the viewport and retain visible keyboard focus. The header must not cover source controls.
 
-Validate real navigation through all four modes, theme persistence, task restoration,
+Validate real navigation through all five modes, theme persistence, task restoration,
 keyboard/menu behaviour, narrow layouts and both colour schemes. Exercise the shared module
 through its rendered interface, including its extra-settings seam.
 

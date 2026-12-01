@@ -1,0 +1,33 @@
+# Inspect dependencies between files and directories
+
+Open **Dependency matrix** from the workspace header. Find the referencing file or
+directory on the left and the destination along the top. A count is the number of
+observed written references. A diagonal count shows matches within that file or directory.
+
+1. Select a directory label to see its immediate children. Use **Up** to return,
+   or enter a captured path in **Directory** and select **Go**. Use **Previous** and
+   **Next** for additional rows and columns in the same directory.
+2. Choose **By dependency** to put destinations first where possible. An outline
+   marks links that participate in an observed cycle. Expand a directory to check
+   its individual files. A cycle between directories can involve different files
+   on each side.
+3. Select a count to see the relationship types and a sample of the source behind it.
+   Use Left and Right to move between counts in reading order. Select a source
+   location to preview the captured lines. **Open in Source browser** opens current
+   evidence in the editor tab when embedded or in a separate browser tab.
+4. Open **Coverage** to see skipped, unsupported, ambiguous and unmatched evidence.
+   Matches outside the current directory or page are counted separately. Use
+   **Refresh to latest** after saving changes to redraw from the new capture.
+
+The view recognizes quoted C/C++ includes, explicit relative JavaScript and TypeScript
+imports and re-exports, relative Python imports, Ruby `require_relative` and Rust
+file-scope module declarations and literal includes. Each rule works from captured
+source. Blank cells show zero observed matches. Build settings, dynamically loaded
+code, and language-level name resolution can reveal additional relationships.
+
+With a [configured Java or C# provider](configure-language-servers.md), Vizzi also
+queries written type references and calls in the displayed scope. The evidence
+inspector identifies language-server results. Coverage reports results outside the
+captured repository and lookups deferred by the per-page budget. Open a smaller
+directory to inspect more of its references. Use **Refresh to latest** to browse
+semantic scopes after a saved edit publishes a new capture.

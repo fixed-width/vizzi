@@ -71,7 +71,7 @@ export function installWorkspaceDelivery({
     const target = event.target?.closest?.('a[href]');
     if (!target || target.target && target.target !== '_self' || target.hasAttribute('download')) return;
     const address = new URL(target.href, window.location.href);
-    if (address.origin === window.location.origin && ['/', '/workspace', '/explore', '/review', '/investigate'].includes(address.pathname)) manual();
+    if (address.origin === window.location.origin && ['/', '/workspace', '/explore', '/dependency-matrix', '/review', '/investigate'].includes(address.pathname)) manual();
   }
   function legacy(hash) {
     const values = new URLSearchParams(hash.replace(/^#/, ''));

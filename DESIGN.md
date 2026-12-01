@@ -8,7 +8,7 @@ Contributor standards belong in [AGENTS.md](AGENTS.md).
 ## Product role
 
 The source browser opens at the launch URL. The shared header links to Source browser,
-Call workspace, Review changes, and Saved locations in that order.
+Call workspace, Dependency matrix, Review changes, and Saved locations in that order.
 See the [header contract](docs/visual/HEADER_PRODUCT.md).
 
 Vizzi is a visual workspace beside an editor for understanding unfamiliar source and
@@ -97,6 +97,10 @@ see [confirmed delivery](docs/configuration/DELIVERY.md).
 Local dependency source uses independent, bounded captures admitted by language providers.
 Discovery stays language-specific; repository snapshots and watchers retain their scope.
 See [dependency source](docs/visual/DEPENDENCIES_TECH.md).
+The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured paths at
+directory boundaries and projects typed written references. Language rules define which
+relationships the snapshot supports. Counts and cycles remain tied to that coverage.
+
 Native module/package identity uses captured project configuration and language declarations.
 Its labels, accents and optional contours are independent of reader-authored groups and
 call relationships; unknown membership stays neutral. See [module identity](docs/visual/MODULES_TECH.md).
