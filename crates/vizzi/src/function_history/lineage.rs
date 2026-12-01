@@ -194,17 +194,18 @@ impl FunctionHistory {
                     && current_doc.entity_id(analysis, fact).as_str() == current.symbol.tracking
             })
             .ok_or_else(|| invalid("This declaration lacks an unambiguous lexical binding"))?;
-        let scope = lexical_scope(current_fact)?;
         let (shape, _) = declaration_shape(current_doc, current_fact)?.ok_or_else(|| {
             invalid("This function lacks complete declaration source for correspondence")
         })?;
+        let scope = lexical_scope(current_fact, &session.language)?;
         let (before, after) = self.edge_sources(session, current, commit, parent)?;
         if !after.contains_key(current_doc.path())
-            || contains_name(
+            || contains_declaration(
                 &before,
                 current_doc.path(),
                 &scope,
                 &current_fact.name,
+                &current_fact.key,
                 &session.language,
             )?
         {
@@ -215,11 +216,12 @@ impl FunctionHistory {
         let older = unique_match(&before, &session.language, &scope, shape)?;
         let newer = unique_match(&after, &session.language, &scope, shape)?;
         if newer.declaration.tracking.as_str() != current.symbol.tracking
-            || contains_name(
+            || contains_declaration(
                 &after,
                 &older.location.path,
                 &scope,
                 &older.name,
+                &older.location.key,
                 &session.language,
             )?
         {
@@ -308,16 +310,21 @@ fn complete_analysis<'a>(
     Ok(analysis)
 }
 
-fn lexical_scope(fact: &Fact) -> Result<Vec<String>, CompanionError> {
+fn lexical_scope(fact: &Fact, language: &str) -> Result<Vec<String>, CompanionError> {
     let unsupported = || invalid("A function lacks a usable parsed lexical scope");
-    let (key, _ordinal): (String, usize) =
-        serde_json::from_str(&fact.key).map_err(|_| unsupported())?;
-    let mut scope: Vec<String> = serde_json::from_str(&key).map_err(|_| unsupported())?;
+    let mut scope = fact.lexical_key_components().ok_or_else(unsupported)?;
     let leaf = scope.pop().ok_or_else(unsupported)?;
-    let owner = leaf
-        .strip_prefix("function:")
-        .and_then(|identity| identity.strip_suffix(&fact.name))
-        .ok_or_else(unsupported)?;
+    let identity = leaf.strip_prefix("function:").ok_or_else(unsupported)?;
+    let owner = if language == "csharp"
+        && serde_json::from_str::<Vec<Value>>(identity)
+            .ok()
+            .is_some_and(|signature| {
+                signature.first().and_then(Value::as_str) == Some(fact.name.as_str())
+            }) {
+        ""
+    } else {
+        identity.strip_suffix(&fact.name).ok_or_else(unsupported)?
+    };
     scope.push(owner.into());
     scope.push(
         fact.name
@@ -366,8 +373,10 @@ fn unique_match(
     for (path, snapshot) in snapshots {
         let doc = &snapshot.documents()[0];
         let analysis = complete_analysis(doc, language)?;
-        for fact in analysis.facts.iter().filter(|fact| fact.kind == "function") {
-            if lexical_scope(fact)?.as_slice() != scope {
+        for fact in analysis.facts.iter().filter(|fact| {
+            fact.kind == "function" && (language != "csharp" || fact.name_span.is_some())
+        }) {
+            if lexical_scope(fact, language)?.as_slice() != scope {
                 continue;
             }
             let (fingerprint, digest) = declaration_shape(doc, fact)?.ok_or_else(|| {
@@ -405,11 +414,12 @@ fn unique_match(
         .ok_or_else(|| invalid("No unambiguous earlier declaration matches the source evidence"))
 }
 
-fn contains_name(
+fn contains_declaration(
     snapshots: &Snapshots,
     path: &str,
     scope: &[String],
     name: &str,
+    key: &str,
     language: &str,
 ) -> Result<bool, CompanionError> {
     let Some(snapshot) = snapshots.get(path) else {
@@ -421,7 +431,12 @@ fn contains_name(
         .iter()
         .filter(|fact| fact.kind == "function" && fact.name == name)
     {
-        if lexical_scope(fact)?.as_slice() == scope {
+        let continues = if language == "csharp" {
+            fact.key == key
+        } else {
+            lexical_scope(fact, language)?.as_slice() == scope
+        };
+        if continues {
             return Ok(true);
         }
     }

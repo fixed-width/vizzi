@@ -64,6 +64,39 @@ impl ModuleEvidence for GitModuleEvidence<'_> {
             .ok()
     }
 
+    fn nearest_regular_files(
+        &self,
+        path: &str,
+        matches: fn(&str, &Classification) -> bool,
+    ) -> Option<Vec<String>> {
+        let mut child = path;
+        for _ in 0..PACKAGE_PATHS {
+            let dir = child.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let files: Vec<_> = self
+                .repository
+                .revision_directory(self.commit, dir)
+                .ok()?
+                .into_iter()
+                .filter(|(path, folder)| {
+                    !folder
+                        && self
+                            .policy
+                            .classify(path)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|classification| matches(path, &classification))
+                })
+                .map(|(path, _)| path)
+                .take(2)
+                .collect();
+            if !files.is_empty() || dir.is_empty() {
+                return Some(files);
+            }
+            child = dir;
+        }
+        None
+    }
+
     fn captured_file(&self, name: &str, limit: usize) -> Option<Document> {
         let classification = self.policy.classify(name).ok().flatten()?;
         let path = ReviewPath::parse(name.as_bytes().to_vec()).ok()?;

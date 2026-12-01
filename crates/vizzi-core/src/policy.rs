@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const ECMASCRIPT_PROJECT_METADATA: &str = "javascript-project";
 /// Inert descriptors for an explicitly imported Maven or Gradle project.
 pub const JAVA_PROJECT_METADATA: &str = "java-project";
+/// Captured inputs for managed C# project discovery and loading.
+pub const CSHARP_PROJECT_METADATA: &str = "csharp-project";
 
 struct DefaultSourceRules {
     language: &'static str,
@@ -21,7 +23,9 @@ enum NamedFile {
     SourceManifest(&'static str),
     SourceManifestSuffix(&'static str),
     Metadata(&'static str),
+    MetadataSuffix(&'static str),
     MetadataManifest(&'static str),
+    MetadataManifestSuffix(&'static str),
     EntryModule(&'static str),
 }
 
@@ -73,6 +77,23 @@ const DEFAULT_SOURCE_RULES: &[DefaultSourceRules] = &[
         metadata_language: Some(JAVA_PROJECT_METADATA),
     },
     DefaultSourceRules {
+        language: "csharp",
+        suffixes: &["cs"],
+        files: &[
+            MetadataManifestSuffix("csproj"),
+            MetadataManifestSuffix("sln"),
+            MetadataManifestSuffix("slnx"),
+            MetadataSuffix("props"),
+            MetadataSuffix("targets"),
+            MetadataSuffix("proj"),
+            Metadata("global.json"),
+            Metadata("NuGet.Config"),
+            Metadata("nuget.config"),
+            Metadata("packages.lock.json"),
+        ],
+        metadata_language: Some(CSHARP_PROJECT_METADATA),
+    },
+    DefaultSourceRules {
         language: "javascript",
         suffixes: &["js", "jsx", "mjs", "cjs"],
         files: &[
@@ -100,12 +121,18 @@ fn named_files() -> impl Iterator<Item = &'static NamedFile> {
     DEFAULT_SOURCE_RULES.iter().flat_map(|rules| rules.files)
 }
 
+fn has_suffix(filename: &str, suffix: &str) -> bool {
+    filename
+        .rsplit_once('.')
+        .is_some_and(|(stem, extension)| !stem.is_empty() && extension == suffix)
+}
+
 pub(crate) fn is_manifest(filename: &str) -> bool {
     named_files().any(|rule| match rule {
         SourceManifest(name) | MetadataManifest(name) => *name == filename,
-        SourceManifestSuffix(suffix) => filename
-            .rsplit_once('.')
-            .is_some_and(|(stem, extension)| !stem.is_empty() && extension == *suffix),
+        SourceManifestSuffix(suffix) | MetadataManifestSuffix(suffix) => {
+            has_suffix(filename, suffix)
+        }
         _ => false,
     })
 }
@@ -371,9 +398,17 @@ impl SourcePolicy {
             .iter()
             .find_map(|rules| {
                 let label = rules.metadata_language?;
-                rules.files.iter().any(|rule| {
-                    matches!(rule, Metadata(name) | MetadataManifest(name) if *name == filename)
-                }).then_some(label)
+                rules
+                    .files
+                    .iter()
+                    .any(|rule| match rule {
+                        Metadata(name) | MetadataManifest(name) => *name == filename,
+                        MetadataSuffix(suffix) | MetadataManifestSuffix(suffix) => {
+                            has_suffix(filename, suffix)
+                        }
+                        _ => false,
+                    })
+                    .then_some(label)
             })
             .or_else(|| {
                 let stem = filename.strip_suffix(".json")?;

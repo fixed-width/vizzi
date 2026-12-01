@@ -1,6 +1,6 @@
 //! Bounded captured source admitted by native language providers, never browser paths.
 use crate::{
-    definitions::Position,
+    definitions::{Position, byte_offset},
     review_source::{DirectoryInput, ReadEntry, ReviewInput},
 };
 use serde::{Deserialize, Serialize};
@@ -121,7 +121,7 @@ fn opaque(s: &str) -> bool {
 fn label(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && !s.contains(['\0', '\r', '\n'])
 }
-fn read(input: &Input) -> Result<Vec<u8>, String> {
+fn validate_input(input: &Input) -> Result<ReviewPath, String> {
     if input.path.len() > 4096
         || !label(&input.package, 256)
         || !label(&input.language, 64)
@@ -147,7 +147,11 @@ fn read(input: &Input) -> Result<Vec<u8>, String> {
     {
         return Err("Invalid dependency source descriptor".into());
     }
-    let path = ReviewPath::parse(input.path.as_bytes().to_vec()).map_err(|e| e.to_string())?;
+    ReviewPath::parse(input.path.as_bytes().to_vec()).map_err(|e| e.to_string())
+}
+
+fn read(input: &Input) -> Result<Vec<u8>, String> {
+    let path = validate_input(input)?;
     if let Some(content) = &input.archive {
         if input.installation.is_some() || input.mirror_path.is_some() {
             return Err("Archive sources cannot have an installation alias".into());
@@ -267,6 +271,14 @@ pub struct Capture {
     declaration: Option<Declaration>,
     pub(crate) archive_caller: Option<ArchiveCaller>,
     pub(crate) editor_archive: Option<EditorArchive>,
+    pub(crate) decompiled_uri: Option<url::Url>,
+}
+
+pub(crate) struct DecompiledDocument {
+    pub project: String,
+    pub path: String,
+    pub assembly: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,8 +327,16 @@ impl Capture {
         symbol.origin = Some(self.origin.clone());
         symbol
     }
+    pub(crate) fn decompiled_definition(&self, position: Position) -> Option<Symbol> {
+        let text = self.doc().resident_source()?;
+        let offset = byte_offset(text, position).ok()?;
+        self.index.definition(self.doc().path(), offset)
+    }
     /// Verifies an explicit semantic/editor action against current local contents.
     pub fn verify(&self) -> Result<(), String> {
+        if self.decompiled_uri.is_some() {
+            return Ok(());
+        }
         let bytes = read(&self.input)?;
         if vizzi_core::model::ContentId::derive(&[&bytes]) != *self.document.content() {
             return Err("Dependency source changed; reopen it from its caller".into());
@@ -325,9 +345,7 @@ impl Capture {
     }
     /// Exact native file path for file-backed captures.
     pub fn path(&self) -> Option<PathBuf> {
-        self.input
-            .archive
-            .is_none()
+        (self.input.archive.is_none() && self.decompiled_uri.is_none())
             .then(|| self.input.root.join(&self.input.path))
     }
 }
@@ -369,6 +387,24 @@ fn capture(
         return Err("Invalid editor archive context".into());
     }
     let bytes = read(&input)?;
+    build_capture(
+        input,
+        declaration,
+        archive_caller,
+        editor_archive,
+        None,
+        &bytes,
+    )
+}
+
+fn build_capture(
+    input: Input,
+    declaration: Option<Declaration>,
+    archive_caller: Option<ArchiveCaller>,
+    editor_archive: Option<EditorArchive>,
+    decompiled_uri: Option<url::Url>,
+    bytes: &[u8],
+) -> Result<Arc<Capture>, String> {
     let analysis = ANALYZERS.with_borrow_mut(|analyzers| {
         if !analyzers.contains_key(&input.language) {
             let languages = Languages::builtin().map_err(|e| e.to_string())?;
@@ -382,7 +418,7 @@ fn capture(
         analyzers
             .get_mut(&input.language)
             .ok_or("Dependency analyzer unavailable")?
-            .analyze(&bytes)
+            .analyze(bytes)
             .map_err(|e| e.to_string())
     })?;
     let additional = declaration
@@ -405,7 +441,7 @@ fn capture(
         Document::capture(
             scope.clone(),
             input.path.clone(),
-            &bytes,
+            bytes,
             analyses,
             Classification::Assigned {
                 language: input.language.clone(),
@@ -437,6 +473,9 @@ fn capture(
             editor.binary.as_os_str().as_encoded_bytes(),
         ]);
     }
+    if let Some(uri) = &decompiled_uri {
+        capture_policy.extend([b"decompiled-document", uri.as_str().as_bytes()]);
+    }
     let snapshot = Arc::new(
         Snapshot::new(
             scope.clone(),
@@ -454,6 +493,7 @@ fn capture(
         language: input.language.clone(),
         archive: input.archive.is_some(),
         editor_archive: editor_archive.is_some(),
+        decompiled: decompiled_uri.is_some(),
     };
     Ok(Arc::new(Capture {
         snapshot,
@@ -464,6 +504,7 @@ fn capture(
         declaration,
         archive_caller,
         editor_archive,
+        decompiled_uri,
     }))
 }
 #[derive(Serialize, Deserialize)]
@@ -586,6 +627,7 @@ impl Catalog {
         let refs = state
             .sources
             .iter()
+            .filter(|source| source.decompiled_uri.is_none())
             .map(|s| Reference {
                 capture: s.origin.capture.clone(),
                 input: s.input.clone(),
@@ -627,6 +669,54 @@ impl Catalog {
     ) -> Result<Arc<Capture>, String> {
         self.capture_inner(input, None, None, Some(editor))
     }
+    pub(crate) fn capture_decompiled(
+        &self,
+        mirror: &Path,
+        configuration: &str,
+        uri: url::Url,
+        document: DecompiledDocument,
+        positions: &[Position],
+    ) -> Result<Arc<Capture>, String> {
+        let bytes = document.text.as_bytes();
+        if bytes.len() > FILE_BYTES {
+            return Err("Decompiled source exceeds the dependency allowance".into());
+        }
+        let input = Input {
+            root: mirror.into(),
+            path: document.path,
+            language: "csharp".into(),
+            package: document.assembly,
+            version: None,
+            configuration: configuration.into(),
+            mirror_path: None,
+            installation: None,
+            archive: None,
+        };
+        validate_input(&input)?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.load(&mut state)?;
+        let content = ContentId::derive(&[bytes]);
+        let source = match state.sources.iter().find(|source| {
+            source.input == input
+                && source.decompiled_uri.as_ref() == Some(&uri)
+                && source.doc().content() == &content
+        }) {
+            Some(source) => source.clone(),
+            None => build_capture(input, None, None, None, Some(uri), bytes)?,
+        };
+        if !positions
+            .iter()
+            .any(|&position| source.decompiled_definition(position).is_some())
+        {
+            return Err("Decompiled position does not identify a captured declaration".into());
+        }
+        admit(&mut state, source.clone());
+        self.persist(&state)?;
+        Ok(source)
+    }
     fn capture_inner(
         &self,
         input: Input,
@@ -641,6 +731,7 @@ impl Catalog {
         self.load(&mut state)?;
         let existing = state.sources.iter().rposition(|s| {
             s.input == input
+                && s.decompiled_uri.is_none()
                 && s.declaration == declaration
                 && s.editor_archive == editor_archive
                 && s.verify().is_ok()
@@ -732,6 +823,84 @@ fn admit(state: &mut State, source: Arc<Capture>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decompiled_captures_require_an_exact_declaration_and_remain_session_scoped() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let references = root.join("references.json");
+        let catalog = Catalog::new(references.clone());
+        let uri = url::Url::parse("csharp:/mirror/App.csproj/decompiled/Helper.cs").unwrap();
+        let code =
+            "namespace Fixture; public static class Helper { public static int Value() => 42; }";
+        let text = |text: &str| DecompiledDocument {
+            project: "App.csproj".into(),
+            path: "App.csproj/decompiled/Helper.cs".into(),
+            assembly: "Fixture.Dependency".into(),
+            text: text.into(),
+        };
+        let configuration = "a".repeat(64);
+        let admit = |position| {
+            catalog.capture_decompiled(&root, &configuration, uri.clone(), text(code), &[position])
+        };
+        assert!(
+            admit(Position {
+                line: 0,
+                character: 0
+            })
+            .is_err()
+        );
+        assert!(catalog.sources().unwrap().is_empty());
+        let position = crate::definitions::position(code, code.find("Value").unwrap()).unwrap();
+        let first = admit(position).unwrap();
+        assert!(first.origin.decompiled);
+        assert!(first.path().is_none());
+        let module = first
+            .decompiled_definition(position)
+            .unwrap()
+            .module
+            .unwrap();
+        assert_eq!(module.label, "Fixture");
+        assert_eq!(module.root, ".");
+        assert_eq!(
+            admit(position).unwrap().origin.capture,
+            first.origin.capture
+        );
+        let edited = code.replace("42", "43");
+        let updated = catalog
+            .capture_decompiled(
+                &root,
+                &configuration,
+                uri.clone(),
+                text(&edited),
+                &[position],
+            )
+            .unwrap();
+        assert_ne!(updated.origin.capture, first.origin.capture);
+        let oversized = " ".repeat(FILE_BYTES + 1);
+        assert!(
+            catalog
+                .capture_decompiled(&root, &configuration, uri, text(&oversized), &[position])
+                .err()
+                .expect("oversized source is rejected")
+                .contains("allowance")
+        );
+        assert_eq!(
+            catalog
+                .get(&first.origin.capture)
+                .unwrap()
+                .unwrap()
+                .doc()
+                .resident_source(),
+            Some(code)
+        );
+        assert!(
+            Catalog::new(references)
+                .get(&first.origin.capture)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     fn archive_input(root: &Path, path: &str, contents: &[u8]) -> Input {
         let archive = root.join(format!("{path}.jar"));

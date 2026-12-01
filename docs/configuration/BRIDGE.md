@@ -38,8 +38,11 @@ replace a stalled bridge. No additional provider query is silently launched.
 `method` is `definition` or `references`. `path` is normalised and root-relative,
 with `/` separators, no empty/dot/parent components and no symlink traversal. Positions
 use zero-based lines and UTF-16 code units, without splitting a surrogate or exceeding
-a line. Query text is limited to 4 MiB. The editor compares it with the actual document
-and declines dirty/disk-divergent workspace buffers or concurrent changes.
+a line. The text and positions refer to the exact captured source, including a UTF-8
+BOM when present. If VS Code hides that BOM, the adapter translates first-line columns
+between the captured source and the editor buffer. Query text is limited to 4 MiB.
+The editor compares it with the actual document and declines dirty/disk-divergent
+workspace buffers or concurrent changes.
 The VS Code adapter uses bounded file reads and limits open workspace inputs to 8192
 files and 128 MiB in aggregate.
 

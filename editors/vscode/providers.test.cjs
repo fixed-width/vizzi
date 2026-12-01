@@ -6,17 +6,17 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {createProvider} = require('./providers.cjs');
 
-async function fixture(t) {
+async function fixture(t,{name='a.py',text='# 😀\ndef leaf(): pass\ndef run(): leaf()\n',languageId='python',bom=false}={}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'vizzi-providers-')));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
-  const text = '# 😀\ndef leaf(): pass\ndef run(): leaf()\n';
-  await fs.writeFile(path.join(root,'a.py'),text);
+  const saved = bom?'\ufeff'+text:text;
+  await fs.writeFile(path.join(root,name),saved);
   const events = new Map();
   const event = name => callback => {events.set(name,callback);return {dispose(){}};};
   class Position { constructor(line,character){this.line=line;this.character=character;} }
-  const uri = {scheme:'file',fsPath:path.join(root,'a.py'),toString(){return this.fsPath;}};
-  const doc = {uri,languageId:'python',version:1,isDirty:false,getText:()=>text, lineCount:4,
-    lineAt:line=>({text:text.split('\n')[line]})};
+  const uri = {scheme:'file',fsPath:path.join(root,name),toString(){return this.fsPath;}};
+  const doc = {uri,languageId,version:1,isDirty:false,getText:()=>text, lineCount:text.split('\n').length,
+    lineAt:line=>({text:text.split(/\r?\n/)[line]})};
   let execute = async()=>[{uri,range:{start:new Position(1,4)}}];
   const vscode = {Position,SymbolKind:{Method:5,Function:11},RelativePattern:class{},Uri:{file:()=>uri},
     workspace:{textDocuments:[doc],openTextDocument:async()=>doc,
@@ -25,7 +25,7 @@ async function fixture(t) {
     commands:{executeCommand:async(...args)=>execute(...args)}};
   const provider = createProvider(vscode,root);
   t.after(()=>provider.dispose());
-  const request = {method:'definition',path:'a.py',text,position:{line:2,character:11}};
+  const request = {method:'definition',path:name,text:saved,position:{line:2,character:11}};
   return {root,text,events,doc,provider,request,setExecute:fn=>{execute=fn;},vscode,uri};
 }
 
@@ -42,6 +42,36 @@ test('definitions and references query existing providers with UTF-16 positions 
   assert.deepEqual(result.locations[0].position,{line:1,character:4});
   f.setExecute(async(command)=>{assert.equal(command,'vscode.executeReferenceProvider');return [];});
   assert.deepEqual((await f.provider.query({...f.request,method:'references'})).locations,[]);
+});
+
+test('C# definitions and references translate UTF-8 BOM columns and preserve exact saved bytes', async t => {
+  const text = 'class Counter { /* 😀 */ static void Run() => Leaf();\r\n static void Leaf() {} }';
+  const f = await fixture(t,{name:'Counter.cs',text,languageId:'csharp',bom:true});
+  const run = text.indexOf('Run'), call = text.indexOf('Leaf');
+  const declaration = text.split('\n')[1].indexOf('Leaf');
+  f.setExecute(async(command,uri,position)=>{
+    assert.equal(command,'vscode.executeDefinitionProvider');
+    assert.deepEqual([position.line,position.character],[0,call]);
+    return [{uri,range:{start:{line:1,character:declaration}}}];
+  });
+  const request = {...f.request,position:{line:0,character:call+1}};
+  const expected = {path:f.uri.fsPath,text:'\ufeff'+text,position:{line:1,character:declaration}};
+  assert.deepEqual((await f.provider.query(request)).locations,[expected]);
+  f.setExecute(async(command,uri,position)=>{
+    assert.equal(command,'vscode.executeReferenceProvider');
+    assert.deepEqual([position.line,position.character],[1,declaration]);
+    return [declaration,call,run].map((character,i)=>({uri,range:{start:{line:i===0?1:0,character}}}));
+  });
+  const references = {...f.request,method:'references',position:expected.position};
+  assert.deepEqual((await f.provider.query(references)).locations,[
+    {...expected,position:{line:0,character:call+1}},
+    {...expected,position:{line:0,character:run+1}},
+  ]);
+  await assert.rejects(f.provider.query({...request,text}),/captured/);
+  await assert.rejects(f.provider.query({...request,position:{line:0,character:0}}),/position/);
+  await assert.rejects(f.provider.query({...request,position:{line:0,character:text.indexOf('😀')+2}}),/position/);
+  f.setExecute(async()=>{await fs.writeFile(f.uri.fsPath,text);return [];});
+  await assert.rejects(f.provider.query(request),/saved source/);
 });
 
 test('Java archive definitions and follow-up queries recheck the editor source attachment', async t => {
@@ -138,6 +168,20 @@ test('external Rust definitions include saved source and exact editor function r
   dependency.doc.isDirty = false;
   dependency.doc.getText = ()=>dependency.text+'// divergent\n';
   await assert.rejects(f.provider.query(f.request),/saved source/);
+});
+
+test('a BOM target has independent captured positions for the location and its function range',async t=>{
+  const f = await fixture(t), dependency = await rustDependency(t,f);
+  const text = '\ufeff'+dependency.text;
+  await fs.writeFile(dependency.file,text);
+  f.setExecute(async command=>command==='vscode.executeDocumentSymbolProvider'?[dependency.declaration]:[
+    {uri:dependency.uri,range:{start:{line:0,character:13}}},
+  ]);
+  const {locations:[target]} = await f.provider.query(f.request);
+  assert.equal(target.text,text);
+  assert.deepEqual(target.position,{line:0,character:14});
+  assert.deepEqual(target.declaration.range,{start:{line:0,character:1},end:{line:3,character:1}});
+  assert.deepEqual(target.declaration.selection,{start:{line:0,character:14},end:{line:0,character:24}});
 });
 
 test('dependency queries use their captured canonical Rust path and reject stale source',async t=>{

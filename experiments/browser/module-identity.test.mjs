@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
+import {rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {buildHost,browser,startHost,workspace,paint} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
-const input=await workspace({files:{'Cargo.toml':"[package]\nname='audio'\n",'src/lib.rs':'mod engine; struct Meter; impl Meter { fn start(&self){self.render();} fn render(&self){} }\n','src/engine.rs':'struct Processor; impl Processor { fn begin(){} fn sample(){} }\n','pkg/__init__.py':'','pkg/worker.py':'class Worker:\n    def run(self): pass\n','orphan.rs':'fn orphan(){}\n'}});let host,chrome;
+const input=await workspace({files:{'Cargo.toml':"[package]\nname='audio'\n",'src/lib.rs':'mod engine; struct Meter; impl Meter { fn start(&self){self.render();} fn render(&self){} }\n','src/engine.rs':'struct Processor; impl Processor { fn begin(){} fn sample(){} }\n','pkg/__init__.py':'','pkg/worker.py':'class Worker:\n    def run(self): pass\n','orphan.rs':'fn orphan(){}\n',
+ 'csharp/Transport.csproj':'<Project />',
+ 'csharp/read/Reader.cs':'namespace Pack\\u200Dets\n#line 30 "reader.cs"\n.Wire; class Reader { void ReadPacket() {} }',
+ 'csharp/write/Writer.cs':'namespace Packets { namespace Wire { class Writer { void WritePacket() {} } } }',
+ 'tests/Separate.csproj':'<Project />',
+ 'tests/Probe.cs':'namespace Packets.Wire; class Probe { void ProbePacket() {} }',
+}});let host,chrome;
 try{
  host=await startHost(input,1);chrome=await browser({desktopBus:false});const page=await chrome.newPage({viewport:{width:1600,height:1100}}),errors=[],requests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/'))requests.push(r.url());});await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));
  async function open(name){await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill(name);await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator(`[data-add-symbol][data-name="${name}"]`).click();const v=page.locator(`[data-view][data-name="${name}"]`);await v.locator('.code-line').first().waitFor();return v;}
@@ -16,5 +22,18 @@ try{
  await page.locator('.brand').hover();await start.getByRole('button',{name:'Actions for render',exact:true}).hover();await paint(page);assert.equal(await page.locator('.fragment.is-module-peer').count(),0);assert.equal(await page.locator('#workspace-links .is-linked-edge').count(),1);
  await page.locator('#workspace-settings > summary').click();assert.equal(await page.getByLabel('Module outlines',{exact:true}).isChecked(),false);await page.getByLabel('Module outlines',{exact:true}).check();await page.keyboard.press('Escape');await page.waitForFunction(()=>document.querySelectorAll('#module-outlines .module-outline').length>=2);assert.equal(await page.locator('#module-outlines').evaluate(n=>getComputedStyle(n).pointerEvents),'none');assert.deepEqual(await page.locator('[data-view]').evaluateAll(ns=>ns.map(n=>[n.dataset.view,n.style.left,n.style.top,n.style.width,n.style.height])),before);
  const id=await start.getAttribute('data-module-id');await start.getByRole('button',{name:'Pin version',exact:true}).click();await writeFile(join(input.root,'Cargo.toml'),"[package]\nname='renamed'\n");await page.waitForFunction(()=>document.querySelector('[data-name="render"] .module-tag').textContent==='renamed');assert.equal(await start.locator('.module-tag').textContent(),'audio');assert.equal(await start.getAttribute('data-module-id'),id);await start.getByRole('button',{name:'Follow live changes',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-name="start"] .module-tag').textContent==='renamed');
+ const read=await open('ReadPacket'),write=await open('WritePacket'),probe=await open('ProbePacket');
+ assert.equal(await read.locator('.module-tag').textContent(),'Transport/Packets.Wire');
+ assert.equal(await read.getAttribute('data-module-id'),await write.getAttribute('data-module-id'));
+ assert.notEqual(await read.getAttribute('data-module-id'),await probe.getAttribute('data-module-id'));
+ assert.equal(await colour(read),await colour(write));
+ await page.getByRole('button',{name:'Fit workspace',exact:true}).click();
+ await read.locator('.module-tag').hover();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.fragment.is-module-peer')]
+  .map(view=>view.dataset.name).sort().join(',')==='ReadPacket,WritePacket');
+ await write.getByRole('button',{name:'Pin version',exact:true}).click();
+ await rename(join(input.root,'csharp/Transport.csproj'),join(input.root,'csharp/Wire.csproj'));
+ await read.locator('.module-tag').getByText('Wire/Packets.Wire',{exact:true}).waitFor();
+ assert.equal(await write.locator('.module-tag').textContent(),'Transport/Packets.Wire');
  const python=await open('run');assert.equal(await python.locator('.module-tag').textContent(),'pkg.worker');const unknown=await open('orphan');assert.equal(await unknown.locator('.module-tag').isVisible(),false);await page.getByRole('button',{name:'Fit workspace',exact:true}).click();await paint(page);await page.screenshot({path:'/tmp/vizzi-modules-light.png'});await page.emulateMedia({colorScheme:'dark'});await page.screenshot({path:'/tmp/vizzi-modules-dark.png'});await page.waitForTimeout(150);await page.reload();await start.locator('.code-line').first().waitFor();await page.waitForFunction(()=>document.querySelectorAll('#module-outlines .module-outline').length>=2);assert.equal(await render.locator('.module-tag').textContent(),'renamed');assert.deepEqual(errors,[]);console.log('module identity: native language membership, shared accents/labels/minimap, distinct hover, no requests/layout changes, optional worker contours, manifest refresh, pin/follow, Python, unknown fallback and reload');
 }finally{await chrome?.close();await host?.close();await input.close();}

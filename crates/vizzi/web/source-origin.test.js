@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validOrigin,captureFor,originLabel} from './source-origin.js';
+import {validOrigin,captureFor,dependencyEditorUnavailable,originLabel} from './source-origin.js';
 const origin={id:'a'.repeat(64),capture:'b'.repeat(64),label:'helper',version:'1.2.3',language:'rust'};
 test('dependency origins bind separate captures and give readable provenance',()=>{
  assert.equal(validOrigin(null),true);assert.equal(validOrigin(undefined),true);assert.equal(validOrigin(origin),true);assert.equal(originLabel(origin),'Dependency · helper 1.2.3');assert.equal(originLabel({...origin,version:null}),'Dependency · helper');assert.equal(captureFor({origin},'c'.repeat(64)),origin.capture);assert.equal(captureFor({},'c'.repeat(64)),'c'.repeat(64));
@@ -19,4 +19,13 @@ test('only a Java archive may carry the virtual editor capability',()=>{
  assert.equal(validOrigin({...archive,editor_archive:'true'}),false);
  assert.equal(validOrigin({...origin,archive:true,editor_archive:true}),false);
  assert.equal(validOrigin({...archive,archive:false,editor_archive:true}),false);
+ assert.equal(dependencyEditorUnavailable({...archive,editor_archive:true},true),false);
+});
+test('decompiled C# has distinct provenance and no archive editor capability',()=>{
+ const source={...origin,language:'csharp',label:'System.Runtime',version:null,decompiled:true};
+ assert.equal(validOrigin(source),true);
+ assert.equal(originLabel(source),'Decompiled · System.Runtime');
+ assert.equal(validOrigin({...source,archive:true}),false);
+ assert.equal(validOrigin({...source,language:'rust'}),false);
+ assert.equal(dependencyEditorUnavailable(source,true),true);
 });

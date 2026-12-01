@@ -6,6 +6,21 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Added
+
+- Browse C# source with syntax coloring, declaration outlines, and entry-point landmarks.
+  Follow written calls between method and constructor bubbles or use a shared VS Code
+  provider for project-aware definitions and references.
+- Use a managed csharp-ls server for C# definitions and references. Vizzi discovers
+  captured projects and solutions and supports selecting a specific solution.
+- Open decompiled C# definitions from assemblies resolved by managed csharp-ls in
+  dependency bubbles labeled with the assembly name.
+- Show namespace and enclosing project cues on C# bubbles, including captured
+  calls, function history, and comparisons.
+- Track C# overloads by written signature and open a caller bubble for top-level
+  statements. Follow target-typed constructors and operator tokens through the
+  configured language provider.
+
 ## 0.3.0 - 2026-11-28
 
 ### Added

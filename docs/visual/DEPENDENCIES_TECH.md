@@ -83,6 +83,21 @@ Worker-local parsers reuse queries; unchanged capture inputs are content-verifie
 The cache limits are not a process RSS cap. Dependency module membership can be unknown;
 package provenance must not be presented as a guessed language module.
 
+Managed C# enables csharp-ls metadata URIs. A reached `csharp:` decompilation location
+must name a captured project in the current mirror. The profile retrieves its text
+using `csharp/metadata`, checks its symbol and assembly, and admits it only at an
+exact native declaration. The lookup fetches up to four distinct decompiled URIs and
+checks every reported position in each fetched document. Before admission it checks
+the mirrored caller and the owning project bytes again. Generated URIs use separate
+provenance and remain outside this implementation. Decompiled text uses the catalog's existing source and
+declaration bounds. It is retained in memory for the current host and omitted from
+the persistent native references. Subsequent semantic queries verify the text in
+the owning server session. References replay a verified repository use and query the
+original symbol from that use. A same-document helper can resolve through matching
+csharp-ls hover signatures on the call and its unique captured sibling declaration.
+The browser receives the assembly label and a decompiled
+provenance flag alongside its opaque capture reference.
+
 The TypeScript 7.0.2 fixtures exercise nested and scoped packages, package-to-package
 calls and references, declaration exports, and reopening a dependency after its
 source moves. Catalog tests restore distinct mirror aliases. The native suite,

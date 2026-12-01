@@ -131,6 +131,48 @@ library source. Follow calls and references from those bubbles and use **Open in
 VS Code** to return to the verified source line in the launching window.
 [Install and use the Vizzi extension](../../editors/vscode/INSTALL.md)
 
+## C# with a managed server
+
+Install csharp-ls outside Vizzi. The 0.29 release requires the .NET 11 SDK.
+[csharp-ls installation](https://www.nuget.org/packages/csharp-ls/0.29.0)
+
+```sh
+vizzi --root /path/to/project --csharp-ls csharp-ls
+```
+
+Use this command-line option for trusted projects. On the first semantic lookup the server loads
+MSBuild projects from a private copy of captured source and may run design-time builds,
+restore NuGet packages, or execute project code. It uses your installed .NET SDK and
+package environment. The server runs with your account's filesystem and network
+permissions.
+
+Vizzi prefers a sole solution at the workspace root, then a sole solution anywhere
+in the capture. If there are multiple choices, pass `--csharp-solution src/App.slnx`.
+Without a solution, csharp-ls discovers captured `.csproj` files. The mirror includes
+local `.props`, `.targets` and `.proj` files, `global.json`, NuGet configuration and
+lockfiles. A project import can use a captured relative path or start with
+`$(MSBuildThisFileDirectory)`. SDK imports use the installed SDK. Missing imports,
+wildcards and other property-based paths make managed lookup unavailable when Vizzi
+cannot verify them against the capture. The managed mirror skips `bin` and `obj`.
+
+Managed lookups use MSBuild's project file set, including `Compile Remove`.
+The first lookup allows up to two minutes for project load. Definitions and references
+can open captured workspace files. A definition in a locally resolved assembly can
+open a **Decompiled** bubble with the assembly name. After a server restart or project
+change, follow the original call to get a capture for the new session.
+[C# language coverage](../reference/languages.md#c)
+
+## C# with VS Code
+
+Open a trusted local folder in VS Code with the Vizzi extension and a C# extension
+that provides definitions and references. Let the C# extension load the project,
+save your files, and run **Vizzi: Open Workspace** to share the editor's providers.
+
+Right-click a saved C# call name and choose **Vizzi: Explore Call**, or follow the call
+from a method bubble. Use **Find references** on a declaration to query the same
+provider. Vizzi checks returned locations against captured workspace source.
+[Install and use the Vizzi extension](../../editors/vscode/INSTALL.md)
+
 ## Python with Pyright
 
 Install Pyright outside Vizzi using its [installation instructions](https://github.com/microsoft/pyright#installation).

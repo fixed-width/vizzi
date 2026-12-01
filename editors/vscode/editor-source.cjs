@@ -13,8 +13,19 @@ async function savedSource(file,maxBytes=4*1024*1024) {
     return buffer.subarray(0,length);
   } finally{await handle.close();}
 }
+function sourceRepresentation(bytes,editorText) {
+  const text=bytes.toString('utf8');
+  const firstLineOffset=Number(text!==editorText && text.startsWith('\ufeff'));
+  if(text.slice(firstLineOffset)!==editorText || !Buffer.from(text,'utf8').equals(bytes))return;
+  return {text,firstLineOffset};
+}
+function offsetFirstLine(position,offset) {
+  if(!position || !Number.isInteger(position.character))return position;
+  const {line,character}=position;
+  return {line,character:line===0?character+offset:character};
+}
 function verifyBuffer(selection) {
-  if(selection.document.isDirty || selection.document.getText()!==selection.text)throw new Error('Source changed while opening Vizzi. Save the file and retry the editor action.');
+  if(selection.document.isDirty || selection.document.getText()!==selection.text.slice(selection.firstLineOffset))throw new Error('Source changed while opening Vizzi. Save the file and retry the editor action.');
 }
 async function verifySource(selection,{saved=true}={}) {
   verifyBuffer(selection);
@@ -39,8 +50,11 @@ async function capture(vscode,resource,call) {
   const editor=call?active:[active,...(vscode.window.visibleTextEditors || [])].find(editor=>editor?.document.uri.toString()===uri.toString());
   const cursor=call&&!editor.selection.isEmpty?editor.selection.start:editor?.selection.active;
   const point=call?(document.getWordRangeAtPosition(cursor)?.start || cursor):cursor;
-  const selection={uri,document,root,file,path:relative.split(path.sep).join('/'),text:document.getText(),
-    position:point?{line:point.line,character:point.character}:undefined,line:(point?.line ?? 0)+1};
-  await verifySource(selection);return selection;
+  const editorText=document.getText();
+  const source=sourceRepresentation(await savedSource(file),editorText);
+  if(!source)throw new Error('Editor text differs from saved source. Synchronise the file and retry the editor action.');
+  const selection={uri,document,root,file,path:relative.split(path.sep).join('/'),...source,
+    position:offsetFirstLine(point,source.firstLineOffset),line:(point?.line ?? 0)+1};
+  verifyBuffer(selection);return selection;
 }
-module.exports={savedSource,verifySource,captureEditorCall:(vscode,resource)=>capture(vscode,resource,true),captureSourceFile:(vscode,resource)=>capture(vscode,resource,false)};
+module.exports={savedSource,sourceRepresentation,offsetFirstLine,verifySource,captureEditorCall:(vscode,resource)=>capture(vscode,resource,true),captureSourceFile:(vscode,resource)=>capture(vscode,resource,false)};

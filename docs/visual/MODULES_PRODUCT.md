@@ -18,6 +18,12 @@ Files in the same directory with the same declared package share a cue, and equa
 package names in different directories stay distinct. When `module-info.java` at
 the matching source root declares a named module, the label shows `module/package`.
 A package cue needs no Java server or build import. The unnamed package stays neutral.
+C# uses each declaration's namespace, including reopened namespaces and nested names.
+A sole eligible captured `.csproj` in the closest project directory qualifies the label as
+`Project/Namespace`. A declaration in the global namespace can show the project
+name alone. With multiple project files in the closest directory, the cue uses
+only the declared namespace. The project qualifier describes the enclosing
+source tree. MSBuild can still select a different set of files.
 Unavailable, unsupported or multiply bound membership remains neutral. Raw syntax membership makes
 no claim about compiled configuration, imports, runtime identity or macro expansion.
 

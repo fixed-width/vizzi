@@ -102,6 +102,161 @@ fn module(index: &Structure, name: &str) -> vizzi_core::modules::Module {
         .expect(name)
 }
 
+fn csharp_snapshot(files: &[(&str, &str)]) -> Snapshot {
+    let workspace = WorkspaceId::derive(&[b"csharp-module-fixture"]);
+    let languages = Languages::builtin().unwrap();
+    let mut parser = languages.select("csharp").unwrap().create().unwrap();
+    let policy = SourcePolicy::new(
+        PolicyConfig::default(),
+        languages.names().map(str::to_owned),
+    )
+    .unwrap();
+    let documents = files
+        .iter()
+        .map(|(path, text)| {
+            let classification = policy.classify(path).unwrap().unwrap();
+            let analyses = if classification.assigned_language() == Some("csharp") {
+                vec![parser.analyze(text.as_bytes()).unwrap()]
+            } else {
+                vec![]
+            };
+            Arc::new(
+                Document::capture(
+                    workspace.clone(),
+                    (*path).into(),
+                    text.as_bytes(),
+                    analyses,
+                    classification,
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    Snapshot::new(workspace, documents, policy.id().clone()).unwrap()
+}
+
+#[test]
+fn csharp_reopened_namespaces_share_a_cue_within_a_captured_project() {
+    let source = csharp_snapshot(&[
+        ("DirA/Audio.csproj", "<Project />"),
+        ("DirA/Directory.Build.props", "<Project />"),
+        ("DirA/src/Local.targets", "<Project />"),
+        (
+            "DirA/src/Reader.cs",
+            "namespace Café /* note */ . @Audio; class Reader { void Read() {} }",
+        ),
+        (
+            "DirA/tests/Writer.cs",
+            "namespace Café { namespace Audio { class Writer { void Write() {} } } }",
+        ),
+        (
+            "DirA/tools/Verify.cs",
+            r"namespace C\u0061fé.Audio; class Validator { void Verify() {} }",
+        ),
+        ("DirA/Global.cs", "class Global { void GlobalWork() {} }"),
+        ("DirB/Audio.csproj", "<Project />"),
+        (
+            "DirB/Reader.cs",
+            "namespace Café.Audio; class OtherReader { void ReadOther() {} }",
+        ),
+        (
+            "Loose/Runner.cs",
+            "namespace Café.Audio; class Runner { void RunLoose() {} }",
+        ),
+    ]);
+    let index = Structure::new(&source);
+    let reader = module(&index, "Read");
+    let other = module(&index, "ReadOther");
+    assert_eq!(reader.label, "Audio/Café.Audio");
+    assert_eq!(reader.root, "DirA/Audio.csproj");
+    assert_eq!(reader, module(&index, "Write"));
+    assert_eq!(reader, module(&index, "Verify"));
+    assert_eq!(other.label, reader.label);
+    assert_ne!(other.id, reader.id);
+    assert_eq!(module(&index, "GlobalWork").label, "Audio");
+    assert_eq!(module(&index, "RunLoose").label, "Café.Audio");
+}
+
+#[test]
+fn csharp_namespace_cues_ignore_formatting_characters_in_identifiers() {
+    let snapshot = csharp_snapshot(&[
+        ("App.csproj", "<Project />"),
+        ("A.cs", "namespace Demo.Wire; class A { void Plain() {} }"),
+        (
+            "B.cs",
+            r"namespace De\u200Dmo.Wire; class B { void Joined() {} }",
+        ),
+        (
+            "C.cs",
+            r"namespace Demo.Wi\u00ADre; class C { void Formatted() {} }",
+        ),
+    ]);
+    let index = Structure::new(&snapshot);
+    let plain = module(&index, "Plain");
+    assert_eq!(plain.label, "App/Demo.Wire");
+    assert_eq!(module(&index, "Joined"), plain);
+    assert_eq!(module(&index, "Formatted"), plain);
+}
+
+#[test]
+fn csharp_namespace_cues_ignore_directives_between_components() {
+    let snapshot = csharp_snapshot(&[
+        ("App.csproj", "<Project />"),
+        ("A.cs", "namespace Demo.Wire; class A { void Plain() {} }"),
+        (
+            "B.cs",
+            "namespace Demo\n#line 40 \"generated.name.cs\"\n.Wire; class B { void WithLine() {} }",
+        ),
+        (
+            "C.cs",
+            "namespace Demo.\r\n#line default\r\nWire; class C { void AfterDot() {} }",
+        ),
+        (
+            "D.cs",
+            "namespace Demo.\nWire; class D { void OnNextLine() {} }",
+        ),
+    ]);
+    let index = Structure::new(&snapshot);
+    let plain = module(&index, "Plain");
+    assert_eq!(module(&index, "WithLine"), plain);
+    assert_eq!(module(&index, "AfterDot"), plain);
+    assert_eq!(module(&index, "OnNextLine"), plain);
+}
+
+#[test]
+fn csharp_uses_the_closest_project_context_and_preserves_namespace_on_ambiguity() {
+    let source = csharp_snapshot(&[
+        ("Outer.csproj", "<Project />"),
+        ("src/Nested.csproj", "<Project />"),
+        ("src/Invalid\tProject.csproj", "<Project />"),
+        (
+            "src/Reader.cs",
+            "namespace Demo; class Reader { void Read() {} }",
+        ),
+        ("src/ambiguous/A.csproj", "<Project />"),
+        ("src/ambiguous/B.csproj", "<Project />"),
+        (
+            "src/ambiguous/Work.cs",
+            "namespace Demo { class Worker { void Work() {} } } class Global { void Unscoped() {} }",
+        ),
+        (
+            "src/ambiguous/Generated.cs",
+            "namespace Demo { class Worker2 { void WorkAgain() {} } }",
+        ),
+    ]);
+    let index = Structure::new(&source);
+    let reader = module(&index, "Read");
+    assert_eq!(reader.label, "Nested/Demo");
+    assert_eq!(module(&index, "Work").label, "Demo");
+    assert_eq!(module(&index, "Work"), module(&index, "WorkAgain"));
+    assert!(
+        index.functions("", "Unscoped", 0).unwrap().items[0]
+            .symbol
+            .module
+            .is_none()
+    );
+}
+
 #[test]
 fn native_module_catalog_describes_emitted_language_and_provenance_pairs() {
     let source = snapshot(&[

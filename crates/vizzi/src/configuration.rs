@@ -185,6 +185,8 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
                 | "--ruby-lsp"
                 | "--clangd"
                 | "--typescript-server"
+                | "--csharp-ls"
+                | "--csharp-solution"
                 | "--jdtls"
                 | "--java-source-root"
                 | "--java-library"
@@ -234,6 +236,8 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--typescript-server" => {
                 options.language_servers.typescript_server = Some(value.into())
             }
+            "--csharp-ls" => options.language_servers.csharp_ls = Some(value.into()),
+            "--csharp-solution" => options.language_servers.csharp_solution = Some(value),
             "--jdtls" => options.language_servers.jdtls = Some(value.into()),
             "--java-source-root" => options.language_servers.java_source_roots.push(value),
             "--java-library" => options.language_servers.java_libraries.push(value.into()),
@@ -298,6 +302,52 @@ mod tests {
             .err()
             .expect("conflicting provider configuration");
         assert!(error.contains("cannot be combined"), "{error}");
+    }
+
+    #[test]
+    fn managed_csharp_selects_a_solution_and_excludes_editor_sharing() {
+        let options = load_args(&[
+            "--csharp-ls",
+            "csharp-ls",
+            "--csharp-solution",
+            "eng/App.slnx",
+        ]);
+        assert!(!options.language_servers.is_empty());
+        assert_eq!(
+            options.language_servers.csharp_solution.as_deref(),
+            Some("eng/App.slnx")
+        );
+        assert!(toml::from_str::<Options>("[language-servers]\ncsharp-ls = 'csharp-ls'").is_err());
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("vizzi.toml");
+        std::fs::write(&config, "[language-servers]\ncsharp-solution = 'App.slnx'").unwrap();
+        let options = load_args(&[
+            "--config",
+            config.to_str().unwrap(),
+            "--csharp-ls",
+            "csharp-ls",
+        ]);
+        assert_eq!(
+            options.language_servers.csharp_solution.as_deref(),
+            Some("App.slnx")
+        );
+        for arguments in [
+            vec!["--csharp-solution", "App.slnx"],
+            vec![
+                "--csharp-ls",
+                "csharp-ls",
+                "--csharp-solution",
+                "../App.slnx",
+            ],
+            vec![
+                "--csharp-ls",
+                "csharp-ls",
+                "--vscode-connection",
+                "/private/editor.json",
+            ],
+        ] {
+            assert!(load(arguments.into_iter().map(str::to_owned)).is_err());
+        }
     }
 
     #[test]

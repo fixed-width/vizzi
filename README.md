@@ -55,13 +55,13 @@ integration is required for these lessons.
 
 - Follow calls into neighbouring bubbles, inspect callers and references, and keep branches
   visible. Configured language servers resolve typed receivers, imports and references
-  for Python, Rust, Ruby, C/C++, and Java.
+  for Python, Rust, Ruby, C/C++, Java, and C#.
 - Arrange related views into groups and save browser-local tasks. Follow saved file changes
   live or pin an earlier source view.
 - Browse source, compare Git revisions or working changes, and keep source locations and
   notes. Hand off a current location to VS Code or Neovim when you want to work on it.
 
-Rust, Python, Ruby, Java, JavaScript, and TypeScript are selected by default, including
+Rust, Python, Ruby, Java, C#, JavaScript, and TypeScript are selected by default, including
 JSX and TSX. Raw C/C++ browsing uses explicit source scopes.
 Language support and call resolution have [important differences](docs/reference/languages.md);
 a candidate match is not proof of a runtime call.

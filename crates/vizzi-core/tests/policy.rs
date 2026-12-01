@@ -113,6 +113,14 @@ fn default_project_metadata_is_captured_without_analyzers() {
         ("tools/Gemfile.lock", "ruby-project"),
         (".ruby-version", "ruby-project"),
         (".tool-versions", "ruby-project"),
+        ("src/App.csproj", "csharp-project"),
+        ("App.sln", "csharp-project"),
+        ("App.slnx", "csharp-project"),
+        ("Directory.Build.props", "csharp-project"),
+        ("build/BuildFlags.props", "csharp-project"),
+        ("build/Shared.targets", "csharp-project"),
+        ("build/Common.proj", "csharp-project"),
+        ("global.json", "csharp-project"),
     ] {
         assert_eq!(
             empty.classify(path).unwrap(),
@@ -124,7 +132,12 @@ fn default_project_metadata_is_captured_without_analyzers() {
             "{path}"
         );
     }
-    for path in ["gemfile.lock", "vendor/.ruby-version"] {
+    for path in [
+        "gemfile.lock",
+        "vendor/.ruby-version",
+        "vendor/App.csproj",
+        ".csproj",
+    ] {
         assert_eq!(empty.classify(path).unwrap(), None, "{path}");
     }
 }

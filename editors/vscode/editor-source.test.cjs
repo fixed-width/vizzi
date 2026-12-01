@@ -58,6 +58,18 @@ test('call observations retain the original word point and require the active re
   assert.deepEqual(selected.position,{line:130,character:0});
   await assert.rejects(captureEditorCall(f.vscode,uri(path.join(f.root,'other.py'))),/source editor/);
 });
+test('editor handoffs retain the saved BOM and shift a first-line call point',async t=>{
+  const f=await fixture(t),text='class Counter { void Run() => Next(); }';
+  await fs.writeFile(f.file,'\ufeff'+text);
+  f.document.getText=()=>text;
+  f.document.getWordRangeAtPosition=()=>({start:{line:0,character:text.indexOf('Next')}});
+  const selected=await captureEditorCall(f.vscode,f.resource);
+  assert.equal(selected.text,'\ufeff'+text);
+  assert.deepEqual(selected.position,{line:0,character:text.indexOf('Next')+1});
+  await verifySource(selected);
+  await fs.writeFile(f.file,text);
+  await assert.rejects(verifySource(selected),/saved source/);
+});
 test('buffer or saved-byte changes invalidate the original editor observation',async t=>{
   const f=await fixture(t),selected=await captureSourceFile(f.vscode,f.resource);
   f.document.isDirty=true;await assert.rejects(verifySource(selected),/Source changed/);

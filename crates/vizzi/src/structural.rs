@@ -373,7 +373,7 @@ impl StructureHost {
             ));
         }
         let path = source.path().ok_or_else(|| {
-            CompanionError::Unavailable("Archive source has no local editor file".into())
+            CompanionError::Unavailable("Dependency capture has no local editor file".into())
         })?;
         Ok(DependencyEditorLocation::File(
             crate::editor::EditorLocation {

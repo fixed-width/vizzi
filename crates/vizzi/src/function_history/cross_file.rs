@@ -182,6 +182,9 @@ impl FunctionHistory {
                 _ => return Err(invalid("Expected a cross-file query")),
             };
             let mut site = invocation(&index, call, &source.symbol)?;
+            if site.semantic_only {
+                return Err(invalid("This operation requires a language provider in the live workspace"));
+            }
             let name = site.name.as_deref().ok_or_else(|| invalid("This call has no captured name"))?;
             match &request.query {
                 CapturedQuery::Files { directory, offset, .. } => self.revision_files(context.commit, directory, *offset),
@@ -293,7 +296,20 @@ impl FunctionHistory {
         {
             return Err(invalid("Declaration analysis is unavailable for this file"));
         }
-        let modules = Arc::new(ModuleIndex::empty(snapshot.workspace()));
+        let doc = &snapshot.documents()[0];
+        let modules = Arc::new(
+            if doc.classification().assigned_language() == Some("csharp") {
+                module_context::for_commit(
+                    &repository,
+                    context.commit,
+                    self.host.source_policy(),
+                    doc,
+                    "csharp",
+                )
+            } else {
+                ModuleIndex::empty(snapshot.workspace())
+            },
+        );
         Ok(FileCapture { snapshot, modules })
     }
 }

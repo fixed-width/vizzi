@@ -140,7 +140,7 @@ pub(crate) fn edit(
         "rust" => ("//", format!("fn {name}() {{}}\n")),
         "python" => ("#", format!("def {name}(): pass\n")),
         "ruby" => ("#", format!("def {name}; {sample}; end\n")),
-        "java" => (
+        "java" | "csharp" => (
             "//",
             format!(
                 "class VizziMaintenance{sample} {{ static int {name}() {{ return {sample}; }} }}\n"
