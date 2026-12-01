@@ -182,6 +182,9 @@ impl FunctionHistory {
                 _ => return Err(invalid("Expected a cross-file query")),
             };
             let mut site = invocation(&index, call, &source.symbol)?;
+            if site.semantic_only {
+                return Err(invalid("This operation requires a language provider in the live workspace"));
+            }
             let name = site.name.as_deref().ok_or_else(|| invalid("This call has no captured name"))?;
             match &request.query {
                 CapturedQuery::Files { directory, offset, .. } => self.revision_files(context.commit, directory, *offset),

@@ -89,10 +89,14 @@ Bubbles use declared namespaces for shared labels and accents. A sole eligible c
 comparison cues use the selected capture's project context. [Module cues](../visual/MODULES_PRODUCT.md)
 
 Written invocations and explicit `new Type(...)` expressions supply name candidates.
-Overloads remain separate candidates. Opening calls directly from source requires an
-enclosing declaration. Target-typed `new()` and implicit operator calls do not supply
-written names. A managed csharp-ls server or a shared VS Code C# provider can resolve
-definitions and references in captured workspace source. The configured server's
+Overloads with distinct written signatures can be tracked independently through live
+edits, history, and comparisons. The **Top-level statements** bubble groups the
+captured entry-point statements and their calls. Target-typed `new()` and overloadable
+operator tokens can open definitions when the configured language provider resolves
+the operation. These tokens supply no name candidates. Casts and implicit conversions
+are outside this call view. A managed csharp-ls server
+or a shared VS Code C# provider can resolve definitions and references in captured
+workspace source. The configured server's
 project evaluation determines conditional symbols and generated dependencies for
 semantic lookup. Raw browsing continues to show the captured syntax.
 Managed csharp-ls can open decompiled NuGet and .NET assembly definitions in

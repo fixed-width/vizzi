@@ -145,6 +145,14 @@ pub struct Fact {
     pub unique: bool,
 }
 
+impl Fact {
+    /// Returns the lexical key components of a raw syntax fact, without its duplicate ordinal.
+    pub fn lexical_key_components(&self) -> Option<Vec<String>> {
+        let (key, _): (String, usize) = serde_json::from_str(&self.key).ok()?;
+        serde_json::from_str(&key).ok()
+    }
+}
+
 /// Path-independent facts that can be persisted in an analysis cache.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Analysis {

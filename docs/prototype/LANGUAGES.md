@@ -28,6 +28,14 @@ Rust does for source-local bindings. The shared call recorder owns source ranges
 limits. The structural capabilities response lists the registered analyzers that declare
 written-call support. Individual files still report their own analysis coverage.
 
+C# groups captured entry-point statements into a file-local function fragment. The
+post-parse pass gives otherwise unowned calls a caller only when their ranges belong
+to an actual top-level statement. Declared functions retain their own lexical scopes.
+Target-typed construction and overloadable operator tokens retain their exact source
+positions for provider lookup. Their token spellings stay outside the name-candidate
+and written-reference indexes. Historical captures preserve these sites for reading
+with the same provider-free limits as other captured calls.
+
 `Languages::builtin` registers:
 
 | Language | Selected inputs | Extracted declarations | Limits |

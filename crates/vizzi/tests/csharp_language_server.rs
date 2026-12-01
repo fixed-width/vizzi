@@ -523,6 +523,56 @@ fn assert_definition_and_reference(
 }
 
 #[test]
+fn managed_csharp_resolves_operation_tokens_to_captured_definitions() {
+    let Some(executable) = std::env::var_os("VIZZI_CSHARP_LS") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let text = r#"Counter one = new(1);
+Counter two = one + one;
+class Counter {
+    public Counter(int n) {}
+    public static Counter operator +(Counter a, Counter b) => a;
+}"#;
+    fs::write(root.path().join("Runner.cs"), text).unwrap();
+    fs::write(root.path().join("App.csproj"), r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"#).unwrap();
+    let snapshot = capture(root.path(), &cache.path().join("raw"));
+    let index = Structure::new(&snapshot);
+    let runner = &index
+        .functions("Runner.cs", "Top-level statements", 0)
+        .unwrap()
+        .items[0]
+        .symbol;
+    let calls = index.outgoing(&runner.id, "Runner.cs", 0).unwrap().items;
+    let servers = Servers::new(
+        root.path().into(),
+        cache.path().join("semantic"),
+        Configuration {
+            csharp_ls: Some(executable.into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (token, name) in [("new", "Counter"), ("+", "+")] {
+        let site = calls
+            .iter()
+            .find(|site| site.name.as_deref() == Some(token))
+            .unwrap();
+        let resolved = servers
+            .resolve(snapshot.clone(), &index.call(&site.id).unwrap())
+            .unwrap();
+        let [target] = resolved.locations.as_slice() else {
+            panic!("expected one definition for {token}: {resolved:?}");
+        };
+        let offset = definitions::byte_offset(text, target.position).unwrap();
+        let declaration = index.definition(&target.path, offset).unwrap();
+        assert_eq!(declaration.name, name);
+        assert_eq!(declaration.kind, "function");
+    }
+}
+
+#[test]
 fn managed_csharp_opens_decompiled_framework_source_as_a_dependency() {
     let Some(executable) = std::env::var_os("VIZZI_CSHARP_LS") else {
         return;

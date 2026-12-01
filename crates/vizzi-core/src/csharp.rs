@@ -3,10 +3,13 @@
 use crate::{
     analysis::{Analyzer, LanguageAdapter},
     calls::CallExpression,
-    model::{Context, ContextId, ModelError},
+    model::{Analysis, Context, ContextId, ModelError},
     syntax::{CallRules, Declaration, SyntaxAnalyzer, unparenthesized},
 };
 use tree_sitter::Node;
+
+mod call_sites;
+mod signatures;
 
 const FILE_NAMESPACE: &str = "file_scoped_namespace_declaration";
 const CALLS: CallRules = CallRules {
@@ -41,6 +44,8 @@ impl LanguageAdapter for CSharpAdapter {
             id: ContextId::derive(&[
                 b"raw-csharp-syntax-v1",
                 include_bytes!("csharp.rs"),
+                include_bytes!("csharp/call_sites.rs"),
+                include_bytes!("csharp/signatures.rs"),
                 include_bytes!("syntax.rs"),
                 include_bytes!("calls.rs"),
                 include_bytes!("coloring.rs"),
@@ -64,7 +69,8 @@ impl LanguageAdapter for CSharpAdapter {
                 CALLS,
             )?
             .with_following_scope(file_namespace_scope)
-            .with_entry_point(entry_point),
+            .with_entry_point(entry_point)
+            .with_finish_analysis(call_sites::finish),
         ))
     }
 
@@ -88,6 +94,9 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
         "enum_declaration" => "enum",
         "enum_member_declaration" => "enum_member",
         "delegate_declaration" => "delegate",
+        "extension_declaration" => {
+            return Some(("extension", signatures::receiver_identity(node, text)?));
+        }
         "property_declaration" => "property",
         "event_declaration" => "event",
         "variable_declarator" => {
@@ -99,7 +108,10 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
                 _ => return None,
             }
         }
-        "method_declaration" | "constructor_declaration" | "local_function_statement" => {
+        "method_declaration"
+        | "constructor_declaration"
+        | "local_function_statement"
+        | "operator_declaration" => {
             if has_function_body(node) {
                 "function"
             } else {
@@ -108,13 +120,58 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
         }
         _ => return None,
     };
-    let name = text.get(node.child_by_field_name("name")?.byte_range())?;
-    (!name.is_empty()).then(|| (kind, name.into()))
+    let name = text.get(name_node(node)?.byte_range())?;
+    (!name.is_empty()).then(|| {
+        (
+            kind,
+            signatures::identity(node, text, kind, name).unwrap_or_else(|| name.into()),
+        )
+    })
+}
+
+fn name_node(node: Node<'_>) -> Option<Node<'_>> {
+    let field = if node.kind() == "operator_declaration" {
+        "operator"
+    } else {
+        "name"
+    };
+    node.child_by_field_name(field)
+}
+
+pub(crate) fn legacy_function_key(analysis: &Analysis, ordinal: usize) -> Option<String> {
+    if analysis
+        .facts
+        .get(ordinal)?
+        .lexical_key_components()?
+        .iter()
+        .any(|part| part.starts_with("extension:"))
+    {
+        return None;
+    }
+    let mut next = Some(ordinal);
+    let mut scopes = Vec::new();
+    for _ in 0..256 {
+        let Some(index) = next else {
+            scopes.reverse();
+            let original = serde_json::to_string(&scopes).ok()?;
+            return serde_json::to_string(&(original, 0)).ok();
+        };
+        let fact = analysis.facts.get(index)?;
+        scopes.push(format!("{}:{}", fact.kind, fact.name));
+        next = fact.parent;
+    }
+    None
 }
 
 fn collect(node: Node<'_>, text: &str, output: &mut Vec<Declaration>) {
-    if let Some((kind, name)) = scope(node, text) {
-        output.push(Declaration::at(node, kind, name));
+    if let Some(name) = name_node(node)
+        && let Some((kind, identity)) = scope(node, text)
+        && let Some(display) = text.get(name.byte_range())
+    {
+        let mut declaration = Declaration::at(node, kind, display.into());
+        declaration.name_span = Some(name.byte_range());
+        declaration.identity = (identity != display).then_some(identity);
+        output.push(declaration);
     }
 }
 

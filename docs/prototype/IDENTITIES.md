@@ -47,3 +47,14 @@ invalidates old analysis-cache contexts without trusting stale facts.
 `EntityId` remains separate: unique lexical declarations retain identity across position
 changes, while ambiguous keys are content-scoped. A new document version does not imply
 that its path or all declaration identities changed.
+
+C# callable keys include generic arity, explicit interface qualification, and parameter
+type tokens in order. Parameter names, defaults, attributes and trivia stay outside the
+key. By-value and by-reference parameters have distinct keys. Generic parameter references
+use their positions in the declaration. Equivalent type aliases are not resolved.
+Extension receivers qualify the lexical scope of their members, and checked operators
+have distinct keys.
+Duplicate written signatures remain ambiguous. Top-level statements have a file-local
+key that is separate from declared methods and local functions.
+An older C# live tracking key can migrate when its former scope and name identify
+one current declaration.

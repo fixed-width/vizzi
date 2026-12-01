@@ -143,6 +143,9 @@ pub struct Invocation {
     pub spelling: String,
     /// Terminal callee name when recognizable.
     pub name: Option<String>,
+    /// A syntax token that needs provider evidence and supplies no name candidates.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub semantic_only: bool,
     /// One-based line of the terminal identifier, when captured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identifier_line: Option<usize>,
@@ -178,6 +181,9 @@ pub struct CallAction {
     pub position: CallPosition,
     /// Source-local evidence, when already known.
     pub binding: Option<TargetBasis>,
+    /// This token can only resolve through a language provider.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub semantic_only: bool,
 }
 /// An exact captured identifier that can open source in the Call workspace.
 #[derive(Debug, Serialize)]
@@ -302,6 +308,7 @@ fn call_action(site: &Site, position: &CallPosition, name: &str) -> CallAction {
         name: name.into(),
         position: position.clone(),
         binding: site.target.as_ref().map(|(_, basis)| *basis),
+        semantic_only: crate::calls::semantic_only_callee(&site.language, site.name.as_deref()),
     }
 }
 fn bounded(text: &str) -> String {
@@ -534,7 +541,9 @@ impl Structure {
                 if let Some(owner) = &owner {
                     index.owners.entry(owner.clone()).or_default().push(n);
                 }
-                if let Some(name) = &call.name {
+                if let Some(name) = &call.name
+                    && !crate::calls::semantic_only_callee(&analysis.context.language, Some(name))
+                {
                     index.uses.entry(name.clone()).or_default().push(n);
                 }
                 index.sites.push(Site {
@@ -733,6 +742,7 @@ impl Structure {
                 binding: Some(*basis),
                 spelling: site.spelling.clone(),
                 name: site.name.clone(),
+                semantic_only: false,
                 identifier_line,
                 source: site.source.clone(),
                 owner: site.owner.clone(),
@@ -741,7 +751,9 @@ impl Structure {
                 outside_area: !within(&site.source.path, area),
             };
         }
-        let name = site.name.as_ref();
+        let semantic_only =
+            crate::calls::semantic_only_callee(&site.language, site.name.as_deref());
+        let name = site.name.as_ref().filter(|_| !semantic_only);
         let local = name.and_then(|name| self.names.get(name));
         let extra = additional.into_iter().flat_map(|index| {
             name.and_then(|name| index.names.get(name))
@@ -772,6 +784,7 @@ impl Structure {
             binding: None,
             spelling: site.spelling.clone(),
             name: site.name.clone(),
+            semantic_only,
             identifier_line,
             source: site.source.clone(),
             owner: site.owner.clone(),
@@ -1027,6 +1040,45 @@ impl Structure {
                     return None;
                 }
                 found = Some(current);
+            }
+        }
+        if found.is_none()
+            && analysis.context.language == "csharp"
+            && analysis.context.id.as_str() != context
+        {
+            return self.resolve_legacy_csharp_context(doc, analysis, tracking, context);
+        }
+        found
+    }
+
+    fn resolve_legacy_csharp_context(
+        &self,
+        doc: &Document,
+        analysis: &Analysis,
+        tracking: &str,
+        context: &str,
+    ) -> Option<&Symbol> {
+        let mut found = None;
+        for (ordinal, fact) in analysis.facts.iter().enumerate() {
+            if fact.kind != "function"
+                || fact.name_span.is_none()
+                || crate::calls::csharp_operator(&fact.name)
+            {
+                continue;
+            }
+            let Some(key) = crate::csharp::legacy_function_key(analysis, ordinal) else {
+                continue;
+            };
+            let prior = crate::model::EntityId::derive(&[
+                doc.id().as_str().as_bytes(),
+                context.as_bytes(),
+                key.as_bytes(),
+            ]);
+            if prior.as_str() == tracking {
+                if !fact.unique || found.is_some() {
+                    return None;
+                }
+                found = Some(self.resolve(Some(doc.entity_id(analysis, fact).as_str()), "")?);
             }
         }
         found

@@ -18,6 +18,7 @@ fn failed_handoff() {}
  'wrap.rs':['fn wrap_all() {',...Array.from({length:240},(_,i)=>i%4===0?wrappedLine:'    // context'),'}','fn finish_wrap() {}',''].join('\r\n'),
  'Program.cs':'\ufeff#if FEATURE\nnamespace Demo;\nclass Program { static void Main()\n#if FAST\n => Counter.Next();\n#else\n {}\n#endif\n}\n#endif\n',
  'Counter.cs':'namespace Demo;\nclass Counter { public static int Next() => 42; }\n',
+ 'Top.cs':'using Demo;\nCounter.Next();\n',
 }});
 let host,chrome;
 try{
@@ -184,6 +185,10 @@ try{
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="Main"]').click();
  await bubble('Main').locator('.code-line').filter({hasText:'#if FAST'}).waitFor();
+ await browseCode('Top.cs');
+ await page.locator('#outline .declaration-name').getByText('Top-level statements',{exact:true}).waitFor();
+ await action('call','Next').click({modifiers:['Control']});
+ await bubble('Top-level statements').locator('.code-line').filter({hasText:'Counter.Next()'}).waitFor();
 
  assert.deepEqual(errors,[]);
  console.log('Source browser smart wrapping, copying and paging, plus handoffs, highlighting, long-line actions, bubble reuse, and ambiguous destinations passed.');

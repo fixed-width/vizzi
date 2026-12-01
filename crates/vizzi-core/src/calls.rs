@@ -8,6 +8,49 @@ use tree_sitter::Node;
 pub const CALL_LIMIT: usize = 4096;
 /// Maximum literal callee spelling retained for one site.
 pub const SPELLING_BYTES: usize = 256;
+
+pub(crate) fn csharp_operator(token: &str) -> bool {
+    matches!(
+        token,
+        "+" | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "&"
+            | "|"
+            | "^"
+            | "!"
+            | "~"
+            | "++"
+            | "--"
+            | "=="
+            | "!="
+            | "<"
+            | ">"
+            | "<="
+            | ">="
+            | "<<"
+            | ">>"
+            | ">>>"
+            | "&&"
+            | "||"
+            | "+="
+            | "-="
+            | "*="
+            | "/="
+            | "%="
+            | "&="
+            | "|="
+            | "^="
+            | "<<="
+            | ">>="
+            | ">>>="
+    )
+}
+
+pub(crate) fn semantic_only_callee(language: &str, name: Option<&str>) -> bool {
+    language == "csharp" && name.is_some_and(|name| name == "new" || csharp_operator(name))
+}
 /// Language-specific evidence for choosing a source destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

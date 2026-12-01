@@ -5,7 +5,7 @@ use vizzi_core::{
     analysis::{Analyzer, Languages},
     capture::CapturePlan,
     coloring::Style,
-    model::{Coverage, Document, WorkspaceId},
+    model::{ContextId, Coverage, Document, EntityId, WorkspaceId},
     policy::PolicyConfig,
     structure::Structure,
 };
@@ -180,6 +180,7 @@ fn written_calls_keep_exact_terminal_names_and_lexical_owners() {
             ("peer?.Send<int>", Some("Send"), "Run"),
             ("Local", Some("Local"), "Run"),
             ("global::Other.Box<string>", Some("Box"), "Run"),
+            ("new", Some("new"), "Run"),
             ("callbacks[0]", None, "Run"),
         ]
     );
@@ -209,6 +210,7 @@ fn null_suppressed_calls_keep_the_written_spelling_and_identifier() {
             ("handler!", Some("handler")),
             ("((handler!)!)", Some("handler")),
             ("(counter++)", None),
+            ("++", Some("++")),
         ]
     );
 }
@@ -268,6 +270,253 @@ fn call_navigation_captures_csharp_and_preserves_cross_file_overload_candidates(
             .all(|candidate| candidate.source.path == "Library.cs")
     );
     assert_ne!(call.candidates[0].id, call.candidates[1].id);
+}
+
+#[test]
+fn csharp_overload_keys_follow_signatures_across_reordering_and_parameter_renames() {
+    let mut parser = parser();
+    let first = parser
+        .analyze(
+            br#"class Counter {
+        static int Count(int value = 1) => value;
+        static int Count(string value) => value.Length;
+        static T Count<T>(T value) => value;
+        static int Count(ref int value) => value;
+    }"#,
+        )
+        .unwrap();
+    let updated = parser
+        .analyze(
+            br#"class Counter {
+        static int Count(out int other) { other = 2; return other; }
+        static U Count<U>(U other) => other;
+        static int Count(string /* note */ other) => 7;
+        static int Count(int other = 9) => other;
+    }"#,
+        )
+        .unwrap();
+    let original = &first.facts[1..];
+    let reordered = &updated.facts[1..];
+    assert_eq!(original.len(), 4);
+    assert!(
+        original
+            .iter()
+            .chain(reordered)
+            .all(|fact| fact.name == "Count" && fact.unique)
+    );
+    assert_eq!(
+        original.iter().map(|fact| &fact.key).collect::<Vec<_>>(),
+        reordered
+            .iter()
+            .rev()
+            .map(|fact| &fact.key)
+            .collect::<Vec<_>>()
+    );
+    let duplicate = parser
+        .analyze(b"class C { void Read(ref int n) {} void Read(out int m) {} }")
+        .unwrap();
+    assert!(duplicate.facts[1..].iter().all(|fact| !fact.unique));
+    let generic = parser
+        .analyze(b"class C<T> { void Read(T n) {} void Read(string s) {} }")
+        .unwrap();
+    let renamed = parser
+        .analyze(b"class C<U> { void Read(U val) {} void Read(string val) {} }")
+        .unwrap();
+    assert_eq!(generic.facts[1].key, renamed.facts[1].key);
+    assert_eq!(generic.facts[2].key, renamed.facts[2].key);
+}
+
+#[test]
+fn csharp_extension_overloads_keep_the_receiver_type_in_their_identity() {
+    let mut parser = parser();
+    let first = parser
+        .analyze(
+            br#"static class Extensions {
+        extension(string receiver) { public int Read() => 1; }
+        extension(int receiver) { public int Read() => 2; }
+        extension<T>(System.Collections.Generic.List<T> items) { public T Find(T value) => value; }
+    }"#,
+        )
+        .unwrap();
+    let reordered = parser
+        .analyze(
+            br#"static class Extensions {
+        extension<U>(System.Collections.Generic.List<U> values) { public U Find(U other) => other; }
+        extension(int value) { public int Read() => 3; }
+        extension(string text) { public int Read() => 4; }
+    }"#,
+        )
+        .unwrap();
+    assert_eq!(first.coverage, Coverage::Syntax);
+    assert_eq!(reordered.coverage, Coverage::Syntax);
+    assert!(first.facts[1..].iter().all(|fact| fact.unique));
+    assert_ne!(first.facts[1].key, first.facts[2].key);
+    assert_eq!(
+        first.facts[1..]
+            .iter()
+            .map(|fact| &fact.key)
+            .collect::<Vec<_>>(),
+        reordered.facts[1..]
+            .iter()
+            .rev()
+            .map(|fact| &fact.key)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn csharp_checked_operators_keep_distinct_tracking_keys_and_the_same_display_name() {
+    let mut parser = parser();
+    let first = parser
+        .analyze(
+            br#"struct Counter {
+        public static Counter operator +(Counter a, Counter b) => a;
+        public static Counter operator checked +(Counter a, Counter b) => b;
+    }"#,
+        )
+        .unwrap();
+    let reordered = parser
+        .analyze(
+            br#"struct Counter {
+        public static Counter operator checked +(Counter left, Counter right) => left;
+        public static Counter operator +(Counter left, Counter right) => right;
+    }"#,
+        )
+        .unwrap();
+    assert_eq!(first.coverage, Coverage::Syntax);
+    assert!(
+        first.facts[1..]
+            .iter()
+            .all(|fact| fact.name == "+" && fact.unique)
+    );
+    assert_eq!(first.facts[1].key, reordered.facts[2].key);
+    assert_eq!(first.facts[2].key, reordered.facts[1].key);
+    assert_ne!(first.facts[1].key, first.facts[2].key);
+}
+
+#[test]
+fn csharp_top_level_calls_have_a_file_local_caller() {
+    let text =
+        "#if FEATURE\nStart();\n#else\nStop();\n#endif\nclass Worker { void Build() => Other(); }";
+    let analysis = parser().analyze(text.as_bytes()).unwrap();
+    let (ordinal, start) = analysis
+        .facts
+        .iter()
+        .enumerate()
+        .find(|(_, fact)| fact.name == "Top-level statements")
+        .expect("the file has an entry-point bubble");
+    assert_eq!(start.kind, "function");
+    assert!(start.name_span.is_none());
+    assert_eq!(
+        &text[start.span.clone()],
+        "#if FEATURE\nStart();\n#else\nStop();\n#endif"
+    );
+    let calls = analysis.calls.unwrap();
+    assert_eq!(
+        calls
+            .sites
+            .iter()
+            .map(|site| site.owner.map(|owner| analysis.facts[owner].name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            Some("Top-level statements"),
+            Some("Top-level statements"),
+            Some("Build")
+        ]
+    );
+    assert_eq!(calls.sites[0].owner, Some(ordinal));
+}
+
+#[test]
+fn csharp_operations_use_tokens_without_name_candidates() {
+    let workspace = WorkspaceId::derive(&[b"csharp-operation-tokens"]);
+    let languages = Languages::builtin().unwrap();
+    let plan = CapturePlan::new(PolicyConfig::default(), &languages).unwrap();
+    let path = "Counter.cs";
+    let source = br#"Counter one = new(1);
+Counter two = one + one;
+class Counter {
+    public Counter(int n) {}
+    public static Counter operator +(Counter a, Counter b) => a;
+}"#;
+    let doc = Arc::new(
+        Document::capture(
+            workspace.clone(),
+            path.into(),
+            source,
+            vec![parser().analyze(source).unwrap()],
+            plan.policy().classify(path).unwrap().unwrap(),
+        )
+        .unwrap(),
+    );
+    let snapshot = plan.snapshot(workspace, vec![doc.clone()]).unwrap();
+    let index = Structure::new(&snapshot);
+    let start = &index
+        .functions(path, "Top-level statements", 0)
+        .unwrap()
+        .items[0]
+        .symbol;
+    let calls = index.outgoing(&start.id, path, 0).unwrap().items;
+    assert_eq!(
+        calls
+            .iter()
+            .map(|call| call.name.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("new"), Some("+")]
+    );
+    for call in calls {
+        assert!(call.semantic_only);
+        assert!(call.candidates.is_empty());
+        let witnessed = index.call(&call.id).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&source[witnessed.identifier.unwrap()]).unwrap(),
+            call.spelling
+        );
+    }
+    let plus = index.functions(path, "+", 0).unwrap().items.remove(0);
+    assert_eq!(plus.symbol.name, "+");
+    assert_eq!(plus.candidate_uses, 0);
+    assert_eq!(index.source_actions(&doc, 1, 2, 0).unwrap().items.len(), 2);
+}
+
+#[test]
+fn csharp_migrates_an_old_live_choice_only_for_a_unique_scope_and_name() {
+    let workspace = WorkspaceId::derive(&[b"csharp-old-key"]);
+    let plan = CapturePlan::new(PolicyConfig::default(), &Languages::builtin().unwrap()).unwrap();
+    let path = "Counter.cs";
+    let context = ContextId::derive(&[b"prev"]);
+    let original = serde_json::to_string(&["class:Counter", "function:Read"]).unwrap();
+    let old_key = serde_json::to_string(&(original, 0)).unwrap();
+    for (text, expected) in [
+        ("class Counter { int Read(int n) => n; }", true),
+        (
+            "class Counter { int Read(int n) => n; int Read(string s) => 0; }",
+            false,
+        ),
+    ] {
+        let doc = Arc::new(
+            Document::capture(
+                workspace.clone(),
+                path.into(),
+                text.as_bytes(),
+                vec![parser().analyze(text.as_bytes()).unwrap()],
+                plan.policy().classify(path).unwrap().unwrap(),
+            )
+            .unwrap(),
+        );
+        let old_tracking = EntityId::derive(&[
+            doc.id().as_str().as_bytes(),
+            context.as_str().as_bytes(),
+            old_key.as_bytes(),
+        ]);
+        let snapshot = plan.snapshot(workspace.clone(), vec![doc.clone()]).unwrap();
+        let index = Structure::new(&snapshot);
+        let revived = index.resolve_context(&doc, old_tracking.as_str(), context.as_str());
+        assert_eq!(
+            revived.map(|symbol| symbol.name.as_str()),
+            expected.then_some("Read")
+        );
+    }
 }
 
 #[test]

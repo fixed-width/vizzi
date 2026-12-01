@@ -413,7 +413,7 @@ async function capturedActions(v,start,count,signal){
  try{for(let page=0;page<16;page++){const data=await post('/api/captured-functions',{source:frozenSource(v),query:{kind:'actions',line_start:start,line_count:count,offset}},signal);if(data.snapshot!==v.snapshot||!Array.isArray(data.items)||data.items.length>256||!Number.isSafeInteger(data.matching)||data.matching>4096)throw new Error('Invalid captured call actions');actions.push(...data.items);if(data.next===null)return actions;if(!Number.isSafeInteger(data.next)||data.next<=offset)throw new Error('Invalid captured call continuation');offset=data.next;}throw new Error('Captured call-action allowance exceeded');}catch(error){if(signal?.aborted)throw error;return [];}
 }
 function canLookInFile(view,site){
- return Boolean(site.name&&/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(frozenLabel(view)));
+ return Boolean(!site.semantic_only&&site.name&&/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(frozenLabel(view)));
 }
 
 function closeCrossFilePicker(restoreFocus=false){

@@ -66,6 +66,8 @@ type Collector = fn(tree_sitter::Node<'_>, &str, &mut Vec<Declaration>);
 type Scope = fn(tree_sitter::Node<'_>, &str) -> Option<(&'static str, String)>;
 type EntryPoint = fn(tree_sitter::Node<'_>, &str) -> bool;
 type FollowingScope = fn(tree_sitter::Node<'_>) -> Option<(tree_sitter::Node<'_>, usize)>;
+type FinishAnalysis =
+    fn(tree_sitter::Node<'_>, &str, &ScopeFacts, &mut Analysis, &dyn Fn() -> bool) -> bool;
 
 pub(crate) fn unparenthesized(mut node: tree_sitter::Node<'_>) -> tree_sitter::Node<'_> {
     while matches!(
@@ -116,6 +118,7 @@ pub(crate) struct SyntaxAnalyzer {
     calls: CallRules,
     entry_point: Option<EntryPoint>,
     following_scope: Option<FollowingScope>,
+    finish_analysis: Option<FinishAnalysis>,
 }
 impl SyntaxAnalyzer {
     pub(crate) fn new(
@@ -140,6 +143,7 @@ impl SyntaxAnalyzer {
             calls,
             entry_point: None,
             following_scope: None,
+            finish_analysis: None,
         })
     }
 
@@ -150,6 +154,11 @@ impl SyntaxAnalyzer {
 
     pub(crate) fn with_following_scope(mut self, scope: FollowingScope) -> Self {
         self.following_scope = Some(scope);
+        self
+    }
+
+    pub(crate) fn with_finish_analysis(mut self, finish: FinishAnalysis) -> Self {
+        self.finish_analysis = Some(finish);
         self
     }
 }
@@ -421,6 +430,18 @@ impl SyntaxAnalyzer {
                     break;
                 }
                 if !cursor.goto_parent() {
+                    analysis.calls = calls;
+                    if let Some(finish) = self.finish_analysis
+                        && !finish(
+                            tree.root_node(),
+                            text,
+                            &scope_facts,
+                            &mut analysis,
+                            cancelled,
+                        )
+                    {
+                        return Ok(None);
+                    }
                     let mut counts = BTreeMap::<String, usize>::new();
                     for fact in &analysis.facts {
                         if checkpoints.poll() {
@@ -444,7 +465,6 @@ impl SyntaxAnalyzer {
                         return Ok(None);
                     }
                     drop(cursor);
-                    analysis.calls = calls;
                     if let Some(finish) = self.calls.finish
                         && !finish(
                             tree.root_node(),

@@ -262,6 +262,104 @@ fn adjacent_lineage_previews_renames_and_moves_then_retraces_and_compares_accept
 }
 
 #[test]
+fn csharp_lineage_resolves_an_overload_rename_or_move_among_other_functions() {
+    for moved in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let repo = root.path();
+        git(repo, &["init", "-q"]);
+        let old_path = "Counter.cs";
+        let current_path = if moved { "MoreCounter.cs" } else { old_path };
+        let old_name = if moved { "target" } else { "earlier" };
+        let overload = " static int target(string s) => 0;\n";
+        let contents =
+            |members: &str| format!("namespace Demo; partial class Counter {{\n{members}}}\n");
+        std::fs::write(
+            repo.join(old_path),
+            contents(&format!(" static int {old_name}(int n) => n;\n{overload}")),
+        )
+        .unwrap();
+        std::fs::write(repo.join("Program.cs"), "System.Console.WriteLine(1);\n").unwrap();
+        git(repo, &["add", "."]);
+        let parent = commit_staged(repo);
+        if moved {
+            std::fs::write(repo.join(old_path), contents(overload)).unwrap();
+        }
+        let sibling = if moved { "" } else { overload };
+        std::fs::write(
+            repo.join(current_path),
+            contents(&format!(" static int target(int n) => n;\n{sibling}")),
+        )
+        .unwrap();
+        std::fs::write(repo.join("Program.cs"), "System.Console.WriteLine(2);\n").unwrap();
+        git(repo, &["add", "."]);
+        let head = commit_staged(repo);
+        let host = history_host(repo, cache.path(), None);
+        let snapshot = host.application().snapshot().unwrap();
+        let target = Structure::new(&snapshot)
+            .functions(current_path, "target", 0)
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|entry| entry.symbol.source.line == 2)
+            .unwrap()
+            .symbol;
+        let request = Request {
+            snapshot: snapshot.id().as_str().into(),
+            file: target.source.file,
+            version: target.source.version,
+            tracking: target.tracking,
+        };
+        let history = FunctionHistory::new(host);
+        let current =
+            select_revision(&history, &head, json!({"kind":"current","source":request})).unwrap();
+        let source = history_binding(&current);
+        let preview = lineage(&history, json!({"kind":"preview","source":source})).unwrap();
+        assert_eq!(preview["commit"], parent);
+        assert_eq!(preview["symbol"]["name"], old_name);
+        assert_eq!(preview["symbol"]["source"]["path"], old_path);
+        let earlier = lineage(
+            &history,
+            json!({"kind":"accept","source":source,
+            "snapshot":preview["snapshot"],"target":preview["symbol"]["id"]}),
+        )
+        .unwrap();
+        assert!(text(&earlier).contains(&format!("{old_name}(int n) => n")));
+    }
+}
+
+#[test]
+fn csharp_lineage_keeps_different_extension_receivers_in_separate_scopes() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-q"]);
+    let path = "Extensions.cs";
+    for (receiver, name) in [("string", "earlier"), ("int", "target")] {
+        std::fs::write(repo.join(path), format!(
+            "static class Extensions {{ extension({receiver} value) {{ public int {name}() => 1; }} }}\n"
+        )).unwrap();
+        git(repo, &["add", "--", path]);
+        commit_staged(repo);
+    }
+    let host = history_host(repo, cache.path(), None);
+    let (request, _) = module_request(&host, path);
+    let history = FunctionHistory::new(host);
+    let current =
+        select_revision(&history, "HEAD", json!({"kind":"current","source":request})).unwrap();
+    let error = lineage(
+        &history,
+        json!({"kind":"preview","source":history_binding(&current)}),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("No unambiguous earlier declaration"),
+        "{error}"
+    );
+}
+
+#[test]
 fn adjacent_lineage_keeps_unsupported_transitions_unresolved() {
     for (before, newer) in [
         (
@@ -1341,6 +1439,49 @@ fn historical_java_package_cues_use_the_descriptor_from_each_revision() {
     let earliest = history.step(&step(&first["token"], 1)).unwrap();
     assert_eq!(earliest["symbol"]["module"]["label"], "demo");
     assert_eq!(earliest["symbol"]["module"]["root"], "src/demo");
+}
+
+#[test]
+fn csharp_history_follows_an_overload_through_reordering_and_addition() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-q"]);
+    let path = "Counter.cs";
+    for source in [
+        "class Counter {\n static int Read(int input) => 11;\n}\n",
+        "class Counter {\n static int Read(int first) => 22;\n static int Read(string other) => 99;\n}\n",
+    ] {
+        std::fs::write(repo.join(path), source).unwrap();
+        git(repo, &["add", "--", path]);
+        commit_staged(repo);
+    }
+    std::fs::write(repo.join(path),
+        "class Counter {\n static int Read(string label) => 98;\n static int Read(int number) => 33;\n}\n").unwrap();
+    let host = history_host(repo, cache.path(), None);
+    let snapshot = host.application().snapshot().unwrap();
+    let index = Structure::new(&snapshot);
+    let current = index
+        .functions(path, "Read", 0)
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|entry| entry.symbol.source.line == 3)
+        .unwrap()
+        .symbol;
+    let request = Request {
+        snapshot: snapshot.id().as_str().into(),
+        file: current.source.file,
+        version: current.source.version,
+        tracking: current.tracking,
+    };
+    let history = FunctionHistory::new(host);
+    let pair = history.compare(&compare_current(&request)).unwrap();
+    assert!(text(&pair["newer"]).contains("Read(int number) => 33"));
+    assert!(text(&pair["older"]).contains("Read(int first) => 22"));
+    let head = history.start(&request).unwrap();
+    let older = history.step(&step(&head["token"], 1)).unwrap();
+    assert!(text(&older).contains("Read(int input) => 11"));
 }
 
 #[test]
