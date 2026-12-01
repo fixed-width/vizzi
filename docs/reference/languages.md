@@ -165,8 +165,8 @@ existing compilation database or flags file for semantic lookup. Ordinary functi
 prototypes and method declarations are available for navigation. Implicit constructor
 and operator calls and some generated or unsupported syntax fall outside written-call capture.
 
-Other languages can share `.c` and `.h` suffixes. Use path exclusions for those files.
-See [source-scope examples](../how-to/browse-source.md#show-cc-source).
+See [C/C++ source settings](../how-to/browse-source.md#show-cc-source) to narrow capture
+or assign header syntax.
 
 [Configure language servers](../how-to/configure-language-servers.md) for setup and
 project-context requirements. Returned declarations can be stubs or headers rather than

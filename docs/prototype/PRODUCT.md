@@ -12,7 +12,7 @@ comparison semantics do not imply that review views are already available.
 
 - The root directory and cache directory are chosen when launching the native host.
 - Files share discovery, selection, and analysis scheduling. Capture skips symlinks,
-  root `.git` and `target`, and `node_modules` at any depth. LPC analysis remains out of scope.
+  root `.git` and `target`, and `node_modules` at any depth.
 - Supported scope and declaration kinds follow the [language contract](LANGUAGES.md).
   The source inspector identifies each analysis language and coverage; overview counts
   describe selected source files. Other extensions remain outside capture scope.

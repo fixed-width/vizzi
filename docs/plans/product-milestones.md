@@ -172,8 +172,8 @@ remaining questions in performance reports are not an automatic implementation q
 
 Use the Rust implementation of lpc-rs, pinned for these tasks at
 `1a4f5b65dd2a269298748df2dfd68092a169a8d9`. This is a workflow-fixture pin, separate
-from earlier benchmark archives. Original checkouts remain unchanged. No LPC analysis,
-project build or project script is required.
+from earlier benchmark archives. Original checkouts remain unchanged. The tasks require
+no project build or script.
 
 **Learning question:** How does the compiler obtain source, decide whether to retry a
 path with the c extension, and report a read failure?

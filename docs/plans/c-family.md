@@ -45,8 +45,8 @@ the final test/mutation scope, scoped checks, and remaining limits.
 
 Use safe grammar wrappers, current stable compatible dependencies, and one shared
 worker budget. Establish declaration extraction on small C/C++ fixtures before
-enabling reference-corpus profiles. Exclude LPC fixture paths when measuring lpc-rs
-as a Rust/Python workload.
+enabling reference-corpus profiles. When measuring lpc-rs as a Rust/Python workload,
+exclude fixture paths that share C-family suffixes.
 
 The correctness matrix includes a header with no assignment, explicit C/C++ header
 assignments, C++ in a `.c` file, CUDA rejection, fragments, macro/conditional recovery,

@@ -58,9 +58,7 @@ even when the filename ends in `.c` or `.cpp`.
 
 An explicit assignment can override a supported suffix hint, for example C++ for a
 `.c` input. It cannot override an exclusion or silently turn a recognized CUDA input
-into ordinary C++. Other extensions remain outside this delivery. `.lpc` is excluded.
-LPC can also use `.c` and `.h`. Exclude LPC paths to keep them outside C-family
-discovery. Any future LPC support should require explicit configuration.
+into ordinary C++. Other extensions remain outside this delivery.
 
 A header is never classified by its nearest `.c`/`.cpp` filename, the repository's
 majority language, or whichever grammar reports fewer errors. Raw assignment remains
@@ -68,7 +66,7 @@ explicit when evidence is ambiguous. Missing profiles do not trigger compiler pr
 
 | Example | Required result |
 | --- | --- |
-| `tests/fixtures/mudlib/std/room.c`, with `tests/fixtures/mudlib` excluded | Outside capture scope |
+| `vendor/example.c`, with `vendor` excluded | Outside capture scope |
 | `src/a.c`, default policy | Raw C, extension provenance, unknown build coverage |
 | `include/shared.h`, no assignment | Captured source-only, language unassigned |
 | Same header with an explicit C++ assignment | Raw C++ with rule provenance; no preprocessing claim |

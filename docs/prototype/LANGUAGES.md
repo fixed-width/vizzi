@@ -66,7 +66,7 @@ Unique declaration identities survive position changes in either language.
 The default host captures C/C++ candidates, ambiguous headers, fragments, and CUDA
 source across the workspace. Explicit C-family scopes can narrow capture. Assigned
 C/C++ inputs receive raw declaration analysis. Unassigned headers and fragments,
-and CUDA, remain source-only. Notebook and LPC analysis are outside scope.
+and CUDA, remain source-only. Notebook analysis is outside scope.
 Counts describe selected capture scope, not every repository file. The
 [C/C++ extraction reference](C_FAMILY_SYNTAX.md) defines exact forms, spans, and limits.
 

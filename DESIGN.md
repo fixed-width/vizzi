@@ -125,8 +125,7 @@ Use lpc-rs, the Linux kernel, and PyTorch as reference repositories with staged 
 depth. Use lpc-rs for Rust analysis and complete learning and review workflows. Use the
 kernel for scale and configuration testing, and PyTorch for mixed-language testing.
 
-LPC analysis is out of scope. C/C++ source discovery is enabled by default. Use explicit
-exclusions for LPC directories that share C/C++ suffixes when exploring lpc-rs.
+C/C++ source discovery is enabled by default.
 
 ## Incremental indexing
 

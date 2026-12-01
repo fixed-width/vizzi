@@ -23,18 +23,15 @@ flowchart LR
 
 ## Extensions help discovery, but cannot settle language
 
-The pinned corpora make a global extension-to-parser map unsuitable:
+The pinned corpora show how often C/C++ projects use ambiguous headers.
 
 | Corpus | `.c` candidates | C++ source candidates (`.cc`, `.cpp`) | `.h` candidates | `.hpp` candidates | CUDA candidates (`.cu`, `.cuh`) |
 | --- | --- | --- | --- | --- | --- |
 | Linux | 37,752 | 8 | 27,282 | 0 | 0 |
 | PyTorch | 194 | 2,346 | 2,431 | 98 | 431 |
-| lpc-rs | 70 | 0 | 16 | 0 | 0 |
 
-These are file candidates, not established language assignments. In lpc-rs,
-`tests/fixtures/mudlib/std/room.c` contains LPC constructs, and the `.c`/`.h` candidates
-span fixtures, examples, and `ulib`. Linux also contains a small amount of C++ in
-tools and scripts alongside its much larger C codebase.
+The counts describe suffix matches. Linux includes C++ tools and scripts alongside
+its much larger C codebase.
 
 The [inventory report](../../experiments/languages/results/c-family-inventory-2026-11-01.json)
 records source revisions, byte counts, examples, and content-manifest hashes. The

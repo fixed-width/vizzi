@@ -114,5 +114,4 @@ all languages.
 
 Scopes are relative to `--root`. Raw outlines work without a compiler or build configuration.
 
-Some unrelated languages also use `.c` and `.h`. Use `--exclude-source` for those
-directories. See the [language coverage table](../reference/languages.md) for navigation limits.
+See the [language coverage table](../reference/languages.md) for navigation limits.
