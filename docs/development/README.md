@@ -8,6 +8,7 @@ For people extending Vizzi or investigating its implementation. The
 
 - [Current project direction and architecture](../../DESIGN.md)
 - [Domain language](../../CONTEXT.md) and [contributor standards](../../AGENTS.md)
+- [Dependency matrix behaviour](../visual/DEPENDENCY_MATRIX_PRODUCT.md) and [architecture](../visual/DEPENDENCY_MATRIX_TECH.md)
 - [Visual workspace behaviour](../visual/PRODUCT.md) and [architecture](../visual/TECH.md)
 - [Live source](../visual/LIVE_TECH.md), [Rust navigation](../visual/SEMANTIC_TECH.md),
   [dependency source](../visual/DEPENDENCIES_TECH.md), [modules](../visual/MODULES_TECH.md),

@@ -1,0 +1,320 @@
+use super::Kind;
+use crate::{model::Snapshot, modules};
+use std::ops::ControlFlow;
+use tree_sitter::{Language, Node, Parser, Tree};
+
+const MAX_REFERENCE_BYTES: usize = 512;
+const MAX_REFERENCES: usize = 128;
+
+#[derive(Clone, Copy)]
+pub(super) enum Rules {
+    C,
+    Cpp,
+    JavaScript,
+    TypeScript,
+    Tsx,
+    Python,
+    Ruby,
+    Rust,
+}
+
+impl Rules {
+    pub(super) fn for_language(language: &str) -> Option<Self> {
+        Some(match language {
+            "c" => Self::C,
+            "cpp" => Self::Cpp,
+            "javascript" => Self::JavaScript,
+            "typescript" => Self::TypeScript,
+            "tsx" => Self::Tsx,
+            "python" => Self::Python,
+            "ruby" => Self::Ruby,
+            "rust" => Self::Rust,
+            _ => return None,
+        })
+    }
+
+    fn grammar(self) -> Language {
+        match self {
+            Self::C => tree_sitter_c::LANGUAGE,
+            Self::Cpp => tree_sitter_cpp::LANGUAGE,
+            Self::JavaScript => tree_sitter_javascript::LANGUAGE,
+            Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+            Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
+            Self::Python => tree_sitter_python::LANGUAGE,
+            Self::Ruby => tree_sitter_ruby::LANGUAGE,
+            Self::Rust => tree_sitter_rust::LANGUAGE,
+        }
+        .into()
+    }
+
+    pub(super) fn parse(self, parser: &mut Parser, text: &str) -> Option<Tree> {
+        parser.set_language(&self.grammar()).ok()?;
+        parser.parse(text, None)
+    }
+
+    fn reference<'a>(self, node: Node<'_>, text: &'a str) -> Option<Reference<'a>> {
+        let child = |field| node.child_by_field_name(field);
+        let (kind, anchor) = match (self, node.kind()) {
+            (Self::C | Self::Cpp, "preproc_include") => (Kind::QuotedInclude, child("path")),
+            (Self::JavaScript | Self::TypeScript | Self::Tsx, "import_statement") => {
+                let source = child("source").or_else(|| {
+                    node.named_children(&mut node.walk())
+                        .find(|child| child.kind() == "import_require_clause")?
+                        .child_by_field_name("source")
+                });
+                (Kind::EcmaImport, source)
+            }
+            (Self::JavaScript | Self::TypeScript | Self::Tsx, "export_statement") => {
+                (Kind::EcmaExport, Some(child("source")?))
+            }
+            (Self::Python, "import_from_statement") => (Kind::PythonRelative, child("module_name")),
+            (Self::Python, "import_statement" | "future_import_statement") => {
+                (Kind::PythonRelative, None)
+            }
+            (Self::Ruby, "call")
+                if child("receiver").is_none()
+                    && child("method").and_then(|n| text.get(n.byte_range()))
+                        == Some("require_relative") =>
+            {
+                let anchor = child("arguments").and_then(|n| {
+                    let mut cursor = n.walk();
+                    let mut args = n.named_children(&mut cursor).filter(|n| !n.is_extra());
+                    let arg = args.next()?;
+                    (arg.kind() == "string" && args.next().is_none()).then_some(arg)
+                });
+                (Kind::RubyRelative, anchor)
+            }
+            (Self::Rust, "mod_item") if child("body").is_none() && at_rust_file_scope(node) => {
+                (Kind::RustModule, child("name"))
+            }
+            (Self::Rust, "macro_invocation")
+                if at_rust_file_scope(node)
+                    && child("macro").and_then(|n| text.get(n.byte_range())) == Some("include") =>
+            {
+                let anchor = node
+                    .named_children(&mut node.walk())
+                    .find(|n| n.kind() == "token_tree");
+                (Kind::RustInclude, anchor)
+            }
+            _ => return None,
+        };
+        let spelling = anchor
+            .filter(|n| !n.is_missing() && !n.has_error() && !node.has_error())
+            .and_then(|n| text.get(n.byte_range()))
+            .filter(|s| s.len() <= MAX_REFERENCE_BYTES);
+        let target = spelling.and_then(|spelling| match kind {
+            Kind::QuotedInclude => simple_literal(spelling, &['"']).map(Target::Relative),
+            Kind::EcmaImport | Kind::EcmaExport => simple_literal(spelling, &['"', '\''])
+                .filter(|s| {
+                    (s.starts_with("./") || s.starts_with("../")) && !s.contains(['?', '#', '%'])
+                })
+                .map(Target::Relative),
+            Kind::PythonRelative => spelling
+                .starts_with('.')
+                .then_some(Target::Python(spelling)),
+            Kind::RubyRelative => simple_literal(spelling, &['"', '\''])
+                .filter(|s| !s.contains("#{") && !s.contains("#@") && !s.contains("#$"))
+                .map(Target::Ruby),
+            Kind::RustInclude => rust_include(spelling).map(Target::Explicit),
+            Kind::RustModule => match rust_path_attribute(node, text)? {
+                Some(path) => Some(Target::Explicit(path)),
+                None => Some(Target::RustModule(
+                    spelling.strip_prefix("r#").unwrap_or(spelling),
+                )),
+            },
+        });
+        Some(Reference {
+            kind,
+            span: anchor.unwrap_or(node).byte_range(),
+            spelling: spelling.unwrap_or(""),
+            target,
+        })
+    }
+
+    pub(super) fn visit<'a>(
+        self,
+        tree: &Tree,
+        text: &'a str,
+        mut use_reference: impl FnMut(Reference<'a>),
+    ) -> ControlFlow<()> {
+        let mut cursor = tree.walk();
+        let mut seen = 0;
+        loop {
+            if let Some(reference) = self.reference(cursor.node(), text) {
+                if seen == MAX_REFERENCES {
+                    return ControlFlow::Break(());
+                }
+                use_reference(reference);
+                seen += 1;
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return ControlFlow::Continue(());
+                }
+            }
+        }
+    }
+}
+
+pub(super) struct Reference<'a> {
+    pub(super) kind: Kind,
+    pub(super) span: std::ops::Range<usize>,
+    pub(super) spelling: &'a str,
+    target: Option<Target<'a>>,
+}
+
+enum Target<'a> {
+    Relative(&'a str),
+    Explicit(String),
+    Python(&'a str),
+    Ruby(&'a str),
+    RustModule(&'a str),
+}
+
+pub(super) enum TargetMatch<'a> {
+    Matched(&'a str),
+    Missing,
+    Ambiguous,
+}
+
+impl Reference<'_> {
+    pub(super) fn captured_target<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        source: &str,
+    ) -> TargetMatch<'a> {
+        let Some(candidates) = self.candidate_paths(snapshot, source) else {
+            return TargetMatch::Missing;
+        };
+        let mut found = candidates
+            .iter()
+            .filter_map(|path| snapshot.file_by_path(path));
+        match (found.next(), found.next()) {
+            (Some(target), None) => TargetMatch::Matched(target.path()),
+            (Some(_), Some(_)) => TargetMatch::Ambiguous,
+            _ => TargetMatch::Missing,
+        }
+    }
+
+    fn candidate_paths(&self, snapshot: &Snapshot, source: &str) -> Option<Vec<String>> {
+        let parent = parent(source);
+        Some(match self.target.as_ref()? {
+            Target::Relative(path) => vec![local_path(parent, path)?],
+            Target::Explicit(path) => vec![local_path(parent, path)?],
+            Target::Ruby(path) => {
+                let path = local_path(parent, path)?;
+                vec![if path.ends_with(".rb") {
+                    path
+                } else {
+                    format!("{path}.rb")
+                }]
+            }
+            Target::Python(name) => python_paths(snapshot, parent, name)?,
+            Target::RustModule(name) => {
+                let mut candidates = vec![
+                    local_path(parent, &format!("{name}.rs"))?,
+                    local_path(parent, &format!("{name}/mod.rs"))?,
+                ];
+                if !source.ends_with("/mod.rs")
+                    && source != "mod.rs"
+                    && let Some(stem) = source.strip_suffix(".rs")
+                {
+                    candidates.push(local_path(stem, &format!("{name}.rs"))?);
+                    candidates.push(local_path(stem, &format!("{name}/mod.rs"))?);
+                }
+                candidates
+            }
+        })
+    }
+}
+
+fn simple_literal<'a>(text: &'a str, delimiters: &[char]) -> Option<&'a str> {
+    let quote = text.chars().next().filter(|q| delimiters.contains(q))?;
+    let body = text.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!body.is_empty() && !body.contains(['\\', quote]) && !body.chars().any(char::is_control))
+        .then_some(body)
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(p, _)| p)
+}
+
+fn local_path(directory: &str, written: &str) -> Option<String> {
+    if written.is_empty() || written.ends_with('/') || written.chars().any(char::is_control) {
+        return None;
+    }
+    modules::join(directory, written)
+}
+
+fn python_paths(snapshot: &Snapshot, mut directory: &str, name: &str) -> Option<Vec<String>> {
+    let levels = name.bytes().take_while(|&b| b == b'.').count();
+    let mut names = name.get(levels..)?.split('.').peekable();
+    for level in 0..levels {
+        snapshot.file_by_path(&local_path(directory, "__init__.py")?)?;
+        if level + 1 < levels {
+            if directory.is_empty() {
+                return None;
+            }
+            directory = parent(directory);
+        }
+    }
+    let mut path = directory.to_owned();
+    while let Some(name) = names.next() {
+        if name.is_empty() || name.contains(['/', '\\']) {
+            return None;
+        }
+        path = local_path(&path, name)?;
+        if names.peek().is_some() {
+            snapshot.file_by_path(&local_path(&path, "__init__.py")?)?;
+        }
+    }
+    Some(vec![
+        format!("{path}.py"),
+        local_path(&path, "__init__.py")?,
+    ])
+}
+
+fn at_rust_file_scope(node: Node<'_>) -> bool {
+    let parent = node.parent().filter(|n| n.kind() == "expression_statement");
+    parent
+        .unwrap_or(node)
+        .parent()
+        .is_some_and(|n| n.kind() == "source_file")
+}
+
+fn rust_path_attribute(node: Node<'_>, text: &str) -> Option<Option<String>> {
+    let owner = node
+        .parent()
+        .filter(|n| n.kind() == "expression_statement")
+        .unwrap_or(node);
+    let mut attrs = Vec::new();
+    let mut prior = owner.prev_named_sibling();
+    while let Some(n) = prior {
+        match n.kind() {
+            "attribute_item" => {
+                if attrs.len() == 32 || n.byte_range().len() > MAX_REFERENCE_BYTES {
+                    return None;
+                }
+                attrs.push(n);
+            }
+            "line_comment" | "block_comment" => {}
+            _ => break,
+        }
+        prior = n.prev_named_sibling();
+    }
+    modules::attribute_path(&attrs, text)
+}
+
+fn rust_include(text: &str) -> Option<String> {
+    let end = match text.as_bytes().first()? {
+        b'(' => ')',
+        b'[' => ']',
+        b'{' => '}',
+        _ => return None,
+    };
+    let inner = text.get(1..)?.strip_suffix(end)?.trim();
+    modules::literal(inner.strip_suffix(',').unwrap_or(inner).trim_end())
+}

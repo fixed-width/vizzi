@@ -1,0 +1,308 @@
+use super::*;
+use crate::{
+    model::{Document, WorkspaceId, fixture_snapshot},
+    policy::Provenance,
+};
+use std::sync::Arc;
+
+fn snapshot(files: &[(&str, &str, &str)]) -> Snapshot {
+    let workspace = WorkspaceId::derive(&[b"matrix"]);
+    let documents = files
+        .iter()
+        .map(|&(path, language, source)| {
+            Arc::new(
+                Document::capture(
+                    workspace.clone(),
+                    path.into(),
+                    source.as_bytes(),
+                    vec![],
+                    Classification::Assigned {
+                        language: language.into(),
+                        provenance: Provenance::Extension {
+                            extension: "fixture".into(),
+                        },
+                    },
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    fixture_snapshot(workspace, documents).unwrap()
+}
+
+#[test]
+fn dependency_matrix_preserves_direction_and_source_across_languages() {
+    let source = snapshot(&[
+        (
+            "bridge/client.ts",
+            "typescript",
+            "// view\nimport '../native/plugin.c';\n",
+        ),
+        (
+            "native/plugin.c",
+            "c",
+            "#include \"../bridge/bridge.h\"\n#include <system.h>\n",
+        ),
+        ("bridge/bridge.h", "c", ""),
+        ("native/system.h", "c", ""),
+        ("other/App.java", "java", "package demo;"),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    let labels: Vec<_> = matrix.axes.iter().map(|axis| axis.label).collect();
+    assert_eq!(labels, ["bridge", "native", "other"]);
+    assert_eq!(matrix.cells.len(), 2);
+    let cell = &matrix.cells[0];
+    assert_eq!(
+        (cell.row, cell.column, cell.count, cell.cycle),
+        (0, 1, 1, true)
+    );
+    let evidence = &cell.evidence[0];
+    let doc = source.file_by_path("bridge/client.ts").unwrap();
+    assert_eq!(evidence.source, doc.path());
+    assert_eq!(evidence.target, "native/plugin.c");
+    assert_eq!(evidence.file, doc.id());
+    assert_eq!(evidence.version, doc.version());
+    assert_eq!(evidence.line, 2);
+    assert_eq!(evidence.kind, Kind::EcmaImport);
+    assert_eq!(matrix.cells[1].evidence[0].kind, Kind::QuotedInclude);
+    assert_eq!(matrix.coverage["java"].unsupported, 1);
+    assert_eq!(matrix.coverage["c"].unmatched, 1);
+    let native = project(&source, "native", 0).unwrap();
+    assert!(native.cells.is_empty());
+    assert_eq!(native.coverage["c"].outside, 1);
+}
+
+#[test]
+fn dependency_matrix_surfaces_ambiguous_modules_and_unmatched_paths() {
+    let source = snapshot(&[
+        ("py/__init__.py", "python", ""),
+        (
+            "py/app.py",
+            "python",
+            "from .util import f\nfrom .missing import f\n",
+        ),
+        ("py/util.py", "python", ""),
+        ("py/util/__init__.py", "python", ""),
+        (
+            "rb/main.rb",
+            "ruby",
+            "require_relative 'part'\nthing.require_relative('part')\n",
+        ),
+        ("rb/part.rb", "ruby", ""),
+        (
+            "rs/lib.rs",
+            "rust",
+            "mod a;\n#[path=\"custom.rs\"] mod explicit;\ninclude!(r\"piece.rs\");\nmod clash;\n",
+        ),
+        ("rs/a.rs", "rust", ""),
+        ("rs/custom.rs", "rust", ""),
+        ("rs/piece.rs", "rust", ""),
+        ("rs/clash.rs", "rust", ""),
+        ("rs/lib/clash.rs", "rust", ""),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    assert_eq!(matrix.coverage["python"].unmatched, 1);
+    assert_eq!(matrix.coverage["python"].ambiguous, 1);
+    assert_eq!(matrix.coverage["rust"].ambiguous, 1);
+    assert_eq!(matrix.cells.len(), 2);
+    assert_eq!(matrix.cells[0].evidence[0].kind, Kind::RubyRelative);
+    let rust = &matrix.cells[1];
+    assert_eq!((rust.count, rust.cycle), (3, false));
+    assert_eq!(
+        rust.evidence
+            .iter()
+            .map(|e| (e.target, e.kind))
+            .collect::<Vec<_>>(),
+        [
+            ("rs/a.rs", Kind::RustModule),
+            ("rs/custom.rs", Kind::RustModule),
+            ("rs/piece.rs", Kind::RustInclude)
+        ]
+    );
+}
+
+#[test]
+fn dependency_matrix_orders_cycle_components_after_their_dependencies() {
+    let source = snapshot(&[
+        ("0.js", "javascript", ""),
+        ("a.js", "javascript", "import './b.js';"),
+        ("b.js", "javascript", "export * from './c.js';"),
+        ("c.js", "javascript", "import './a.js'; import './d.js';"),
+        ("d.js", "javascript", ""),
+        ("z.js", "javascript", ""),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    assert_eq!(matrix.order, [0, 4, 1, 2, 3, 5]);
+    let cyclic: Vec<_> = matrix
+        .cells
+        .iter()
+        .filter(|cell| cell.cycle)
+        .map(|cell| (cell.row, cell.column))
+        .collect();
+    assert_eq!(cyclic, [(1, 2), (2, 3), (3, 1)]);
+    assert_eq!(matrix.cells[1].kinds[&Kind::EcmaExport], 1);
+}
+
+#[test]
+fn dependency_matrix_paginates_siblings_and_counts_matches_beyond_the_page() {
+    let paths: Vec<_> = (0..35).map(|i| format!("folder{i:02}/item.js")).collect();
+    let mut inputs: Vec<_> = paths
+        .iter()
+        .map(|p| (p.as_str(), "javascript", ""))
+        .collect();
+    inputs[0].2 = "import '../folder34/item.js';";
+    inputs[34].2 = "import '../folder00/item.js';";
+    inputs.push(("folder00.info", "metadata", ""));
+    inputs.push(("folder00/other.js", "javascript", "import './item.js';"));
+    let source = snapshot(&inputs);
+    let first = project(&source, ".", 0).unwrap();
+    assert_eq!(
+        (first.axes.len(), first.total, first.axes[1].label),
+        (32, 36, "folder00")
+    );
+    assert_eq!(first.cells[0].row, 1);
+    assert_eq!(first.cells[0].column, 1);
+    assert_eq!(first.coverage["javascript"].outside, 1);
+    let last = project(&source, ".", usize::MAX).unwrap();
+    assert_eq!((last.offset, last.axes.len()), (32, 4));
+    assert_eq!(last.coverage["javascript"].outside, 1);
+    assert!(project(&source, "../folder00", 0).is_err());
+    assert!(project(&source, "absent", 0).is_err());
+}
+
+#[test]
+fn dependency_matrix_reports_partial_and_skipped_with_bounded_samples() {
+    let repeated = "import './target.ts';\n".repeat(141);
+    let oversized = " ".repeat(256 * 1024 + 1);
+    let source = snapshot(&[
+        ("importer.ts", "typescript", &repeated),
+        (
+            "invalid.ts",
+            "typescript",
+            "import './target.ts';\nfunction {",
+        ),
+        ("oversized.ts", "typescript", &oversized),
+        ("target.ts", "typescript", ""),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    let coverage = &matrix.coverage["typescript"];
+    assert_eq!(
+        (coverage.scanned, coverage.partial, coverage.skipped),
+        (1, 2, 1)
+    );
+    let repeated = &matrix.cells[0];
+    assert_eq!((repeated.count, repeated.evidence.len()), (128, 12));
+    assert_eq!(
+        (repeated.evidence[0].line, repeated.evidence[11].line),
+        (1, 12)
+    );
+    assert_eq!(matrix.cells[1].count, 1);
+}
+
+#[test]
+fn dependency_matrix_requires_captured_python_package_context() {
+    let source = snapshot(&[
+        ("py/__init__.py", "python", ""),
+        (
+            "py/app.py",
+            "python",
+            "from .lib import f\nfrom . import alias\n",
+        ),
+        ("py/lib.py", "python", ""),
+        ("bare/app.py", "python", "from .lib import f\n"),
+        ("bare/lib.py", "python", ""),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    assert_eq!(matrix.coverage["python"].unmatched, 2);
+    assert_eq!(matrix.cells.len(), 1);
+    assert_eq!(matrix.cells[0].evidence[0].target, "py/lib.py");
+    assert_eq!(matrix.cells[0].evidence[0].kind, Kind::PythonRelative);
+}
+
+#[test]
+fn dependency_matrix_resolves_relative_imports_with_a_package_at_the_workspace_root() {
+    let source = snapshot(&[
+        ("__init__.py", "python", ""),
+        (
+            "entry.py",
+            "python",
+            "from .util import run\nfrom ..util import run\n",
+        ),
+        ("nested/__init__.py", "python", ""),
+        (
+            "nested/entry.py",
+            "python",
+            "from ..util import run\nfrom ...util import run\n",
+        ),
+        ("util.py", "python", "def run(): pass\n"),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    let evidence: Vec<_> = matrix
+        .cells
+        .iter()
+        .flat_map(|cell| &cell.evidence)
+        .map(|item| (item.source, item.target, item.line))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            ("entry.py", "util.py", 1),
+            ("nested/entry.py", "util.py", 1)
+        ]
+    );
+    assert_eq!(matrix.coverage["python"].unmatched, 2);
+}
+
+#[test]
+fn dependency_matrix_counts_typescript_import_equals_in_both_dialects() {
+    let source = snapshot(&[
+        (
+            "entry.ts",
+            "typescript",
+            "import util = require('./util.ts');\n",
+        ),
+        (
+            "view.tsx",
+            "tsx",
+            "import util = require('./util.ts');\nimport dep = require('external');\n",
+        ),
+        ("util.ts", "typescript", ""),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    let evidence: Vec<_> = matrix
+        .cells
+        .iter()
+        .flat_map(|cell| &cell.evidence)
+        .map(|item| (item.source, item.target, item.kind))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            ("entry.ts", "util.ts", Kind::EcmaImport),
+            ("view.tsx", "util.ts", Kind::EcmaImport)
+        ]
+    );
+    assert_eq!(matrix.coverage["tsx"].unmatched, 1);
+}
+
+#[test]
+fn dependency_matrix_honors_a_raw_rust_path_attribute_over_the_default_file() {
+    let source = snapshot(&[
+        ("lib.rs", "rust", "#[r#path = \"actual.rs\"] mod a;\n"),
+        ("a.rs", "rust", ""),
+        ("actual.rs", "rust", ""),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    assert_eq!(matrix.cells.len(), 1);
+    assert_eq!(matrix.cells[0].evidence[0].target, "actual.rs");
+}
+
+#[test]
+fn dependency_matrix_opens_captured_directory_names_with_tabs() {
+    let source = snapshot(&[("folder\tname/entry.py", "python", "")]);
+    let root = project(&source, ".", 0).unwrap();
+    assert!(root.axes[0].directory);
+    assert_eq!(root.axes[0].label, "folder\tname");
+    let children = project(&source, root.axes[0].label, 0).unwrap();
+    assert_eq!(children.axes[0].label, "entry.py");
+}

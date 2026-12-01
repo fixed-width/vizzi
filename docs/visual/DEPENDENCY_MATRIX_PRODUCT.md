@@ -1,0 +1,37 @@
+# Dependency matrix
+
+The Dependency matrix helps a reader see how files and directories refer to one another,
+spot cycles in those observations and find the source behind an unexpected connection.
+
+1. **Dependency matrix** in the shared header opens the current workspace at its root.
+   It uses saved, captured source and can start the workspace index on demand.
+2. The same items appear on both axes. Rows reference columns. Each square counts
+   individual written references to captured files. The diagonal shows references
+   within an item, such as two files in the same directory. Opening a directory
+   breaks its total down into its immediate children. The reader can go up a level
+   or step through pages of siblings.
+3. Path order keeps related paths together. Dependency order puts targets first where
+   possible and keeps mutually reachable items together. An outline marks cells that
+   participate in cycles among the displayed items. A cycle between directory groups
+   describes the grouped observations. It may involve different files in each group.
+4. Selecting a populated cell shows the direction, count, relationship kinds and a
+   bounded sample of source locations. Each entry names its source, target and written
+   reference. The reader can preview the source around the originating line while
+   its capture is retained and open the location in Source browser when the matrix
+   is current. Both actions bind the file, version and observation. Source browser
+   opens inside the editor tab when embedded and in a separate tab otherwise.
+5. Coverage lists scanned, partial, skipped and unsupported files by language. It also
+   counts written references that lack a supported captured target and matches outside
+   the displayed rows and columns. An empty cell means zero observations in the
+   displayed evidence. Conditional code, compiler options and runtime behavior can
+   change actual dependencies.
+6. The matrix uses one immutable workspace observation. A new observation is offered
+   through Refresh so spatial context remains stable while the reader is inspecting it.
+   Expired observations or removed scopes get an explicit recovery path. If indexing
+   could not start, the reader can retry from the header.
+7. The table provides named axes, counts and keyboard controls for populated cells
+   and directory navigation. Headers stay visible while scrolling. The evidence
+   inspector remains reachable on narrow screens. Use Vizzi's shared light and dark
+   palettes. No Figma mock was supplied.
+8. In the editor tab, a reveal action keeps the matrix open. Editor actions that
+   open a file, call or review switch the tab to the corresponding view.

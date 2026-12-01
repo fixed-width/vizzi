@@ -1,0 +1,413 @@
+import { installAppHeader } from '/app-header.js';
+import { installAppearance, mapFileTypes } from '/appearance.js';
+import { followChanges } from '/updates.js';
+import { createStartup } from '/startup.js';
+import { fetchRead } from '/read-retry.js';
+import { installWorkspaceDelivery } from '/editor-delivery.js';
+
+installAppHeader(document.querySelector('header'));
+const editorDelivery = installWorkspaceDelivery({
+  mode: 'matrix',
+  ready: () => true,
+  prepare: async () => ({ commit() {} }),
+});
+const element = id => document.getElementById(id);
+installAppearance(element('theme'));
+
+const status = element('matrix-status');
+const failure = element('matrix-error');
+const refresh = element('matrix-refresh');
+const directory = element('directory');
+const order = element('matrix-order');
+const up = element('matrix-up');
+const previous = element('matrix-previous');
+const next = element('matrix-next');
+const region = element('matrix-scroll');
+const evidenceHeading = element('evidence-heading');
+const evidenceStatus = element('evidence-status');
+const evidenceList = element('evidence-list');
+const query = new URLSearchParams(location.search);
+const initialScope = query.get('scope') || '.';
+const initialOffset = Number(query.get('offset'));
+directory.value = initialScope;
+let shown, latest, request, retry, selection, previewRequest, startupState;
+
+const kindLabels = {
+  quoted_include: 'Quoted include, relative path match',
+  ecma_import: 'Static import, explicit path match',
+  ecma_export: 'Static re-export, explicit path match',
+  python_relative: 'Relative Python import',
+  ruby_relative: 'Written Ruby require_relative',
+  rust_module: 'Rust module-file candidate',
+  rust_include: 'Literal Rust include!',
+};
+const coverageLabels = {
+  scanned: 'Scanned',
+  partial: 'Partial',
+  skipped: 'Skipped',
+  unsupported: 'Unsupported',
+  unmatched: 'Unmatched references',
+  ambiguous: 'Ambiguous references',
+  outside: 'Matches outside view',
+};
+
+function node(tag, text) {
+  const result = document.createElement(tag);
+  if (text !== undefined) result.textContent = text;
+  return result;
+}
+
+async function transport(path, options) {
+  const result = await fetchRead(path, options);
+  if (!result.ok) {
+    const error = new Error(await result.text());
+    error.status = result.status;
+    throw error;
+  }
+  return result.json();
+}
+
+function report(error) {
+  failure.textContent = error.message;
+  failure.hidden = false;
+}
+
+function controls() {
+  const data = shown?.data;
+  if (latest?.snapshot) {
+    refresh.disabled = Boolean(request);
+    refresh.textContent = shown && latest.snapshot !== data.snapshot ? 'Refresh to latest' : 'Refresh';
+  } else {
+    refresh.disabled = !startupState?.action || startupState.busy;
+    refresh.textContent = startupState?.action ?? 'Start indexing';
+  }
+  up.disabled = !shown || shown.scope === '.';
+  previous.disabled = !data || !data.offset;
+  next.disabled = !data || data.offset + data.page_size >= data.total;
+}
+
+function showCaptureStatus() {
+  const { snapshot } = shown.data;
+  status.textContent = latest?.snapshot !== snapshot ? 'New source is available'
+    : 'Captured source ' + snapshot.slice(0, 8);
+}
+
+const startup = createStartup({
+  transport,
+  onError: report,
+  onState(state) {
+    startupState = state;
+    if (state.initial) status.textContent = state.label;
+    controls();
+  },
+});
+followChanges({
+  session: () => ({
+    receive(change) {
+      latest = change.status;
+      startup.receive(latest, change.stream);
+      if (!shown && !request && !retry && latest.snapshot) {
+        void load(latest.snapshot, initialScope, Number.isSafeInteger(initialOffset) && initialOffset > 0 ? initialOffset : 0);
+      } else if (!request && !retry && shown && latest.snapshot) {
+        showCaptureStatus();
+      }
+      updateSourceLinks();
+      return true;
+    },
+    close(error) {
+      if (error) status.textContent = 'Reconnecting to workspace…';
+    },
+  }),
+});
+
+async function load(snapshot, scope, offset = 0) {
+  request?.abort();
+  const controller = new AbortController();
+  request = controller;
+  retry = undefined;
+  region.setAttribute('aria-busy', 'true');
+  failure.hidden = true;
+  status.textContent = 'Preparing dependency matrix…';
+  controls();
+  try {
+    const params = new URLSearchParams({ snapshot, scope, offset });
+    const data = await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
+    if (request !== controller) return;
+    shown = { scope, data };
+    selection = undefined;
+    directory.value = scope;
+    const url = new URL(location.href);
+    if (scope === '.') url.searchParams.delete('scope');
+    else url.searchParams.set('scope', scope);
+    if (data.offset) url.searchParams.set('offset', data.offset);
+    else url.searchParams.delete('offset');
+    history.replaceState(null, '', url);
+    const restoreFocus = region.contains(document.activeElement);
+    renderMatrix();
+    if (restoreFocus) region.focus({ preventScroll: true });
+    renderCoverage(data.coverage);
+    renderEvidence();
+    region.scrollTo(0, 0);
+    element('matrix-view').hidden = false;
+    showCaptureStatus();
+  } catch (error) {
+    if (request !== controller) return;
+    retry = { scope, offset, error: error.status };
+    report(error.status === 400
+      ? new Error(error.message + '. Enter a captured directory or use . for the workspace root.')
+      : error);
+    status.textContent = shown ? 'Showing the previous matrix' : 'Matrix unavailable';
+  } finally {
+    if (request === controller) {
+      request = undefined;
+      region.setAttribute('aria-busy', 'false');
+      controls();
+    }
+  }
+}
+
+function browse(scope, offset) {
+  const snapshot = shown?.data.snapshot ?? latest?.snapshot;
+  if (snapshot) {
+    editorDelivery.manual();
+    void load(snapshot, scope, offset);
+  }
+}
+
+function axisHeader(axis, direction) {
+  const th = node('th');
+  th.scope = direction;
+  const title = axis.label + (axis.directory ? '/' : '');
+  const label = node(axis.directory ? 'button' : 'span', title);
+  label.title = title + (axis.directory ? ' · ' + axis.files + ' captured files' : '');
+  label.className = 'axis';
+  if (axis.directory) {
+    label.type = 'button';
+    label.setAttribute('aria-label', 'Open directory ' + axis.label);
+    label.addEventListener('click', () => browse(
+      shown.scope === '.' ? axis.label : shown.scope + '/' + axis.label,
+    ));
+  }
+  th.append(label);
+  return th;
+}
+
+function renderMatrix() {
+  const { axes, cells, total, offset } = shown.data;
+  const range = total ? (offset + 1) + '–' + (offset + axes.length) + ' of ' + total + ' items' : '0 items';
+  element('matrix-range').textContent = shown.scope + ' · ' + range;
+  if (!axes.length) {
+    region.replaceChildren(node('p', 'This capture contains no files.'));
+    return;
+  }
+  const indices = order.value === 'dependencies' ? shown.data.order : axes.map((_, index) => index);
+  const table = node('table');
+  table.className = 'matrix-grid';
+  table.setAttribute('aria-label', 'References from row to column');
+  const headings = table.createTHead().insertRow();
+  headings.append(node('th', 'From ↓  To →'));
+  for (const index of indices) headings.append(axisHeader(axes[index], 'col'));
+  const body = table.createTBody();
+  const byPosition = new Map(cells.map(cell => [cell.row + ':' + cell.column, cell]));
+  const buttons = new Map();
+  const readingOrder = [];
+  let first;
+  for (const row of indices) {
+    const tr = body.insertRow();
+    tr.append(axisHeader(axes[row], 'row'));
+    for (const column of indices) {
+      const td = tr.insertCell();
+      td.classList.toggle('diagonal', row === column);
+      const cell = byPosition.get(row + ':' + column);
+      if (!cell) continue;
+      const button = node('button', String(cell.count));
+      const selected = selection === cell;
+      button.type = 'button';
+      button.tabIndex = selected ? 0 : -1;
+      button.toggleAttribute('data-cycle', cell.cycle);
+      button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-label', cellLabel(cell));
+      button.title = cellLabel(cell);
+      td.append(button);
+      first ??= button;
+      buttons.set(row + ':' + column, button);
+      readingOrder.push(button);
+      button.addEventListener('focus', () => {
+        const previous = table.querySelector('td button[tabindex="0"]');
+        if (previous) previous.tabIndex = -1;
+        button.tabIndex = 0;
+      });
+      button.addEventListener('click', () => {
+        table.querySelector('td button[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+        button.setAttribute('aria-pressed', 'true');
+        selection = cell;
+        renderEvidence();
+      });
+      button.addEventListener('keydown', event => {
+        const move = {
+          ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+        }[event.key];
+        if (!move) return;
+        event.preventDefault();
+        if (move[1]) {
+          const position = readingOrder.indexOf(button);
+          readingOrder[position + move[1]]?.focus();
+          return;
+        }
+        let y = indices.indexOf(row) + move[0], x = indices.indexOf(column) + move[1];
+        while (y >= 0 && y < indices.length && x >= 0 && x < indices.length) {
+          const target = buttons.get(indices[y] + ':' + indices[x]);
+          if (target) {
+            target.focus();
+            break;
+          }
+          y += move[0];
+          x += move[1];
+        }
+      });
+    }
+  }
+  if (first && !selection) first.tabIndex = 0;
+  region.replaceChildren(table);
+}
+
+function cellLabel(cell) {
+  const { axes } = shown.data;
+  return axes[cell.row].label + ' → ' + axes[cell.column].label + ', ' + cell.count +
+    (cell.count === 1 ? ' reference' : ' references') + (cell.cycle ? ', observed cycle' : '');
+}
+
+function renderEvidence() {
+  previewRequest?.abort();
+  previewRequest = undefined;
+  evidenceList.replaceChildren();
+  evidenceHeading.textContent = 'Source evidence';
+  if (!selection) {
+    evidenceStatus.textContent = shown.data.cells.length
+      ? 'Select a count to see the source behind it.' : 'No references matched the displayed items.';
+    return;
+  }
+  evidenceHeading.textContent = shown.data.axes[selection.row].label + ' → ' +
+    shown.data.axes[selection.column].label;
+  const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabels[kind] + ' (' + count + ')');
+  evidenceStatus.textContent = 'Showing ' + selection.evidence.length + ' of ' + selection.count +
+    (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +
+    (selection.cycle ? '. Part of an observed cycle.' : '.');
+  for (const item of selection.evidence) {
+    const entry = node('li');
+    const open = node('button', item.source + ':' + item.line);
+    open.type = 'button';
+    open.className = 'evidence-location';
+    open.setAttribute('aria-expanded', 'false');
+    open.addEventListener('click', () => void showPreview(entry, open, item));
+    entry.append(open, node('span', kindLabels[item.kind]), node('code', item.written), node('span', 'Target file: ' + item.target));
+    evidenceList.append(entry);
+  }
+}
+
+async function showPreview(entry, button, item) {
+  previewRequest?.abort();
+  const same = button.getAttribute('aria-expanded') === 'true';
+  evidenceList.querySelector('.evidence-preview')?.remove();
+  evidenceList.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
+  if (same) return;
+
+  const controller = new AbortController();
+  previewRequest = controller;
+  const { snapshot } = shown.data;
+  const preview = node('div');
+  preview.className = 'evidence-preview';
+  const message = node('p', 'Loading captured source…');
+  message.setAttribute('role', 'status');
+  preview.append(message);
+  entry.append(preview);
+  button.setAttribute('aria-expanded', 'true');
+  const params = new URLSearchParams({
+    snapshot, file: item.file, version: item.version,
+    line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1,
+  });
+  try {
+    const source = await transport('/api/window?' + params, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    if (source.snapshot !== snapshot || source.file !== item.file || source.version !== item.version) {
+      throw new Error('The source window differs from this evidence.');
+    }
+    const code = node('pre');
+    code.setAttribute('aria-label', 'Captured source excerpt');
+    for (const line of source.lines) {
+      const row = node('span', line.number + '  ' + (line.left ? '…' : '') + line.text + (line.right ? '…' : ''));
+      if (line.number === item.line) row.className = 'reference-line';
+      code.append(row);
+    }
+    const link = node('a', 'Open in Source browser');
+    link.dataset.currentSource = snapshot;
+    link.href = '/#' + new URLSearchParams({
+      'editor-file': item.file, snapshot, version: item.version, line: item.line,
+    });
+    if (window.parent === window) {
+      link.target = '_blank';
+      link.rel = 'noopener';
+    }
+    preview.replaceChildren(code, link);
+    updateSourceLinks();
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      message.textContent = error.status === 409
+        ? 'This capture expired. Refresh the matrix for current source.'
+        : error.message;
+      button.setAttribute('aria-expanded', 'false');
+    }
+  }
+}
+
+function updateSourceLinks() {
+  for (const link of evidenceList.querySelectorAll('[data-current-source]')) {
+    link.hidden = link.dataset.currentSource !== latest?.snapshot;
+  }
+}
+
+function renderCoverage(coverage) {
+  const table = node('table');
+  table.setAttribute('aria-label', 'Evidence coverage by language');
+  const headings = table.createTHead().insertRow();
+  for (const label of ['Language', ...Object.values(coverageLabels)]) {
+    const th = node('th', label);
+    th.scope = 'col';
+    headings.append(th);
+  }
+  const body = table.createTBody();
+  const summary = element('matrix-coverage').querySelector('summary');
+  let scanned = 0, limited = 0;
+  for (const [language, counts] of Object.entries(coverage)) {
+    const row = body.insertRow();
+    const label = node('th', mapFileTypes[language] ?? language);
+    label.scope = 'row';
+    row.append(label);
+    for (const key of Object.keys(coverageLabels)) row.insertCell().textContent = counts[key];
+    scanned += counts.scanned;
+    limited += counts.partial + counts.skipped + counts.unsupported;
+  }
+  summary.textContent = 'Coverage · ' + scanned + ' scanned' + (limited ? ', ' + limited + ' limited' : '');
+  element('coverage-table').replaceChildren(table);
+}
+
+element('matrix-scope').addEventListener('submit', event => {
+  event.preventDefault();
+  browse(directory.value);
+});
+up.addEventListener('click', () => browse(shown.scope.split('/').slice(0, -1).join('/') || '.'));
+previous.addEventListener('click', () => browse(shown.scope, shown.data.offset - shown.data.page_size));
+next.addEventListener('click', () => browse(shown.scope, shown.data.offset + shown.data.page_size));
+order.addEventListener('change', () => {
+  if (shown) renderMatrix();
+});
+refresh.addEventListener('click', () => {
+  if (!latest?.snapshot) {
+    failure.hidden = true;
+    void startup.activate();
+    return;
+  }
+  const scope = retry?.error === 400 ? shown?.scope === retry.scope ? '.' : shown?.scope ?? '.' :
+    retry?.scope ?? shown?.scope ?? '.';
+  void load(latest.snapshot, scope, scope === shown?.scope ? shown.data.offset : retry?.offset ?? 0);
+});

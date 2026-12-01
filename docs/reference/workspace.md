@@ -7,6 +7,7 @@ and Settings menu across views; each view's controls occupy the row below it.
 | --- | --- | --- |
 | Source browser | `/` (also `/explore`) | Repository map, file and declaration search, captured source |
 | Call workspace | `/workspace` | Source bubbles, call trails, result stacks and tasks |
+| Dependency matrix | `/dependency-matrix` | File and directory relationships with source evidence |
 | Review changes | `/review` | A scoped Git comparison and paired source |
 | Saved locations | `/investigate#saved` | Source anchors, notes and reader connections |
 

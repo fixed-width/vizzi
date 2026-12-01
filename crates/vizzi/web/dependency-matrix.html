@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vizzi · Dependency matrix</title>
+  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app-header.css">
+  <link rel="stylesheet" href="/dependency-matrix.css">
+</head>
+<body>
+<header data-app-view="matrix">
+  <div data-header-controls>
+    <button id="matrix-refresh" type="button" disabled>Refresh</button>
+    <span id="matrix-status" data-header-status role="status">Connecting to workspace…</span>
+  </div>
+</header>
+<main>
+  <h1>Dependency matrix</h1>
+  <p class="description">Rows reference columns. Counts show written references that match captured paths.</p>
+  <div class="matrix-controls">
+    <form id="matrix-scope">
+      <label>Directory <input id="directory" value="." required maxlength="4096" spellcheck="false" autocomplete="off"></label>
+      <button>Go</button>
+      <button type="button" id="matrix-up" disabled>Up</button>
+    </form>
+    <label>Order <select id="matrix-order"><option value="path">By path</option><option value="dependencies">By dependency</option></select></label>
+  </div>
+  <p id="matrix-error" role="alert" hidden></p>
+  <div class="matrix-layout" id="matrix-view" hidden>
+    <section class="matrix-panel" aria-label="Matrix and coverage">
+      <div class="matrix-legend">
+        <span id="matrix-range"></span>
+        <span><span class="legend-cycle" aria-hidden="true"></span> Observed cycle</span>
+      </div>
+      <details id="matrix-coverage">
+        <summary>Coverage</summary>
+        <p>Blank cells show zero observed matches. Project settings and runtime behavior can change actual dependencies.</p>
+        <div id="coverage-table"></div>
+      </details>
+      <div class="matrix-scroll" id="matrix-scroll" tabindex="0" role="region" aria-label="Scrollable dependency matrix"></div>
+      <nav class="matrix-pages" aria-label="Matrix pages">
+        <button type="button" id="matrix-previous" disabled>Previous</button>
+        <button type="button" id="matrix-next" disabled>Next</button>
+      </nav>
+    </section>
+    <aside class="matrix-evidence" aria-labelledby="evidence-heading">
+      <h2 id="evidence-heading" tabindex="-1">Source evidence</h2>
+      <p id="evidence-status" role="status">Select a count to see the source behind it.</p>
+      <ol id="evidence-list"></ol>
+    </aside>
+  </div>
+</main>
+<script type="module" src="/dependency-matrix.js"></script>
+</body>
+</html>

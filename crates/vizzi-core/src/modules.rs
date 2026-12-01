@@ -175,7 +175,7 @@ pub struct ModuleIndex {
 fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(p, _)| p)
 }
-fn join(base: &str, path: &str) -> Option<String> {
+pub(crate) fn join(base: &str, path: &str) -> Option<String> {
     if path.starts_with('/') || path.contains(['\\', ':', '\0', '\n', '\r']) {
         return None;
     }
@@ -251,7 +251,7 @@ fn python_module(
 fn cargo_manifest(path: &str) -> bool {
     path.rsplit('/').next() == Some("Cargo.toml")
 }
-fn literal(value: &str) -> Option<String> {
+pub(crate) fn literal(value: &str) -> Option<String> {
     let value = value.trim();
     let body = if let Some(rest) = value.strip_prefix('r') {
         let hashes = rest.bytes().take_while(|b| *b == b'#').count();
@@ -263,18 +263,27 @@ fn literal(value: &str) -> Option<String> {
     };
     (!body.contains(['\\', '"', '\n', '\r', '\0'])).then(|| body.to_owned())
 }
-fn attribute_path(attrs: &[&str]) -> Option<Option<String>> {
+pub(crate) fn attribute_path(attrs: &[Node<'_>], text: &str) -> Option<Option<String>> {
     let mut path = None;
-    for a in attrs {
-        let body = a.strip_prefix("#[")?.strip_suffix(']')?.trim();
-        if body.starts_with("cfg_attr") {
-            return None;
+    for item in attrs {
+        let attribute = item
+            .named_children(&mut item.walk())
+            .find(|child| child.kind() == "attribute")?;
+        let key = attribute
+            .named_children(&mut attribute.walk())
+            .find(|child| !child.is_extra())?;
+        if key.kind() != "identifier" {
+            continue;
         }
-        if let Some(rest) = body.strip_prefix("path") {
-            if path.is_some() {
-                return None;
+        let key = text.get(key.byte_range())?;
+        match key.strip_prefix("r#").unwrap_or(key) {
+            "cfg_attr" => return None,
+            "path" if path.is_some() => return None,
+            "path" => {
+                let value = attribute.child_by_field_name("value")?;
+                path = Some(literal(text.get(value.byte_range())?)?);
             }
-            path = Some(literal(rest.trim_start().strip_prefix('=')?)?);
+            _ => {}
         }
     }
     Some(path)
@@ -299,7 +308,7 @@ fn declarations(node: Node<'_>, text: &str, scope: &[String], out: &mut Vec<Edge
         };
         match child.kind() {
             "attribute_item" => {
-                attrs.push(value);
+                attrs.push(child);
                 continue;
             }
             "line_comment" | "block_comment" => continue,
@@ -308,7 +317,7 @@ fn declarations(node: Node<'_>, text: &str, scope: &[String], out: &mut Vec<Edge
                     child
                         .child_by_field_name("name")
                         .and_then(|n| text.get(n.byte_range())),
-                    attribute_path(&attrs),
+                    attribute_path(&attrs, text),
                 ) {
                     if let Some(body) = child.child_by_field_name("body") {
                         if path.is_none() {

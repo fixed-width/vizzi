@@ -1,6 +1,7 @@
 const views = [
  {id: 'source', label: 'Source browser', href: '/'},
  {id: 'calls', label: 'Call workspace', href: '/workspace'},
+ {id: 'matrix', label: 'Dependency matrix', href: '/dependency-matrix'},
  {id: 'review', label: 'Review changes', href: '/review'},
  {id: 'locations', label: 'Saved locations', href: '/investigate#saved'},
 ];

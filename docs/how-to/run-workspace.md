@@ -41,6 +41,7 @@ Use the shared header:
 
 - **Source browser** shows the repository map, files and declaration outlines.
 - **Call workspace** keeps functions, branches and result stacks together on a canvas.
+- **Dependency matrix** shows [which captured paths refer to one another](inspect-dependencies.md).
 - **Review changes** compares a working tree or two existing Git commits.
 - **Saved locations** holds source anchors, notes and reader-authored connections.
 

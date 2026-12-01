@@ -1,47 +1,97 @@
 import assert from 'node:assert/strict';
 import {buildHost,browser,startHost,workspace} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
-const input=await workspace({files:{'a.py':'def first_leaf(): pass\ndef first(): first_leaf()\ndef second_leaf(): pass\ndef second(): second_leaf()\n'}});let host,chrome;
+const input=await workspace({files:{'a.py':'def first_leaf(): pass\ndef first(): first_leaf()\ndef second_leaf(): pass\ndef second(): second_leaf()\nfrom .util import helper\n','__init__.py':'','util.py':'def helper(): pass\n'}});let host,chrome;
+
+async function mountEditorFrame(tab, height) {
+ const fixture=host.url+'/editor-fixture';
+ await tab.route(fixture,route=>route.fulfill({contentType:'text/html',body:
+  `<iframe title="Vizzi" width="1250" height="${height}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>`}));
+ const views=new Set(['/', '/present', '/explore', '/dependency-matrix', '/workspace']);
+ await tab.route(url=>url.origin===host.url && views.has(url.pathname),async route=>{
+  const response=await route.fetch();
+  const headers=response.headers();
+  headers['content-security-policy']=headers['content-security-policy'].replace(/; frame-ancestors [^;]+/,"; frame-ancestors 'self'");
+  await route.fulfill({response,headers});
+ });
+ await tab.goto(fixture);
+ await tab.evaluate(async()=>{
+  const {createDeliveryClient}=await import('/workspace-delivery.mjs');
+  const frame=document.querySelector('iframe');
+  let port;
+  const client=createDeliveryClient({send:message=>port.postMessage(message),timeout:4000});
+  window.addEventListener('message',event=>{
+   const {protocol,version,type,document}=event.data ?? {};
+   if(event.source!==frame.contentWindow || event.origin!==location.origin || protocol!=='vizzi-delivery-connect' || type!=='hello')return;
+   port?.close();
+   const channel=new MessageChannel();
+   port=channel.port1;
+   port.onmessage=({data})=>{
+    client.receive(data);
+    if(data.type==='connected')window.editorMode=data.mode;
+   };
+   frame.contentWindow.postMessage({protocol,version,type:'attach',document,challenge:crypto.randomUUID()},location.origin,[channel.port2]);
+  });
+  window.deliver=action=>client.deliver(action);
+  frame.src='/present';
+ });
+ return tab.frameLocator('iframe');
+}
 
 async function verifyShallowReveal() {
  const tab=await chrome.newPage({viewport:{width:1300,height:500}});
  try {
-  const fixture=host.url+'/editor-fixture';
-  await tab.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<iframe title="Vizzi" width="1250" height="120"></iframe>'}));
-  for(const path of ['/present','/explore'])await tab.route(host.url+path,async route=>{
-   const response=await route.fetch();
-   const headers=response.headers();
-   headers['content-security-policy']=headers['content-security-policy'].replace(/; frame-ancestors [^;]+/,"; frame-ancestors 'self'");
-   await route.fulfill({response,headers});
-  });
   await tab.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
    const source=document.getElementById('source');
    if(source)source.style.height='0';
   }));
-  await tab.goto(fixture);
-  await tab.evaluate(async()=>{
-   const {createDeliveryClient}=await import('/workspace-delivery.mjs');
-   const frame=document.querySelector('iframe');
-   let port;
-   const client=createDeliveryClient({send:message=>port.postMessage(message),timeout:4000});
-   window.addEventListener('message',event=>{
-    const {protocol,version,type,document}=event.data ?? {};
-    if(event.source!==frame.contentWindow || event.origin!==location.origin || protocol!=='vizzi-delivery-connect' || type!=='hello')return;
-    port?.close();
-    const channel=new MessageChannel();
-    port=channel.port1;
-    port.onmessage=message=>client.receive(message.data);
-    frame.contentWindow.postMessage({protocol,version,type:'attach',document,challenge:crypto.randomUUID()},location.origin,[channel.port2]);
-   });
-   window.revealed=client.deliver({kind:'reveal'}).catch(error=>({error:error.message}));
-   frame.src='/present';
-  });
-  const frame=tab.frameLocator('iframe');
+  const frame=await mountEditorFrame(tab,120);
+  const result=await tab.evaluate(()=>window.deliver({kind:'reveal'}));
+  assert.deepEqual(result,{state:'applied'});
   const selected=frame.getByRole('link',{name:'Source browser',exact:true});
   await selected.waitFor({timeout:3000});
   assert.equal(await selected.getAttribute('aria-current'),'page');
   assert.equal(await frame.locator('#source').evaluate(source=>source.clientHeight),0);
-  assert.deepEqual(await tab.evaluate(()=>window.revealed),{state:'applied'});
+ } finally {await tab.close();}
+}
+
+async function verifyMatrixDelivery(call, snapshot) {
+ const tab=await chrome.newPage({viewport:{width:1300,height:920}});
+ tab.setDefaultTimeout(5000);
+ try {
+  const frame=await mountEditorFrame(tab,850);
+  const deliver=action=>tab.evaluate(action=>window.deliver(action),action);
+  assert.deepEqual(await deliver({kind:'reveal'}),{state:'applied'});
+  const matrixLink=frame.getByRole('link',{name:'Dependency matrix',exact:true});
+  const openMatrix=async()=>{
+   await matrixLink.click();
+   await tab.waitForFunction(()=>window.editorMode==='matrix',{},{timeout:3000});
+   assert.equal(await matrixLink.getAttribute('aria-current'),'page');
+  };
+  await openMatrix();
+  assert.deepEqual(await deliver({kind:'reveal'}),{state:'applied'});
+  assert.equal(await matrixLink.getAttribute('aria-current'),'page');
+
+  await frame.getByRole('button',{name:'a.py → util.py, 1 reference',exact:true}).click();
+  await frame.getByRole('button',{name:'a.py:5',exact:true}).click();
+  const evidence=frame.getByRole('link',{name:'Open in Source browser',exact:true});
+  const url=new URL(await evidence.getAttribute('href'),host.url);
+  const anchor=new URLSearchParams(url.hash.slice(1));
+  const fileAction={kind:'file',snapshot,file:anchor.get('editor-file'),version:anchor.get('version'),line:5};
+  assert.notEqual(await evidence.getAttribute('target'),'_blank');
+  await evidence.click();
+  const title=frame.locator('#file-title').getByText('a.py',{exact:true});
+  await title.waitFor();
+  const imported=frame.locator('#source [data-line="5"] .source-text');
+  await imported.waitFor();
+  assert.equal(await imported.textContent(),'from .util import helper');
+
+  await openMatrix();
+  assert.deepEqual(await deliver(fileAction),{state:'applied'});
+  await title.waitFor();
+  await openMatrix();
+  assert.deepEqual(await deliver({kind:'call',snapshot,call}),{state:'applied'});
+  await frame.locator('[data-name="first_leaf"] .code-line').first().waitFor();
  } finally {await tab.close();}
 }
 
@@ -53,6 +103,7 @@ try {
  do{status=await fetch(host.url+'/api/status').then(r=>r.json());assert.ok(Date.now()<deadline);if(status.pending)await new Promise(r=>setTimeout(r,20));}while(status.pending);
  async function call(name){const functions=await post('/api/structure',{snapshot:status.snapshot,query:{kind:'inventory',area:'a.py',search:name,offset:0,functions_only:true}});const symbol=functions.items.map(x=>x.symbol).find(s=>s.name===name);assert.ok(symbol);const result=await post('/api/structure',{snapshot:status.snapshot,query:{kind:'calls',symbol:symbol.id,area:'a.py',offset:0}});return result.items[0].id;}
  const first=await call('first'),second=await call('second');
+ await verifyMatrixDelivery(first,status.snapshot);
  const link=call=>'#editor-call='+call+'&snapshot='+status.snapshot;
  const direct=await chrome.newPage(),directErrors=[];
  direct.on('pageerror',error=>directErrors.push(error.message));
@@ -74,5 +125,5 @@ try {
  await manual.evaluate(hash=>{location.hash=hash;},link(first));await waiting;
  await manual.getByRole('button',{name:'Add bubble',exact:true}).click();await manual.getByLabel('Find a function',{exact:true}).fill('second');await manual.getByRole('button',{name:'Find functions',exact:true}).click();await manual.locator('[data-add-symbol][data-name="second"]').click();manualRelease();
  await manual.locator('[data-name="second"] .code-line').first().waitFor();await manual.waitForTimeout(100);assert.equal(await manual.locator('[data-name="first"]').count(),0);assert.equal(await manual.locator('#visual-error').isVisible(),false);assert.deepEqual(manual.errors,[]);await manual.close();
- console.log('browser delivery: shallow editor reveal, newest legacy action and manual navigation cancellation');
+ console.log('browser delivery: shallow editor reveal, matrix evidence and editor routing, newest legacy action and manual navigation cancellation');
 } finally {await chrome?.close();await host?.close();await input.close();}
