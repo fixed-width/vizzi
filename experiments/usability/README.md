@@ -80,7 +80,7 @@ If needed, build Vizzi itself with `CARGO_BUILD_JOBS=1 cargo build --release --o
 ```sh
 target/release/vizzi --root "$TRIAL_DIR/learning/workspace" \
   --cache "$TRIAL_DIR/learning/cache" \
-  --investigation-file "$TRIAL_DIR/learning/investigation.json" --port 0 --workers 1
+  --state-file "$TRIAL_DIR/learning/investigation.json" --port 0 --workers 1
 ```
 
 ```sh

@@ -32,9 +32,9 @@ current directory. No `~`, shell-command or environment-variable expansion is pe
 | --- | --- | --- |
 | `root` | String path | `--root`; current directory |
 | `cache` | String path | `--cache`; platform workspace cache |
+| `state-file` | String path | `--state-file`; session memory |
 | `workers` | Integer, 1–32 | `--workers`; 4 |
 | `port` | Integer, 0–65535 | `--port`; 7474 |
-| `investigation-file` | String path | `--investigation-file`; session memory |
 | `editor-code` | String executable | `--editor-code`; `code` |
 | `syntax-cache-mib` | Nonnegative integer | `--syntax-cache-mib`; 0 |
 | `analysis-input-mib` | Nonnegative integer | `--analysis-input-mib`; 0 |
@@ -44,6 +44,7 @@ current directory. No `~`, shell-command or environment-variable expansion is pe
 | `syntax-language` | Array of `"SCOPE=c"`/`"SCOPE=cpp"` strings | Repeated `--syntax-language`; empty |
 
 Resource controls retain their [CLI meanings and limits](cli.md#resource-controls).
+`investigation-file` remains an alias for `state-file`. Use one spelling per file.
 `once`, `stdio`, `help`, `config` and `editor-connection` are command-line-only and are rejected as file keys.
 `--editor-connection FILE` is supplied automatically by editor plugins and binds return
 navigation to the launching window, overriding `editor-code` without fallback.

@@ -23,7 +23,8 @@ pub(super) struct Options {
     pub syntax_cache_mib: usize,
     pub analysis_input_mib: usize,
     pub source_spool_mib: usize,
-    pub investigation_file: Option<PathBuf>,
+    #[serde(alias = "investigation-file")]
+    pub state_file: Option<PathBuf>,
     pub editor_code: PathBuf,
     #[serde(skip)]
     pub editor_connection: Option<PathBuf>,
@@ -46,7 +47,7 @@ impl Default for Options {
             syntax_cache_mib: 0,
             analysis_input_mib: 0,
             source_spool_mib: 0,
-            investigation_file: None,
+            state_file: None,
             editor_code: "code".into(),
             editor_connection: None,
             language_servers: Configuration::default(),
@@ -185,7 +186,7 @@ impl Options {
         for value in [
             &mut options.root,
             &mut options.cache,
-            &mut options.investigation_file,
+            &mut options.state_file,
             &mut options.language_servers.compilation_database,
             &mut options.language_servers.vscode_connection,
         ]
@@ -293,6 +294,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
                 | "--syntax-cache-mib"
                 | "--analysis-input-mib"
                 | "--source-spool-mib"
+                | "--state-file"
                 | "--investigation-file"
                 | "--editor-code"
                 | "--editor-connection"
@@ -351,7 +353,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
                 options.analysis_input_mib = value.parse().map_err(invalid)?
             }
             "--source-spool-mib" => options.source_spool_mib = value.parse().map_err(invalid)?,
-            "--investigation-file" => options.investigation_file = Some(value.into()),
+            "--state-file" | "--investigation-file" => options.state_file = Some(value.into()),
             "--editor-code" => options.editor_code = value.into(),
             "--editor-connection" => options.editor_connection = Some(value.into()),
             "--rust-analyzer" => options.language_servers.rust_analyzer = Some(value.into()),
@@ -558,7 +560,7 @@ mod tests {
             r#"
 root = 'project'
 cache = '../cache'
-investigation-file = '../notes.json'
+state-file = '../state.json'
 editor-code = './bin/code'
 workers = 2
 port = 8000
@@ -583,7 +585,7 @@ typescript-server = './bin/tsc'
         let base = std::path::absolute(temp.path()).unwrap();
         assert_eq!(options.root, Some(base.join("project")));
         assert_eq!(options.cache, Some(base.join("../cache")));
-        assert_eq!(options.investigation_file, Some(base.join("../notes.json")));
+        assert_eq!(options.state_file, Some(base.join("../state.json")));
         assert_eq!(options.editor_code, base.join("./bin/code"));
         assert_eq!(
             options.language_servers.rust_analyzer,
@@ -630,7 +632,19 @@ typescript-server = './bin/tsc'
     fn cli_scalars_replace_file_values_and_paths_keep_cli_interpretation() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("vizzi.toml");
-        std::fs::write(&file,"root = 'file-root'\nworkers = 2\nport = 8000\nsyntax-cache-mib = 10\nanalysis-input-mib = 10\nsource-spool-mib = 10\n").unwrap();
+        std::fs::write(
+            &file,
+            r#"
+root = 'file-root'
+state-file = 'file-state.json'
+workers = 2
+port = 8000
+syntax-cache-mib = 10
+analysis-input-mib = 10
+source-spool-mib = 10
+"#,
+        )
+        .unwrap();
         let options = load_args(&[
             "--root",
             "cli-root",
@@ -650,8 +664,8 @@ typescript-server = './bin/tsc'
             "2",
             "--editor-code",
             "./cli-code",
-            "--investigation-file",
-            "cli-notes.json",
+            "--state-file",
+            "cli-state.json",
             "--rust-analyzer",
             "./cli-rust",
             "--pyright",
@@ -687,7 +701,7 @@ typescript-server = './bin/tsc'
             (0, 1, 2)
         );
         assert_eq!(options.editor_code, PathBuf::from("./cli-code"));
-        assert_eq!(options.investigation_file, Some("cli-notes.json".into()));
+        assert_eq!(options.state_file, Some("cli-state.json".into()));
         assert_eq!(
             options.language_servers.rust_analyzer,
             Some("./cli-rust".into())
@@ -708,6 +722,23 @@ typescript-server = './bin/tsc'
         assert_eq!(policy.exclusions, ["ignored"]);
         assert_eq!(policy.assignments[0].scope, "c");
         assert_eq!(policy.assignments[0].language, FamilyLanguage::C);
+    }
+
+    #[test]
+    fn investigation_file_remains_an_alias_for_the_state_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("vizzi.toml");
+        std::fs::write(&file, "investigation-file = '../legacy-state.json'\n").unwrap();
+        let options = load_args(&["--config", file.to_str().unwrap()]);
+        let base = std::path::absolute(temp.path()).unwrap();
+        assert_eq!(options.state_file, Some(base.join("../legacy-state.json")));
+        let options = load_args(&[
+            "--config",
+            file.to_str().unwrap(),
+            "--investigation-file",
+            "cli-state.json",
+        ]);
+        assert_eq!(options.state_file, Some("cli-state.json".into()));
     }
 
     #[test]

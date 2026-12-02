@@ -15,9 +15,8 @@ Node.js is not required. See the [build guide](install.md) for prerequisites.
 
 ## The server rejects a path or port
 
-The cache must be outside `--root`, even when paths use symlinks. A persistent
-`--investigation-file` must be outside both root and cache. Use separate state and cache
-directories rather than putting saved locations inside disposable cache data.
+The cache must be outside `--root`, even when paths use symlinks. Pass a path outside
+both the source root and cache directory to `--state-file`.
 
 Both launch paths have defaults: `--root` uses the current directory and `--cache`
 uses a platform cache directory for that root. If that automatic cache falls inside

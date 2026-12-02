@@ -24,7 +24,7 @@ try {
     const directory = join(output, question.id);await mkdir(directory);
     const editor = join(directory, 'record-editor');
     await writeFile(editor, '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$0.args"\n');await chmod(editor, 0o700);
-    host = await startHost({root: prepared.sourceRoot, cache: join(directory, 'analysis'), sourceArguments: ['--editor-code', editor, '--investigation-file', join(directory, 'investigation.json')]}, 1);
+    host = await startHost({root: prepared.sourceRoot, cache: join(directory, 'analysis'), sourceArguments: ['--editor-code', editor, '--state-file', join(directory, 'investigation.json')]}, 1);
     page = await chromium.newPage({viewport: {width: 1440, height: 1000}, colorScheme: 'light'});
     const errors = [];page.on('pageerror', e => errors.push(e.message));
     await page.goto(host.url + '/investigate?trial=search');

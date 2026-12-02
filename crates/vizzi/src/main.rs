@@ -36,7 +36,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         syntax_cache_mib,
         analysis_input_mib,
         source_spool_mib,
-        investigation_file,
+        state_file,
         editor_code,
         editor_connection,
         language_servers,
@@ -51,14 +51,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => vizzi::cache::external_path(&path, directory.root())?,
         None => vizzi::cache::default_path(directory.root())?,
     };
-    let investigation_file = investigation_file
+    let state_file = state_file
         .map(|path| vizzi::cache::external_path(&path, directory.root()))
         .transpose()?;
-    if investigation_file
+    if state_file
         .as_ref()
         .is_some_and(|path| path.starts_with(&cache))
     {
-        return Err("Investigation file must be outside the analysis cache".into());
+        return Err("State file must be outside the analysis cache".into());
     }
     if source_spool_mib != 0 {
         let capacity = source_spool_mib
@@ -120,7 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?);
     let investigation = Arc::new(vizzi::companion::Companion::new(
         host.clone(),
-        investigation_file,
+        state_file,
         editor,
     )?);
     let router = vizzi::server::router_with_definitions(
