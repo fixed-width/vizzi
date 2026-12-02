@@ -9,7 +9,8 @@ spot cycles in those observations and find the source behind an unexpected conne
    counts written references to its destination. The diagonal shows references
    within an item, such as two files in the same directory. Opening a directory
    breaks its total down into its immediate children. The reader can go up a level
-   or step through pages of siblings.
+   or step through pages of siblings. An icon beside each file row opens that file
+   in the Source browser while the matrix shows the latest capture.
 3. Path order keeps related paths together. Dependency order puts targets first where
    possible and keeps mutually reachable items together. An outline marks cells that
    participate in cycles among the displayed items. A cycle between directory groups

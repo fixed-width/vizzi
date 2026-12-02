@@ -20,24 +20,30 @@ a { color:var(--link); }
 .matrix-legend,.matrix-pages { padding:9px 12px; }
 .matrix-legend { display:flex; gap:8px 16px; justify-content:space-between; flex-wrap:wrap; color:var(--muted); }
 .legend-cycle { display:inline-block; width:11px; height:11px; border:2px solid var(--warning-text); vertical-align:-1px; border-radius:2px; }
-.matrix-scroll { overflow:auto; max-height:clamp(280px,61vh,780px); min-height:44px; border-block:1px solid var(--faint-border); }
+.matrix-scroll { --column-header-height:110px; overflow:auto; max-height:clamp(280px,61vh,780px); min-height:44px; border-block:1px solid var(--faint-border); scroll-padding-block-start:calc(var(--column-header-height) + 4px); }
 .matrix-scroll:focus-visible { outline-offset:-2px; }
 .matrix-scroll > p { margin:12px; color:var(--muted); }
-.matrix-grid { border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; }
+.matrix-grid { --row-header-width:clamp(104px,24vw,200px); border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; }
 .matrix-grid :is(th,td) { border-right:1px solid var(--faint-border); border-bottom:1px solid var(--faint-border); }
 .matrix-grid :is(th,td):last-child { border-right-color:var(--border); }
 .matrix-grid tr:last-child td { border-bottom-color:var(--border); }
 .matrix-grid th { background:var(--surface); }
 .matrix-grid th.external-column { background:var(--active-bg); color:var(--selected-text); }
 .matrix-grid .external-first { border-left:2px solid var(--accent-fill); }
-.matrix-grid thead th { position:sticky; top:0; z-index:2; vertical-align:bottom; padding:4px; height:110px; }
+.matrix-grid thead th { position:sticky; top:0; z-index:2; vertical-align:bottom; padding:4px; height:var(--column-header-height); }
 .matrix-grid thead th:first-child { left:0; z-index:3; text-align:left; color:var(--muted); padding:8px; }
-.matrix-grid tbody th { position:sticky; left:0; z-index:1; width:clamp(104px,24vw,200px); min-width:clamp(104px,24vw,200px); padding:2px 6px; text-align:left; }
+.matrix-grid tbody th { position:sticky; left:0; z-index:1; width:var(--row-header-width); min-width:var(--row-header-width); padding:2px 6px; text-align:left; }
 .matrix-grid .axis { font:12px ui-monospace,"DejaVu Sans Mono",monospace; font-weight:500; color:var(--text); }
 .matrix-grid button.axis { color:var(--link); text-decoration:underline; text-underline-offset:3px; min-height:0; border:0; padding:2px; border-radius:2px; background:transparent; }
 .matrix-grid button.axis:hover { background:var(--hover); }
-.matrix-grid tbody .axis { display:block; max-width:calc(clamp(104px,24vw,200px) - 14px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.matrix-grid thead .axis { writing-mode:vertical-rl; transform:rotate(180deg); display:block; margin:auto; max-height:102px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.matrix-grid tbody .axis,.file-axis { max-width:calc(var(--row-header-width) - 14px); }
+.matrix-grid tbody .axis { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-axis { display:flex; align-items:center; gap:4px; }
+.file-axis .axis { min-width:0; }
+.axis-source:not([hidden]) { display:grid; place-items:center; flex:0 0 24px; height:24px; border-radius:3px; }
+.axis-source svg { width:16px; height:16px; }
+.axis-source:hover { background:var(--hover); }
+.matrix-grid thead .axis { writing-mode:vertical-rl; transform:rotate(180deg); display:block; margin:auto; max-height:calc(var(--column-header-height) - 9px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .matrix-grid td { width:42px; min-width:42px; height:34px; padding:2px; text-align:center; }
 .matrix-grid tbody tr:nth-child(even) td { background:var(--background); }
 .matrix-grid td.diagonal { background:repeating-linear-gradient(135deg,var(--surface) 0 1px,var(--paper) 1px 5px) !important; }

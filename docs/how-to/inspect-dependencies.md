@@ -6,7 +6,9 @@ observed written references. A diagonal count shows matches within that file or 
 
 1. Select a directory label to see its immediate children. Use **Up** to return,
    or enter a captured path in **Directory** and select **Go**. Use **Previous** and
-   **Next** for additional rows and columns in the same directory.
+   **Next** for additional rows and columns in the same directory. Select the icon
+   beside a file row to open the file in the Source browser. The icon is available
+   when the matrix shows the latest capture.
 2. Choose **By dependency** to put destinations first where possible. An outline
    marks links that participate in an observed cycle. Expand a directory to check
    its individual files. A cycle between directories can involve different files
