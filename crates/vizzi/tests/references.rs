@@ -427,6 +427,69 @@ fn candidate_callers_exclude_calls_bound_to_a_different_same_named_method() {
     let request=serde_json::from_value(json!({"snapshot":snapshot,"symbol":data["items"][0]["symbol"]["id"],"kind":"callers","offset":0})).unwrap();
     assert_eq!(app.references(&request).unwrap().matching, 0);
 }
+
+#[test]
+fn fallback_references_match_calls_only_in_the_targets_language() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for (path, text) in [
+        ("lib.rs", "fn join() {} fn caller() { join(); }"),
+        (
+            "launcher.cjs",
+            "function fixture() { path.join('a', 'b'); }",
+        ),
+    ] {
+        std::fs::write(root.path().join(path), text).unwrap();
+    }
+    let host = Arc::new(
+        Host::start_with_options(
+            Engine::new(
+                Directory::open(root.path()).unwrap(),
+                Cache::new(cache.path().into()),
+                1,
+            )
+            .unwrap(),
+            HostOptions {
+                watch: false,
+                idle_maintenance: false,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    let snapshot = host.application().snapshot().unwrap();
+    let index = vizzi_core::structure::Structure::new(&snapshot);
+    let target = index
+        .functions("lib.rs", "join", 0)
+        .unwrap()
+        .items
+        .remove(0)
+        .symbol;
+    assert_eq!(
+        index
+            .outgoing(
+                &index.functions("launcher.cjs", "fixture", 0).unwrap().items[0]
+                    .symbol
+                    .id,
+                "launcher.cjs",
+                0
+            )
+            .unwrap()
+            .matching,
+        1
+    );
+    let app = StructureHost::new(host);
+    for kind in ["callers", "references"] {
+        let request = serde_json::from_value(json!({
+            "snapshot":snapshot.id().as_str(), "symbol":target.id, "kind":kind, "offset":0
+        }))
+        .unwrap();
+        let results = app.references(&request).unwrap();
+        assert_eq!(results.matching, 1, "{kind}");
+        assert_eq!(results.items[0].source.path, "lib.rs");
+    }
+}
+
 #[test]
 fn reference_continuations_cover_each_page_and_reject_malformed_identity_tokens() {
     let root = tempfile::tempdir().unwrap();

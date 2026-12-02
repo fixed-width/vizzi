@@ -1,6 +1,6 @@
 //! Bounded file-scoped name candidates from one owned Git commit.
 use super::*;
-use captured_calls::{destination_frame, invocation};
+use captured_calls::{captured_call, destination_frame};
 
 const ADDITIONAL_FILES: usize = 8;
 const ADDITIONAL_BYTES: usize = 4 * 1024 * 1024;
@@ -181,7 +181,9 @@ impl FunctionHistory {
                 CapturedQuery::Files { call, .. } | CapturedQuery::Candidates { call, .. } | CapturedQuery::OpenFile { call, .. } => call,
                 _ => return Err(invalid("Expected a cross-file query")),
             };
-            let mut site = invocation(&index, call, &source.symbol)?;
+            let call = captured_call(&index, call, &source.symbol)?;
+            let mut site = call.invocation;
+            let language = &call.language;
             if site.semantic_only {
                 return Err(invalid("This operation requires a language provider in the live workspace"));
             }
@@ -191,8 +193,8 @@ impl FunctionHistory {
                 CapturedQuery::Candidates { path, offset, .. } => {
                     let file = self.additional_file(&context, source, path)?;
                     let index = file.structure();
-                    let matching = index.named_callees(name).count();
-                    let items: Vec<_> = index.named_callees(name).skip(*offset).take(CANDIDATE_PAGE).collect();
+                    let matching = index.named_callees(language, name).count();
+                    let items: Vec<_> = index.named_callees(language, name).skip(*offset).take(CANDIDATE_PAGE).collect();
                     let next = continuation(*offset, items.len(), matching);
                     Ok(json!({"commit":context.commit,"snapshot":file.snapshot.id().as_str(),"path":path,"items":items,"matching":matching,"next":next,"coverage":index.coverage()}))
                 }
@@ -202,13 +204,13 @@ impl FunctionHistory {
                         return Err(conflict("Candidate file differs from the requested observation"));
                     }
                     let index = file.structure();
-                    let destination = index.named_callees(name).find(|symbol| symbol.id == *target)
+                    let destination = index.named_callees(language, name).find(|symbol| symbol.id == *target)
                         .ok_or_else(|| conflict("Destination is not a candidate of the captured call in this file"))?;
                     let mut frame = destination_frame(&file, destination, &source.owner, context.commit)?;
                     frame["cross_file"] = json!(true);
                     site.binding = None;
                     site.candidates = vec![destination.clone()];
-                    site.candidate_count = index.named_callees(name).count();
+                    site.candidate_count = index.named_callees(language, name).count();
                     let prepared = if file.snapshot.id() == context.primary.snapshot.id() {
                         false
                     } else {

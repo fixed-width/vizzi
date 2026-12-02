@@ -15,9 +15,11 @@ every language with written-call and declaration analysis. [Issue #7](https://gi
    or the bubble's Calls button. [Language support](../reference/languages.md) ·
    [Captured-file call behaviour](CAPTURED_CALLS_PRODUCT.md)
 2. Show matching declarations in the selected file with their qualified names, paths
-   and exact commit. The reader confirms a cross-file name candidate, including a sole
-   match. Ambiguous matches remain choices. A call without a captured name, a file with
-   unavailable analysis or a search with no matches has an explicit status. Bounds on
+   and exact commit. The file must be in the caller's language scope, shared by
+   JavaScript, TypeScript and TSX, and separately by C and C++. The reader confirms a
+   cross-file name candidate, including a sole match. Ambiguous matches remain choices.
+   A call without a captured name, a file with unavailable analysis or a search with
+   no matches has an explicit status. Bounds on
    the file list or declaration search are visible.
 3. The callee opens beside its caller. The caller retains its rectangle and reading
    position. The callee inherits task membership, and the workspace keeps its zoom.
