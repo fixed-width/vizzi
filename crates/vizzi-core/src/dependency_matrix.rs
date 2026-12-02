@@ -69,6 +69,18 @@ pub struct Axis<'a> {
     pub files: usize,
     /// Whether the label can be opened as a directory.
     pub directory: bool,
+    /// Captured source identity for a file axis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<AxisSource<'a>>,
+}
+
+/// Source browser destination for an individual captured file.
+#[derive(Debug, Serialize)]
+pub struct AxisSource<'a> {
+    /// Source file identity.
+    pub file: &'a FileId,
+    /// Captured document version.
+    pub version: &'a DocumentVersion,
 }
 
 /// One verified external package, library or source origin on the destination axis.
@@ -244,11 +256,18 @@ pub fn project_with_semantics<'a>(
     let axes: Vec<_> = groups
         .iter()
         .map(|files| {
-            let name = immediate_label(&files[0].path()[prefix_length..]);
+            let doc = &files[0];
+            let path = &doc.path()[prefix_length..];
+            let label = immediate_label(path);
+            let directory = label.len() < path.len();
             Axis {
-                label: name,
+                label,
                 files: files.len(),
-                directory: files[0].path().len() > prefix.len() + name.len(),
+                directory,
+                source: (!directory).then(|| AxisSource {
+                    file: doc.id(),
+                    version: doc.version(),
+                }),
             }
         })
         .collect();

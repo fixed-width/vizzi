@@ -10,6 +10,7 @@ remains in Git and the project documentation.
 
 - Inspect captured dependencies in a matrix with directory drill-down, cycle highlighting,
   language coverage and links to the source behind each populated cell.
+- Open an individual file in the Source browser from the icon beside its matrix row label.
 - Resolve Java and C# type and call dependencies in the matrix through a configured
   language server or an editor-shared provider.
 - Show verified external packages and libraries as destination columns in the

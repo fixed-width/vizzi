@@ -308,6 +308,23 @@ fn dependency_matrix_opens_captured_directory_names_with_tabs() {
 }
 
 #[test]
+fn dependency_matrix_exposes_captured_source_for_file_axes() {
+    let source = snapshot(&[("folder/entry.py", "python", "")]);
+    let root = project(&source, ".", 0).unwrap();
+    let directory = serde_json::to_value(&root.axes[0]).unwrap();
+    assert!(directory.get("source").is_none());
+
+    let children = project(&source, "folder", 0).unwrap();
+    assert!(children.cells.is_empty());
+    let file = serde_json::to_value(&children.axes[0]).unwrap();
+    let doc = source.file_by_path("folder/entry.py").unwrap();
+    assert_eq!(
+        file["source"],
+        serde_json::json!({ "file": doc.id(), "version": doc.version() })
+    );
+}
+
+#[test]
 fn dependency_matrix_projects_verified_java_and_csharp_types_and_calls() {
     let languages = crate::analysis::Languages::builtin().unwrap();
     let workspace = WorkspaceId::derive(&[b"semantic-matrix"]);

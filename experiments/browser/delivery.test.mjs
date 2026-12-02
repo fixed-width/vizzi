@@ -87,6 +87,10 @@ async function verifyMatrixDelivery(call, snapshot) {
   assert.equal(await imported.textContent(),'from .util import helper');
 
   await openMatrix();
+  await frame.getByRole('link',{name:'Open util.py in Source browser',exact:true}).click();
+  await frame.locator('#file-title').getByText('util.py',{exact:true}).waitFor();
+
+  await openMatrix();
   assert.deepEqual(await deliver(fileAction),{state:'applied'});
   await title.waitFor();
   await openMatrix();

@@ -5,11 +5,15 @@ import { browser, buildHost, startHost, workspace } from './support.mjs';
 
 if (!process.argv.includes('--no-build')) buildHost();
 
+const longFilename = 'LongFilenameToCheckCompactSourceLinks.java';
 const input = await workspace({ files: {
   'bridge/client.ts': "// Loader for the native plugin\nimport '../native/plugin.c';\n",
   'bridge/bridge.h': 'void connect(void);\n',
   'native/plugin.c': '#include "../bridge/bridge.h"\n#include <stdlib.h>\n',
-  'other/App.java': 'package demo; class App {}\n',
+  ['other/' + longFilename]: 'package demo; class App {}\n',
+  ...Object.fromEntries(Array.from({ length: 31 }, (_, index) => [
+    'other/row-' + String(index).padStart(2, '0') + '.py', '',
+  ])),
   'zeta/dep.js': "import '../bridge/client.ts';\n",
   ...Object.fromEntries(Array.from({ length: 30 }, (_, index) => [
     'samples' + String(index).padStart(2, '0') + '/empty.py', '',
@@ -39,6 +43,8 @@ try {
   const towardBridge = grid.getByRole('button', { name: 'native → bridge, 1 reference, observed cycle' });
   await towardNative.waitFor();
   assert.equal(startRequests, 2);
+  const fileLinks = grid.getByRole('link', { name: / in Source browser$/ });
+  assert.equal(await fileLinks.count(), 0);
   await towardNative.focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await towardBridge.evaluate(button => button === document.activeElement), true);
@@ -76,6 +82,13 @@ try {
   await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge', exact: true }).click();
   await page.getByText('bridge · 1–2 of 2 items', { exact: true }).waitFor();
   assert.equal(await grid.getByRole('columnheader').getByText('client.ts', { exact: true }).count(), 1);
+  assert.equal(await grid.getByRole('rowheader').getByRole('link').count(), 2);
+  assert.equal(await grid.getByRole('columnheader').getByRole('link').count(), 0);
+  const fileLink = grid.getByRole('link', { name: 'Open bridge.h in Source browser', exact: true });
+  const [filePage] = await Promise.all([page.waitForEvent('popup'), fileLink.press('Enter')]);
+  await filePage.locator('#file-title').getByText('bridge/bridge.h', { exact: true }).waitFor();
+  await filePage.locator('#source').getByText('void connect(void);', { exact: false }).first().waitFor();
+  await filePage.close();
   await page.getByRole('button', { name: 'Up', exact: true }).click();
   await towardNative.waitFor();
   await page.getByLabel('Directory', { exact: true }).fill('missing');
@@ -83,9 +96,13 @@ try {
   await page.getByRole('alert').getByText('Directory is absent', { exact: false }).waitFor();
   assert.equal(await towardNative.count(), 1);
 
+  await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge', exact: true }).click();
+  await fileLink.waitFor();
   await writeFile(join(input.root, 'native', 'plugin.c'), '#include <stdlib.h>\n');
   const refresh = page.getByRole('button', { name: 'Refresh to latest', exact: true });
   await refresh.waitFor();
+  assert.equal(await fileLinks.count(), 0);
+  await page.getByRole('button', { name: 'Up', exact: true }).click();
   await towardBridge.click();
   await page.getByRole('button', { name: 'native/plugin.c:1' }).click();
   await page.locator('.reference-line').getByText('../bridge/bridge.h', { exact: false }).waitFor();
@@ -96,6 +113,25 @@ try {
   assert.equal(await towardBridge.count(), 0);
 
   await page.setViewportSize({ width: 375, height: 760 });
+  const rowHeaders = grid.getByRole('rowheader');
+  const headerWidth = (await rowHeaders.first().boundingBox()).width;
+  await rowHeaders.getByRole('button', { name: 'Open directory other', exact: true }).click();
+  const longFileLink = rowHeaders.getByRole('link', { name: 'Open ' + longFilename + ' in Source browser' });
+  assert.equal(await longFileLink.evaluate(link => link.closest('th').getBoundingClientRect().width), headerWidth);
+  const previousFileLink = rowHeaders.getByRole('link', { name: 'Open row-09.py in Source browser', exact: true });
+  await rowHeaders.getByRole('link', { name: 'Open row-10.py in Source browser', exact: true }).focus();
+  await previousFileLink.evaluate(link => {
+    const scroll = link.closest('.matrix-scroll');
+    const header = link.closest('table').querySelector('thead th');
+    scroll.scrollTop += link.getBoundingClientRect().top - header.getBoundingClientRect().bottom + 24;
+  });
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await previousFileLink.evaluate(link => {
+    const header = link.closest('table').querySelector('thead th');
+    return document.activeElement === link &&
+      link.getBoundingClientRect().top >= header.getBoundingClientRect().bottom + 4;
+  }), 'Shift+Tab should expose the focused file link and its focus ring below the sticky header');
+  await page.getByRole('button', { name: 'Up', exact: true }).click();
   await current.click();
   await page.getByRole('button', { name: 'bridge/client.ts:2' }).click();
   await source.waitFor();
@@ -109,7 +145,7 @@ try {
     await page.screenshot({ path: process.env.VIZZI_MATRIX_SCREENSHOT });
   }
   assert.deepEqual(errors, []);
-  console.log('Dependency matrix: deferred startup, mixed-language cycle, exact source link, paging, directory drill-down, refresh, keyboard and mobile layout');
+  console.log('Dependency matrix: deferred startup, mixed-language cycle, file and evidence links, paging, directory drill-down, refresh, keyboard and mobile layout');
 } finally {
   await chrome?.close();
   await host?.close();

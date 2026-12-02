@@ -186,6 +186,18 @@ function browse(scope, offset) {
   }
 }
 
+function sourceLink(label, snapshot, { file, version, line = 1 }) {
+  const link = node('a', label);
+  link.dataset.currentSource = snapshot;
+  link.hidden = snapshot !== latest?.snapshot;
+  link.href = '/#' + new URLSearchParams({ 'editor-file': file, snapshot, version, line });
+  if (window.parent === window) {
+    link.target = '_blank';
+    link.rel = 'noopener';
+  }
+  return link;
+}
+
 function axisHeader(axis, direction, external = false) {
   const th = node('th');
   th.scope = direction;
@@ -205,7 +217,23 @@ function axisHeader(axis, direction, external = false) {
       shown.scope === '.' ? axis.label : shown.scope + '/' + axis.label,
     ));
   }
-  th.append(label);
+  if (direction === 'row' && axis.source) {
+    const name = 'Open ' + axis.label + ' in Source browser';
+    const link = sourceLink(name, shown.data.snapshot, axis.source);
+    link.className = 'axis-source';
+    link.title = name;
+    link.setAttribute('aria-label', name);
+    link.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      <path d="M9 3H4v14h12v-5M12 3h5v5m0-5-7 7"/>
+    </svg>`;
+    const fileAxis = node('div');
+    fileAxis.className = 'file-axis';
+    fileAxis.append(label, link);
+    th.append(fileAxis);
+  } else {
+    th.append(label);
+  }
   return th;
 }
 
@@ -374,17 +402,7 @@ async function showPreview(entry, button, item) {
       if (line.number === item.line) row.className = 'reference-line';
       code.append(row);
     }
-    const link = node('a', 'Open in Source browser');
-    link.dataset.currentSource = snapshot;
-    link.href = '/#' + new URLSearchParams({
-      'editor-file': item.file, snapshot, version: item.version, line: item.line,
-    });
-    if (window.parent === window) {
-      link.target = '_blank';
-      link.rel = 'noopener';
-    }
-    preview.replaceChildren(code, link);
-    updateSourceLinks();
+    preview.replaceChildren(code, sourceLink('Open in Source browser', snapshot, item));
   } catch (error) {
     if (!controller.signal.aborted) {
       message.textContent = error.status === 409
@@ -396,7 +414,7 @@ async function showPreview(entry, button, item) {
 }
 
 function updateSourceLinks() {
-  for (const link of evidenceList.querySelectorAll('[data-current-source]')) {
+  for (const link of document.querySelectorAll('[data-current-source]')) {
     link.hidden = link.dataset.currentSource !== latest?.snapshot;
   }
 }
