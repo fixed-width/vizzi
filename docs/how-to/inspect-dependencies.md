@@ -32,3 +32,7 @@ labels language-server evidence, and **Coverage** reports provider misses, exter
 destinations and deferred lookups. Open a smaller directory to inspect more of its
 references. Use **Refresh to latest** to browse semantic scopes after a saved edit
 publishes a new capture.
+
+Verified external packages and libraries appear as columns on the right. Click a
+count to see the workspace references and their target file or archive member.
+Coverage reports external destinations that could not be placed in a column.

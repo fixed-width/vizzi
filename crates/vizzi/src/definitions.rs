@@ -1,8 +1,9 @@
 //! Host definition providers with captured-source positions and explicit semantic context.
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use vizzi_core::{
-    model::{Document, Snapshot},
+    dependency_matrix::ExternalTarget,
+    model::{ContentId, Document, Snapshot},
     structure::{CallLookup, Symbol},
 };
 
@@ -34,6 +35,50 @@ pub struct Answer {
     /// Provider/configuration/source context identity.
     pub context: String,
 }
+/// A named external destination verified by the active provider.
+#[derive(Debug)]
+pub struct RepositoryDependency {
+    /// Public matrix evidence with an opaque dependency identity.
+    pub target: ExternalTarget,
+    pub(crate) manifest: Option<(PathBuf, ContentId)>,
+}
+
+/// A repository lookup with optional verified external origin metadata.
+#[derive(Debug)]
+pub struct RepositoryAnswer {
+    /// Captured definitions, unresolved external destinations, and provider context.
+    pub definitions: Answer,
+    /// Named external destinations, without dependency-source captures.
+    pub dependencies: Vec<RepositoryDependency>,
+}
+
+impl From<Answer> for RepositoryAnswer {
+    fn from(definitions: Answer) -> Self {
+        Self {
+            definitions,
+            dependencies: vec![],
+        }
+    }
+}
+
+pub(crate) const MATRIX_DEPENDENCIES_PER_LOOKUP: usize = 4;
+
+pub(crate) fn admit_matrix_dependency(
+    destinations: &mut Vec<RepositoryDependency>,
+    remaining: &mut usize,
+    describe: impl FnOnce() -> Result<RepositoryDependency, String>,
+) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    let Ok(dependency) = describe() else {
+        return false;
+    };
+    destinations.push(dependency);
+    true
+}
+
 /// An editor-neutral definition seam over one immutable source observation.
 pub trait Provider: Send + Sync {
     /// Selects the repository definition session that admits this document.
@@ -41,13 +86,13 @@ pub trait Provider: Send + Sync {
     fn repository_provider(&self, _document: &Document) -> Option<&dyn Provider> {
         None
     }
-    /// Resolves a captured byte position without admitting external dependency source.
+    /// Resolves a captured byte position and describes verified external origins.
     fn repository_definition(
         &self,
         _snapshot: Arc<Snapshot>,
         _path: &str,
         _byte: usize,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         Err("Repository definition analysis is unavailable for this language".into())
     }
     /// Finds semantic references to a captured declaration identifier.

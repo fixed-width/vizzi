@@ -57,7 +57,7 @@ const coverageLabels = {
   unmatched: 'Unmatched written references',
   semantic_unmatched: 'Unresolved by provider',
   ambiguous: 'Ambiguous references',
-  external: 'Outside repository',
+  external: 'Unplaced external references',
   unavailable: 'Provider unavailable',
   deferred: 'Deferred lookups',
   outside: 'Matches outside view',
@@ -186,12 +186,17 @@ function browse(scope, offset) {
   }
 }
 
-function axisHeader(axis, direction) {
+function axisHeader(axis, direction, external = false) {
   const th = node('th');
   th.scope = direction;
   const title = axis.label + (axis.directory ? '/' : '');
   const label = node(axis.directory ? 'button' : 'span', title);
   label.title = title + (axis.directory ? ' · ' + axis.files + ' captured files' : '');
+  if (external) {
+    th.className = 'external-column';
+    th.setAttribute('aria-label', title + ', external dependency');
+    label.title = title + ' · External dependency';
+  }
   label.className = 'axis';
   if (axis.directory) {
     label.type = 'button';
@@ -205,30 +210,38 @@ function axisHeader(axis, direction) {
 }
 
 function renderMatrix() {
-  const { axes, cells, total, offset } = shown.data;
+  const { axes, external_columns: external = [], cells, total, offset } = shown.data;
+  element('matrix-external').hidden = !external.length;
   const range = total ? (offset + 1) + '–' + (offset + axes.length) + ' of ' + total + ' items' : '0 items';
   element('matrix-range').textContent = shown.scope + ' · ' + range;
   if (!axes.length) {
     region.replaceChildren(node('p', 'This capture contains no files.'));
     return;
   }
-  const indices = order.value === 'dependencies' ? shown.data.order : axes.map((_, index) => index);
+  const rows = order.value === 'dependencies' ? shown.data.order : axes.map((_, index) => index);
+  const columns = [...rows, ...external.map((_, index) => axes.length + index)];
   const table = node('table');
   table.className = 'matrix-grid';
   table.setAttribute('aria-label', 'References from row to column');
   const headings = table.createTHead().insertRow();
   headings.append(node('th', 'From ↓  To →'));
-  for (const index of indices) headings.append(axisHeader(axes[index], 'col'));
+  for (const index of columns) {
+    const external = index >= axes.length;
+    const header = axisHeader(external ? { label: columnLabel(index) } : axes[index], 'col', external);
+    if (index === axes.length) header.classList.add('external-first');
+    headings.append(header);
+  }
   const body = table.createTBody();
   const byPosition = new Map(cells.map(cell => [cell.row + ':' + cell.column, cell]));
   const buttons = new Map();
   const readingOrder = [];
   let first;
-  for (const row of indices) {
+  for (const row of rows) {
     const tr = body.insertRow();
     tr.append(axisHeader(axes[row], 'row'));
-    for (const column of indices) {
+    for (const column of columns) {
       const td = tr.insertCell();
+      td.classList.toggle('external-first', column === axes.length);
       td.classList.toggle('diagonal', row === column);
       const cell = byPosition.get(row + ':' + column);
       if (!cell) continue;
@@ -266,9 +279,9 @@ function renderMatrix() {
           readingOrder[position + move[1]]?.focus();
           return;
         }
-        let y = indices.indexOf(row) + move[0], x = indices.indexOf(column) + move[1];
-        while (y >= 0 && y < indices.length && x >= 0 && x < indices.length) {
-          const target = buttons.get(indices[y] + ':' + indices[x]);
+        let y = rows.indexOf(row) + move[0], x = columns.indexOf(column) + move[1];
+        while (y >= 0 && y < rows.length && x >= 0 && x < columns.length) {
+          const target = buttons.get(rows[y] + ':' + columns[x]);
           if (target) {
             target.focus();
             break;
@@ -283,9 +296,19 @@ function renderMatrix() {
   region.replaceChildren(table);
 }
 
+function columnLabel(index) {
+  const { axes, external_columns: external = [] } = shown.data;
+  if (index < axes.length) return axes[index].label;
+  const item = external[index - axes.length];
+  const title = item.version ? item.label + ' ' + item.version : item.label;
+  const duplicate = external.some(other => other.id !== item.id &&
+    other.label === item.label && other.version === item.version);
+  return duplicate ? title + ' [' + item.id.slice(0, 6) + ']' : title;
+}
+
 function cellLabel(cell) {
   const { axes } = shown.data;
-  return axes[cell.row].label + ' → ' + axes[cell.column].label + ', ' + cell.count +
+  return axes[cell.row].label + ' → ' + columnLabel(cell.column) + ', ' + cell.count +
     (cell.count === 1 ? ' reference' : ' references') + (cell.cycle ? ', observed cycle' : '');
 }
 
@@ -300,7 +323,7 @@ function renderEvidence() {
     return;
   }
   evidenceHeading.textContent = shown.data.axes[selection.row].label + ' → ' +
-    shown.data.axes[selection.column].label;
+    columnLabel(selection.column);
   const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabels[kind] + ' (' + count + ')');
   evidenceStatus.textContent = 'Showing ' + selection.evidence.length + ' of ' + selection.count +
     (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +

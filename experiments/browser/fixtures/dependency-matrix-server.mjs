@@ -40,6 +40,7 @@ async function answer(request) {
         }
       }
       return;
+    case 'workspace/executeCommand':
     case 'shutdown':
       send({ id, result: null });
       return;
@@ -60,6 +61,8 @@ async function answer(request) {
   if (span.startsWith('SlowService') && existsSync(join(gates, 'enable'))) {
     writeFileSync(join(gates, 'started'), '');
     while (!existsSync(join(gates, 'release'))) await pause(10);
+  } else if (language === 'typescript' && /^(widget|widgetCall)\b/.test(span)) {
+    result = [target('node_modules/widget/index.d.ts', 16)];
   } else if (language === 'typescript' && /^(@lib\/service|handle)\b/.test(span)) {
     result = [target('lib/service.ts', 16)];
   } else if (/^(Service|work|Work)\b/.test(span)) {

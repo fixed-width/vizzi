@@ -1,6 +1,6 @@
 //! Language-aware semantic routing with one shared dependency-source catalog.
 use crate::{
-    definitions::{Answer, Provider},
+    definitions::{Answer, Provider, RepositoryAnswer},
     dependency_sources::Catalog,
 };
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -247,7 +247,7 @@ impl Provider for Servers {
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let language = snapshot
             .file_by_path(path)
             .and_then(|doc| doc.classification().assigned_language())

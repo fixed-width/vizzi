@@ -18,7 +18,7 @@
 </header>
 <main>
   <h1>Dependency matrix</h1>
-  <p class="description">Rows reference columns. Counts show written references linked to captured files.</p>
+  <p class="description">Rows reference columns. Counts show observed references from captured workspace files.</p>
   <div class="matrix-controls">
     <form id="matrix-scope">
       <label>Directory <input id="directory" value="." required maxlength="4096" spellcheck="false" autocomplete="off"></label>
@@ -32,6 +32,7 @@
     <section class="matrix-panel" aria-label="Matrix and coverage">
       <div class="matrix-legend">
         <span id="matrix-range"></span>
+        <span id="matrix-external" hidden>External dependencies appear at the right</span>
         <span><span class="legend-cycle" aria-hidden="true"></span> Observed cycle</span>
       </div>
       <details id="matrix-coverage">

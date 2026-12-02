@@ -11,7 +11,7 @@ use tower::ServiceExt;
 use vizzi::{
     application::Application,
     cache::Cache,
-    definitions::{Answer, Location, Position, Provider},
+    definitions::{Answer, Location, Position, Provider, RepositoryAnswer},
     engine::Engine,
     server::router,
     source::Directory,
@@ -33,7 +33,7 @@ impl Provider for ChangingClangd {
         _: Arc<Snapshot>,
         path: &str,
         _: usize,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         Ok(Answer {
             locations: vec![Location {
                 capture: None,
@@ -50,7 +50,8 @@ impl Provider for ChangingClangd {
                 "new compile commands"
             }
             .into(),
-        })
+        }
+        .into())
     }
 
     fn resolve(&self, _: Arc<Snapshot>, _: &CallLookup) -> Result<Answer, String> {

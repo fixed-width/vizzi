@@ -5,8 +5,8 @@ spot cycles in those observations and find the source behind an unexpected conne
 
 1. **Dependency matrix** in the shared header opens the current workspace at its root.
    It uses saved, captured source and can start the workspace index on demand.
-2. The same items appear on both axes. Rows reference columns. Each square counts
-   individual written references to captured files. The diagonal shows references
+2. Workspace items appear on both axes. Rows reference columns. Each populated cell
+   counts written references to its destination. The diagonal shows references
    within an item, such as two files in the same directory. Opening a directory
    breaks its total down into its immediate children. The reader can go up a level
    or step through pages of siblings.
@@ -46,12 +46,12 @@ spot cycles in those observations and find the source behind an unexpected conne
    matrix identifies each resolved occurrence by language and relationship kind.
 10. Managed Java analysis follows the configured source roots. Other Java files
     remain visible with unsupported outgoing analysis.
-11. A semantic cell requires a unique captured destination file. Destinations
-    outside the capture, competing files, unresolved references, unavailable
-    lookups and work deferred by the query budget appear in coverage. Java and C#
-    files remain visible when no provider is configured. Requests use the same
-    provider and project context as source navigation, including an explicitly
-    imported Java project when active.
+11. A semantic cell requires a unique verified destination. Workspace definitions
+    use captured files. External destinations follow the rules below. Competing
+    files, unresolved references, unavailable lookups and work deferred by the
+    query budget appear in coverage. Java and C# files remain visible without
+    providers. Requests use the same provider and project context as source
+    navigation, including an explicitly imported Java project when active.
 
 ## Other configured providers
 
@@ -62,3 +62,15 @@ spot cycles in those observations and find the source behind an unexpected conne
     covered by a source rule, the matrix shows one occurrence with provider evidence.
     The source rule still contributes when the provider cannot verify a captured
     destination. Lexical admission has its own budget.
+
+## External destinations
+
+14. Verified external packages and libraries appear as destination columns to the
+    right of the workspace columns. Workspace files and directories supply every row.
+    External columns show the known version and distinguish separate installations.
+15. Counts and source excerpts link back to the workspace occurrence. The evidence
+    names the reported dependency file or member. External columns do not enter
+    repository cycle detection, directory drill-down, or source indexing.
+16. A unique external destination takes precedence over lexical evidence at the same
+    position. Unknown origins, competing destinations and destinations outside the
+    external column allowance remain visible in Coverage.

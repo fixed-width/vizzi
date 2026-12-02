@@ -1,7 +1,7 @@
 //! Captured-source mirror and semantic lookup shared by non-Cargo adapters.
 use super::inputs::Inputs;
 use crate::{
-    definitions::{self, Answer, Location, Position, Provider},
+    definitions::{self, Answer, Location, Position, Provider, RepositoryAnswer},
     dependency_sources::{
         ARCHIVE_REPLAY_DEPTH, ArchiveCaller, ArchiveCallerSource, Capture, Catalog,
         DecompiledDocument, FILES as DEPENDENCY_FILES, Input,
@@ -27,6 +27,7 @@ use vizzi_core::{
 const FILE_BYTES: usize = 8 * 1024 * 1024;
 const WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
 const ARCHIVES_PER_LOOKUP: usize = 4;
+const MATRIX_MANIFESTS: usize = 512;
 const DECOMPILED_USE_LIMIT: usize = 512;
 
 pub(super) trait Profile: Send + Sync {
@@ -200,6 +201,7 @@ struct Workspace {
     archives: BTreeMap<String, String>,
     decompiled_uses: BTreeMap<String, DecompiledUse>,
     reached_manifests: BTreeMap<PathBuf, ContentId>,
+    matrix_manifests: BTreeMap<PathBuf, ContentId>,
     next: i32,
 }
 
@@ -229,6 +231,7 @@ struct Lookup<'a> {
 }
 
 type DefinitionLocations = Vec<(Option<PathBuf>, Position)>;
+type DecompiledDocuments = BTreeMap<url::Url, (Vec<Position>, DecompiledDocument)>;
 
 pub(super) struct ReferenceLookup<'a> {
     pub path: &'a Path,
@@ -379,6 +382,7 @@ impl ProjectServer {
             archives: BTreeMap::new(),
             decompiled_uses: BTreeMap::new(),
             reached_manifests: BTreeMap::new(),
+            matrix_manifests: BTreeMap::new(),
             next: 0,
         })
     }
@@ -543,19 +547,21 @@ impl ProjectServer {
         Ok((caller, caller_uri, usage.position))
     }
 
-    fn capture_decompiled_locations(
+    fn decompiled_documents(
         &self,
         workspace: &mut Workspace,
         snapshot: &Snapshot,
         request_doc: Option<&Document>,
         locations: &[(url::Url, Position)],
-    ) -> Result<BTreeMap<url::Url, Arc<Capture>>, String> {
+        remaining: &mut usize,
+    ) -> Result<DecompiledDocuments, String> {
         let mirror = workspace.directory.path();
         let mut pending = BTreeMap::<_, (Vec<_>, _)>::new();
         for (uri, position) in locations.iter().filter(|(uri, _)| uri.scheme() == "csharp") {
             if let Some((positions, _)) = pending.get_mut(uri) {
                 positions.push(*position);
-            } else if pending.len() < ARCHIVES_PER_LOOKUP {
+            } else if *remaining > 0 {
+                *remaining -= 1;
                 let document = self
                     .profile
                     .decompiled_document(&mut workspace.client, mirror, snapshot, uri)
@@ -584,6 +590,23 @@ impl ProjectServer {
         }
         Ok(pending
             .into_iter()
+            .filter_map(|(uri, (positions, document))| Some((uri, (positions, document?))))
+            .collect())
+    }
+
+    fn capture_decompiled_locations(
+        &self,
+        workspace: &mut Workspace,
+        snapshot: &Snapshot,
+        request_doc: Option<&Document>,
+        locations: &[(url::Url, Position)],
+    ) -> Result<BTreeMap<url::Url, Arc<Capture>>, String> {
+        let mut remaining = ARCHIVES_PER_LOOKUP;
+        let pending =
+            self.decompiled_documents(workspace, snapshot, request_doc, locations, &mut remaining)?;
+        let mirror = workspace.directory.path();
+        Ok(pending
+            .into_iter()
             .filter_map(|(uri, (positions, document))| {
                 let source = self
                     .sources
@@ -591,7 +614,7 @@ impl ProjectServer {
                         mirror,
                         &workspace.configuration,
                         uri.clone(),
-                        document?,
+                        document,
                         &positions,
                     )
                     .ok()?;
@@ -607,7 +630,7 @@ impl ProjectServer {
         byte: usize,
         external: Option<&Capture>,
         kind: LookupKind,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let lang = language(doc).ok_or("Semantic language is unavailable")?;
         if !self.profile.accepts(lang) {
             return Err("Unsupported semantic language".into());
@@ -657,6 +680,7 @@ impl ProjectServer {
             Some(workspace)
                 if workspace.configuration == configuration
                     && workspace.reached_manifests.len() < DEPENDENCY_FILES
+                    && workspace.matrix_manifests.len() < MATRIX_MANIFESTS
                     && workspace.manifests_unchanged() =>
             {
                 workspace
@@ -706,7 +730,7 @@ impl ProjectServer {
         workspace: &mut Workspace,
         query: Lookup<'_>,
         keep_on_error: &mut bool,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let Lookup {
             snapshot,
             doc,
@@ -857,6 +881,8 @@ impl ProjectServer {
             }
         }
         let mut locations = vec![];
+        let mut dependencies = vec![];
+        let mut dependency_budget = definitions::MATRIX_DEPENDENCIES_PER_LOOKUP;
         let mut outside = 0;
         let mut signatures = 0;
         let mut archive_budget = ARCHIVES_PER_LOOKUP;
@@ -890,13 +916,45 @@ impl ProjectServer {
                     position,
                 });
             }
-            let decompiled = if references || repository_only {
+            let mut matrix_decompiled = BTreeMap::new();
+            let decompiled = if repository_only {
+                let documents = self.decompiled_documents(
+                    workspace,
+                    snapshot,
+                    request_doc,
+                    &raw,
+                    &mut dependency_budget,
+                )?;
+                for (uri, (positions, document)) in documents {
+                    if let Ok((dependency, checked)) = crate::dependency_sources::matrix_assembly(
+                        snapshot,
+                        workspace.directory.path(),
+                        &configuration,
+                        uri.clone(),
+                        document,
+                        &positions,
+                    ) {
+                        dependencies.push(dependency);
+                        matrix_decompiled.insert(uri, checked);
+                    }
+                }
+                BTreeMap::new()
+            } else if references {
                 BTreeMap::new()
             } else {
                 self.capture_decompiled_locations(workspace, snapshot, request_doc, &raw)?
             };
             for (target, mut position) in raw {
                 if target.scheme() == "csharp" {
+                    if repository_only {
+                        if !matrix_decompiled
+                            .get(&target)
+                            .is_some_and(|checked| checked.contains(&position))
+                        {
+                            outside += 1;
+                        }
+                        continue;
+                    }
                     if let Some(capture) = decompiled.get(&target)
                         && capture.decompiled_definition(position).is_some()
                     {
@@ -912,7 +970,27 @@ impl ProjectServer {
                 }
                 let Ok(reported) = target.to_file_path() else {
                     if repository_only {
-                        outside += 1;
+                        if target.scheme() != "jdt"
+                            || !definitions::admit_matrix_dependency(
+                                &mut dependencies,
+                                &mut dependency_budget,
+                                || {
+                                    let input = self
+                                        .profile
+                                        .archive_input(
+                                            &mut workspace.client,
+                                            &target,
+                                            &configuration,
+                                        )?
+                                        .ok_or("The provider did not name a source archive")?;
+                                    crate::dependency_sources::matrix_dependency(
+                                        &input, position, None,
+                                    )
+                                },
+                            )
+                        {
+                            outside += 1;
+                        }
                         continue;
                     }
                     let caller_source = match (references, external) {
@@ -1013,7 +1091,27 @@ impl ProjectServer {
                         outside += 1;
                     }
                 } else if repository_only {
-                    outside += 1;
+                    if !definitions::admit_matrix_dependency(
+                        &mut dependencies,
+                        &mut dependency_budget,
+                        || {
+                            let input = self.profile.dependency_input(
+                                &self.root,
+                                &target,
+                                &configuration,
+                                lang,
+                            )?;
+                            let dependency = crate::dependency_sources::matrix_dependency(
+                                &input, position, None,
+                            )?;
+                            if fs::canonicalize(&reported).ok().as_ref() != Some(&target) {
+                                return Err("Dependency path changed during lookup".into());
+                            }
+                            Ok(dependency)
+                        },
+                    ) {
+                        outside += 1;
+                    }
                 } else {
                     let mut input = match self.profile.dependency_input(
                         &self.root,
@@ -1091,7 +1189,7 @@ impl ProjectServer {
                 location.position.character,
             ))
         });
-        if locations.is_empty() {
+        if locations.is_empty() && dependencies.is_empty() {
             outside += signatures;
         }
         if references && let Some(path) = &path {
@@ -1122,6 +1220,18 @@ impl ProjectServer {
             .filter_map(|capture| workspace.dependency_path(&capture).ok())
             .collect();
         workspace.prune_external(&retained)?;
+        for (root, manifest) in dependencies
+            .iter()
+            .filter_map(|dependency| dependency.manifest.as_ref())
+        {
+            let expected = workspace
+                .matrix_manifests
+                .entry(root.clone())
+                .or_insert_with(|| manifest.clone());
+            if expected != manifest {
+                return Err("Installed package manifests changed during semantic lookup".into());
+            }
+        }
         if !workspace.manifests_unchanged() {
             return Err(
                 "Installed package manifests changed during semantic lookup; retry navigation"
@@ -1181,10 +1291,13 @@ impl ProjectServer {
             hash.update(manifest.as_str().as_bytes());
         }
         let context = hash.finalize().to_hex().to_string();
-        Ok(Answer {
-            locations,
-            outside,
-            context,
+        Ok(RepositoryAnswer {
+            definitions: Answer {
+                locations,
+                outside,
+                context,
+            },
+            dependencies,
         })
     }
 }
@@ -1198,7 +1311,7 @@ impl Provider for ProjectServer {
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let doc = snapshot
             .file_by_path(path)
             .ok_or("Repository source is unavailable")?;
@@ -1300,6 +1413,7 @@ impl Provider for ProjectServer {
             external.as_deref(),
             LookupKind::Definition,
         )
+        .map(|answer| answer.definitions)
     }
     fn references(
         &self,
@@ -1350,12 +1464,14 @@ impl Provider for ProjectServer {
             external.as_deref(),
             LookupKind::References,
         )
+        .map(|answer| answer.definitions)
     }
 }
 impl Workspace {
     fn manifests_unchanged(&self) -> bool {
         self.reached_manifests
             .iter()
+            .chain(&self.matrix_manifests)
             .all(|(root, expected)| manifest_id(root).ok().as_ref() == Some(expected))
     }
 

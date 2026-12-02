@@ -111,7 +111,7 @@ fn dependency_matrix_surfaces_ambiguous_modules_and_unmatched_paths() {
     assert_eq!(
         rust.evidence
             .iter()
-            .map(|e| (e.target, e.kind))
+            .map(|e| (e.target.as_ref(), e.kind))
             .collect::<Vec<_>>(),
         [
             ("rs/a.rs", Kind::RustModule),
@@ -241,7 +241,7 @@ fn dependency_matrix_resolves_relative_imports_with_a_package_at_the_workspace_r
         .cells
         .iter()
         .flat_map(|cell| &cell.evidence)
-        .map(|item| (item.source, item.target, item.line))
+        .map(|item| (item.source, item.target.as_ref(), item.line))
         .collect();
     assert_eq!(
         evidence,
@@ -273,7 +273,7 @@ fn dependency_matrix_counts_typescript_import_equals_in_both_dialects() {
         .cells
         .iter()
         .flat_map(|cell| &cell.evidence)
-        .map(|item| (item.source, item.target, item.kind))
+        .map(|item| (item.source, item.target.as_ref(), item.kind))
         .collect();
     assert_eq!(
         evidence,
@@ -668,4 +668,107 @@ fn assert_recovered_anchor(path: &str, language: &str, text: &str, name: &str, k
     assert_eq!(sites, [(name, kind)]);
     assert_eq!(matrix.coverage[language].partial, 1);
     assert_eq!(matrix.coverage[language].scanned, 1);
+}
+
+#[test]
+fn verified_external_targets_appear_only_as_columns() {
+    let source = snapshot(&[
+        (
+            "app/index.ts",
+            "typescript",
+            "import 'widget'; import 'widget/sub'; import 'alpha';",
+        ),
+        ("app/support.ts", "typescript", ""),
+    ]);
+    struct ExternalLibraries;
+    impl SemanticResolver for ExternalLibraries {
+        fn supports(&self, _: &Document) -> bool {
+            true
+        }
+
+        fn resolve(&mut self, doc: &Document, byte: usize) -> SemanticTarget {
+            let spelling = doc.resident_source().unwrap()[byte..]
+                .split('\'')
+                .next()
+                .unwrap();
+            let (label, path) = match spelling {
+                "widget" => ("widget", "index.d.ts"),
+                "widget/sub" => ("widget", "sub.d.ts"),
+                "alpha" => ("alpha", "index.d.ts"),
+                _ => return SemanticTarget::Unmatched,
+            };
+            SemanticTarget::NamedExternal {
+                target: ExternalTarget {
+                    column: ExternalColumn {
+                        id: label.into(),
+                        label: label.into(),
+                        version: Some("1.0".into()),
+                        language: "javascript".into(),
+                    },
+                    path: path.into(),
+                },
+                context: "fixture".into(),
+            }
+        }
+    }
+    let result = project_with_semantics(&source, "app", 0, Some(&mut ExternalLibraries)).unwrap();
+    assert_eq!(result.axes.len(), 2);
+    assert_eq!(result.order, [0, 1]);
+    assert_eq!(
+        result
+            .external_columns
+            .iter()
+            .map(|col| col.label.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "widget"]
+    );
+    assert_eq!(
+        result
+            .cells
+            .iter()
+            .map(|cell| (cell.row, cell.column, cell.count, cell.cycle))
+            .collect::<Vec<_>>(),
+        [(0, 2, 1, false), (0, 3, 2, false),]
+    );
+    assert_eq!(result.cells[1].evidence[1].target, "sub.d.ts");
+    assert_eq!(result.coverage["typescript"].external, 0);
+}
+
+#[test]
+fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
+    let text: String = (0..18)
+        .map(|index| format!("import 'package{index}';\n"))
+        .collect();
+    let source = snapshot(&[("index.ts", "typescript", &text)]);
+    struct SeparateInstalls;
+    impl SemanticResolver for SeparateInstalls {
+        fn supports(&self, _: &Document) -> bool {
+            true
+        }
+
+        fn resolve(&mut self, doc: &Document, byte: usize) -> SemanticTarget {
+            let id = doc.resident_source().unwrap()[byte..]
+                .split('\'')
+                .next()
+                .unwrap();
+            SemanticTarget::NamedExternal {
+                target: ExternalTarget {
+                    column: ExternalColumn {
+                        id: id.into(),
+                        label: "same label".into(),
+                        version: Some("1.0".into()),
+                        language: "javascript".into(),
+                    },
+                    path: "lib.js".into(),
+                },
+                context: "fixture".into(),
+            }
+        }
+    }
+    let result = project_with_semantics(&source, ".", 0, Some(&mut SeparateInstalls)).unwrap();
+    assert_eq!(result.external_columns.len(), EXTERNAL_COLUMNS);
+    assert_eq!(result.cells.len(), EXTERNAL_COLUMNS);
+    assert_eq!(result.coverage["typescript"].external, 2);
+    assert_eq!(result.order, [0]);
+    assert!(result.cells.iter().all(|cell| !cell.cycle));
 }

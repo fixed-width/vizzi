@@ -8,6 +8,7 @@ use axum::{
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,8 +17,8 @@ use std::{
 };
 use tokio::sync::Semaphore;
 use vizzi_core::{
-    dependency_matrix::{SemanticResolver, SemanticTarget},
-    model::{Document, Snapshot},
+    dependency_matrix::{ExternalColumn, SemanticResolver, SemanticTarget},
+    model::{ContentId, Document, Snapshot},
 };
 
 const REQUESTS_PER_LANGUAGE: usize = 48;
@@ -85,6 +86,8 @@ pub(super) async fn load(
             cancelled,
             lookups: BTreeMap::new(),
             contexts: BTreeMap::new(),
+            origins: BTreeMap::new(),
+            manifests: BTreeMap::new(),
             requests: 0,
             context_changed: false,
         });
@@ -98,7 +101,7 @@ pub(super) async fn load(
         )
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
         let detail = if let Some(resolver) = resolver {
-            if resolver.context_changed {
+            if resolver.context_changed || !resolver.manifests_match() {
                 return Err((
                     StatusCode::CONFLICT,
                     "Semantic analysis changed during the matrix query. Refresh to retry.".into(),
@@ -193,15 +196,24 @@ struct MatrixResolver {
     cancelled: Arc<AtomicBool>,
     lookups: BTreeMap<String, LanguageLookups>,
     contexts: BTreeMap<usize, String>,
+    origins: BTreeMap<String, ExternalColumn>,
+    manifests: BTreeMap<PathBuf, ContentId>,
     requests: usize,
     context_changed: bool,
 }
 
 impl MatrixResolver {
-    fn interpret(&self, answer: definitions::Answer) -> SemanticTarget {
-        let mut external = answer.outside > 0;
+    fn manifests_match(&self) -> bool {
+        self.manifests.iter().all(|(path, expected)| {
+            crate::ecmascript_dependencies::manifest_id(path)
+                .is_ok_and(|actual| &actual == expected)
+        })
+    }
+
+    fn interpret(&mut self, answer: definitions::RepositoryAnswer) -> SemanticTarget {
+        let mut external = answer.definitions.outside > 0;
         let mut path = None;
-        for location in answer.locations {
+        for location in answer.definitions.locations {
             let Some(doc) = self
                 .snapshot
                 .file_by_path(&location.path)
@@ -226,14 +238,41 @@ impl MatrixResolver {
             }
             path = Some(location.path);
         }
-        match (path, external) {
-            (Some(_), true) => SemanticTarget::Ambiguous,
-            (Some(path), false) => SemanticTarget::Captured {
-                path,
-                context: answer.context,
-            },
-            (None, true) => SemanticTarget::External,
-            (None, false) => SemanticTarget::Unmatched,
+        let mut named = None;
+        for dependency in answer.dependencies {
+            let target = dependency.target;
+            let expected = self
+                .origins
+                .entry(target.column.id.clone())
+                .or_insert_with(|| target.column.clone());
+            if expected != &target.column {
+                self.context_changed = true;
+                return SemanticTarget::Unavailable;
+            }
+            if let Some((root, manifest)) = dependency.manifest {
+                let expected = self
+                    .manifests
+                    .entry(root)
+                    .or_insert_with(|| manifest.clone());
+                if expected != &manifest {
+                    self.context_changed = true;
+                    return SemanticTarget::Unavailable;
+                }
+            }
+            if named.as_ref().is_some_and(|known| known != &target) {
+                return SemanticTarget::Ambiguous;
+            }
+            named = Some(target);
+        }
+        let context = answer.definitions.context;
+        match (path, named, external) {
+            (Some(_), Some(_), _) | (_, Some(_), true) | (Some(_), None, true) => {
+                SemanticTarget::Ambiguous
+            }
+            (Some(path), None, false) => SemanticTarget::Captured { path, context },
+            (None, Some(target), false) => SemanticTarget::NamedExternal { target, context },
+            (None, None, true) => SemanticTarget::External,
+            (None, None, false) => SemanticTarget::Unmatched,
         }
     }
 }
@@ -283,8 +322,8 @@ impl SemanticResolver for MatrixResolver {
         let expected = self
             .contexts
             .entry(provider_address)
-            .or_insert_with(|| answer.context.clone());
-        if expected != &answer.context {
+            .or_insert_with(|| answer.definitions.context.clone());
+        if expected != &answer.definitions.context {
             self.context_changed = true;
             return SemanticTarget::Unavailable;
         }
