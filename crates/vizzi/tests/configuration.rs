@@ -443,35 +443,6 @@ fn discovery_rejects_non_regular_config_entries() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn discovery_reports_an_inaccessible_config_location() {
-    use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("project");
-    fs::create_dir(&root).unwrap();
-    let config = root.join("vizzi.toml");
-    fs::write(&config, "workers = 1\n").unwrap();
-    let output = Command::new("sh")
-        .current_dir(&root)
-        .args([
-            "-c",
-            "chmod 600 . && exec \"$1\" --once --cache \"$2\"",
-            "vizzi-test",
-        ])
-        .arg(env!("CARGO_BIN_EXE_vizzi"))
-        .arg(temp.path().join("cache"))
-        .output()
-        .unwrap();
-    let permission_check = config.symlink_metadata();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    if permission_check.is_err_and(|error| error.kind() == ErrorKind::PermissionDenied) {
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Cannot find config"));
-    }
-}
-
 #[test]
 fn file_based_language_servers_require_explicit_selection() {
     use std::{io::Write, process::Stdio};

@@ -404,6 +404,35 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn config_lookup_reports_an_inaccessible_location() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("project");
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("vizzi.toml");
+        fs::write(&file, "workers = 1\n").unwrap();
+
+        let permissions = fs::metadata(&directory).unwrap().permissions();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o600)).unwrap();
+        let result = config_in(&directory);
+        let metadata = file.symlink_metadata();
+        fs::set_permissions(&directory, permissions).unwrap();
+
+        match metadata {
+            Ok(_) => assert_eq!(result, Ok(Some(file))),
+            Err(error) => {
+                assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+                assert_eq!(
+                    result,
+                    Err(format!("Cannot find config {}: {error}", file.display()))
+                );
+            }
+        }
+    }
+
     #[test]
     fn gitfiles_are_read_up_to_the_size_limit() {
         let temp = tempfile::tempdir().unwrap();
