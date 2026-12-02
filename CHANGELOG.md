@@ -38,6 +38,8 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Keep name-based call and caller searches in compatible languages so a JavaScript
+  `path.join()` call no longer opens an unrelated Rust `join` function.
 - Share the semantic dependency lookup allowance across displayed matrix rows so
   later files and directories can contribute evidence.
 

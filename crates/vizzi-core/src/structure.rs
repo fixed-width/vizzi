@@ -48,6 +48,9 @@ pub struct Symbol {
     pub name: String,
     /// Raw declaration kind.
     pub kind: String,
+    /// Captured analyzer language used for native name matching.
+    #[serde(skip)]
+    pub language: Arc<str>,
     /// Enclosing declaration names, outermost first, bounded to sixteen.
     pub parents: Vec<String>,
     /// Captured definition location.
@@ -123,9 +126,9 @@ pub struct Area {
 pub struct Entry {
     /// Declaration.
     pub symbol: Symbol,
-    /// Written calls with the same terminal name; not proven uses of this declaration.
+    /// Written calls with the same terminal name in compatible languages.
     pub candidate_uses: usize,
-    /// Number of declarations sharing the terminal name.
+    /// Number of declarations sharing the terminal name in compatible languages.
     pub same_name_definitions: usize,
 }
 /// One written invocation and finite candidate destinations.
@@ -205,7 +208,7 @@ struct Site {
     position: Option<CallPosition>,
     id: String,
     identifier: Option<std::ops::Range<usize>>,
-    language: String,
+    language: Arc<str>,
     target: Option<(String, TargetBasis)>,
     spelling: String,
     name: Option<String>,
@@ -221,10 +224,10 @@ pub struct Structure {
     areas: BTreeMap<String, Area>,
     symbols: Vec<Symbol>,
     ids: BTreeMap<String, usize>,
-    names: BTreeMap<String, Vec<usize>>,
+    names: LanguageNames,
     sites: Vec<Site>,
     owners: BTreeMap<String, Vec<usize>>,
-    uses: BTreeMap<String, Vec<usize>>,
+    uses: LanguageNames,
     spans: Vec<Option<std::ops::Range<usize>>>,
     definition_anchors: BTreeMap<usize, usize>,
     ranges: Vec<std::ops::Range<usize>>,
@@ -242,6 +245,26 @@ pub struct CallLookup {
     /// Analyzer language, independent of extension.
     pub language: String,
 }
+
+type LanguageNames = BTreeMap<String, BTreeMap<String, Vec<usize>>>;
+
+fn call_language(language: &str) -> &str {
+    if crate::analysis::ECMASCRIPT_LANGUAGES.contains(&language) {
+        "javascript"
+    } else if language == "cpp" {
+        "c"
+    } else {
+        language
+    }
+}
+
+fn name_matches<'a>(names: &'a LanguageNames, language: &str, name: &str) -> &'a [usize] {
+    names
+        .get(call_language(language))
+        .and_then(|entries| entries.get(name))
+        .map_or(&[], Vec::as_slice)
+}
+
 /// Invalid scope, allowance or expired symbol identity.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -434,6 +457,11 @@ impl Structure {
                 index.coverage.unavailable_call_files += 1;
                 continue;
             };
+            let language: Arc<str> = Arc::from(analysis.context.language.as_str());
+            let names = index
+                .names
+                .entry(call_language(&language).into())
+                .or_default();
             index.coverage.partial_files += usize::from(analysis.coverage == Coverage::Partial);
             let mut mapping = BTreeMap::new();
             let fact_limit = if file_scope {
@@ -481,12 +509,12 @@ impl Structure {
                 }
                 index.ranges.push(fact.span.clone());
                 index.files.entry(doc.path().into()).or_default().push(n);
-                index.names.entry(fact.name.clone()).or_default().push(n);
+                names.entry(fact.name.clone()).or_default().push(n);
                 if matches!(analysis.context.language.as_str(), "c" | "cpp")
                     && fact.kind == "function"
                     && let Some((_, terminal)) = fact.name.rsplit_once("::")
                 {
-                    index.names.entry(terminal.into()).or_default().push(n);
+                    names.entry(terminal.into()).or_default().push(n);
                 }
                 mapping.insert(ordinal, id.clone());
                 let symbol = Symbol {
@@ -496,6 +524,7 @@ impl Structure {
                     id,
                     name: fact.name.clone(),
                     kind: fact.kind.clone(),
+                    language: Arc::clone(&language),
                     parents,
                     source: source(doc, analysis.context.id.as_str(), &fact.span),
                 };
@@ -523,6 +552,10 @@ impl Structure {
                 index.coverage.unavailable_call_files += 1;
                 continue;
             };
+            let uses = index
+                .uses
+                .entry(call_language(&language).into())
+                .or_default();
             index.coverage.omitted_calls += calls.omitted;
             let call_limit = if file_scope { ITEMS } else { calls.sites.len() };
             index.coverage.omitted_calls += calls.sites.len().saturating_sub(call_limit);
@@ -544,7 +577,7 @@ impl Structure {
                 if let Some(name) = &call.name
                     && !crate::calls::semantic_only_callee(&analysis.context.language, Some(name))
                 {
-                    index.uses.entry(name.clone()).or_default().push(n);
+                    uses.entry(name.clone()).or_default().push(n);
                 }
                 index.sites.push(Site {
                     position: call
@@ -566,7 +599,7 @@ impl Structure {
                     .to_hex()
                     .to_string(),
                     identifier: call.name_span.clone(),
-                    language: analysis.context.language.clone(),
+                    language: Arc::clone(&language),
                     target: call.target.as_ref().and_then(|target| {
                         mapping
                             .get(&target.declaration)
@@ -703,8 +736,8 @@ impl Structure {
         }
         Ok(self.page(matches, offset, PAGE, |(_, _, s)| Entry {
             symbol: s.clone(),
-            candidate_uses: self.uses.get(&s.name).map_or(0, Vec::len),
-            same_name_definitions: self.names.get(&s.name).map_or(0, Vec::len),
+            candidate_uses: name_matches(&self.uses, &s.language, &s.name).len(),
+            same_name_definitions: name_matches(&self.names, &s.language, &s.name).len(),
         }))
     }
     fn symbol(&self, id: &str) -> Result<&Symbol, Error> {
@@ -717,12 +750,14 @@ impl Structure {
         self.invocation_with_candidates(site, area, None)
     }
 
-    /// Finds eligible declarations with the exact written name in this projection.
-    pub fn named_callees(&self, name: &str) -> impl Iterator<Item = &Symbol> {
-        self.names
-            .get(name)
-            .into_iter()
-            .flatten()
+    /// Finds eligible declarations with the exact written name in compatible languages.
+    pub fn named_callees<'a>(
+        &'a self,
+        language: &str,
+        name: &str,
+    ) -> impl Iterator<Item = &'a Symbol> + use<'a> {
+        name_matches(&self.names, language, name)
+            .iter()
             .map(|n| &self.symbols[*n])
             .filter(|symbol| call_candidate(symbol))
     }
@@ -753,21 +788,16 @@ impl Structure {
         }
         let semantic_only =
             crate::calls::semantic_only_callee(&site.language, site.name.as_deref());
-        let name = site.name.as_ref().filter(|_| !semantic_only);
-        let local = name.and_then(|name| self.names.get(name));
-        let extra = additional.into_iter().flat_map(|index| {
-            name.and_then(|name| index.names.get(name))
-                .into_iter()
-                .flatten()
-                .map(|n| &index.symbols[*n])
-                .filter(|s| !self.ids.contains_key(&s.id))
-        });
-        let mut candidates = local
+        let name = site.name.as_deref().filter(|_| !semantic_only);
+        let mut candidates = name
             .into_iter()
-            .flatten()
-            .map(|n| &self.symbols[*n])
-            .chain(extra)
-            .filter(|symbol| call_candidate(symbol))
+            .flat_map(|name| {
+                let additional = additional
+                    .into_iter()
+                    .flat_map(|index| index.named_callees(&site.language, name))
+                    .filter(|s| !self.ids.contains_key(&s.id));
+                self.named_callees(&site.language, name).chain(additional)
+            })
             .collect::<Vec<_>>();
         candidates.sort_by_key(|s| {
             (
@@ -807,7 +837,7 @@ impl Structure {
         Some(CallLookup {
             invocation: self.invocation_with_candidates(site, "", additional),
             identifier: site.identifier.clone(),
-            language: site.language.clone(),
+            language: site.language.to_string(),
         })
     }
     /// Maps an identifier or its quoted definition anchor to the narrowest declaration.
@@ -864,11 +894,16 @@ impl Structure {
         }
         self.call(&self.sites[*matches[0]].id)
     }
-    /// Candidate written uses of a terminal name, preserving all declaration ambiguity.
-    pub fn name_uses(&self, name: &str, offset: usize) -> Result<Page<Invocation>, Error> {
+    /// Candidate written uses of a terminal name in compatible languages.
+    pub fn name_uses(
+        &self,
+        language: &str,
+        name: &str,
+        offset: usize,
+    ) -> Result<Page<Invocation>, Error> {
         validate("", name)?;
         Ok(self.page(
-            self.uses.get(name).into_iter().flatten(),
+            name_matches(&self.uses, language, name),
             offset,
             SITES,
             |n| self.invocation(&self.sites[*n], ""),
@@ -982,11 +1017,11 @@ impl Structure {
                 .then_some((site, position, name))
         })
     }
-    /// Lists sites sharing a declaration's terminal name; same-name ambiguity is preserved.
+    /// Lists sites sharing a declaration's terminal name in compatible languages.
     pub fn uses(&self, id: &str, area: &str, offset: usize) -> Result<Page<Invocation>, Error> {
         let symbol = self.anchored(id, area)?;
         Ok(self.page(
-            self.uses.get(&symbol.name).into_iter().flatten(),
+            name_matches(&self.uses, &symbol.language, &symbol.name),
             offset,
             SITES,
             |n| self.invocation(&self.sites[*n], area),
@@ -1126,6 +1161,7 @@ impl Structure {
             } else if kind == "candidate"
                 && site.name.as_deref() == Some(target.name.as_str())
                 && site.target.is_none()
+                && call_language(&site.language) == call_language(&target.language)
             {
                 Some("candidate")
             } else {

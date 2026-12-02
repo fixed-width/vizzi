@@ -763,6 +763,7 @@ fn historical_cross_file_names_use_the_same_commit_in_every_written_call_adapter
     let history = FunctionHistory::new(host.clone());
     let snapshot = host.application().snapshot().unwrap();
     let index = Structure::new(&snapshot);
+    let mut rust_choices = std::collections::BTreeMap::new();
     for (language, extension, _, _) in fixtures {
         let path = format!("{language}/callee.{extension}");
         let caller_path = format!("{language}/caller.{extension}");
@@ -800,6 +801,34 @@ fn historical_cross_file_names_use_the_same_commit_in_every_written_call_adapter
             .unwrap();
             assert_eq!(choices["matching"], 1, "{language}");
             assert_eq!(choices["commit"], *commit);
+            let unrelated_path = if language == "rust" {
+                "python/callee.py"
+            } else {
+                "rust/callee.rs"
+            };
+            let unrelated = captured_query(
+                &history,
+                &source,
+                json!({"kind":"candidates","call":call["id"],"path":unrelated_path,"offset":0}),
+            )
+            .unwrap();
+            assert_eq!(
+                unrelated["matching"], 0,
+                "{language} searching {unrelated_path}"
+            );
+            if language == "rust" {
+                rust_choices.insert(commit.as_str(), choices.clone());
+            } else if language == "python" {
+                let rust = &rust_choices[commit.as_str()];
+                assert_eq!(unrelated["snapshot"], rust["snapshot"]);
+                let error = captured_query(
+                    &history,
+                    &source,
+                    json!({"kind":"open_file","call":call["id"],"path":unrelated_path,"snapshot":rust["snapshot"],"target":rust["items"][0]["id"]}),
+                )
+                .unwrap_err();
+                assert!(error.to_string().contains("Destination is not a candidate"));
+            }
             let opened = captured_query(&history, &source, json!({"kind":"open_file","call":call["id"],"path":path,"snapshot":choices["snapshot"],"target":choices["items"][0]["id"]})).unwrap();
             assert_eq!(opened["frame"]["captured"]["label"], *commit);
             assert!(

@@ -1,30 +1,34 @@
 //! Structural queries use captured declarations/calls, with explicit ambiguity and scope.
 use std::sync::Arc;
 use vizzi_core::{
-    analysis::LanguageAdapter,
+    analysis::Languages,
     model::{CapturePolicyId, Document, Snapshot, WorkspaceId},
     policy::{Classification, Provenance},
-    python::PythonAdapter,
     rust::RustAnalyzer,
     structure::Structure,
 };
 fn snapshot(files: &[(&str, &str)]) -> Snapshot {
     let workspace = WorkspaceId::derive(&[b"structure"]);
+    let languages = Languages::builtin().unwrap();
     let docs = files
         .iter()
         .map(|(path, text)| {
-            let analysis = if path.ends_with(".py") {
-                PythonAdapter
-                    .create()
-                    .unwrap()
-                    .analyze(text.as_bytes())
-                    .unwrap()
-            } else {
-                RustAnalyzer::new()
-                    .unwrap()
-                    .analyze(text.as_bytes())
-                    .unwrap()
+            let language = match path.rsplit_once('.').map(|(_, ext)| ext) {
+                Some("py") => "python",
+                Some("cjs") => "javascript",
+                Some("ts") => "typescript",
+                Some("tsx") => "tsx",
+                Some("c") => "c",
+                Some("cpp") => "cpp",
+                _ => "rust",
             };
+            let analysis = languages
+                .select(language)
+                .unwrap()
+                .create()
+                .unwrap()
+                .analyze(text.as_bytes())
+                .unwrap();
             let class = Classification::Assigned {
                 language: analysis.context.language.clone(),
                 provenance: Provenance::Extension {
@@ -101,6 +105,88 @@ fn outgoing_calls_preserve_ambiguity_dynamic_sites_and_area_priority() {
     );
     assert!(index.outgoing(&start.id, "", 0).is_err());
     assert!(index.outgoing("missing", "pipe", 0).is_err());
+}
+
+#[test]
+fn written_call_matches_and_retained_links_use_the_captured_language() {
+    let snap = snapshot(&[
+        ("app/run.py", "def run():\n    helper()\n"),
+        ("app/helper.py", "def helper():\n    pass\n"),
+        ("app/other.rs", "fn helper() {} fn other() { helper(); }"),
+    ]);
+    let index = Structure::new(&snap);
+    let modules = vizzi_core::modules::ModuleIndex::new(&snap, &mut Default::default());
+    let scoped = Structure::for_file(&snap, "app/run.py", &modules)
+        .unwrap()
+        .unwrap();
+    let run = index
+        .functions("app/run.py", "run", 0)
+        .unwrap()
+        .items
+        .remove(0)
+        .symbol;
+    let python = index
+        .functions("app/helper.py", "helper", 0)
+        .unwrap()
+        .items
+        .remove(0);
+    let rust = index
+        .functions("app/other.rs", "helper", 0)
+        .unwrap()
+        .items
+        .remove(0);
+    let calls = index.outgoing(&run.id, "app", 0).unwrap();
+    let call = &calls.items[0];
+    let scoped_call = scoped.call_with_candidates(&call.id, Some(&index)).unwrap();
+    for result in [call, &scoped_call.invocation] {
+        assert_eq!(result.candidate_count, 1);
+        assert_eq!(result.candidates[0].id, python.symbol.id);
+    }
+    for entry in [&python, &rust] {
+        assert_eq!(entry.same_name_definitions, 1);
+        assert_eq!(entry.candidate_uses, 1);
+    }
+    let uses = index.uses(&rust.symbol.id, "app", 0).unwrap();
+    assert_eq!(uses.matching, 1);
+    assert_eq!(uses.items[0].source.path, "app/other.rs");
+    for (target, state) in [(&python.symbol, "current"), (&rust.symbol, "unverified")] {
+        let link = scoped
+            .check_link_to(&run.id, target, "helper", "candidate")
+            .unwrap();
+        assert_eq!(link.state, state);
+    }
+}
+
+#[test]
+fn written_calls_match_across_interoperable_dialects() {
+    let index = Structure::new(&snapshot(&[
+        ("app/run.cjs", "function run() { helper(); }"),
+        ("app/helper.ts", "export function helper(): void {}"),
+        (
+            "app/view.tsx",
+            "export function helper() { return <span />; }",
+        ),
+        ("app/run.cpp", "int run() { return helper(); }"),
+        ("app/helper.c", "int helper(void) { return 1; }"),
+    ]));
+    for (path, expected) in [
+        ("app/run.cjs", &["app/helper.ts", "app/view.tsx"][..]),
+        ("app/run.cpp", &["app/helper.c"][..]),
+    ] {
+        let owner = index
+            .functions(path, "run", 0)
+            .unwrap()
+            .items
+            .remove(0)
+            .symbol;
+        let call = index.outgoing(&owner.id, "app", 0).unwrap().items.remove(0);
+        let paths: Vec<_> = call
+            .candidates
+            .iter()
+            .map(|symbol| symbol.source.path.as_str())
+            .collect();
+        assert_eq!(paths, expected, "{path}");
+    }
 }
 #[test]
 fn python_and_recursive_calls_are_finite_and_version_bound() {

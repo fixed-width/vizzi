@@ -441,7 +441,7 @@ impl StructureHost {
                 let mut offset = 0;
                 loop {
                     let calls = selected
-                        .name_uses(&target.name, offset)
+                        .name_uses(&target.language, &target.name, offset)
                         .map_err(unavailable)?;
                     for site in calls.items {
                         if preferred.is_some_and(|file| file.contains_call(&site.id)) {

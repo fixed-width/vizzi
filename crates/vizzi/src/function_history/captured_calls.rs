@@ -1,6 +1,6 @@
 //! Metadata and source navigation within one exact retained file observation.
 use super::*;
-use vizzi_core::structure::Invocation;
+use vizzi_core::structure::CallLookup;
 
 /// Native lifetime owner of a captured file; no working pathname is accepted.
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -146,7 +146,7 @@ impl FunctionHistory {
                 )
                 .map_err(unavailable),
                 CapturedQuery::Definition { call } => {
-                    let invocation = invocation(&index, call, &s.symbol)?;
+                    let invocation = captured_call(&index, call, &s.symbol)?.invocation;
                     let coverage = index
                         .outgoing(&s.symbol, &caller.source.path, 0)
                         .map_err(|e| invalid(e.to_string()))?
@@ -157,7 +157,7 @@ impl FunctionHistory {
                     )
                 }
                 CapturedQuery::Open { call, target } => {
-                    let invocation = invocation(&index, call, &s.symbol)?;
+                    let invocation = captured_call(&index, call, &s.symbol)?.invocation;
                     let target = invocation
                         .candidates
                         .iter()
@@ -226,19 +226,18 @@ impl FunctionHistory {
         }
     }
 }
-pub(super) fn invocation(
+pub(super) fn captured_call(
     index: &Structure,
     call: &str,
     caller: &str,
-) -> Result<Invocation, CompanionError> {
-    let invocation = index
+) -> Result<CallLookup, CompanionError> {
+    let call = index
         .call(call)
-        .ok_or_else(|| conflict("Captured call is unavailable"))?
-        .invocation;
-    if invocation.owner.as_deref() != Some(caller) {
+        .ok_or_else(|| conflict("Captured call is unavailable"))?;
+    if call.invocation.owner.as_deref() != Some(caller) {
         return Err(conflict("Captured call belongs to another declaration"));
     }
-    Ok(invocation)
+    Ok(call)
 }
 
 pub(super) fn destination_frame(

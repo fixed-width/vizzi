@@ -10,10 +10,10 @@ Some Rust `self.method()` calls have a source-local binding. With a language ser
 configured, project-aware definition lookup resolves additional Rust, Python and C/C++ calls. A unique supported
 destination opens directly; multiple semantic destinations still require a choice.
 
-Without stronger evidence, Vizzi offers declarations matching a written call name. A
-sole complete name candidate can open directly, but that does not turn it into a resolved
-receiver type. Unconfigured Python uses this name-based navigation. Larger projects can
-have many unrelated functions with the same name.
+Without stronger evidence, Vizzi offers declarations matching a written call name in the
+caller's language. JavaScript, TypeScript and TSX share a lookup scope, as do C and C++.
+A sole complete name candidate can open directly. Larger projects can have many unrelated
+functions with the same name, even within one language.
 
 Conditional compilation, aliases, generated code, inheritance and dynamic dispatch can
 make a plausible name match wrong. The containing declaration and source path help a
@@ -58,8 +58,9 @@ declarations. **Find references** can include other uses when the language provi
 supports them. Several calls in one function can produce several result rows.
 
 Without semantic reference support, both commands fall back to written-call name
-candidates. They can therefore show identical lists even though reference is a broader
-concept. Even semantic results are bounded by available captured source and analysis.
+candidates in the target's language scope. They can therefore show identical lists even
+though reference is a broader concept. Semantic results also depend on the available
+captured source and analysis.
 An empty result does not prove a function is unused.
 
 [Language support](../reference/languages.md) lists these differences. The
