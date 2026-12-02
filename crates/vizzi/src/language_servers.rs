@@ -237,14 +237,9 @@ impl Servers {
     }
 }
 impl Provider for Servers {
-    fn supports_repository_definitions(&self, document: &Document) -> bool {
-        document
-            .classification()
-            .assigned_language()
-            .is_some_and(|language| {
-                self.provider(language)
-                    .is_ok_and(|provider| provider.supports_repository_definitions(document))
-            })
+    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
+        let language = document.classification().assigned_language()?;
+        self.provider(language).ok()?.repository_provider(document)
     }
 
     fn repository_definition(

@@ -1189,8 +1189,8 @@ impl ProjectServer {
     }
 }
 impl Provider for ProjectServer {
-    fn supports_repository_definitions(&self, document: &Document) -> bool {
-        self.profile.includes_document(document)
+    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
+        self.profile.includes_document(document).then_some(self)
     }
 
     fn repository_definition(

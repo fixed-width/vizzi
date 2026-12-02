@@ -33,7 +33,7 @@ impl Rules {
         })
     }
 
-    fn grammar(self) -> Language {
+    pub(super) fn grammar(self) -> Language {
         match self {
             Self::C => tree_sitter_c::LANGUAGE,
             Self::Cpp => tree_sitter_cpp::LANGUAGE,
@@ -52,7 +52,7 @@ impl Rules {
         parser.parse(text, None)
     }
 
-    fn reference<'a>(self, node: Node<'_>, text: &'a str) -> Option<Reference<'a>> {
+    pub(super) fn reference<'a>(self, node: Node<'_>, text: &'a str) -> Option<Reference<'a>> {
         let child = |field| node.child_by_field_name(field);
         let (kind, anchor) = match (self, node.kind()) {
             (Self::C | Self::Cpp, "preproc_include") => (Kind::QuotedInclude, child("path")),
@@ -122,7 +122,14 @@ impl Rules {
                     spelling.strip_prefix("r#").unwrap_or(spelling),
                 )),
             },
-            Kind::JavaType | Kind::JavaCall | Kind::CSharpType | Kind::CSharpCall => None,
+            Kind::JavaType
+            | Kind::JavaCall
+            | Kind::CSharpType
+            | Kind::CSharpCall
+            | Kind::ResolvedCall
+            | Kind::ResolvedImport
+            | Kind::ResolvedInclude
+            | Kind::ResolvedType => None,
         });
         Some(Reference {
             kind,

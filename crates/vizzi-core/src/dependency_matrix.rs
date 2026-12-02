@@ -5,7 +5,10 @@ use crate::{
     policy::Classification,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use tree_sitter::Parser;
 
 mod references;
@@ -45,6 +48,14 @@ pub enum Kind {
     CSharpType,
     /// C# call resolved by the configured language server.
     CSharpCall,
+    /// Written call resolved by the configured language server.
+    ResolvedCall,
+    /// Written import or module declaration resolved by the configured language server.
+    ResolvedImport,
+    /// Include directive resolved by the configured language server.
+    ResolvedInclude,
+    /// Type or constant position resolved by the configured language server.
+    ResolvedType,
 }
 
 /// A physical file or directory on both axes of the matrix.
@@ -112,6 +123,8 @@ pub struct Coverage {
     pub ambiguous: usize,
     /// Written references without a supported captured target.
     pub unmatched: usize,
+    /// Written positions for which semantic lookup returned no captured destination.
+    pub semantic_unmatched: usize,
     /// Semantic destinations outside the captured repository.
     pub external: usize,
     /// Semantic positions for which the provider could not answer.
@@ -231,20 +244,24 @@ pub fn project_with_semantics<'a>(
                 coverage.unsupported += 1;
                 continue;
             }
-            let (files, bytes) = if lexical.is_some() {
-                &mut lexical_budget
-            } else {
-                &mut semantic_budget
-            };
             let Some(text) = doc
                 .resident_source()
-                .filter(|s| *files > 0 && s.len() <= MAX_FILE_BYTES && s.len() <= *bytes)
+                .filter(|text| text.len() <= MAX_FILE_BYTES)
             else {
                 coverage.skipped += 1;
                 continue;
             };
-            *bytes -= text.len();
-            *files -= 1;
+            let lexical_ready = lexical.filter(|_| admit_source(&mut lexical_budget, text.len()));
+            let semantic_ready =
+                semantic.filter(|_| admit_source(&mut semantic_budget, text.len()));
+            if lexical_ready.is_none() && semantic_ready.is_none() {
+                coverage.skipped += 1;
+                continue;
+            }
+            let mut partial = (lexical.is_some() && lexical_ready.is_none())
+                || (semantic.is_some() && semantic_ready.is_none());
+            let mut scanned = false;
+            let mut verified = BTreeSet::new();
             let mut admit = |coverage: &mut Coverage,
                              target: &'a str,
                              kind,
@@ -284,71 +301,78 @@ pub fn project_with_semantics<'a>(
                     });
                 }
             };
-            let partial = if let Some(rules) = lexical {
-                let Some(tree) = rules.parse(&mut parser, text) else {
-                    coverage.skipped += 1;
-                    continue;
-                };
-                let scanned = rules.visit(&tree, text, |reference| {
-                    match reference.captured_target(snapshot, doc.path()) {
-                        TargetMatch::Matched(target) => admit(
-                            coverage,
-                            target,
-                            reference.kind,
-                            reference.span,
-                            reference.spelling,
-                            None,
-                        ),
-                        TargetMatch::Missing => coverage.unmatched += 1,
-                        TargetMatch::Ambiguous => coverage.ambiguous += 1,
-                    }
-                });
-                scanned.is_break() || tree.root_node().has_error()
-            } else if let (Some(rules), Some(resolver)) = (semantic, semantics.as_deref_mut()) {
-                let Some((sites, mut partial)) = rules.sites(&mut parser, doc, text) else {
-                    coverage.skipped += 1;
-                    continue;
-                };
-                for site in sites {
-                    let Some(written) = text.get(site.span.clone()) else {
-                        partial = true;
-                        continue;
-                    };
-                    match resolver.resolve(doc, site.span.start) {
-                        SemanticTarget::Captured { path, context } => {
-                            if let Some(target) = snapshot.file_by_path(&path) {
-                                if target.path() != doc.path() {
-                                    admit(
-                                        coverage,
-                                        target.path(),
-                                        site.kind,
-                                        site.span,
-                                        written,
-                                        Some(context),
-                                    );
+            if let (Some(rules), Some(resolver)) = (semantic_ready, semantics.as_deref_mut()) {
+                if let Some((sites, incomplete)) = rules.sites(&mut parser, doc, text) {
+                    scanned = true;
+                    partial |= incomplete;
+                    for site in sites {
+                        let Some(written) = text.get(site.span.clone()) else {
+                            partial = true;
+                            continue;
+                        };
+                        match resolver.resolve(doc, site.byte) {
+                            SemanticTarget::Captured { path, context } => {
+                                if let Some(target) = snapshot.file_by_path(&path) {
+                                    if target.path() != doc.path() {
+                                        verified.insert((site.span.start, site.span.end));
+                                        admit(
+                                            coverage,
+                                            target.path(),
+                                            site.kind,
+                                            site.span,
+                                            written,
+                                            Some(context),
+                                        );
+                                    }
+                                } else {
+                                    coverage.external += 1;
                                 }
-                            } else {
-                                coverage.external += 1;
+                            }
+                            SemanticTarget::External => coverage.external += 1,
+                            SemanticTarget::Ambiguous => coverage.ambiguous += 1,
+                            SemanticTarget::Unmatched => coverage.semantic_unmatched += 1,
+                            SemanticTarget::Unavailable => {
+                                coverage.unavailable += 1;
+                                partial = true;
+                            }
+                            SemanticTarget::Deferred => {
+                                coverage.deferred += 1;
+                                partial = true;
                             }
                         }
-                        SemanticTarget::External => coverage.external += 1,
-                        SemanticTarget::Ambiguous => coverage.ambiguous += 1,
-                        SemanticTarget::Unmatched => coverage.unmatched += 1,
-                        SemanticTarget::Unavailable => {
-                            coverage.unavailable += 1;
-                            partial = true;
-                        }
-                        SemanticTarget::Deferred => {
-                            coverage.deferred += 1;
-                            partial = true;
-                        }
                     }
+                } else {
+                    partial = true;
                 }
-                partial
-            } else {
-                continue;
-            };
-            if partial {
+            }
+            if let Some(rules) = lexical_ready {
+                if let Some(tree) = rules.parse(&mut parser, text) {
+                    scanned = true;
+                    let result = rules.visit(&tree, text, |reference| {
+                        if verified.contains(&(reference.span.start, reference.span.end)) {
+                            return;
+                        }
+                        match reference.captured_target(snapshot, doc.path()) {
+                            TargetMatch::Matched(target) => admit(
+                                coverage,
+                                target,
+                                reference.kind,
+                                reference.span,
+                                reference.spelling,
+                                None,
+                            ),
+                            TargetMatch::Missing => coverage.unmatched += 1,
+                            TargetMatch::Ambiguous => coverage.ambiguous += 1,
+                        }
+                    });
+                    partial |= result.is_break() || tree.root_node().has_error();
+                } else {
+                    partial = true;
+                }
+            }
+            if !scanned {
+                coverage.skipped += 1;
+            } else if partial {
                 coverage.partial += 1;
             } else {
                 coverage.scanned += 1;
@@ -369,7 +393,16 @@ pub fn project_with_semantics<'a>(
     })
 }
 
-/// Whether the displayed page contains a Java or C# document admitted by its provider.
+fn admit_source((files, bytes): &mut (usize, usize), size: usize) -> bool {
+    if *files == 0 || size > *bytes {
+        return false;
+    }
+    *files -= 1;
+    *bytes -= size;
+    true
+}
+
+/// Whether the displayed page contains supported source admitted by a semantic provider.
 pub fn has_semantic_sources(
     snapshot: &Snapshot,
     scope: &str,

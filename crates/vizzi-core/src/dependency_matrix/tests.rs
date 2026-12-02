@@ -425,8 +425,247 @@ fn semantic_admission_only_considers_provider_sources_on_the_selected_page() {
         ("outside/Other.java", "java", ""),
         ("web/Main.ts", "typescript", ""),
     ]);
-    let supports = |doc: &Document| !doc.path().starts_with("outside/");
+    let supports = |doc: &Document| {
+        doc.classification().assigned_language() == Some("java")
+            && !doc.path().starts_with("outside/")
+    };
     assert!(has_semantic_sources(&source, ".", 0, supports).unwrap());
     assert!(!has_semantic_sources(&source, "outside", 0, supports).unwrap());
     assert!(!has_semantic_sources(&source, "web", 0, supports).unwrap());
+}
+
+#[test]
+fn configured_providers_add_cross_file_evidence_and_replace_matching_lexical_anchors() {
+    let languages = crate::analysis::Languages::builtin().unwrap();
+    let workspace = WorkspaceId::derive(&[b"semantic-directives"]);
+    let files = [
+        (
+            "app/entry.rs",
+            "rust",
+            "use crate::dep::{service as run}; fn start() { run(); }",
+        ),
+        (
+            "app/entry.py",
+            "python",
+            "from project.api import run\nfrom .target import helper\nrun()\n",
+        ),
+        (
+            "app/entry.rb",
+            "ruby",
+            "require_relative 'service'\nrequire 'extra'\nWorker.run()\n",
+        ),
+        (
+            "app/entry.c",
+            "c",
+            "#include \"local.h\"\nvoid start(void) { run(); }",
+        ),
+        (
+            "app/entry.cpp",
+            "cpp",
+            "#include <config.h>\nvoid start() { run(); }",
+        ),
+        (
+            "app/entry.js",
+            "javascript",
+            "import './local.js'; import { run } from '@app/target'; run();",
+        ),
+        (
+            "app/entry.ts",
+            "typescript",
+            "export { run } from '@app/target'; run();",
+        ),
+        (
+            "app/entry.tsx",
+            "tsx",
+            "import { run } from '@app/target'; run();",
+        ),
+        ("app/__init__.py", "python", ""),
+        ("app/target.py", "python", ""),
+        ("app/local.h", "c", ""),
+        ("app/local.js", "javascript", ""),
+        ("app/service.rb", "ruby", ""),
+        ("lib/target.rs", "rust", "fn run() {}"),
+    ];
+    let docs = files
+        .into_iter()
+        .map(|(path, language, text)| {
+            let analysis = languages
+                .select(language)
+                .unwrap()
+                .create()
+                .unwrap()
+                .analyze(text.as_bytes())
+                .unwrap();
+            Arc::new(
+                crate::model::fixture_document(
+                    workspace.clone(),
+                    path.into(),
+                    text.as_bytes(),
+                    vec![analysis],
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    let source = fixture_snapshot(workspace, docs).unwrap();
+
+    struct Configured;
+    impl SemanticResolver for Configured {
+        fn supports(&self, _: &Document) -> bool {
+            true
+        }
+        fn resolve(&mut self, doc: &Document, byte: usize) -> SemanticTarget {
+            let tail = &doc.resident_source().unwrap()[byte..];
+            if tail.starts_with("./local.js") {
+                return SemanticTarget::Unmatched;
+            }
+            SemanticTarget::Captured {
+                path: "lib/target.rs".into(),
+                context: "provider".into(),
+            }
+        }
+    }
+
+    let matrix = project_with_semantics(&source, "app", 0, Some(&mut Configured)).unwrap();
+    assert_eq!(matrix.cells.len(), 1);
+    assert_eq!(matrix.cells[0].evidence[0].target, "app/local.js");
+    for (language, count) in [
+        ("rust", 2),
+        ("python", 5),
+        ("ruby", 4),
+        ("c", 2),
+        ("cpp", 2),
+        ("javascript", 2),
+        ("typescript", 2),
+        ("tsx", 2),
+    ] {
+        assert_eq!(matrix.coverage[language].outside, count, "{language}");
+    }
+    assert_eq!(matrix.coverage["javascript"].semantic_unmatched, 1);
+}
+
+struct RepositoryTarget(&'static str);
+
+impl SemanticResolver for RepositoryTarget {
+    fn supports(&self, _: &Document) -> bool {
+        true
+    }
+
+    fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+        SemanticTarget::Captured {
+            path: self.0.into(),
+            context: "verified".into(),
+        }
+    }
+}
+
+#[test]
+fn c_tag_uses_query_the_provider_and_tag_declarations_do_not() {
+    let source = snapshot(&[
+        (
+            "caller.c",
+            "c",
+            "struct Forward; union Declared; enum Pending; struct Defined { int a; };
+             struct Widget *widget; union Value *value; enum Mode mode;
+             void take(struct Param *param);",
+        ),
+        ("types.h", "c", ""),
+    ]);
+    let matrix =
+        project_with_semantics(&source, ".", 0, Some(&mut RepositoryTarget("types.h"))).unwrap();
+    let sites: Vec<_> = matrix
+        .cells
+        .iter()
+        .flat_map(|cell| &cell.evidence)
+        .map(|evidence| (evidence.written, evidence.kind))
+        .collect();
+    assert_eq!(
+        sites,
+        ["Widget", "Value", "Mode", "Param"].map(|name| (name, Kind::ResolvedType))
+    );
+}
+
+#[test]
+fn rust_provider_queries_nested_external_modules_and_grouped_self_imports() {
+    let source = snapshot(&[
+        (
+            "lib.rs",
+            "rust",
+            "mod outer { mod inner; }\nuse crate::dep::{self as alias};",
+        ),
+        ("outer/inner.rs", "rust", ""),
+    ]);
+    assert!(project(&source, ".", 0).unwrap().cells.is_empty());
+    let matrix = project_with_semantics(
+        &source,
+        ".",
+        0,
+        Some(&mut RepositoryTarget("outer/inner.rs")),
+    )
+    .unwrap();
+    let sites: Vec<_> = matrix
+        .cells
+        .iter()
+        .flat_map(|cell| &cell.evidence)
+        .map(|evidence| (evidence.written, evidence.kind))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("inner", Kind::ResolvedImport),
+            ("self", Kind::ResolvedImport)
+        ]
+    );
+}
+
+#[test]
+fn recovered_java_import_keeps_its_valid_name_and_partial_coverage() {
+    assert_recovered_anchor(
+        "Caller.java",
+        "java",
+        "import lib.Target\nclass Caller {}",
+        "Target",
+        Kind::JavaType,
+    );
+}
+
+#[test]
+fn recovered_csharp_generic_keeps_its_valid_name_and_partial_coverage() {
+    assert_recovered_anchor(
+        "Caller.cs",
+        "csharp",
+        "class Caller { Box<int,> value; }",
+        "Box",
+        Kind::CSharpType,
+    );
+}
+
+fn assert_recovered_anchor(path: &str, language: &str, text: &str, name: &str, kind: Kind) {
+    let langs = crate::analysis::Languages::builtin().unwrap();
+    let analyzer = langs.select(language).unwrap();
+    let workspace = WorkspaceId::derive(&[b"matrix-recovery"]);
+    let documents = [(path, text), ("target", "")].map(|(path, text)| {
+        let analysis = analyzer.create().unwrap().analyze(text.as_bytes()).unwrap();
+        Arc::new(
+            crate::model::fixture_document(
+                workspace.clone(),
+                path.into(),
+                text.as_bytes(),
+                vec![analysis],
+            )
+            .unwrap(),
+        )
+    });
+    let source = fixture_snapshot(workspace, documents.into()).unwrap();
+    let matrix =
+        project_with_semantics(&source, ".", 0, Some(&mut RepositoryTarget("target"))).unwrap();
+    let sites: Vec<_> = matrix
+        .cells
+        .iter()
+        .flat_map(|cell| &cell.evidence)
+        .map(|evidence| (evidence.written, evidence.kind))
+        .collect();
+    assert_eq!(sites, [(name, kind)]);
+    assert_eq!(matrix.coverage[language].partial, 1);
+    assert_eq!(matrix.coverage[language].scanned, 1);
 }

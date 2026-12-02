@@ -11,7 +11,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use vizzi_core::{model::Snapshot, structure::CallLookup};
+use vizzi_core::{
+    model::{Document, Snapshot},
+    structure::CallLookup,
+};
 const FILE_BYTES: usize = 8 * 1024 * 1024;
 const WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
 
@@ -307,6 +310,23 @@ impl Workspace {
     }
 }
 impl Provider for RustAnalyzer {
+    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
+        rust(document).then_some(self)
+    }
+
+    fn repository_definition(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+    ) -> Result<Answer, String> {
+        let doc = snapshot
+            .file_by_path(path)
+            .filter(|doc| rust(doc))
+            .ok_or("Captured Rust source is unavailable")?;
+        self.lookup_definition(&snapshot, doc, &text(doc)?, byte, None, true)
+    }
+
     fn references(
         &self,
         snapshot: Arc<Snapshot>,
@@ -422,10 +442,6 @@ impl Provider for RustAnalyzer {
         if call.language != "rust" {
             return Err("No definition provider for this language".into());
         }
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let source = &call.invocation.source;
         let external = if snapshot.file(&source.file).is_none() {
             self.sources
@@ -451,27 +467,51 @@ impl Provider for RustAnalyzer {
         if caller.get(identifier.clone()) != call.invocation.name.as_deref() {
             return Err("Captured identifier witness differs".into());
         }
-        let position = definitions::position(&caller, identifier.start)?;
-        let values = inputs(&self.root, &snapshot)?;
+        self.lookup_definition(
+            &snapshot,
+            doc,
+            &caller,
+            identifier.start,
+            external.as_deref(),
+            false,
+        )
+    }
+}
+impl RustAnalyzer {
+    fn lookup_definition(
+        &self,
+        snapshot: &Snapshot,
+        doc: &Document,
+        caller: &str,
+        byte: usize,
+        external: Option<&crate::dependency_sources::Capture>,
+        repository_only: bool,
+    ) -> Result<Answer, String> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let position = definitions::position(caller, byte)?;
+        let values = inputs(&self.root, snapshot)?;
         let configuration = digest(&values);
         let mut workspace = match state.take() {
             Some(w) if w.configuration == configuration => w,
-            _ => Workspace::new(self, &snapshot, &values, configuration.clone())?,
+            _ => Workspace::new(self, snapshot, &values, configuration.clone())?,
         };
-        workspace.sync(&snapshot)?;
-        if external.is_none() && !workspace.opened.contains_key(&source.path) {
-            workspace.open(&source.path, &caller)?;
+        workspace.sync(snapshot)?;
+        if external.is_none() && !workspace.opened.contains_key(doc.path()) {
+            workspace.open(doc.path(), caller)?;
         }
         let caller_path = if let Some(capture) = &external {
             capture
                 .path()
                 .ok_or("Rust dependency source needs a local file")?
         } else {
-            workspace.directory.path().join(&source.path)
+            workspace.directory.path().join(doc.path())
         };
         if let Some(source) = &external {
             if source.input.configuration != configuration || source.verify().is_err() {
-                let context = workspace.context(&snapshot);
+                let context = workspace.context(snapshot);
                 *state = Some(workspace);
                 return Ok(Answer {
                     locations: vec![],
@@ -479,7 +519,7 @@ impl Provider for RustAnalyzer {
                     context,
                 });
             }
-            workspace.open_external(&caller_path, &caller, doc.version().as_str())?;
+            workspace.open_external(&caller_path, caller, doc.version().as_str())?;
         }
         let mut locations = vec![];
         let mut outside = 0;
@@ -507,6 +547,10 @@ impl Provider for RustAnalyzer {
                         path,
                         position,
                     });
+                    continue;
+                }
+                if repository_only {
+                    outside += 1;
                     continue;
                 }
                 if let Ok(relative) = path.strip_prefix(&self.root) {
@@ -561,7 +605,7 @@ impl Provider for RustAnalyzer {
             outside += locations.len();
             locations.clear();
         }
-        if digest(&inputs(&self.root, &snapshot)?) != configuration {
+        if digest(&inputs(&self.root, snapshot)?) != configuration {
             return Err("Project configuration changed during definition lookup".into());
         }
         let retained = self
@@ -583,7 +627,7 @@ impl Provider for RustAnalyzer {
             )?;
             workspace.external_opened.remove(&path);
         }
-        let context = workspace.context(&snapshot);
+        let context = workspace.context(snapshot);
         *state = Some(workspace);
         Ok(Answer {
             locations,

@@ -605,11 +605,23 @@ impl Bridge {
     }
 }
 impl Provider for Bridge {
-    fn supports_repository_definitions(&self, document: &Document) -> bool {
+    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
         matches!(
             document.classification().assigned_language(),
-            Some("java" | "csharp")
+            Some(
+                "rust"
+                    | "python"
+                    | "ruby"
+                    | "c"
+                    | "cpp"
+                    | "java"
+                    | "csharp"
+                    | "javascript"
+                    | "typescript"
+                    | "tsx"
+            )
         )
+        .then_some(self)
     }
 
     fn repository_definition(

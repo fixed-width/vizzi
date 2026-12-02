@@ -12,17 +12,18 @@ if (!process.argv.includes('--no-build')) buildHost();
 const tools = await mkdtemp(join(tmpdir(), 'vizzi-matrix-servers-'));
 const jdtls = join(tools, 'jdtls');
 const csharp = join(tools, 'csharp-ls');
+const typescript = join(tools, 'tsgo');
 const server = fileURLToPath(new URL('./fixtures/dependency-matrix-server.mjs', import.meta.url));
 const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 let input, host, chrome;
 try {
-  for (const [executable, language] of [[jdtls, 'java'], [csharp, 'csharp']]) {
+  for (const [executable, language] of [[jdtls, 'java'], [csharp, 'csharp'], [typescript, 'typescript']]) {
     const command = [process.execPath, server, language, tools].map(quote).join(' ');
     await writeFile(executable, '#!/bin/sh\nexec ' + command + '\n');
     await chmod(executable, 0o700);
   }
   input = await workspace({
-    sourceArguments: ['--jdtls', jdtls, '--java-source-root', 'app', '--java-source-root', 'lib', '--csharp-ls', csharp],
+    sourceArguments: ['--jdtls', jdtls, '--java-source-root', 'app', '--java-source-root', 'lib', '--csharp-ls', csharp, '--typescript-server', typescript],
     files: {
       'Matrix.csproj': '<Project />',
       '00-outside/Outside.java': 'class Outside { Service field; }',
@@ -31,8 +32,12 @@ try {
       'lib/Service.java': 'package lib; class Service { void work() {} }',
       'lib/Other.java': 'package lib; class Other {}',
       'lib/Service.cs': 'namespace Lib; class Service { void Work() {} }',
-      'lexical/entry.ts': "import './target.ts';",
-      'lexical/target.ts': '',
+      'lexical/entry.rb': "require_relative 'target'",
+      'lexical/target.rb': '',
+      'lib/service.ts': 'export function handle() {}',
+      'tsconfig.json': '{"compilerOptions":{"paths":{"@lib/*":["./lib/*"]}}}',
+      'web/entry.ts': "import './local.ts'; import { handle } from '@lib/service'; handle();",
+      'web/local.ts': '',
       'slow/Slow.cs': 'class Slow { SlowService field; }',
     },
   });
@@ -60,6 +65,11 @@ try {
   assert.equal(data.coverage.java.ambiguous, 1);
   assert.equal(data.coverage.csharp.external, 1);
   assert.equal(data.coverage.java.external, 1);
+  const webToLib = data.cells.find(cell => data.axes[cell.row].label === 'web' && data.axes[cell.column].label === 'lib');
+  assert.deepEqual(webToLib.kinds, { resolved_import: 1, resolved_call: 1 });
+  const webFallback = data.cells.find(cell => data.axes[cell.row].label === 'web' && cell.row === cell.column);
+  assert.deepEqual(webFallback.kinds, { ecma_import: 1 });
+  assert.equal(data.coverage.typescript.semantic_unmatched, 1);
   const originalCell = page.getByRole('button', { name: 'app → lib, 5 references' });
   await originalCell.click();
   await page.locator('#evidence-list').getByText('C# call, language-server definition', { exact: true }).waitFor();
@@ -75,7 +85,7 @@ try {
     await pause(20);
   }
   await go('lexical');
-  await page.getByRole('button', { name: 'entry.ts → target.ts, 1 reference', exact: true }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor({ timeout: 5000 });
   const endpoint = (snapshot, scope) => host.url + '/api/dependency-matrix?' +
     new URLSearchParams({ snapshot, scope });
   let settled = false;
@@ -87,12 +97,12 @@ try {
 
   await go('.');
   await originalCell.waitFor();
-  await writeFile(join(input.root, 'lexical', 'extra.ts'), '');
+  await writeFile(join(input.root, 'lexical', 'extra.rb'), '');
   const refresh = page.getByRole('button', { name: 'Refresh to latest', exact: true });
   await refresh.waitFor();
   const retained = await fetch(endpoint(data.snapshot, 'lexical'));
   assert.equal(retained.status, 200);
-  assert.deepEqual((await retained.json()).axes.map(axis => axis.label), ['entry.ts', 'target.ts']);
+  assert.deepEqual((await retained.json()).axes.map(axis => axis.label), ['entry.rb', 'target.rb']);
   const stale = matrixResponse();
   await go('app');
   assert.equal((await stale).status(), 409);
@@ -104,7 +114,7 @@ try {
   assert.equal(updated.status(), 200);
   assert.notEqual((await updated.json()).snapshot, data.snapshot);
 
-  console.log('Java and C# matrix: configured roots, mixed evidence, cancelled lookup replacement and retained capture refresh');
+  console.log('Semantic matrix: configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
 } finally {
   await writeFile(join(tools, 'release'), '');
   await chrome?.close();
