@@ -266,7 +266,10 @@ pub fn project_with_semantics<'a>(
     let mut coverage = BTreeMap::<&str, Coverage>::new();
     let mut parser = Parser::new();
     let mut lexical_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
-    let mut semantic_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    let mut semantic_answers = match semantics.as_deref_mut() {
+        Some(resolver) => semantic::resolve_page(snapshot, &groups, resolver),
+        None => BTreeMap::new(),
+    };
     let mut extra_samples = EXTRA_SAMPLES;
     for (row, group) in groups.into_iter().enumerate() {
         for doc in group {
@@ -290,14 +293,13 @@ pub fn project_with_semantics<'a>(
                 continue;
             };
             let lexical_ready = lexical.filter(|_| admit_source(&mut lexical_budget, text.len()));
-            let semantic_ready =
-                semantic.filter(|_| admit_source(&mut semantic_budget, text.len()));
-            if lexical_ready.is_none() && semantic_ready.is_none() {
+            let prepared = semantic_answers.remove(doc.path());
+            if lexical_ready.is_none() && prepared.is_none() {
                 coverage.skipped += 1;
                 continue;
             }
             let mut partial = (lexical.is_some() && lexical_ready.is_none())
-                || (semantic.is_some() && semantic_ready.is_none());
+                || (semantic.is_some() && prepared.is_none());
             let mut scanned = false;
             let mut verified = BTreeSet::new();
             let mut admit = |coverage: &mut Coverage,
@@ -337,67 +339,62 @@ pub fn project_with_semantics<'a>(
                     });
                 }
             };
-            if let (Some(rules), Some(resolver)) = (semantic_ready, semantics.as_deref_mut()) {
-                if let Some((sites, incomplete)) = rules.sites(&mut parser, doc, text) {
-                    scanned = true;
-                    partial |= incomplete;
-                    for site in sites {
-                        let Some(written) = text.get(site.span.clone()) else {
-                            partial = true;
-                            continue;
-                        };
-                        match resolver.resolve(doc, site.byte) {
-                            SemanticTarget::Captured { path, context } => {
-                                if let Some(target) = snapshot.file_by_path(&path) {
-                                    if target.path() != doc.path() {
-                                        verified.insert((site.span.start, site.span.end));
-                                        admit(
-                                            coverage,
-                                            column_of(target.path()),
-                                            Cow::Borrowed(target.path()),
-                                            site.kind,
-                                            site.span,
-                                            written,
-                                            Some(context),
-                                        );
-                                    }
-                                } else {
-                                    coverage.external += 1;
-                                }
-                            }
-                            SemanticTarget::NamedExternal { target, context } => {
-                                verified.insert((site.span.start, site.span.end));
-                                if let Some(slot) =
-                                    external_slot(&mut external_columns, target.column)
-                                {
+            if let Some(prepared) = prepared {
+                scanned = true;
+                partial |= prepared.partial;
+                for (site, target) in prepared.sites {
+                    let Some(written) = text.get(site.span.clone()) else {
+                        partial = true;
+                        continue;
+                    };
+                    match target {
+                        SemanticTarget::Captured { path, context } => {
+                            if let Some(target) = snapshot.file_by_path(&path) {
+                                if target.path() != doc.path() {
+                                    verified.insert((site.span.start, site.span.end));
                                     admit(
                                         coverage,
-                                        Some(axes.len() + slot),
-                                        Cow::Owned(target.path),
+                                        column_of(target.path()),
+                                        Cow::Borrowed(target.path()),
                                         site.kind,
                                         site.span,
                                         written,
                                         Some(context),
                                     );
-                                } else {
-                                    coverage.external += 1;
                                 }
-                            }
-                            SemanticTarget::External => coverage.external += 1,
-                            SemanticTarget::Ambiguous => coverage.ambiguous += 1,
-                            SemanticTarget::Unmatched => coverage.semantic_unmatched += 1,
-                            SemanticTarget::Unavailable => {
-                                coverage.unavailable += 1;
-                                partial = true;
-                            }
-                            SemanticTarget::Deferred => {
-                                coverage.deferred += 1;
-                                partial = true;
+                            } else {
+                                coverage.external += 1;
                             }
                         }
+                        SemanticTarget::NamedExternal { target, context } => {
+                            verified.insert((site.span.start, site.span.end));
+                            if let Some(slot) = external_slot(&mut external_columns, target.column)
+                            {
+                                admit(
+                                    coverage,
+                                    Some(axes.len() + slot),
+                                    Cow::Owned(target.path),
+                                    site.kind,
+                                    site.span,
+                                    written,
+                                    Some(context),
+                                );
+                            } else {
+                                coverage.external += 1;
+                            }
+                        }
+                        SemanticTarget::External => coverage.external += 1,
+                        SemanticTarget::Ambiguous => coverage.ambiguous += 1,
+                        SemanticTarget::Unmatched => coverage.semantic_unmatched += 1,
+                        SemanticTarget::Unavailable => {
+                            coverage.unavailable += 1;
+                            partial = true;
+                        }
+                        SemanticTarget::Deferred => {
+                            coverage.deferred += 1;
+                            partial = true;
+                        }
                     }
-                } else {
-                    partial = true;
                 }
             }
             if let Some(rules) = lexical_ready {

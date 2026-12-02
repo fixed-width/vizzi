@@ -772,3 +772,172 @@ fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
     assert_eq!(result.order, [0]);
     assert!(result.cells.iter().all(|cell| !cell.cycle));
 }
+
+#[test]
+fn semantic_lookup_budget_reaches_imports_in_later_rows() {
+    let dense: String = (0..18)
+        .map(|index| format!("use package::Item{index};\n"))
+        .collect();
+    let source = snapshot(&[
+        ("a/src/lib.rs", "rust", &dense),
+        ("b/src/alpha.rs", "rust", "use unrelated::Item;"),
+        (
+            "b/src/lib.rs",
+            "rust",
+            "mod local;\nuse serde::{Deserialize, Serialize};\nuse target::Item;",
+        ),
+        ("target/lib.rs", "rust", "pub struct Item;"),
+    ]);
+    struct Limited(usize);
+    impl SemanticResolver for Limited {
+        fn supports(&self, _: &Document) -> bool {
+            true
+        }
+
+        fn resolve(&mut self, doc: &Document, byte: usize) -> SemanticTarget {
+            if self.0 == 0 {
+                return SemanticTarget::Deferred;
+            }
+            self.0 -= 1;
+            if doc.path() == "b/src/lib.rs"
+                && doc.resident_source().unwrap()[byte..].starts_with("Item")
+            {
+                SemanticTarget::Captured {
+                    path: "target/lib.rs".into(),
+                    context: "configured".into(),
+                }
+            } else {
+                SemanticTarget::Unmatched
+            }
+        }
+    }
+
+    let view = project_with_semantics(&source, ".", 0, Some(&mut Limited(4))).unwrap();
+    assert_eq!(view.cells.len(), 1);
+    let cell = &view.cells[0];
+    assert_eq!(
+        (view.axes[cell.row].label, view.axes[cell.column].label),
+        ("b", "target")
+    );
+    assert_eq!(cell.evidence[0].source, "b/src/lib.rs");
+    assert_eq!(cell.evidence[0].line, 3);
+    assert_eq!(cell.evidence[0].kind, Kind::ResolvedImport);
+    assert!(view.coverage["rust"].deferred > 0);
+}
+
+#[test]
+fn semantic_sampling_keeps_type_evidence_in_import_heavy_files() {
+    let mut text: String = (0..32)
+        .map(|index| format!("use package::Item{index};\n"))
+        .collect();
+    text.push_str("fn use_type(_: Detail) {}");
+    let source = snapshot(&[("app/lib.rs", "rust", &text), ("target/lib.rs", "rust", "")]);
+    let matrix = project_with_semantics(
+        &source,
+        ".",
+        0,
+        Some(&mut RepositoryTarget("target/lib.rs")),
+    )
+    .unwrap();
+    assert_eq!(matrix.cells[0].count, semantic::PER_FILE);
+    assert_eq!(matrix.cells[0].kinds[&Kind::ResolvedType], 1);
+}
+
+struct FixedLookupBudget(usize);
+
+impl SemanticResolver for FixedLookupBudget {
+    fn supports(&self, _: &Document) -> bool {
+        true
+    }
+
+    fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+        if self.0 == 0 {
+            return SemanticTarget::Deferred;
+        }
+        self.0 -= 1;
+        SemanticTarget::Captured {
+            path: "target/lib.rs".into(),
+            context: "fixture".into(),
+        }
+    }
+}
+
+#[test]
+fn wide_matrix_pages_keep_type_lookups_within_the_language_budget() {
+    let names: Vec<_> = (0..8).map(|i| format!("row{i}/lib.rs")).collect();
+    let imports: String = (0..6).map(|i| format!("use package::Item{i};\n")).collect();
+    let text = format!("{imports}fn read(_: Detail) {{}}");
+    let mut files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), "rust", text.as_str()))
+        .collect();
+    files.push(("target/lib.rs", "rust", ""));
+    let source = snapshot(&files);
+    let matrix = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(48))).unwrap();
+    assert_eq!(
+        matrix.cells.iter().map(|cell| cell.count).sum::<usize>(),
+        48
+    );
+    assert!(
+        matrix
+            .cells
+            .iter()
+            .any(|cell| cell.kinds.contains_key(&Kind::ResolvedType))
+    );
+}
+
+#[test]
+fn rust_grouped_imports_leave_room_for_later_statements_before_the_file_cap() {
+    let names = (0..40)
+        .map(|i| format!("Item{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = format!("use package::{{{names}}};\nuse target::Wanted;");
+    let source = snapshot(&[("caller.rs", "rust", &text), ("target/lib.rs", "rust", "")]);
+    let view = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(2))).unwrap();
+    let cell = &view.cells[0];
+    assert_eq!(cell.count, 2);
+    assert_eq!(cell.evidence[1].written, "Wanted");
+    assert_eq!(cell.evidence[1].line, 2);
+}
+
+#[test]
+fn python_imports_take_one_turn_per_statement_including_aliases() {
+    let source = snapshot(&[
+        (
+            "caller.py",
+            "python",
+            "from pkg import One as First, Two, Three\nimport Wanted as Reader\n",
+        ),
+        ("target/lib.rs", "rust", ""),
+    ]);
+    let view = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(2))).unwrap();
+    let cell = &view.cells[0];
+    assert_eq!(cell.count, 2);
+    assert_eq!(cell.evidence[0].written, "pkg");
+    assert_eq!(cell.evidence[1].written, "Wanted");
+    assert_eq!(cell.evidence[1].line, 2);
+}
+
+#[test]
+fn rust_path_dependency_imports_get_an_early_lookup() {
+    let source = snapshot(&[
+        (
+            "app/Cargo.toml",
+            "cargo",
+            "[package]\nname='app'\n[dependencies]\nlocal-dep={path='../target'}",
+        ),
+        (
+            "app/src/lib.rs",
+            "rust",
+            "use std::fmt::Debug;\nuse local_dep::Wanted;",
+        ),
+        ("target/Cargo.toml", "cargo", "[package]\nname='target'"),
+        ("target/lib.rs", "rust", ""),
+    ]);
+    assert!(project(&source, ".", 0).unwrap().cells.is_empty());
+    let view = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(1))).unwrap();
+    assert_eq!(view.cells.len(), 1);
+    assert_eq!(view.cells[0].evidence[0].written, "Wanted");
+    assert_eq!(view.cells[0].evidence[0].line, 2);
+}
