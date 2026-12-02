@@ -21,6 +21,7 @@ use vizzi_core::{
 };
 
 const REQUESTS_PER_LANGUAGE: usize = 48;
+const REQUESTS_PER_PAGE: usize = 96;
 const LOOKUP_TIME: Duration = Duration::from_secs(4);
 
 static LEXICAL_WORK: Semaphore = Semaphore::const_new(1);
@@ -47,7 +48,7 @@ pub(super) async fn load(
                 &snapshot,
                 &scope,
                 offset,
-                |doc| provider.supports_repository_definitions(doc),
+                |doc| provider.repository_provider(doc).is_some(),
             )
             .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))? =>
         {
@@ -83,6 +84,8 @@ pub(super) async fn load(
             snapshot: snapshot.clone(),
             cancelled,
             lookups: BTreeMap::new(),
+            contexts: BTreeMap::new(),
+            requests: 0,
             context_changed: false,
         });
         let matrix = vizzi_core::dependency_matrix::project_with_semantics(
@@ -178,7 +181,6 @@ impl Drop for CancelOnDrop {
 
 #[derive(Default)]
 struct LanguageLookups {
-    context: Option<String>,
     failure: Option<String>,
     requests: usize,
     deadline: Option<Instant>,
@@ -190,6 +192,8 @@ struct MatrixResolver {
     snapshot: Arc<Snapshot>,
     cancelled: Arc<AtomicBool>,
     lookups: BTreeMap<String, LanguageLookups>,
+    contexts: BTreeMap<usize, String>,
+    requests: usize,
     context_changed: bool,
 }
 
@@ -236,7 +240,7 @@ impl MatrixResolver {
 
 impl SemanticResolver for MatrixResolver {
     fn supports(&self, document: &Document) -> bool {
-        self.provider.supports_repository_definitions(document)
+        self.provider.repository_provider(document).is_some()
     }
 
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget {
@@ -245,10 +249,14 @@ impl SemanticResolver for MatrixResolver {
         };
         if self.cancelled.load(Ordering::Acquire)
             || self.context_changed
+            || self.requests >= REQUESTS_PER_PAGE
             || !is_current(&self.app, &self.snapshot)
         {
             return SemanticTarget::Deferred;
         }
+        let Some(provider) = self.provider.repository_provider(document) else {
+            return SemanticTarget::Unavailable;
+        };
         let lookup = self.lookups.entry(language.into()).or_default();
         if lookup.requests >= REQUESTS_PER_LANGUAGE
             || lookup.failure.is_some()
@@ -259,9 +267,8 @@ impl SemanticResolver for MatrixResolver {
             return SemanticTarget::Deferred;
         }
         lookup.requests += 1;
-        let answer =
-            self.provider
-                .repository_definition(self.snapshot.clone(), document.path(), byte);
+        self.requests += 1;
+        let answer = provider.repository_definition(self.snapshot.clone(), document.path(), byte);
         lookup
             .deadline
             .get_or_insert_with(|| Instant::now() + LOOKUP_TIME);
@@ -272,7 +279,11 @@ impl SemanticResolver for MatrixResolver {
                 return SemanticTarget::Unavailable;
             }
         };
-        let expected = lookup.context.get_or_insert_with(|| answer.context.clone());
+        let provider_address = std::ptr::from_ref(provider).cast::<()>().addr();
+        let expected = self
+            .contexts
+            .entry(provider_address)
+            .or_insert_with(|| answer.context.clone());
         if expected != &answer.context {
             self.context_changed = true;
             return SemanticTarget::Unavailable;

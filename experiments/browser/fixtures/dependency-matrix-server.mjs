@@ -31,7 +31,7 @@ async function answer(request) {
     case 'initialized':
       if (java) {
         send({ method: 'language/status', params: { type: 'ServiceReady' } });
-      } else {
+      } else if (language === 'csharp') {
         for (const value of [
           { kind: 'begin', title: 'Loading Matrix.csproj' },
           { kind: 'end', message: 'Loaded Matrix.csproj' },
@@ -60,6 +60,8 @@ async function answer(request) {
   if (span.startsWith('SlowService') && existsSync(join(gates, 'enable'))) {
     writeFileSync(join(gates, 'started'), '');
     while (!existsSync(join(gates, 'release'))) await pause(10);
+  } else if (language === 'typescript' && /^(@lib\/service|handle)\b/.test(span)) {
+    result = [target('lib/service.ts', 16)];
   } else if (/^(Service|work|Work)\b/.test(span)) {
     const file = java ? 'lib/Service.java' : 'lib/Service.cs';
     result = [target(file, readFileSync(join(root, file), 'utf8').indexOf('Service'))];

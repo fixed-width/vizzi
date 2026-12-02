@@ -25,9 +25,10 @@ file-scope module declarations and literal includes. Each rule works from captur
 source. Blank cells show zero observed matches. Build settings, dynamically loaded
 code, and language-level name resolution can reveal additional relationships.
 
-With a [configured Java or C# provider](configure-language-servers.md), Vizzi also
-queries written type references and calls in the displayed scope. The evidence
-inspector identifies language-server results. Coverage reports results outside the
-captured repository and lookups deferred by the per-page budget. Open a smaller
-directory to inspect more of its references. Use **Refresh to latest** to browse
-semantic scopes after a saved edit publishes a new capture.
+With a [configured language server or editor-shared provider](configure-language-servers.md),
+Vizzi also checks supported import, include, type and call positions in the displayed
+scope. A verified destination takes precedence at the same position. The inspector
+labels language-server evidence, and **Coverage** reports provider misses, external
+destinations and deferred lookups. Open a smaller directory to inspect more of its
+references. Use **Refresh to latest** to browse semantic scopes after a saved edit
+publishes a new capture.

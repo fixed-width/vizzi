@@ -36,9 +36,10 @@ pub struct Answer {
 }
 /// An editor-neutral definition seam over one immutable source observation.
 pub trait Provider: Send + Sync {
-    /// Whether this provider resolves written positions in this captured document.
-    fn supports_repository_definitions(&self, _document: &Document) -> bool {
-        false
+    /// Selects the repository definition session that admits this document.
+    /// A router returns the same backend for languages that share a session.
+    fn repository_provider(&self, _document: &Document) -> Option<&dyn Provider> {
+        None
     }
     /// Resolves a captured byte position without admitting external dependency source.
     fn repository_definition(

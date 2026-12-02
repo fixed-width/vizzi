@@ -52,3 +52,13 @@ spot cycles in those observations and find the source behind an unexpected conne
     files remain visible when no provider is configured. Requests use the same
     provider and project context as source navigation, including an explicitly
     imported Java project when active.
+
+## Other configured providers
+
+12. A configured Rust, Python, Ruby, C/C++, or JavaScript and TypeScript provider
+    contributes verified written calls and supported import, module, include or type
+    positions. Opening the matrix uses the same project configuration as navigation.
+13. When a provider verifies a unique cross-file destination for a position already
+    covered by a source rule, the matrix shows one occurrence with provider evidence.
+    The source rule still contributes when the provider cannot verify a captured
+    destination. Lexical admission has its own budget.

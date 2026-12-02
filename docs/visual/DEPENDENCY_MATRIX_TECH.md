@@ -13,21 +13,23 @@ text, path, line, file ID and version. It builds sparse cells and keeps ordering
 grouping independent of evidence identity. Directory membership comes from captured
 paths.
 
-| Source family | Evidence admitted |
-| --- | --- |
-| C and C++ | Quoted includes linked to an exact source-relative captured path. Include search paths, macros and conditional compilation require compiler evidence. |
-| JavaScript, TypeScript and TSX | Static imports and re-exports with explicit local paths, including TypeScript import-equals and explicitly written cross-language asset paths if captured. Package resolution, extensions inferred by loaders and aliases require a configured provider. |
-| Python | Explicit relative from-import module names within a captured package chain, including a package at the workspace root. Ambiguous module/package pairs and imports whose module name is omitted remain unsettled. |
-| Ruby | Unqualified written `require_relative` with a single simple string argument and a unique captured Ruby path. The relation records the call's spelling. |
-| Rust | File-scope external module declarations and literal file-scope `include!`. A plain module name checks the two possible file layout origins, yielding evidence only for a unique captured candidate. A literal path attribute narrows the search, including when its name uses a raw identifier. Build-conditioned paths remain unsettled. |
-| Java and C# | Written type and call positions resolved by the configured provider to captured files. |
-| Other languages | Files remain visible as axes and count as unsupported for outgoing evidence. |
+| Source family | Lexical evidence | Configured provider positions |
+| --- | --- | --- |
+| C and C++ | Quoted includes that match source-relative captured paths. | Written calls, type positions including C tag uses, and quoted or angle-bracket includes, including configured include search paths. |
+| JavaScript, TypeScript and TSX | Static imports and re-exports with explicit local paths, including TypeScript import-equals. | Static import and re-export specifiers, written calls and TypeScript type positions. The provider can resolve aliases and inferred extensions. |
+| Python | Explicit relative from-import module names in a captured package chain. | Absolute and relative imports, imported names and written calls. |
+| Ruby | Written literal `require_relative`. | Literal `require` and `require_relative`, constants and written calls. |
+| Rust | File-scope external modules and literal `include!`. | Terminal names and grouped `self` in `use` paths, external module declarations in file or inline scopes, written calls and type positions. |
+| Java and C# | — | Written type and call positions as well as supported imports. |
+| Other languages | Files remain visible as axes. | Outgoing analysis is unavailable. |
 
-The query runs on demand over resident capture bytes with standalone reuse of the
-registered Tree-sitter grammars. Lexical rules run independently of semantic providers.
-The Java and C# rules use their configured provider and its existing project context.
-Each rule defines its coverage and evidence without changing matrix grouping or
-source navigation.
+The query runs on demand over resident capture bytes with the registered Tree-sitter
+grammars and indexed call anchors. A verified cross-file definition replaces a
+lexical match at the same written span. Provider misses, conflicts and unavailable
+queries keep lexical evidence eligible. Coverage distinguishes lexical misses from
+unresolved provider positions. Each rule preserves evidence without changing matrix
+grouping or source navigation. Java import names and C# generic names can still
+be queried when parser recovery leaves their anchors intact. The file remains partial.
 
 A page has at most 32 axes. Lexical and semantic parsing each admit up to 1,024
 source files and 8 MiB per query, with a 256 KiB limit per file. It considers at most 128 recognized references per
@@ -75,7 +77,7 @@ tab characters. Six focused mutations across those paths were caught. The Chromi
 fixture uses the editor iframe sandbox and checks reveal, file and call delivery plus
 same-frame source links. A separate fixture retries a failed index-start request.
 
-## Java and C# semantic evidence
+## Semantic evidence
 
 The portable projector selects bounded written type and call positions. The native
 host resolves them using the configured provider's captured-source definition seam.
@@ -83,9 +85,11 @@ Native providers verify the snapshot and return repository locations through the
 ordinary semantic transport. The matrix query uses a repository-only lookup, so a
 reported archive, virtual or dependency location contributes to coverage without
 admitting source. Evidence retains the provider context from the lookup. If the
-provider context shifts for a language during a query, the host rejects the projection.
+provider context shifts for a backend session during a query, the host rejects the
+projection. C and C++ share this check when they use the same clangd session.
+Request limits remain per language.
 
-A query admits at most 24 semantic requests per file and 48 per language per page.
+A query admits at most 24 semantic requests per file, 48 per language and 96 per page.
 Each language has four seconds to start further lookups after its first lookup.
 Client cancellation stops new lookups. A server already handling a request uses its
 existing startup and request timeouts. Replacement semantic queries wait for that
@@ -113,3 +117,21 @@ admission, cast and constructor classification, and capture refresh after a save
 The Node-based Chromium fixture holds a provider lookup open while a lexical scope
 loads and a replacement semantic request waits. The installed csharp-ls smoke test
 verified a cast type, constructor and method call. Four targeted mutations were caught.
+
+The expanded matrix verified grouped Rust imports and calls with installed
+rust-analyzer, absolute imports with Pyright, Ruby imports and constants with
+Ruby LSP, and search-path includes in both C and C++ with clangd. The Chromium
+protocol fixture exercised a TypeScript alias alongside a lexical fallback at
+another source position. Portable fixtures cover the admitted anchors across
+all supported languages. Five targeted mutations were caught.
+
+Installed `tsc` 7.0.2 resolved a path alias and its calls from JavaScript, TypeScript
+and TSX into the same captured TypeScript source. A saved edit retargeted the alias
+and call in the next matrix capture.
+
+The route regression rejects a context change between C and C++ lookups through a
+shared backend. Clangd verified struct, union and enum uses with a forced include.
+Rust-analyzer verified an external module inside an inline module and a grouped
+`self` import. Java and C# fixtures checked intact anchors in partial parses.
+Native presubmit and the mixed-provider Chromium checks passed. The focused mutation
+run caught all four mutations.

@@ -12,6 +12,8 @@ remains in Git and the project documentation.
   language coverage and links to the source behind each populated cell.
 - Resolve Java and C# type and call dependencies in the matrix through a configured
   language server or an editor-shared provider.
+- Use configured providers for Rust, Python, Ruby, C/C++, and JavaScript/TypeScript
+  matrix evidence, including TypeScript aliases and compiler-resolved includes.
 - Browse C# source with syntax coloring, declaration outlines, and entry-point landmarks.
   Follow written calls between method and constructor bubbles or use a shared VS Code
   provider for project-aware definitions and references.
