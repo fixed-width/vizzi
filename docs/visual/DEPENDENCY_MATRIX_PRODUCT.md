@@ -18,8 +18,9 @@ spot cycles in those observations and find the source behind an unexpected conne
 4. Selecting a populated cell shows the direction, count, relationship kinds and a
    bounded sample of source locations. Each entry names its source, target and written
    reference. The reader can preview the source around the originating line while
-   its capture is retained and open the location in Source browser when the matrix
-   is current. Both actions bind the file, version and observation. Source browser
+   its capture is retained, with syntax coloring and the shared **Code layout** setting.
+   The reader can open the location in Source browser when the matrix is current.
+   Both actions bind the file, version and observation. Source browser
    opens inside the editor tab when embedded and in a separate tab otherwise.
 5. Coverage lists scanned, partial, skipped and unsupported files by language. It also
    counts written references that lack a supported captured target and matches outside

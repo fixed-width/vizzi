@@ -1,5 +1,7 @@
 import { installAppHeader } from '/app-header.js';
-import { installAppearance, mapFileTypes } from '/appearance.js';
+import { installAppearance, installCodeLayout, mapFileTypes } from '/appearance.js';
+import { copySourceSelection, renderReflowText } from '/reflow-text.js';
+import { SourceLayout } from '/source-layout.js';
 import { followChanges } from '/updates.js';
 import { createStartup } from '/startup.js';
 import { fetchRead } from '/read-retry.js';
@@ -31,6 +33,18 @@ const initialScope = query.get('scope') || '.';
 const initialOffset = Number(query.get('offset'));
 directory.value = initialScope;
 let shown, latest, request, retry, selection, previewRequest, startupState;
+
+const previewCode = node('pre');
+previewCode.setAttribute('aria-label', 'Captured source excerpt');
+previewCode.tabIndex = 0;
+const previewLayout = new SourceLayout(previewCode, renderPreviewCode);
+let previewRows = [], smartReflow = true;
+installCodeLayout(element('code-layout'), enabled => {
+  smartReflow = enabled;
+  renderPreviewCode();
+}, message => report(new Error(message)));
+new ResizeObserver(renderPreviewCode).observe(previewCode);
+previewCode.addEventListener('copy', event => copySourceSelection(previewCode, previewRows, event));
 
 const kindLabels = {
   quoted_include: 'Quoted include, relative path match',
@@ -387,7 +401,7 @@ async function showPreview(entry, button, item) {
   button.setAttribute('aria-expanded', 'true');
   const params = new URLSearchParams({
     snapshot, file: item.file, version: item.version,
-    line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1,
+    line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1, reflow: true,
   });
   try {
     const source = await transport('/api/window?' + params, { signal: controller.signal });
@@ -395,14 +409,20 @@ async function showPreview(entry, button, item) {
     if (source.snapshot !== snapshot || source.file !== item.file || source.version !== item.version) {
       throw new Error('The source window differs from this evidence.');
     }
-    const code = node('pre');
-    code.setAttribute('aria-label', 'Captured source excerpt');
-    for (const line of source.lines) {
-      const row = node('span', line.number + '  ' + (line.left ? '…' : '') + line.text + (line.right ? '…' : ''));
-      if (line.number === item.line) row.className = 'reference-line';
-      code.append(row);
-    }
-    preview.replaceChildren(code, sourceLink('Open in Source browser', snapshot, item));
+    previewCode.style.setProperty('--evidence-line-digits', String(source.lines.at(-1)?.number ?? 1).length);
+    previewRows = source.lines.map(line => {
+      const row = node('span');
+      row.className = 'evidence-line';
+      row.classList.toggle('reference-line', line.number === item.line);
+      const number = node('span', line.number);
+      number.className = 'evidence-line-number';
+      const text = node('span');
+      row.append(number, text);
+      return { row, text, line };
+    });
+    previewCode.replaceChildren(...previewRows.map(({ row }) => row));
+    preview.replaceChildren(previewCode, sourceLink('Open in Source browser', snapshot, item));
+    renderPreviewCode();
   } catch (error) {
     if (!controller.signal.aborted) {
       message.textContent = error.status === 409
@@ -410,6 +430,19 @@ async function showPreview(entry, button, item) {
         : error.message;
       button.setAttribute('aria-expanded', 'false');
     }
+  }
+}
+
+function renderPreviewCode() {
+  if (!previewRows.length || !previewCode.clientWidth || previewLayout.defer()) return;
+  const style = getComputedStyle(previewRows[0].row);
+  const width = previewCode.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const planFor = previewLayout.planRows(width, smartReflow, { style, endInsetFor: () => 0 });
+  for (const row of previewRows) {
+    const plan = planFor(row, row.line);
+    if (plan === row.plan) continue;
+    renderReflowText(row.text, row.line, plan, { collapseWrapSpace: true });
+    row.plan = plan;
   }
 }
 

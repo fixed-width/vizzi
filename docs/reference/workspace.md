@@ -17,7 +17,8 @@ at `/investigate?trial=structure`.
 ## Settings
 
 **Theme** is available in every view. **Code layout** is shared by Source browser,
-Call workspace and the Saved source section of the Saved locations inspector.
+Call workspace, Dependency matrix source previews and the Saved source section of
+the Saved locations inspector.
 **Smart reflow** wraps at syntax-aware break points where available. **Original lines**
 displays each captured line on a single row. Saved excerpts use plain text when a
 matching source capture is unavailable. **Module outlines** is available in Call workspace.
