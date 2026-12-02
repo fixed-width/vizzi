@@ -90,8 +90,17 @@ provider context shifts for a backend session during a query, the host rejects t
 projection. C and C++ share this check when they use the same clangd session.
 Request limits remain per language.
 
+Semantic preparation and lookup take turns across displayed rows. Within each
+row, conventional Rust entry files move to the front. Imports and includes get
+priority, with periodic turns for type and call evidence across the page. Grouped
+imports give each statement a turn before taking another position from the same
+statement, including aliased Python imports. Rust imports of declared path
+dependencies with captured manifests get an early turn. Cargo metadata informs
+ordering, and the provider verifies the destination.
+
 A query admits at most 24 semantic requests per file, 48 per language and 96 per page.
-Each language has four seconds to start further lookups after its first lookup.
+After its first lookup, each language has a four-second allowance for time spent
+in its own provider lookups.
 Client cancellation stops new lookups. A server already handling a request uses its
 existing startup and request timeouts. Replacement semantic queries wait for that
 work to finish. Lexical-only scopes can load independently. Managed provider admission
@@ -174,3 +183,16 @@ unchanged package versions, Ruby gem bodies reported with signatures, and a C#
 metadata document with eight overload positions. The C# fixture also checked an
 in-bounds position outside any declaration and caller drift during metadata
 retrieval. Matrix-only queries kept the dependency source catalog empty.
+
+With Vizzi's configured providers, the `crates` scope now resolves both names in
+the `vizzi_core` import in `vizzi-search/src/lib.rs` to the `vizzi-core` column.
+The earlier traversal spent the Rust allowance in the first row. The focused
+fixtures exercise a dense first row, grouped imports and a type reference in an
+import-heavy file. Four targeted mutations were caught.
+
+The follow-up fixtures exercise an eight-row Rust page, a slow Java lookup
+interleaved with Rust, a Rust import with more anchors than the file cap, and
+aliased Python imports. With validation jobs running, the configured `crates`
+query resolved ten `vizzi-search` references to `vizzi-core`. Both names on
+`vizzi-search/src/lib.rs:17` appeared in the evidence. Five targeted mutations
+were caught across sampling and Cargo priority.

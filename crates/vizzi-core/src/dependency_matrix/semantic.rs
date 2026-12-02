@@ -1,9 +1,20 @@
-use super::{Kind, references::Rules};
-use crate::model::Document;
-use std::{collections::BTreeSet, ops::Range};
+use super::{
+    Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, SemanticResolver, SemanticTarget,
+    admit_source, references::Rules,
+};
+use crate::{
+    model::{Document, Snapshot},
+    modules::join,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    ops::Range,
+    sync::Arc,
+};
 use tree_sitter::{Language, Node, Parser};
 
 pub(super) const PER_FILE: usize = 24;
+const DIRECTIVE_BURST: usize = 6;
 
 #[derive(Clone, Copy)]
 pub(super) enum LanguageRules {
@@ -29,11 +40,25 @@ impl LanguageRules {
         }
     }
 
-    fn anchor(self, node: Node<'_>, text: &str) -> Option<Site> {
+    fn anchor(self, node: Node<'_>, text: &str, local_crates: &BTreeSet<String>) -> Option<Site> {
         match self {
-            Self::Java => Site::syntax(java_type(node)?, Kind::JavaType),
-            Self::CSharp => Site::syntax(csharp_type(node)?, Kind::CSharpType),
-            Self::Other(rules) if !node.has_error() => other_anchor(rules, node, text),
+            Self::Java => {
+                let mut site = Site::syntax(java_type(node)?, Kind::JavaType)?;
+                site.directive =
+                    (node.kind() == "import_declaration").then_some((true, node.start_byte()));
+                Some(site)
+            }
+            Self::CSharp => {
+                let mut site = Site::syntax(csharp_type(node)?, Kind::CSharpType)?;
+                site.directive = node
+                    .parent()
+                    .filter(|parent| parent.kind() == "using_directive")
+                    .map(|parent| (true, parent.start_byte()));
+                Some(site)
+            }
+            Self::Other(rules) if !node.has_error() => {
+                other_anchor(rules, node, text, local_crates)
+            }
             Self::Other(_) => None,
         }
     }
@@ -43,6 +68,7 @@ impl LanguageRules {
         parser: &mut Parser,
         doc: &Document,
         text: &str,
+        local_crates: &BTreeSet<String>,
     ) -> Option<(Vec<Site>, bool)> {
         parser.set_language(&self.grammar()).ok()?;
         let tree = parser.parse(text, None)?;
@@ -66,6 +92,7 @@ impl LanguageRules {
                         byte: span.start,
                         span,
                         kind: call_kind,
+                        directive: None,
                     });
                 }
             }
@@ -75,12 +102,13 @@ impl LanguageRules {
         }
         calls.sort_unstable_by_key(Site::position);
         let mut sites = Vec::new();
+        let mut directives: BTreeMap<(bool, usize), Vec<Site>> = BTreeMap::new();
         let mut import_methods = BTreeSet::new();
         let mut cursor = tree.walk();
         let mut complete = false;
         loop {
             let node = cursor.node();
-            if let Some(site) = self.anchor(node, text)
+            if let Some(site) = self.anchor(node, text, local_crates)
                 && site.span.len() <= 512
                 && site.span.start < site.span.end
                 && calls
@@ -93,8 +121,32 @@ impl LanguageRules {
                 {
                     import_methods.insert((method.start_byte(), method.end_byte()));
                 }
-                sites.push(site);
-                if sites.len() > PER_FILE {
+                if let Some(statement) = site.directive
+                    && directives.len() > PER_FILE
+                    && !directives.contains_key(&statement)
+                    && directives
+                        .last_key_value()
+                        .is_some_and(|(last, _)| &statement < last)
+                {
+                    directives.pop_last();
+                    partial = true;
+                }
+                let candidates = match site.directive {
+                    Some(statement)
+                        if directives.len() <= PER_FILE || directives.contains_key(&statement) =>
+                    {
+                        Some(directives.entry(statement).or_default())
+                    }
+                    Some(_) => None,
+                    None => Some(&mut sites),
+                };
+                if let Some(candidates) = candidates.filter(|group| group.len() <= PER_FILE) {
+                    candidates.push(site);
+                } else {
+                    partial = true;
+                }
+                if local_crates.is_empty() && sites.len() > PER_FILE && directives.len() > PER_FILE
+                {
                     break;
                 }
             }
@@ -111,22 +163,21 @@ impl LanguageRules {
                 break;
             }
         }
-        // Interleave declaration and call queries so a long import list or body cannot consume both allowances.
-        let mut selected = Vec::new();
+        let directives = round_robin(directives.into_values().map(Vec::into_iter).collect());
         let mut types = sites.into_iter();
         let mut calls = calls
             .into_iter()
             .filter(|site| !import_methods.contains(&site.position()));
-        loop {
-            let type_site = types.next();
+        let details = std::iter::from_fn(move || {
+            let ty = types.next();
             let call = calls.next();
-            if type_site.is_none() && call.is_none() {
-                break;
-            }
-            for site in type_site.into_iter().chain(call) {
-                if !selected.iter().any(|seen: &Site| seen.span == site.span) {
-                    selected.push(site);
-                }
+            (ty.is_some() || call.is_some()).then(|| ty.into_iter().chain(call))
+        })
+        .flatten();
+        let mut selected = Vec::new();
+        for site in prefer_directives(directives, details) {
+            if !selected.iter().any(|seen: &Site| seen.span == site.span) {
+                selected.push(site);
             }
             if selected.len() > PER_FILE {
                 break;
@@ -134,7 +185,6 @@ impl LanguageRules {
         }
         partial |= !complete || selected.len() > PER_FILE;
         selected.truncate(PER_FILE);
-        selected.sort_unstable_by_key(|site| site.span.start);
         Some((selected, partial))
     }
 }
@@ -143,6 +193,7 @@ pub(super) struct Site {
     pub(super) byte: usize,
     pub(super) span: Range<usize>,
     pub(super) kind: Kind,
+    directive: Option<(bool, usize)>,
 }
 
 impl Site {
@@ -151,6 +202,7 @@ impl Site {
             byte: node.start_byte(),
             span: node.byte_range(),
             kind,
+            directive: None,
         })
     }
 
@@ -159,7 +211,12 @@ impl Site {
     }
 }
 
-fn other_anchor(rules: Rules, node: Node<'_>, text: &str) -> Option<Site> {
+fn other_anchor(
+    rules: Rules,
+    node: Node<'_>,
+    text: &str,
+    local_crates: &BTreeSet<String>,
+) -> Option<Site> {
     if let Some(reference) = rules.reference(node, text) {
         let kind = match reference.kind {
             Kind::EcmaImport | Kind::EcmaExport | Kind::RubyRelative => Some(Kind::ResolvedImport),
@@ -178,12 +235,13 @@ fn other_anchor(rules: Rules, node: Node<'_>, text: &str) -> Option<Site> {
                 byte: reference.span.start + 1,
                 span: reference.span,
                 kind,
+                directive: Some((true, node.start_byte())),
             });
         }
     }
 
     match rules {
-        Rules::Rust => rust_import(node).or_else(|| named_type(node)),
+        Rules::Rust => rust_import(node, text, local_crates).or_else(|| named_type(node)),
         Rules::Python => python_import(node),
         Rules::Ruby => ruby_constant(node).or_else(|| ruby_require(node, text)),
         Rules::C | Rules::Cpp | Rules::TypeScript | Rules::Tsx => named_type(node),
@@ -191,7 +249,7 @@ fn other_anchor(rules: Rules, node: Node<'_>, text: &str) -> Option<Site> {
     }
 }
 
-fn rust_import(node: Node<'_>) -> Option<Site> {
+fn rust_import(node: Node<'_>, text: &str, local_crates: &BTreeSet<String>) -> Option<Site> {
     if node.kind() == "mod_item" && node.child_by_field_name("body").is_none() {
         return Site::syntax(node.child_by_field_name("name")?, Kind::ResolvedImport);
     }
@@ -208,14 +266,42 @@ fn rust_import(node: Node<'_>) -> Option<Site> {
     } else {
         terminal(node)?
     };
-    Site::syntax(name, Kind::ResolvedImport)
+    let mut site = Site::syntax(name, Kind::ResolvedImport)?;
+    site.directive = std::iter::successors(Some(node), |node| node.parent())
+        .find(|node| node.kind() == "use_declaration")
+        .map(|declaration| {
+            let local = declaration
+                .child_by_field_name("argument")
+                .and_then(rust_import_prefix)
+                .and_then(|prefix| text.get(prefix.byte_range()))
+                .is_some_and(|prefix| {
+                    local_crates.contains(prefix.strip_prefix("r#").unwrap_or(prefix))
+                });
+            (!local, declaration.start_byte())
+        });
+    Some(site)
+}
+
+fn rust_import_prefix(mut path: Node<'_>) -> Option<Node<'_>> {
+    while matches!(
+        path.kind(),
+        "scoped_identifier" | "scoped_use_list" | "use_as_clause"
+    ) {
+        path = path.child_by_field_name("path")?;
+    }
+    (path.kind() == "identifier").then_some(path)
 }
 
 fn python_import(node: Node<'_>) -> Option<Site> {
     let parent = node.parent()?;
+    let statement = if parent.kind() == "aliased_import" {
+        parent.parent()?
+    } else {
+        parent
+    };
     if !matches!(
-        parent.kind(),
-        "import_statement" | "import_from_statement" | "aliased_import"
+        statement.kind(),
+        "import_statement" | "import_from_statement"
     ) {
         return None;
     }
@@ -234,6 +320,7 @@ fn python_import(node: Node<'_>) -> Option<Site> {
         byte: name.start_byte(),
         span: node.byte_range(),
         kind: Kind::ResolvedImport,
+        directive: Some((true, statement.start_byte())),
     })
 }
 
@@ -288,6 +375,7 @@ fn ruby_require(node: Node<'_>, text: &str) -> Option<Site> {
         byte: argument.start_byte() + 1,
         span: argument.byte_range(),
         kind: Kind::ResolvedImport,
+        directive: Some((true, node.start_byte())),
     })
 }
 
@@ -392,4 +480,175 @@ fn csharp_type(node: Node<'_>) -> Option<Node<'_>> {
         _ => field("type") || field("returns"),
     };
     type_site.then(|| terminal(node)).flatten()
+}
+
+pub(super) struct FileAnswers {
+    pub(super) partial: bool,
+    pub(super) sites: Vec<(Site, SemanticTarget)>,
+}
+
+pub(super) fn resolve_page<'a>(
+    snapshot: &'a Snapshot,
+    groups: &[&'a [Arc<Document>]],
+    resolver: &mut dyn SemanticResolver,
+) -> BTreeMap<&'a str, FileAnswers> {
+    let files_by_row = groups
+        .iter()
+        .enumerate()
+        .map(|(row, group)| {
+            let mut files: Vec<_> = group
+                .iter()
+                .map(Arc::as_ref)
+                .filter_map(|doc| {
+                    let rules = LanguageRules::for_document(doc)?;
+                    let text = doc
+                        .resident_source()
+                        .filter(|text| text.len() <= MAX_FILE_BYTES)?;
+                    resolver.supports(doc).then_some((row, doc, rules, text))
+                })
+                .collect();
+            files.sort_by_key(|(_, doc, _, _)| {
+                let crate_entry = doc.classification().assigned_language() == Some("rust")
+                    && matches!(doc.path().rsplit('/').next(), Some("lib.rs" | "main.rs"));
+                (!crate_entry, doc.path())
+            });
+            files.into_iter()
+        })
+        .collect();
+
+    let mut rows: Vec<_> = groups.iter().map(|_| (Vec::new(), Vec::new())).collect();
+    let mut answers = BTreeMap::new();
+    let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    let mut parser = Parser::new();
+    let mut cargo_dependencies = BTreeMap::new();
+    let empty = BTreeSet::new();
+    for (row, doc, rules, text) in round_robin(files_by_row) {
+        if !admit_source(&mut budget, text.len()) {
+            continue;
+        }
+        let local_crates = if matches!(rules, LanguageRules::Other(Rules::Rust)) {
+            cargo_manifest(snapshot, doc.path())
+                .map(|manifest| {
+                    &*cargo_dependencies
+                        .entry(manifest.path())
+                        .or_insert_with(|| local_crate_dependencies(snapshot, manifest))
+                })
+                .unwrap_or(&empty)
+        } else {
+            &empty
+        };
+        let Some((sites, partial)) = rules.sites(&mut parser, doc, text, local_crates) else {
+            continue;
+        };
+        answers.insert(
+            doc.path(),
+            FileAnswers {
+                partial,
+                sites: Vec::with_capacity(sites.len()),
+            },
+        );
+        for site in sites {
+            if site.directive.is_some() {
+                rows[row].0.push((doc, site));
+            } else {
+                rows[row].1.push((doc, site));
+            }
+        }
+    }
+
+    let (directives, details): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .map(|(mut directives, details)| {
+            directives.sort_by_key(|(_, site)| site.directive.map(|(ordinary, _)| ordinary));
+            (directives.into_iter(), details.into_iter())
+        })
+        .unzip();
+    for (doc, site) in prefer_directives(round_robin(directives), round_robin(details)) {
+        if let Some(file) = answers.get_mut(doc.path()) {
+            let target = resolver.resolve(doc, site.byte);
+            file.sites.push((site, target));
+        }
+    }
+    for file in answers.values_mut() {
+        file.sites.sort_unstable_by_key(|(site, _)| site.span.start);
+    }
+    answers
+}
+
+fn cargo_manifest<'a>(snapshot: &'a Snapshot, source: &str) -> Option<&'a Document> {
+    let mut directory = source.rsplit_once('/').map_or("", |(parent, _)| parent);
+    for _ in 0..64 {
+        let manifest = if directory.is_empty() {
+            "Cargo.toml".into()
+        } else {
+            format!("{directory}/Cargo.toml")
+        };
+        if let Some(doc) = snapshot.file_by_path(&manifest) {
+            return Some(doc);
+        }
+        if directory.is_empty() {
+            break;
+        }
+        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+    None
+}
+
+fn local_crate_dependencies(snapshot: &Snapshot, manifest: &Document) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let Some(table) = manifest
+        .resident_source()
+        .filter(|text| text.len() <= 128 * 1024)
+        .and_then(|text| text.parse::<toml::Table>().ok())
+    else {
+        return names;
+    };
+    let directory = manifest
+        .path()
+        .rsplit_once('/')
+        .map_or("", |(parent, _)| parent);
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(dependencies) = table.get(section).and_then(toml::Value::as_table) {
+            for (name, dependency) in dependencies {
+                if let Some(path) = dependency.get("path").and_then(toml::Value::as_str)
+                    && let Some(root) = join(directory, path)
+                    && snapshot
+                        .file_by_path(&format!("{root}/Cargo.toml"))
+                        .is_some()
+                {
+                    names.insert(name.replace('-', "_"));
+                }
+            }
+        }
+    }
+    names
+}
+
+fn prefer_directives<T>(
+    mut directives: impl Iterator<Item = T>,
+    mut details: impl Iterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    let mut turn = 0;
+    std::iter::from_fn(move || {
+        let item = if turn == DIRECTIVE_BURST {
+            details.next().or_else(|| directives.next())
+        } else {
+            directives.next().or_else(|| details.next())
+        };
+        turn = (turn + 1) % (DIRECTIVE_BURST + 1);
+        item
+    })
+}
+
+fn round_robin<T>(rows: Vec<impl Iterator<Item = T>>) -> impl Iterator<Item = T> {
+    let mut queue = VecDeque::from(rows);
+    std::iter::from_fn(move || {
+        while let Some(mut row) = queue.pop_front() {
+            if let Some(next) = row.next() {
+                queue.push_back(row);
+                return Some(next);
+            }
+        }
+        None
+    })
 }

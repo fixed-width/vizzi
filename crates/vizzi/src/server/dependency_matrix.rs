@@ -186,7 +186,7 @@ impl Drop for CancelOnDrop {
 struct LanguageLookups {
     failure: Option<String>,
     requests: usize,
-    deadline: Option<Instant>,
+    warm_lookup_time: Duration,
 }
 
 struct MatrixResolver {
@@ -299,18 +299,17 @@ impl SemanticResolver for MatrixResolver {
         let lookup = self.lookups.entry(language.into()).or_default();
         if lookup.requests >= REQUESTS_PER_LANGUAGE
             || lookup.failure.is_some()
-            || lookup
-                .deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
+            || lookup.warm_lookup_time >= LOOKUP_TIME
         {
             return SemanticTarget::Deferred;
         }
         lookup.requests += 1;
         self.requests += 1;
+        let started = Instant::now();
         let answer = provider.repository_definition(self.snapshot.clone(), document.path(), byte);
-        lookup
-            .deadline
-            .get_or_insert_with(|| Instant::now() + LOOKUP_TIME);
+        if lookup.requests > 1 {
+            lookup.warm_lookup_time += started.elapsed();
+        }
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) => {

@@ -34,6 +34,11 @@ remains in Git and the project documentation.
 - Browse C/C++ source by default. Use `--c-family-root` to narrow capture and
   `--syntax-language` to add outlines for ambiguous headers.
 
+### Fixed
+
+- Share the semantic dependency lookup allowance across displayed matrix rows so
+  later files and directories can contribute evidence.
+
 ## 0.3.0 - 2026-11-28
 
 ### Added
