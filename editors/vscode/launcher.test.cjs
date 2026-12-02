@@ -21,7 +21,7 @@ test('a project-local config launches the native workspace and shutdown closes i
   const binary = path.resolve(process.env.VIZZI_TEST_BINARY || 'target/release/vizzi');
   const configFile = path.join(f.root,'vizzi.toml');
   await fs.writeFile(path.join(f.root,'sample.py'),'def sample(): pass\n');
-  await fs.writeFile(configFile,'root = "."\ncache = "../cache"\nport = 0\n');
+  await fs.writeFile(configFile,'root = "."\ncache = "../cache"\nport = 0\n[language-servers]\npyright = "./unused-pyright"\npython-path = "./unused-python"\n');
   const workspace = await startWorkspace({...f,binary,configFile});
   t.after(()=>workspace.dispose());
   const response = await fetch(workspace.url+'api/status');

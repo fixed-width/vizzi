@@ -3,18 +3,22 @@
 For users looking up persisted native launch settings. Setup examples are in
 [save launch settings](../how-to/configure-vizzi.md).
 
-`--config FILE` selects one TOML file, which may be inside the inspected project.
-Native CLI launches have no implicit project/user discovery or environment-variable
-settings layer. The VS Code extension's explicit **Open Workspace** command selects
-`vizzi.toml` at the project root when present. The file is read once at startup and is limited
-to 1 MiB. Unknown keys, duplicate keys, incorrect types and invalid effective settings
-are errors. `--help` skips config loading. A second `--config` is an error.
+`--config FILE` selects one TOML file. Without it, Vizzi uses the nearest
+`vizzi.toml` from the current directory through the Git checkout root, including linked
+worktrees and submodules. Outside Git or with invalid checkout metadata, it checks
+only the current directory. Discovery uses the working directory even when `--root`
+points elsewhere.
+The file is read once at startup and is limited to 1 MiB. Unknown keys, duplicate keys,
+incorrect types and invalid effective settings are errors. Help and version requests skip
+config loading. A second `--config` is an error.
 
 ## Precedence and paths
 
 Built-in defaults apply first, then the file, then explicit command-line options.
 Scalar options on the CLI replace file values. Repeated CLI source-selection options
 append to their file arrays; normal scope specificity and conflict checks apply.
+Discovery applies workspace settings. Pass `--config` to enable a file's
+`[language-servers]` and `editor-code` settings. Launch flags can also select tools.
 
 File paths are relative to the configuration file's directory, including a relative
 `root`. An omitted root still means the process's current directory. Bare executable
@@ -62,10 +66,12 @@ These keys appear under `[language-servers]` and accept strings:
 | `compile-commands` | Compilation database path; requires `clangd` |
 | `vscode-connection` | VS Code plugin connection file; equivalent to `--vscode-connection FILE` |
 
-All providers default to disabled. Multiple managed servers can coexist. Selecting
-`vscode-connection` uses editor-owned analysis for supported languages and cannot be
-combined with managed-server or project options. A disconnected
-editor never triggers a managed fallback server. Each query rereads the connection file.
+All providers default to disabled. Multiple managed servers can coexist. A CLI
+`--vscode-connection` replaces the file's entire provider configuration, so the same
+file can serve standalone managed launches and VS Code's **Open Workspace** command.
+Combining a connection with managed-server or project options in the effective
+configuration is an error. Each query rereads the connection file. A disconnected
+editor leaves editor-owned analysis unavailable.
 
 The bridge uses VS Code's saved project context. Dirty or changed buffers and mismatched
 captured source make results unavailable. Returned Rust dependency files and

@@ -20,7 +20,7 @@ mod ruby;
 mod typescript;
 
 /// Explicit native tool configuration; no executable is accepted from browser requests.
-#[derive(Default, serde::Deserialize)]
+#[derive(Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Configuration {
     /// VS Code plugin connection file; mutually exclusive with managed servers.

@@ -1,13 +1,7 @@
 # Save Vizzi launch settings
 
 Use a TOML file to keep launch options for a project without repeating them in your
-shell. Select the file explicitly:
-
-```sh
-vizzi --config /path/to/vizzi.toml
-```
-
-For example, save this as `vizzi.toml` in your project directory:
+shell. Save this as `vizzi.toml` in your project directory.
 
 ```toml
 root = "."
@@ -20,30 +14,33 @@ pyright = "pyright-langserver"
 python-path = "./.venv/bin/python"
 ```
 
+Run `vizzi` from that directory or a subdirectory in the same Git checkout. Vizzi
+uses the closest `vizzi.toml`. The example's `root = "."` makes the file's directory
+the source root even when you launch from a subdirectory.
+
 Paths in the file are relative to its directory. Source scopes such as `.venv` are
 relative to `root`; bare executable names use PATH. Omit `cache` to use the usual
 platform cache. An explicit cache or investigation file must remain outside the source.
-The TOML settings file itself can stay inside the project. From that directory, launch
-with `vizzi --config vizzi.toml`.
 
-Override a setting for one run with its normal command-line option:
+To enable Pyright from this example or to select another settings file, pass
+`--config FILE`.
+Override individual settings for one run with their normal command-line options.
 
 ```sh
 vizzi --config /path/to/vizzi.toml --workers 2 --port 8000
 ```
 
 CLI source-selection rules append to file rules. Changes to the file take effect on
-the next launch. Native CLI launches do not automatically discover project or user config files.
+the next launch.
 See the [configuration reference](../reference/configuration.md) for all accepted keys.
 
 ## Reuse VS Code's language providers
 
 For a first connection, follow [Use Vizzi with VS Code](../../editors/vscode/INSTALL.md).
 The bundled extension opens an editor tab with **Vizzi: Open Workspace** and
-reads an optional `vizzi.toml` from your project root. Default launches need no settings file.
+reads an optional `vizzi.toml` from the selected project directory.
 It supplies the current editor connection on every launch, including after VS Code restarts.
-You do not need a `vscode-connection` entry; an existing file value is overridden by the
-connection selected for that launch.
+That connection replaces the file's `[language-servers]` settings for the launch.
 Rust calls can enter locally installed dependency and standard-library source using the
 same editor provider. Files are captured only when reached; no second Rust server starts.
 

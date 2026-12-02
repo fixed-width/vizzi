@@ -96,15 +96,18 @@ set `VIZZI_NVIM_BROWSER=1` to exercise the browser's **Editor** button.
 
 ## Launch configuration and editor connection
 
-- Move launch parsing into a binary-private `configuration` module. Deserialize a strict
-  optional TOML layer, resolve its paths against its directory, then apply existing CLI
-  flags. Keep diagnostic flags out of persisted settings. Bound config input to 1 MiB.
-  Validate ownership selection before creating caches. Reuse existing TOML/serde dependencies.
+- The binary-private `configuration` module selects a TOML file using `--config` or
+  discovery. Ancestor lookup requires the nearest `.git` directory or gitfile to
+  identify checkout metadata with `HEAD`, an object store and refs. Gitfiles and
+  `commondir` may use relative paths. Deserialize one strict TOML layer, resolve its
+  paths against its directory, then apply CLI flags. Bound config input to 1 MiB.
+  Validate ownership selection before creating caches.
 - Add `vscode_connection` to native language-server configuration. A selected connection
   routes all definition/reference requests through an `editor_bridge` Provider, with no
-  managed adapters constructed. Reject managed-server/interpreter/build options in that
-  mode. Configuration files are explicit to avoid discovering executable launch settings
-  merely by inspecting a repository.
+  managed adapters constructed. An explicit connection flag replaces the file's
+  language-server settings before applying CLI flags. Reject mixed providers in the
+  effective settings. A discovered file supplies workspace settings. Explicit file
+  selection also enables tool settings, including executable paths and provider connections.
 - The VS Code extension lives in `editors/vscode`, with no runtime npm dependencies.
   `package.py` stages its runtime files and project licenses for VSCE 4.1.0, producing
   a locally installable VSIX for use in the existing editor window.
