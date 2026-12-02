@@ -28,6 +28,8 @@ a { color:var(--link); }
 .matrix-grid :is(th,td):last-child { border-right-color:var(--border); }
 .matrix-grid tr:last-child td { border-bottom-color:var(--border); }
 .matrix-grid th { background:var(--surface); }
+.matrix-grid th.external-column { background:var(--active-bg); color:var(--selected-text); }
+.matrix-grid .external-first { border-left:2px solid var(--accent-fill); }
 .matrix-grid thead th { position:sticky; top:0; z-index:2; vertical-align:bottom; padding:4px; height:110px; }
 .matrix-grid thead th:first-child { left:0; z-index:3; text-align:left; color:var(--muted); padding:8px; }
 .matrix-grid tbody th { position:sticky; left:0; z-index:1; width:clamp(104px,24vw,200px); min-width:clamp(104px,24vw,200px); padding:2px 6px; text-align:left; }

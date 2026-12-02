@@ -1,6 +1,6 @@
 //! Editor-owned analysis over a bounded, authenticated local connection.
-use crate::definitions::{self, Answer, Location, Position, Provider};
-use crate::dependency_sources::{Capture, Catalog, Declaration, EditorArchive};
+use crate::definitions::{self, Answer, Location, Position, Provider, RepositoryAnswer};
+use crate::dependency_sources::{Capture, Catalog, Declaration, EditorArchive, Input};
 use crate::source::{BROWSE_JSON_BYTES, BROWSE_JSON_FILES};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -167,30 +167,29 @@ impl Bridge {
             sources,
         }
     }
-    fn archive_target(
-        &self,
-        target: &Target,
-        binary: &Path,
-        configuration: &str,
-    ) -> Result<Option<Arc<Capture>>, String> {
-        let Some(uri) = target
+    fn archive_input(&self, target: &Target, binary: &Path, configuration: &str) -> Option<Input> {
+        let uri = target
             .provider_uri
             .as_ref()
-            .and_then(|uri| url::Url::parse(uri).ok())
-        else {
-            return Ok(None);
-        };
+            .and_then(|uri| url::Url::parse(uri).ok())?;
         if !binary.is_absolute()
             || binary.extension().is_none_or(|ext| ext != "jar")
             || binary.canonicalize().ok().as_deref() != Some(binary)
             || !binary.is_file()
             || target.path.canonicalize().ok().as_deref() != Some(target.path.as_path())
         {
-            return Ok(None);
+            return None;
         }
-        let Ok(input) =
-            crate::java_archive::input(&uri, &target.path, binary, &target.text, configuration)
-        else {
+        crate::java_archive::input(&uri, &target.path, binary, &target.text, configuration).ok()
+    }
+
+    fn archive_target(
+        &self,
+        target: &Target,
+        binary: &Path,
+        configuration: &str,
+    ) -> Result<Option<Arc<Capture>>, String> {
+        let Some(input) = self.archive_input(target, binary, configuration) else {
             return Ok(None);
         };
         definitions::byte_offset(&target.text, target.position)?;
@@ -207,14 +206,14 @@ impl Bridge {
             )
             .map(Some)
     }
-    fn dependency_target(
+    fn dependency_input(
         &self,
         target: &Target,
         configuration: &str,
         editor_root: &Path,
-    ) -> Result<Option<Arc<Capture>>, String> {
+    ) -> Option<(Input, bool)> {
         if target.path.canonicalize().ok().as_ref() != Some(&target.path) {
-            return Ok(None);
+            return None;
         }
         let rust = target
             .path
@@ -227,18 +226,28 @@ impl Bridge {
         } else {
             crate::ecmascript_dependencies::input(&self.root, &target.path, configuration)
         };
-        let Ok(mut input) = input else {
-            return Ok(None);
-        };
+        let mut input = input.ok()?;
         if let (Some(package), Some(uri)) = (&mut input.installation, &target.provider_uri) {
             if self
                 .verify_package_uri(uri, &target.path, editor_root)
                 .is_err()
             {
-                return Ok(None);
+                return None;
             }
             package.editor_uri = Some(uri.clone());
         }
+        Some((input, rust))
+    }
+
+    fn dependency_target(
+        &self,
+        target: &Target,
+        configuration: &str,
+        editor_root: &Path,
+    ) -> Result<Option<Arc<Capture>>, String> {
+        let Some((input, rust)) = self.dependency_input(target, configuration, editor_root) else {
+            return Ok(None);
+        };
         let Ok(mut captured) = self.sources.capture(input.clone()) else {
             return Ok(None);
         };
@@ -411,7 +420,7 @@ impl Bridge {
         method: &str,
         dependency: Option<&Capture>,
         repository_only: bool,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let _active = self
             .active
             .try_lock()
@@ -502,11 +511,30 @@ impl Bridge {
             self.root.as_os_str().as_encoded_bytes(),
         ]);
         let mut locations = vec![];
+        let mut dependencies = vec![];
+        let mut dependency_budget = definitions::MATRIX_DEPENDENCIES_PER_LOOKUP;
         let mut captured_targets = vec![];
         for target in targets {
             if let Some(binary) = &target.archive_binary {
                 if repository_only {
-                    outside += 1;
+                    if doc.classification().assigned_language() != Some("java")
+                        || !definitions::admit_matrix_dependency(
+                            &mut dependencies,
+                            &mut dependency_budget,
+                            || {
+                                let input = self
+                                    .archive_input(&target, binary, configuration.as_str())
+                                    .ok_or("Editor archive origin is unavailable")?;
+                                crate::dependency_sources::matrix_dependency(
+                                    &input,
+                                    target.position,
+                                    Some(&target.text),
+                                )
+                            },
+                        )
+                    {
+                        outside += 1;
+                    }
                     continue;
                 }
                 let captured = if doc.classification().assigned_language() == Some("java") {
@@ -545,7 +573,22 @@ impl Bridge {
                 .and_then(|path| snapshot.file_by_path(path))
             else {
                 if repository_only {
-                    outside += 1;
+                    if !definitions::admit_matrix_dependency(
+                        &mut dependencies,
+                        &mut dependency_budget,
+                        || {
+                            let (input, _) = self
+                                .dependency_input(&target, configuration.as_str(), &connection.root)
+                                .ok_or("Editor dependency origin is unavailable")?;
+                            crate::dependency_sources::matrix_dependency(
+                                &input,
+                                target.position,
+                                Some(&target.text),
+                            )
+                        },
+                    ) {
+                        outside += 1;
+                    }
                     continue;
                 }
                 if let Some(captured) =
@@ -585,22 +628,25 @@ impl Bridge {
         if current != connection {
             return Err("VS Code connection changed during analysis; retry navigation".into());
         }
-        Ok(Answer {
-            locations,
-            outside,
-            context: ContextId::derive(&[
-                b"editor-provider-v1",
-                session.as_bytes(),
-                &epoch.to_le_bytes(),
-                snapshot.id().as_str().as_bytes(),
-                if repository_only {
-                    b""
-                } else {
-                    doc.version().as_str().as_bytes()
-                },
-            ])
-            .as_str()
-            .to_owned(),
+        Ok(RepositoryAnswer {
+            definitions: Answer {
+                locations,
+                outside,
+                context: ContextId::derive(&[
+                    b"editor-provider-v1",
+                    session.as_bytes(),
+                    &epoch.to_le_bytes(),
+                    snapshot.id().as_str().as_bytes(),
+                    if repository_only {
+                        b""
+                    } else {
+                        doc.version().as_str().as_bytes()
+                    },
+                ])
+                .as_str()
+                .to_owned(),
+            },
+            dependencies,
         })
     }
 }
@@ -629,7 +675,7 @@ impl Provider for Bridge {
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let doc = snapshot
             .file_by_path(path)
             .ok_or("Repository editor source is unavailable")?;
@@ -675,6 +721,7 @@ impl Provider for Bridge {
             external.as_deref(),
             false,
         )
+        .map(|answer| answer.definitions)
     }
     fn references(
         &self,
@@ -727,5 +774,6 @@ impl Provider for Bridge {
             external.as_deref(),
             false,
         )
+        .map(|answer| answer.definitions)
     }
 }

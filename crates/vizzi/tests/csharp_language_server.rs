@@ -208,6 +208,8 @@ while True:
     if method == "textDocument/definition" and message["params"]["textDocument"]["uri"] == library_caller.as_uri():
         assert message["params"]["position"] == position(library_caller, "Read")
         send(id=message["id"], result=[{"uri":library_uri,"range":{"start":library_at}}])
+    elif method == "textDocument/definition" and message["params"]["textDocument"]["uri"] == (root / "BadMetadataCaller.cs").as_uri():
+        send(id=message["id"], result=[{"uri":library_uri,"range":{"start":{"line":0,"character":0}}}])
     elif method == "textDocument/definition" and message["params"]["textDocument"]["uri"] == overload_caller.as_uri():
         send(id=message["id"], result=[{"uri":overload_uri,"range":{"start":{"line":line,"character":code.index("Read")}}}
             for line,code in enumerate(overload_lines) if "Read" in code])
@@ -266,6 +268,10 @@ while True:
             "class OverloadCaller { static void Run() => Overloads.Read(0); }",
         ),
         (
+            "BadMetadataCaller.cs",
+            "class BadMetadataCaller { static int Run() => Entry.Read(); }",
+        ),
+        (
             "CallerDrift.cs",
             "class CallerDrift { static int Run() => Entry.Read(); }",
         ),
@@ -302,7 +308,7 @@ while True:
         root.path().into(),
         cache.path().join("semantic"),
         Configuration {
-            csharp_ls: Some(launcher_path),
+            csharp_ls: Some(launcher_path.clone()),
             ..Default::default()
         },
     )
@@ -430,6 +436,43 @@ while True:
         .unwrap();
     assert!(project_drift.locations.is_empty());
     assert_eq!(project_drift.outside, 1);
+    let matrix_provider = Servers::new(
+        root.path().into(),
+        cache.path().join("matrix"),
+        Configuration {
+            csharp_ls: Some(launcher_path),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let matrix_lookup = |path| {
+        let call = call_at(&project_only, path);
+        matrix_provider.repository_definition(
+            project_only.clone(),
+            path,
+            call.identifier.unwrap().start,
+        )
+    };
+    let overloads = matrix_lookup("OverloadCaller.cs").unwrap();
+    let invalid = matrix_lookup("BadMetadataCaller.cs").unwrap();
+    let drift = matrix_lookup("CallerDrift.cs");
+    assert_eq!(overloads.definitions.outside, 0, "{overloads:?}");
+    assert_eq!(overloads.dependencies.len(), 1, "{overloads:?}");
+    assert_eq!(
+        overloads.dependencies[0].target.column.label,
+        "Fixture.Library"
+    );
+    assert_eq!(invalid.definitions.outside, 1, "{invalid:?}");
+    assert!(invalid.dependencies.is_empty(), "{invalid:?}");
+    assert!(drift.unwrap_err().contains("differs from the capture"));
+    assert!(
+        matrix_provider
+            .dependencies()
+            .unwrap()
+            .sources()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

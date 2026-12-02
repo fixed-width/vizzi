@@ -1,6 +1,6 @@
 //! Opt-in rust-analyzer definitions over a private captured-source mirror.
 use crate::{
-    definitions::{self, Answer, Location, Provider},
+    definitions::{self, Answer, Location, Provider, RepositoryAnswer},
     lsp::Client,
 };
 use serde_json::json;
@@ -319,7 +319,7 @@ impl Provider for RustAnalyzer {
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let doc = snapshot
             .file_by_path(path)
             .filter(|doc| rust(doc))
@@ -475,6 +475,7 @@ impl Provider for RustAnalyzer {
             external.as_deref(),
             false,
         )
+        .map(|answer| answer.definitions)
     }
 }
 impl RustAnalyzer {
@@ -486,7 +487,7 @@ impl RustAnalyzer {
         byte: usize,
         external: Option<&crate::dependency_sources::Capture>,
         repository_only: bool,
-    ) -> Result<Answer, String> {
+    ) -> Result<RepositoryAnswer, String> {
         let mut state = self
             .state
             .lock()
@@ -517,11 +518,14 @@ impl RustAnalyzer {
                     locations: vec![],
                     outside: 1,
                     context,
-                });
+                }
+                .into());
             }
             workspace.open_external(&caller_path, caller, doc.version().as_str())?;
         }
         let mut locations = vec![];
+        let mut dependencies = vec![];
+        let mut dependency_budget = definitions::MATRIX_DEPENDENCIES_PER_LOOKUP;
         let mut outside = 0;
         let mut verified = vec![];
         let mut stable = false;
@@ -550,7 +554,18 @@ impl RustAnalyzer {
                     continue;
                 }
                 if repository_only {
-                    outside += 1;
+                    if path.starts_with(&self.root)
+                        || !definitions::admit_matrix_dependency(
+                            &mut dependencies,
+                            &mut dependency_budget,
+                            || {
+                                let input = crate::rust_dependencies::input(&path, &configuration)?;
+                                crate::dependency_sources::matrix_dependency(&input, position, None)
+                            },
+                        )
+                    {
+                        outside += 1;
+                    }
                     continue;
                 }
                 if let Ok(relative) = path.strip_prefix(&self.root) {
@@ -629,10 +644,13 @@ impl RustAnalyzer {
         }
         let context = workspace.context(snapshot);
         *state = Some(workspace);
-        Ok(Answer {
-            locations,
-            outside,
-            context,
+        Ok(RepositoryAnswer {
+            definitions: Answer {
+                locations,
+                outside,
+                context,
+            },
+            dependencies,
         })
     }
 }

@@ -1,6 +1,6 @@
 //! Bounded captured source admitted by native language providers, never browser paths.
 use crate::{
-    definitions::{Position, byte_offset},
+    definitions::{Position, RepositoryDependency, byte_offset},
     review_source::{DirectoryInput, ReadEntry, ReviewInput},
 };
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ use std::{
 use vizzi_core::{
     analysis::{Analyzer, Languages},
     comparison::{EntryKind, ReviewPath},
+    dependency_matrix::{ExternalColumn, ExternalTarget},
     model::{
         Analysis, CapturePolicyId, ContentId, Context, ContextId, Coverage, Document, Fact,
         Snapshot, WorkspaceId,
@@ -176,6 +177,99 @@ fn read(input: &Input) -> Result<Vec<u8>, String> {
     }
 }
 
+pub(crate) fn matrix_dependency(
+    input: &Input,
+    position: Position,
+    expected_text: Option<&str>,
+) -> Result<RepositoryDependency, String> {
+    if matches!(
+        input.package.as_str(),
+        "C/C++ source" | "Rust source" | "Ruby library source" | "Python source"
+    ) {
+        return Err("Dependency origin is unavailable".into());
+    }
+    let bytes = read(input)?;
+    let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+    if expected_text.is_some_and(|expected| expected != text) {
+        return Err("Dependency source differs from the provider's document".into());
+    }
+    byte_offset(text, position)?;
+    let manifest = input
+        .installation
+        .as_ref()
+        .map(|package| {
+            let actual = crate::ecmascript_dependencies::manifest_id(&input.root)?;
+            if actual != package.manifest {
+                return Err("Installed package metadata changed during lookup".to_owned());
+            }
+            Ok((input.root.clone(), actual))
+        })
+        .transpose()?;
+    let language = if vizzi_core::analysis::ECMASCRIPT_LANGUAGES.contains(&input.language.as_str())
+    {
+        "javascript"
+    } else {
+        &input.language
+    };
+    let origin = WorkspaceId::derive(&[
+        b"matrix-dependency-origin-v1",
+        input.root.as_os_str().as_encoded_bytes(),
+        language.as_bytes(),
+        input.package.as_bytes(),
+    ]);
+    Ok(RepositoryDependency {
+        target: ExternalTarget {
+            column: ExternalColumn {
+                id: origin.as_str().into(),
+                label: input.package.clone(),
+                version: input.version.clone(),
+                language: language.into(),
+            },
+            path: input.path.clone(),
+        },
+        manifest,
+    })
+}
+
+pub(crate) fn matrix_assembly(
+    snapshot: &Snapshot,
+    mirror: &Path,
+    configuration: &str,
+    uri: url::Url,
+    document: DecompiledDocument,
+    reported: &[Position],
+) -> Result<(RepositoryDependency, Vec<Position>), String> {
+    let input = decompiled_input(mirror, configuration, &document)?;
+    let source = build_capture(input, None, None, None, Some(uri), document.text.as_bytes())?;
+    let positions: Vec<_> = reported
+        .iter()
+        .copied()
+        .filter(|&position| source.decompiled_definition(position).is_some())
+        .collect();
+    if positions.is_empty() {
+        return Err("Decompiled position does not identify a captured declaration".into());
+    }
+    let origin = WorkspaceId::derive(&[
+        b"matrix-assembly-origin-v1",
+        snapshot.workspace().as_str().as_bytes(),
+        document.project.as_bytes(),
+        document.assembly.as_bytes(),
+    ]);
+    let dependency = RepositoryDependency {
+        target: ExternalTarget {
+            column: ExternalColumn {
+                id: origin.as_str().into(),
+                label: document.assembly,
+                version: None,
+                language: "csharp".into(),
+            },
+            path: document.path,
+        },
+        manifest: None,
+    };
+    Ok((dependency, positions))
+}
+
 pub(crate) fn open_archive(path: &Path) -> Result<fs::File, String> {
     #[cfg(unix)]
     let file = {
@@ -279,6 +373,29 @@ pub(crate) struct DecompiledDocument {
     pub path: String,
     pub assembly: String,
     pub text: String,
+}
+
+fn decompiled_input(
+    mirror: &Path,
+    configuration: &str,
+    document: &DecompiledDocument,
+) -> Result<Input, String> {
+    if document.text.len() > FILE_BYTES {
+        return Err("Decompiled source exceeds the dependency allowance".into());
+    }
+    let input = Input {
+        root: mirror.into(),
+        path: document.path.clone(),
+        language: "csharp".into(),
+        package: document.assembly.clone(),
+        version: None,
+        configuration: configuration.into(),
+        mirror_path: None,
+        installation: None,
+        archive: None,
+    };
+    validate_input(&input)?;
+    Ok(input)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -678,21 +795,7 @@ impl Catalog {
         positions: &[Position],
     ) -> Result<Arc<Capture>, String> {
         let bytes = document.text.as_bytes();
-        if bytes.len() > FILE_BYTES {
-            return Err("Decompiled source exceeds the dependency allowance".into());
-        }
-        let input = Input {
-            root: mirror.into(),
-            path: document.path,
-            language: "csharp".into(),
-            package: document.assembly,
-            version: None,
-            configuration: configuration.into(),
-            mirror_path: None,
-            installation: None,
-            archive: None,
-        };
-        validate_input(&input)?;
+        let input = decompiled_input(mirror, configuration, &document)?;
         let mut state = self
             .state
             .lock()
@@ -920,6 +1023,32 @@ mod tests {
             installation: None,
             archive: Some(ContentId::derive(&[contents])),
         }
+    }
+
+    #[test]
+    fn matrix_archive_origin_requires_matching_member_bytes_and_position() {
+        let root = tempfile::tempdir().unwrap();
+        let text = "class Helper {}";
+        let input = archive_input(root.path(), "Helper.java", text.as_bytes());
+        let position = Position {
+            line: 0,
+            character: 6,
+        };
+        let result = matrix_dependency(&input, position, Some(text)).unwrap();
+        assert_eq!(result.target.column.label, "helper.jar");
+        assert_eq!(result.target.path, "Helper.java");
+        assert!(matrix_dependency(&input, position, Some("class Other {}")).is_err());
+        assert!(
+            matrix_dependency(
+                &input,
+                Position {
+                    line: 1,
+                    character: 0
+                },
+                None
+            )
+            .is_err()
+        );
     }
 
     fn repository_caller(contents: &[u8]) -> ArchiveCaller {

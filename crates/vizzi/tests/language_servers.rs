@@ -1140,6 +1140,74 @@ fn managed_typescript_rechecks_reached_package_exports_when_the_manifest_changes
 
 #[test]
 #[cfg(unix)]
+fn typescript_matrix_invalidates_resolution_after_a_reached_package_manifest_edit() {
+    let Some(fixture) = TypeScriptFixture::new(&[
+        ("app.ts", "import { work } from 'edited-pkg'; work();"),
+        (
+            "node_modules/edited-pkg/package.json",
+            r#"{"name":"edited-pkg","version":"1.0.0","exports":"./old.ts"}"#,
+        ),
+        (
+            "node_modules/edited-pkg/old.ts",
+            "export function work() { return 1; }",
+        ),
+        (
+            "node_modules/edited-pkg/new.ts",
+            "export function work() { return 2; }",
+        ),
+    ]) else {
+        return;
+    };
+    let source = fixture
+        .snapshot
+        .file_by_path("app.ts")
+        .unwrap()
+        .resident_source()
+        .unwrap();
+    let position = source.find("edited-pkg").unwrap();
+    let describe = || {
+        fixture
+            .provider
+            .repository_definition(fixture.snapshot.clone(), "app.ts", position)
+            .unwrap()
+    };
+    let before = describe();
+    assert_eq!(before.dependencies[0].target.path, "old.ts");
+    let package = fixture
+        .directory
+        .path()
+        .join("project/node_modules/edited-pkg/package.json");
+    std::fs::write(
+        &package,
+        r#"{"name":"edited-pkg","version":"2.0.0","exports":"./new.ts"}"#,
+    )
+    .unwrap();
+    let after = describe();
+    assert_eq!(after.dependencies[0].target.path, "new.ts");
+    assert_eq!(
+        after.dependencies[0].target.column.version.as_deref(),
+        Some("2.0.0")
+    );
+    assert_ne!(before.definitions.context, after.definitions.context);
+    std::fs::write(
+        package,
+        r#"{"name":"edited-pkg","version":"2.0.0","exports":"./old.ts"}"#,
+    )
+    .unwrap();
+    assert_eq!(describe().dependencies[0].target.path, "old.ts");
+    assert!(
+        fixture
+            .provider
+            .dependencies()
+            .unwrap()
+            .sources()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn managed_typescript_restores_the_importing_project_for_package_references() {
     let Some(fixture) = TypeScriptFixture::new(&[
         (
@@ -1557,8 +1625,18 @@ fn ruby_reopens_changed_captures_and_verifies_definitions_and_references() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let executable = cache.path().join("peer");
+    let gem = cache.path().join("gems/verified-1.0/lib");
+    std::fs::create_dir_all(&gem).unwrap();
+    std::fs::write(gem.join("verified.rb"), "def process(value); value; end\n").unwrap();
+    std::fs::write(
+        gem.join("verified.rbs"),
+        "def process: (Integer) -> Integer\n",
+    )
+    .unwrap();
     std::fs::write(&executable,r#"#!/usr/bin/python3
 import json,sys
+from pathlib import Path
+gem=Path(__file__).resolve().parent / 'gems/verified-1.0/lib'
 opened={}
 def read():
     headers={}
@@ -1591,7 +1669,11 @@ while True:
     elif method=='textDocument/definition':
         uri=params['textDocument']['uri'];text=opened[uri]
         locations=[location(uri+'s','',0)]
-        if 'def process' in text:
+        if "require 'verified'" in text:
+            body=gem / 'verified.rb'
+            signature=gem / 'verified.rbs'
+            locations=[location(signature.as_uri(),'def process',4),location(body.as_uri(),'def process',4)]
+        elif 'def process' in text:
             locations.append(location(uri,text,text.index('process')))
         send({'id':request['id'],'result':locations})
     elif method=='textDocument/references':
@@ -1659,6 +1741,15 @@ while True:
             assert_eq!(reference.locations[0].position.line, line + 1);
         }
     }
+    let text = "require 'verified'\ndef run; process(1); end\n";
+    let captured = snapshot(&[("app.rb", "ruby", text)]);
+    let matrix = server
+        .repository_definition(captured, "app.rb", text.find("process").unwrap())
+        .unwrap();
+    assert_eq!(matrix.definitions.outside, 0, "{matrix:?}");
+    assert_eq!(matrix.dependencies.len(), 1, "{matrix:?}");
+    assert_eq!(matrix.dependencies[0].target.column.label, "verified-1.0");
+    assert!(server.dependencies().unwrap().sources().unwrap().is_empty());
 }
 
 #[test]

@@ -1394,7 +1394,8 @@ fn repository_definitions_keep_one_editor_context_across_files_and_count_externa
         let byte = source.find("Target").unwrap();
         let answer = provider
             .repository_definition(fixture.snapshot.clone(), path, byte)
-            .unwrap();
+            .unwrap()
+            .definitions;
         assert_eq!(answer.outside, 1);
         assert_eq!(answer.locations.len(), 1);
         assert_eq!(answer.locations[0].path, "Target.java");
@@ -1408,4 +1409,44 @@ fn repository_definitions_keep_one_editor_context_across_files_and_count_externa
         );
     }
     assert_eq!(contexts[0], contexts[1]);
+}
+
+#[test]
+fn repository_definition_reports_installed_package_origin_without_creating_a_capture() {
+    let mut fixture = Fixture::with_source("caller.ts", "import { run } from 'widget'; run();");
+    let package = fixture.root.join("node_modules/widget");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"widget","version":"1.2.3","types":"index.d.ts"}"#,
+    )
+    .unwrap();
+    let text = "export function run(): void;";
+    let path = package.join("index.d.ts");
+    fs::write(&path, text).unwrap();
+    fixture.recapture();
+    let provider = fixture.provider();
+    let response = json!({"version":1,"status":"ok","session":"matrix","epoch":0,"outside":0,
+        "locations":[{"path":path,"position":{"line":0,"character":16},"text":text}]});
+    let peer = Peer::start(&fixture, move |_| frame(response));
+    let answer = provider
+        .repository_definition(fixture.snapshot.clone(), "caller.ts", 21)
+        .unwrap();
+    peer.finish();
+    assert!(answer.definitions.locations.is_empty());
+    assert_eq!(answer.definitions.outside, 0);
+    let [dependency] = answer.dependencies.as_slice() else {
+        panic!("expected installed package metadata");
+    };
+    assert_eq!(dependency.target.column.label, "widget");
+    assert_eq!(dependency.target.column.version.as_deref(), Some("1.2.3"));
+    assert_eq!(dependency.target.path, "index.d.ts");
+    assert!(
+        provider
+            .dependencies()
+            .unwrap()
+            .sources()
+            .unwrap()
+            .is_empty()
+    );
 }

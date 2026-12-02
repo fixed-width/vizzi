@@ -6,6 +6,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
@@ -16,6 +17,7 @@ mod semantic;
 use references::{Rules, TargetMatch};
 
 const PAGE_SIZE: usize = 32;
+const EXTERNAL_COLUMNS: usize = 16;
 const MAX_PARSED_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -69,13 +71,35 @@ pub struct Axis<'a> {
     pub directory: bool,
 }
 
+/// One verified external package, library or source origin on the destination axis.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ExternalColumn {
+    /// Opaque identity of the provider-admitted origin.
+    pub id: String,
+    /// Display name of the package or library.
+    pub label: String,
+    /// Version when available from the provider's source metadata.
+    pub version: Option<String>,
+    /// Language family of the origin.
+    pub language: String,
+}
+
+/// A verified external location admitted for matrix evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExternalTarget {
+    /// Dependency origin used to group destinations.
+    pub column: ExternalColumn,
+    /// Member name relative to its origin.
+    pub path: String,
+}
+
 /// A located occurrence within the queried snapshot.
 #[derive(Debug, Serialize)]
 pub struct Evidence<'a> {
     /// Referencing path.
     pub source: &'a str,
     /// Captured target path.
-    pub target: &'a str,
+    pub target: Cow<'a, str>,
     /// Source file identity.
     pub file: &'a FileId,
     /// Captured document version.
@@ -125,7 +149,7 @@ pub struct Coverage {
     pub unmatched: usize,
     /// Written positions for which semantic lookup returned no captured destination.
     pub semantic_unmatched: usize,
-    /// Semantic destinations outside the captured repository.
+    /// External destinations without a verified, displayed matrix column.
     pub external: usize,
     /// Semantic positions for which the provider could not answer.
     pub unavailable: usize,
@@ -142,6 +166,8 @@ pub struct Matrix<'a> {
     pub snapshot: &'a SnapshotId,
     /// Path-ordered axes on the selected page.
     pub axes: Vec<Axis<'a>>,
+    /// Destination-only columns indexed immediately after the repository axes.
+    pub external_columns: Vec<ExternalColumn>,
     /// Dependency-first ordering of the same axes.
     pub order: Vec<usize>,
     /// Populated cells, indexed into the path order.
@@ -165,7 +191,14 @@ pub enum SemanticTarget {
         /// Provider and project context for the result.
         context: String,
     },
-    /// Reported destinations lie outside the snapshot.
+    /// Unique, verified destination in an external origin.
+    NamedExternal {
+        /// External origin and reported member.
+        target: ExternalTarget,
+        /// Provider and project context for the result.
+        context: String,
+    },
+    /// Reported destinations lie outside the snapshot and have no verified origin.
     External,
     /// Competing destinations could not be resolved to one captured file.
     Ambiguous,
@@ -225,6 +258,11 @@ pub fn project_with_semantics<'a>(
         .map(|(index, axis)| (axis.label, index))
         .collect();
     let mut cells = BTreeMap::<(usize, usize), Cell>::new();
+    let mut external_columns: Vec<ExternalColumn> = Vec::new();
+    let column_of = |target: &str| {
+        let label = immediate_label(target.strip_prefix(&prefix)?);
+        positions.get(label).copied()
+    };
     let mut coverage = BTreeMap::<&str, Coverage>::new();
     let mut parser = Parser::new();
     let mut lexical_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
@@ -263,15 +301,13 @@ pub fn project_with_semantics<'a>(
             let mut scanned = false;
             let mut verified = BTreeSet::new();
             let mut admit = |coverage: &mut Coverage,
-                             target: &'a str,
+                             column: Option<usize>,
+                             target: Cow<'a, str>,
                              kind,
                              span,
                              written,
                              semantic_context| {
-                let Some(column) = target.strip_prefix(&prefix).and_then(|relative| {
-                    let label = immediate_label(relative);
-                    positions.get(label).copied()
-                }) else {
+                let Some(column) = column else {
                     coverage.outside += 1;
                     return;
                 };
@@ -317,13 +353,32 @@ pub fn project_with_semantics<'a>(
                                         verified.insert((site.span.start, site.span.end));
                                         admit(
                                             coverage,
-                                            target.path(),
+                                            column_of(target.path()),
+                                            Cow::Borrowed(target.path()),
                                             site.kind,
                                             site.span,
                                             written,
                                             Some(context),
                                         );
                                     }
+                                } else {
+                                    coverage.external += 1;
+                                }
+                            }
+                            SemanticTarget::NamedExternal { target, context } => {
+                                verified.insert((site.span.start, site.span.end));
+                                if let Some(slot) =
+                                    external_slot(&mut external_columns, target.column)
+                                {
+                                    admit(
+                                        coverage,
+                                        Some(axes.len() + slot),
+                                        Cow::Owned(target.path),
+                                        site.kind,
+                                        site.span,
+                                        written,
+                                        Some(context),
+                                    );
                                 } else {
                                     coverage.external += 1;
                                 }
@@ -355,7 +410,8 @@ pub fn project_with_semantics<'a>(
                         match reference.captured_target(snapshot, doc.path()) {
                             TargetMatch::Matched(target) => admit(
                                 coverage,
-                                target,
+                                column_of(target),
+                                Cow::Borrowed(target),
                                 reference.kind,
                                 reference.span,
                                 reference.spelling,
@@ -381,9 +437,11 @@ pub fn project_with_semantics<'a>(
     }
     let mut cells: Vec<_> = cells.into_values().collect();
     let order = dependencies_first(axes.len(), &mut cells);
+    let external_columns = sort_external_columns(axes.len(), external_columns, &mut cells);
     Ok(Matrix {
         snapshot: snapshot.id(),
         axes,
+        external_columns,
         order,
         cells,
         coverage,
@@ -391,6 +449,46 @@ pub fn project_with_semantics<'a>(
         offset,
         page_size: PAGE_SIZE,
     })
+}
+
+fn external_slot(columns: &mut Vec<ExternalColumn>, column: ExternalColumn) -> Option<usize> {
+    if let Some(slot) = columns.iter().position(|known| known.id == column.id) {
+        return Some(slot);
+    }
+    if columns.len() >= EXTERNAL_COLUMNS {
+        return None;
+    }
+    let slot = columns.len();
+    columns.push(column);
+    Some(slot)
+}
+
+fn sort_external_columns(
+    repository_columns: usize,
+    external: Vec<ExternalColumn>,
+    cells: &mut [Cell<'_>],
+) -> Vec<ExternalColumn> {
+    let mut indexed: Vec<_> = external.into_iter().enumerate().collect();
+    indexed.sort_unstable_by(|(_, left), (_, right)| {
+        (&left.label, &left.version, &left.language, &left.id).cmp(&(
+            &right.label,
+            &right.version,
+            &right.language,
+            &right.id,
+        ))
+    });
+    let mut slots = vec![0; indexed.len()];
+    for (new, (old, _)) in indexed.iter().enumerate() {
+        slots[*old] = new;
+    }
+    for cell in cells
+        .iter_mut()
+        .filter(|cell| cell.column >= repository_columns)
+    {
+        cell.column = repository_columns + slots[cell.column - repository_columns];
+    }
+    cells.sort_unstable_by_key(|cell| (cell.row, cell.column));
+    indexed.into_iter().map(|(_, column)| column).collect()
 }
 
 fn admit_source((files, bytes): &mut (usize, usize), size: usize) -> bool {
@@ -464,7 +562,7 @@ fn immediate_label(path: &str) -> &str {
 
 fn dependencies_first(size: usize, cells: &mut [Cell<'_>]) -> Vec<usize> {
     let mut reaches = [0_u32; PAGE_SIZE];
-    for cell in cells.iter() {
+    for cell in cells.iter().filter(|cell| cell.column < size) {
         reaches[cell.row] |= 1 << cell.column;
     }
     for via in 0..size {
@@ -476,7 +574,9 @@ fn dependencies_first(size: usize, cells: &mut [Cell<'_>]) -> Vec<usize> {
         }
     }
     for cell in cells {
-        cell.cycle = cell.row != cell.column && reaches[cell.column] & (1 << cell.row) != 0;
+        cell.cycle = cell.column < size
+            && cell.row != cell.column
+            && reaches[cell.column] & (1 << cell.row) != 0;
     }
     let mut components = Vec::<(u32, u32)>::new();
     let mut assigned = 0;

@@ -38,6 +38,9 @@ try {
       'tsconfig.json': '{"compilerOptions":{"paths":{"@lib/*":["./lib/*"]}}}',
       'web/entry.ts': "import './local.ts'; import { handle } from '@lib/service'; handle();",
       'web/local.ts': '',
+      'web/package.ts': "import { widgetCall } from 'widget'; widgetCall();",
+      'node_modules/widget/package.json': '{"name":"widget","version":"1.2.3","types":"index.d.ts"}',
+      'node_modules/widget/index.d.ts': 'export function widgetCall(): void;',
       'slow/Slow.cs': 'class Slow { SlowService field; }',
     },
   });
@@ -70,6 +73,24 @@ try {
   const webFallback = data.cells.find(cell => data.axes[cell.row].label === 'web' && cell.row === cell.column);
   assert.deepEqual(webFallback.kinds, { ecma_import: 1 });
   assert.equal(data.coverage.typescript.semantic_unmatched, 1);
+  const origin = data.external_columns.find(item => item.label === 'widget');
+  assert.equal(origin.version, '1.2.3');
+  const packageColumn = data.axes.length + data.external_columns.indexOf(origin);
+  const packageCell = data.cells.find(cell => cell.column === packageColumn);
+  assert.equal(data.axes[packageCell.row].label, 'web');
+  assert.deepEqual(packageCell.kinds, { resolved_import: 1, resolved_call: 1 });
+  assert.ok(packageCell.evidence.every(item => item.target === 'index.d.ts'));
+  assert.equal(packageCell.cycle, false);
+  assert.equal(data.order.includes(packageColumn), false);
+  const matrixTable = page.getByRole('table', { name: 'References from row to column' });
+  await matrixTable.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).waitFor();
+  assert.equal(await matrixTable.getByRole('rowheader', { name: /widget/ }).count(), 0);
+  await matrixTable.getByRole('button', { name: 'web → widget 1.2.3, 2 references' }).click();
+  await page.locator('#evidence-list').getByText('Target file: index.d.ts', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'web/package.ts:1', exact: true }).first().click();
+  await page.locator('.reference-line').getByText("from 'widget'", { exact: false }).waitFor();
+  await page.getByLabel('Order').selectOption('dependencies');
+  assert.equal(await matrixTable.locator('thead th').last().getAttribute('aria-label'), 'widget 1.2.3, external dependency');
   const originalCell = page.getByRole('button', { name: 'app → lib, 5 references' });
   await originalCell.click();
   await page.locator('#evidence-list').getByText('C# call, language-server definition', { exact: true }).waitFor();
@@ -114,7 +135,7 @@ try {
   assert.equal(updated.status(), 200);
   assert.notEqual((await updated.json()).snapshot, data.snapshot);
 
-  console.log('Semantic matrix: configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
+  console.log('Semantic matrix: destination-only packages, configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
 } finally {
   await writeFile(join(tools, 'release'), '');
   await chrome?.close();

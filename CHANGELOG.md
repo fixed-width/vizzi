@@ -12,6 +12,8 @@ remains in Git and the project documentation.
   language coverage and links to the source behind each populated cell.
 - Resolve Java and C# type and call dependencies in the matrix through a configured
   language server or an editor-shared provider.
+- Show verified external packages and libraries as destination columns in the
+  dependency matrix, with evidence linked to the referring workspace line.
 - Use configured providers for Rust, Python, Ruby, C/C++, and JavaScript/TypeScript
   matrix evidence, including TypeScript aliases and compiler-resolved includes.
 - Browse C# source with syntax coloring, declaration outlines, and entry-point landmarks.

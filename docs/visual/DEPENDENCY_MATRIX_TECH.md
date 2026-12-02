@@ -8,8 +8,9 @@ by [Sangal et al.](https://groups.csail.mit.edu/sdg/pubs/2005/oopsla05-dsm.pdf).
 
 The portable projector consumes a single immutable `Snapshot`. Each language supplies
 syntax recognition and a deliberately restricted rule for mapping the written reference
-to paths. The common pipeline admits only captured targets and retains kind, written
-text, path, line, file ID and version. It builds sparse cells and keeps ordering and
+to paths. The common pipeline links captured workspace references to captured files
+or verified external origins. Evidence retains kind, spelling, source path, line,
+file ID and version. It builds sparse cells and keeps ordering and
 grouping independent of evidence identity. Directory membership comes from captured
 paths.
 
@@ -31,7 +32,8 @@ unresolved provider positions. Each rule preserves evidence without changing mat
 grouping or source navigation. Java import names and C# generic names can still
 be queried when parser recovery leaves their anchors intact. The file remains partial.
 
-A page has at most 32 axes. Lexical and semantic parsing each admit up to 1,024
+A page has at most 32 repository axes and 16 additional external columns. Lexical
+and semantic parsing each admit up to 1,024
 source files and 8 MiB per query, with a 256 KiB limit per file. It considers at most 128 recognized references per
 file and retains at most 12 source samples per cell, with a first sample guaranteed
 for each populated cell and a shared allowance of 1,024 additional samples. Coverage
@@ -82,9 +84,8 @@ same-frame source links. A separate fixture retries a failed index-start request
 The portable projector selects bounded written type and call positions. The native
 host resolves them using the configured provider's captured-source definition seam.
 Native providers verify the snapshot and return repository locations through their
-ordinary semantic transport. The matrix query uses a repository-only lookup, so a
-reported archive, virtual or dependency location contributes to coverage without
-admitting source. Evidence retains the provider context from the lookup. If the
+ordinary semantic transport. The matrix requests external origin metadata alongside
+repository definitions. Evidence retains the provider context from the lookup. If the
 provider context shifts for a backend session during a query, the host rejects the
 projection. C and C++ share this check when they use the same clangd session.
 Request limits remain per language.
@@ -135,3 +136,41 @@ Rust-analyzer verified an external module inside an inline module and a grouped
 `self` import. Java and C# fixtures checked intact anchors in partial parses.
 Native presubmit and the mixed-provider Chromium checks passed. The focused mutation
 run caught all four mutations.
+
+
+## External destination columns
+
+The native providers reuse dependency admission rules to verify a local package
+file, attached Java archive member or managed C# metadata document. Matrix lookups
+retain a relative target name and an opaque origin descriptor. They leave the
+dependency capture catalog and workspace index untouched. Each lookup inspects up
+to four external destinations. C# positions in the same decompiled document share
+one lookup and one slot. Admitted positions identify exact declarations, and the
+mirrored caller and owning project are checked after metadata retrieval. Ruby gem
+bodies take precedence over RBS signatures.
+
+The provider retains matrix-reached JavaScript and TypeScript manifest fingerprints
+for workspace reuse checks. An edit rebuilds resolution before the next lookup.
+Newly reached manifests do not change the active context during a matrix query.
+The matrix rechecks them again before publishing.
+
+The projector appends up to 16 verified external origins after the repository columns
+and sorts them by label, version, language and identity. Separate installations
+retain distinct identities even when labels and versions match. The repository
+ordering and cycle detector use only repository edges. Targets without a verified
+origin, including generic source origins, and external columns beyond the limit
+remain in Coverage. Ambiguous repository or dependency locations keep the existing
+ambiguity rule.
+
+Chromium checked the destination-only package header, stable order and referring
+source preview. Installed tsc, rust-analyzer and csharp-ls verified npm package,
+Cargo crate and .NET assembly columns. The archive fixture checked exact member
+bytes and source positions. JDT LS 1.9.0 left the attached Java target unplaced
+in the live test, and the same attachment failure reproduced on the pre-change
+revision. Native presubmit passed and four focused mutations were caught.
+
+Review regressions checked an in-place TypeScript export edit at both changed and
+unchanged package versions, Ruby gem bodies reported with signatures, and a C#
+metadata document with eight overload positions. The C# fixture also checked an
+in-bounds position outside any declaration and caller drift during metadata
+retrieval. Matrix-only queries kept the dependency source catalog empty.
