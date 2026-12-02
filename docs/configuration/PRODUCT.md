@@ -12,9 +12,11 @@ providers so Vizzi does not need a second language-server process.
 
 ## Behaviour
 
-1. `vizzi --config FILE` loads one explicitly selected TOML file. No file is loaded
-   implicitly from an inspected repository. Existing launches without this option
-   retain their defaults. Files are read once at startup; changes require a restart.
+1. `vizzi --config FILE` loads one explicitly selected TOML file. Otherwise, Vizzi
+   selects the nearest `vizzi.toml` from the current directory through the Git checkout
+   root. Outside Git or with invalid checkout metadata, only the current directory is checked.
+   With no matching file,
+   Vizzi uses its defaults. Files are read once at startup. Changes require a restart.
 2. File keys use the existing long option names, without `--`. Language-server options
    occupy `[language-servers]`. Diagnostic modes remain command-line-only. Unknown keys,
    wrong types, unreadable/oversized files and invalid effective settings fail startup
@@ -22,14 +24,17 @@ providers so Vizzi does not need a second language-server process.
 3. Explicit command-line values override file values. Repeating a source-selection
    option appends command-line rules to the corresponding file rules. Existing policy
    specificity and conflicts still apply; ordering never changes language precedence.
-4. File paths resolve relative to the file's directory. Source-selection scopes remain
+4. File paths resolve relative to the file's directory. Discovery uses the current
+   directory even when `--root` is supplied. With no root configured or passed, Vizzi
+   inspects the current directory. Source-selection scopes remain
    relative to the selected source root. Bare executable names use PATH; executable
    paths containing directory components resolve relative to the file. CLI paths retain
    their current-directory interpretation. No shell or environment expansion is done.
 5. Help remains available without reading the configuration or creating storage.
-6. `--vscode-connection FILE` or `language-servers.vscode-connection` selects editor
-   analysis instead of Vizzi-managed servers. Combining the two ownership modes is an
-   error. No connection attempt or server process is needed for `--once` capture.
+6. File-based `[language-servers]` and `editor-code` settings take effect when
+   `--config` selects the file. The `--vscode-connection` flag replaces the file's
+   provider settings. Combining editor and managed modes in the effective configuration
+   is an error. No connection attempt or server process is needed for `--once` capture.
 7. The VS Code plugin offers an explicit **Vizzi: Share Language Providers (Advanced)** command,
    selects one local workspace folder, and displays its connection file and launch
    command. It requires a trusted local workspace. Different roots get independent
@@ -79,9 +84,9 @@ required for the default launch.
   are shown only by **Share Language Providers (Advanced)**, which points to Open Workspace
   as the automatic setup path. A project's connection path stays stable within a profile;
   its session credentials are refreshed when sharing restarts.
-- An optional `vizzi.toml` in the selected project root supplies launch settings when
-  the user invokes Open Workspace. The selected root and shared editor connection take
-  precedence. Native CLI launches still select configuration explicitly with `--config`.
+- An optional `vizzi.toml` supplies launch settings when the user invokes Open Workspace.
+  The launcher starts in the selected project root and explicitly selects its config if
+  present. The selected root and shared editor connection take precedence.
 - Reopening the same project reuses the extension-owned native process. Changing projects,
   stopping the workspace or deactivating the extension closes the owned process.
   Stopping sharing alone retains the existing native process and its source views.
@@ -104,8 +109,9 @@ browser storage profiles.
 
 `:VizziOpen` starts Vizzi for Neovim's current working directory or an explicitly
 selected directory, then opens the browser workspace. An explicit user configuration
-can select the Vizzi executable and a native TOML file. Launches without a TOML file
-select an available port so independent Neovim sessions can inspect the same project.
+can select the Vizzi executable and a native TOML file. When the plugin leaves file
+selection to native discovery, it requests an available port so independent Neovim
+sessions can inspect the same project.
 
 Each Neovim instance owns one native workspace. Reopening the same project reuses
 its process and browser address. The **Editor** action returns to the Neovim split

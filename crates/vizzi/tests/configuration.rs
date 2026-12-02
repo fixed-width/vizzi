@@ -1,5 +1,186 @@
 //! Persisted launch settings are tested through the executable's public interface.
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
+
+fn capture(cwd: &Path, cache: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(cwd)
+        .args(["--once", "--cache"])
+        .arg(cache)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            git.env_remove(key);
+        }
+    }
+    let output = git
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn discovers_the_nearest_config_up_to_the_checkout_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("checkout");
+    let package = root.join("package");
+    let cwd = package.join("src");
+    let cache = temp.path().join("cache");
+    fs::create_dir_all(&cwd).unwrap();
+    git(&root, &["init"]);
+    fs::write(package.join("package.py"), "def pkg(): pass\n").unwrap();
+    fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
+
+    for directory in [&root, &package, &cwd] {
+        fs::write(directory.join("vizzi.toml"), "root = '.'\n").unwrap();
+        let status = capture(&cwd, &cache, &[]);
+        assert_eq!(
+            status["name"],
+            directory.canonicalize().unwrap().to_str().unwrap()
+        );
+    }
+    let status = capture(&cwd, &cache, &["--root", ".."]);
+    assert_eq!(
+        status["name"],
+        package.canonicalize().unwrap().to_str().unwrap()
+    );
+    #[cfg(unix)]
+    {
+        fs::remove_file(cwd.join("vizzi.toml")).unwrap();
+        fs::remove_file(package.join("vizzi.toml")).unwrap();
+        let metadata = temp.path().join("metadata");
+        fs::rename(root.join(".git"), &metadata).unwrap();
+        std::os::unix::fs::symlink(&metadata, root.join(".git")).unwrap();
+        let status = capture(&cwd, &cache, &[]);
+        assert_eq!(
+            status["name"],
+            root.canonicalize().unwrap().to_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn discovery_does_not_inherit_settings_across_a_worktree_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().join("parent");
+    let worktree = parent.join("worktree");
+    let cwd = worktree.join("src");
+    let cache = temp.path().join("cache");
+    fs::create_dir(&parent).unwrap();
+    git(&parent, &["init"]);
+    git(&parent, &["commit", "--allow-empty", "-m", "Fixture"]);
+    git(&parent, &["worktree", "add", "--detach", "worktree"]);
+    fs::create_dir_all(&cwd).unwrap();
+    fs::write(parent.join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(
+        worktree.join(".git"),
+        "gitdir: ../.git/worktrees/worktree\r\n",
+    )
+    .unwrap();
+    fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
+
+    let status = capture(&cwd, &cache, &[]);
+    assert_eq!(
+        status["name"],
+        cwd.canonicalize().unwrap().to_str().unwrap()
+    );
+    fs::write(worktree.join("vizzi.toml"), "root = '.'\n").unwrap();
+    let status = capture(&cwd, &cache, &[]);
+    assert_eq!(
+        status["name"],
+        worktree.canonicalize().unwrap().to_str().unwrap()
+    );
+}
+
+#[test]
+fn stale_gitfiles_do_not_enable_parent_config_discovery() {
+    let temp = tempfile::tempdir().unwrap();
+    git(temp.path(), &["init"]);
+    let worktree = temp.path().join("broken");
+    let cwd = worktree.join("src");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::write(worktree.join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(temp.path().join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
+    let metadata = temp.path().join("metadata");
+    fs::create_dir_all(metadata.join("objects")).unwrap();
+    fs::write(metadata.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let cache = temp.path().join("cache");
+    let marker = worktree.join(".git");
+    let assert_current_only = || {
+        let status = capture(&cwd, &cache, &[]);
+        assert_eq!(
+            status["name"],
+            cwd.canonicalize().unwrap().to_str().unwrap()
+        );
+    };
+    fs::write(&marker, "gitdir: ../removed\n").unwrap();
+    assert_current_only();
+    fs::write(&marker, "gitdir: ../metadata\n").unwrap();
+    assert_current_only();
+    fs::rename(metadata.join("objects"), metadata.join("refs")).unwrap();
+    assert_current_only();
+    #[cfg(unix)]
+    {
+        fs::remove_file(&marker).unwrap();
+        std::os::unix::fs::symlink(metadata.join("missing"), &marker).unwrap();
+        assert_current_only();
+    }
+}
+
+#[test]
+fn outside_git_discovery_checks_only_the_current_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("source");
+    let cache = temp.path().join("cache");
+    fs::create_dir(&cwd).unwrap();
+    fs::create_dir(temp.path().join(".git")).unwrap();
+    fs::write(temp.path().join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
+    assert_eq!(capture(&cwd, &cache, &[])["measurements"]["files"], 1);
+    fs::remove_dir(temp.path().join(".git")).unwrap();
+    fs::write(temp.path().join(".git"), "not a gitfile\n").unwrap();
+    assert_eq!(capture(&cwd, &cache, &[])["measurements"]["files"], 1);
+
+    fs::write(
+        cwd.join("vizzi.toml"),
+        "exclude-source = ['source.py', 'vizzi.toml']\n",
+    )
+    .unwrap();
+    assert_eq!(capture(&cwd, &cache, &[])["measurements"]["files"], 0);
+}
 
 #[test]
 fn config_paths_and_cli_overrides_control_capture() {
@@ -191,7 +372,7 @@ fn file_and_cli_source_selection_rules_are_combined() {
 }
 
 #[test]
-fn editor_configuration_is_lazy_and_never_reads_repository_settings_implicitly() {
+fn explicit_editor_config_skips_discovery_and_connects_lazily() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");
     fs::create_dir(&root).unwrap();
@@ -200,16 +381,40 @@ fn editor_configuration_is_lazy_and_never_reads_repository_settings_implicitly()
     let config = temp.path().join("vizzi.toml");
     fs::write(
         &config,
-        "root = 'project'\ncache = 'cache'\n[language-servers]\nvscode-connection = 'missing.json'",
+        "root = 'project'\ncache = 'cache'\nexclude-source = ['vizzi.toml']\n[language-servers]\nvscode-connection = 'missing.json'",
     )
     .unwrap();
-    for args in [vec!["--config", config.to_str().unwrap()], vec![]] {
+    let cache = temp.path().join("cache");
+    let status = capture(&root, &cache, &["--config", config.to_str().unwrap()]);
+    assert_eq!(status["measurements"]["files"], 1);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(&root)
+        .args(["--once", "--cache"])
+        .arg(cache)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("vizzi.toml"));
+}
+
+#[test]
+fn cli_editor_connection_overrides_the_files_provider_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("source.py"), "def src(): pass\n").unwrap();
+    fs::write(
+        root.join("vizzi.toml"),
+        "exclude-source = ['vizzi.toml']\n[language-servers]\npyright = './pyright'\npython-path = './python'\n",
+    )
+    .unwrap();
+    for selection in [&[][..], &["--config", "vizzi.toml"][..]] {
         let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
             .current_dir(&root)
-            .args(args)
-            .arg("--cache")
+            .args(selection)
+            .args(["--once", "--vscode-connection", "missing.json", "--cache"])
             .arg(temp.path().join("cache"))
-            .arg("--once")
             .output()
             .unwrap();
         assert!(
@@ -217,5 +422,104 @@ fn editor_configuration_is_lazy_and_never_reads_repository_settings_implicitly()
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        assert!(output.stderr.is_empty());
+        let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(status["measurements"]["files"], 1);
+    }
+}
+
+#[test]
+fn discovery_rejects_non_regular_config_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("vizzi.toml")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(temp.path())
+        .arg("--once")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("configuration must be a regular file")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_reports_an_inaccessible_config_location() {
+    use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let config = root.join("vizzi.toml");
+    fs::write(&config, "workers = 1\n").unwrap();
+    let output = Command::new("sh")
+        .current_dir(&root)
+        .args([
+            "-c",
+            "chmod 600 . && exec \"$1\" --once --cache \"$2\"",
+            "vizzi-test",
+        ])
+        .arg(env!("CARGO_BIN_EXE_vizzi"))
+        .arg(temp.path().join("cache"))
+        .output()
+        .unwrap();
+    let permission_check = config.symlink_metadata();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    if permission_check.is_err_and(|error| error.kind() == ErrorKind::PermissionDenied) {
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Cannot find config"));
+    }
+}
+
+#[test]
+fn file_based_language_servers_require_explicit_selection() {
+    use std::{io::Write, process::Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("vizzi.toml"),
+        "[language-servers]\ntypescript-server = './tools/tsc'\n",
+    )
+    .unwrap();
+
+    for (args, enabled) in [
+        (&[][..], false),
+        (&["--config", "vizzi.toml"][..], true),
+        (&["--typescript-server", "tsc"][..], true),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+            .current_dir(&root)
+            .args(args)
+            .args(["--stdio", "--cache"])
+            .arg(temp.path().join("cache"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"{\"id\":1,\"uri\":\"/api/structure\"}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("use --config to enable tool settings"),
+            !args.contains(&"--config")
+        );
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let capabilities: serde_json::Value =
+            serde_json::from_str(response["body"].as_str().unwrap()).unwrap();
+        assert_eq!(capabilities["definition_provider"], enabled, "{args:?}");
     }
 }

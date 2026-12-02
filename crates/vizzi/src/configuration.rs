@@ -1,14 +1,17 @@
-//! Native launch settings: an explicit file layer followed by command-line overrides.
+//! Native launch settings and command-line overrides.
 use serde::Deserialize;
+#[cfg(unix)]
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 use std::{
-    fs::File,
-    io::Read,
+    fs::{self, File},
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 use vizzi::language_servers::Configuration;
 use vizzi_core::policy::{Assignment, FamilyLanguage, PolicyConfig};
 
 const FILE_BYTES: u64 = 1024 * 1024;
+const GIT_PATH_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -55,6 +58,101 @@ impl Default for Options {
         }
     }
 }
+
+fn config_in(directory: &Path) -> Result<Option<PathBuf>, String> {
+    let candidate = directory.join("vizzi.toml");
+    match fs::symlink_metadata(&candidate) {
+        Ok(_) => Ok(Some(candidate)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!(
+            "Cannot find config {}: {error}",
+            candidate.display()
+        )),
+    }
+}
+
+fn git_path(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
+    if !file.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(file)
+        .ok()?
+        .take(GIT_PATH_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > GIT_PATH_BYTES {
+        return None;
+    }
+    let target = bytes.strip_prefix(prefix)?;
+    let end = target
+        .iter()
+        .rposition(|byte| !matches!(byte, b'\r' | b'\n'))?
+        + 1;
+    let target = &target[..end];
+    if target.contains(&0) {
+        return None;
+    }
+    #[cfg(unix)]
+    let target = OsStr::from_bytes(target);
+    #[cfg(not(unix))]
+    let target = std::str::from_utf8(target).ok()?;
+    Some(file.parent()?.join(target))
+}
+
+fn git_directory(directory: &Path) -> bool {
+    if !directory.join("HEAD").is_file() {
+        return false;
+    }
+    let common_file = directory.join("commondir");
+    let common = match fs::symlink_metadata(&common_file) {
+        Ok(_) => git_path(&common_file, b""),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(directory.to_path_buf()),
+        Err(_) => None,
+    };
+    common.is_some_and(|path| path.join("objects").is_dir() && path.join("refs").is_dir())
+}
+
+fn checkout_root(cwd: &Path) -> Option<&Path> {
+    for directory in cwd.ancestors() {
+        let marker = directory.join(".git");
+        let metadata = match fs::symlink_metadata(&marker) {
+            Ok(metadata) if metadata.is_symlink() => fs::metadata(&marker).ok()?,
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if metadata.is_dir() {
+            return git_directory(&marker).then_some(directory);
+        }
+        return git_path(&marker, b"gitdir: ")
+            .filter(|target| git_directory(target))
+            .map(|_| directory);
+    }
+    None
+}
+
+fn discover_config() -> Result<Option<PathBuf>, String> {
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("Cannot determine current directory: {e}"))?;
+    if let Some(file) = config_in(&cwd)? {
+        return Ok(Some(file));
+    }
+    let Some(root) = checkout_root(&cwd) else {
+        return Ok(None);
+    };
+    for directory in cwd
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+    {
+        if let Some(file) = config_in(directory)? {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
 fn path(base: &Path, value: &mut PathBuf) {
     if value.is_relative() {
         *value = base.join(&*value);
@@ -65,14 +163,15 @@ fn executable(base: &Path, value: &mut PathBuf) {
         path(base, value);
     }
 }
+
 impl Options {
     fn from_file(file: &Path) -> Result<Self, String> {
         let file = std::path::absolute(file).map_err(|e| e.to_string())?;
         let read = || -> Result<Self, Box<dyn std::error::Error>> {
-            let input = File::open(&file)?;
-            if !input.metadata()?.is_file() {
+            if !fs::metadata(&file)?.is_file() {
                 return Err("configuration must be a regular file".into());
             }
+            let input = File::open(&file)?;
             let mut text = String::new();
             input.take(FILE_BYTES + 1).read_to_string(&mut text)?;
             if text.len() as u64 > FILE_BYTES {
@@ -115,6 +214,23 @@ impl Options {
         executable(base, &mut options.editor_code);
         Ok(options)
     }
+
+    fn from_discovered_file(file: &Path, editor_providers: bool) -> Result<Self, String> {
+        let mut options = Self::from_file(file)?;
+        let defaults = Self::default();
+        if options.editor_code != defaults.editor_code
+            || (!editor_providers && options.language_servers != defaults.language_servers)
+        {
+            eprintln!(
+                "Vizzi: use --config to enable tool settings from {}",
+                file.display()
+            );
+        }
+        options.editor_code = defaults.editor_code;
+        options.language_servers = defaults.language_servers;
+        Ok(options)
+    }
+
     pub fn policy(&self) -> Result<PolicyConfig, String> {
         let assignments = self
             .syntax_language
@@ -210,10 +326,19 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             overrides.push((argument, value));
         }
     }
-    let mut options = match config {
-        Some(file) => Options::from_file(&file)?,
-        None => Options::default(),
+    let editor_providers = overrides
+        .iter()
+        .any(|(argument, _)| argument == "--vscode-connection");
+    let mut options = if let Some(file) = config {
+        Options::from_file(&file)?
+    } else if let Some(file) = discover_config()? {
+        Options::from_discovered_file(&file, editor_providers)?
+    } else {
+        Options::default()
     };
+    if editor_providers {
+        options.language_servers = Configuration::default();
+    }
     for (argument, value) in overrides {
         let invalid = |e| format!("Invalid {argument}: {e}");
         match argument.as_str() {
@@ -278,6 +403,34 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gitfiles_are_read_up_to_the_size_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join(".git");
+        let mut contents = b"gitdir: metadata".to_vec();
+        contents.resize(1024 * 1024, b'\n');
+        fs::write(&file, &contents).unwrap();
+        assert_eq!(
+            git_path(&file, b"gitdir: "),
+            Some(temp.path().join("metadata"))
+        );
+        contents.push(b'\n');
+        fs::write(&file, &contents).unwrap();
+        assert_eq!(git_path(&file, b"gitdir: "), None);
+    }
+
+    #[test]
+    fn discovery_keeps_the_default_editor_executable() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("vizzi.toml");
+        fs::write(&file, "editor-code = './custom-editor'\nworkers = 2\n").unwrap();
+        let discovered = Options::from_discovered_file(&file, false).unwrap();
+        assert_eq!(discovered.editor_code, Path::new("code"));
+        assert_eq!(discovered.workers, 2);
+        let explicit = Options::from_file(&file).unwrap();
+        assert_eq!(explicit.editor_code, temp.path().join("custom-editor"));
+    }
 
     fn load_args(arguments: &[&str]) -> Options {
         let Invocation::Launch(options) =

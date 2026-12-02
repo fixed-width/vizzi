@@ -17,7 +17,7 @@ and launch examples without starting the server or creating cache data.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--config FILE` | None | Load TOML launch settings. CLI values override file values; source-rule lists append. See [configuration files](configuration.md). |
+| `--config FILE` | Nearest `vizzi.toml` through the Git checkout root | Select a file explicitly and enable its tool settings. CLI values override file values. Source-rule lists append. See [configuration files](configuration.md). |
 | `--root DIR` | Current directory | Directory to inspect, without searching parent directories for a repository. Git review uses a repository root; Rust semantic navigation uses a Cargo project/workspace. |
 | `--cache DIR` | Platform user cache, scoped to the source root | Override the cache directory. Must be outside the inspected root, including through symlinks. See [cache locations](storage.md#cache-location). |
 | `--workers N` | `4` | Shared analysis worker count, from 1 to 32. User guides use 1. |
@@ -26,7 +26,7 @@ and launch examples without starting the server or creating cache data.
 | `--editor-connection FILE` | Plugin-managed | Bind return navigation to the exact launching window; overrides the standalone editor without fallback. Command-line only. |
 | `--editor-code EXECUTABLE` | `code` | VS Code launcher path/name. This accepts an executable, not an executable plus shell arguments. |
 | `--rust-analyzer EXECUTABLE` | Disabled | Optional Rust definition/reference provider. Dependencies and toolchains must already be available locally. |
-| `--vscode-connection FILE` | Disabled | Reuse providers through the Vizzi VS Code plugin. Cannot be combined with managed-server/project options; no managed fallback on disconnect. |
+| `--vscode-connection FILE` | Disabled | Reuse providers through the Vizzi VS Code plugin. Replaces the file's provider settings. Managed-server and project flags conflict. |
 | `--pyright EXECUTABLE` | Disabled | Pyright-compatible Python stdio language server. |
 | `--ruby-lsp EXECUTABLE` | Disabled | Installed Ruby LSP executable. Uses a private bundle configuration and local gems; project add-ons are disabled. |
 | `--python-path INTERPRETER` | Server default | Python interpreter/environment; requires `--pyright`. |

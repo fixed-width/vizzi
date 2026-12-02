@@ -141,12 +141,14 @@ test('Neovim opens a native workspace and returns to its owning split', {timeout
   const fixture = await workspace(t, {[file]: '\ufeff// café\r\npub fn entry() {}\r\n'});
   const {directory, root, cleanups} = fixture;
   const target = join(root, file);
+  await writeFile(join(root, 'vizzi.toml'), 'root = "unused"\nport = 1\nexclude-source = ["vizzi.toml"]\n');
   const first = await fixture.launch('first');
   const second = await fixture.launch('second');
   const originWindow = await first.evaluate('vim.api.nvim_get_current_win()');
   const unrelated = await first.evaluate('vim.api.nvim_get_current_buf()');
   await first.command('VizziOpen');
   const url = await first.url();
+  assert.notEqual(new URL(url).port, '1');
   await first.command('vnew');
   const otherWindow = await first.evaluate('vim.api.nvim_get_current_win()');
   assert.notEqual(otherWindow, originWindow);
@@ -164,6 +166,8 @@ test('Neovim opens a native workspace and returns to its owning split', {timeout
   const open = process.env.VIZZI_NVIM_BROWSER
     ? await openFromBrowser(url, cleanups)
     : await editorRequest(url, file);
+  const status = await (await fetch(new URL('/api/status', url))).json();
+  assert.equal(status.measurements.files, 1);
   let response = await open();
   assert.equal(response.status, 200, await response.text());
   assert.equal(await first.evaluate('vim.api.nvim_get_current_win()'), originWindow);

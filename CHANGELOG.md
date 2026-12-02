@@ -8,6 +8,8 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Discover `vizzi.toml` from the current directory up to the Git checkout root.
+  Use `--config` to pick a file explicitly and enable its tool settings.
 - Inspect captured dependencies in a matrix with directory drill-down, cycle highlighting,
   language coverage and links to the source behind each populated cell.
 - Open an individual file in the Source browser from the icon beside its matrix row label.
@@ -38,6 +40,8 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Open VS Code workspaces with editor-owned language providers even when the project
+  configuration also lists Vizzi-managed servers.
 - Keep name-based call and caller searches in compatible languages so a JavaScript
   `path.join()` call no longer opens an unrelated Rust `join` function.
 - Share the semantic dependency lookup allowance across displayed matrix rows so
