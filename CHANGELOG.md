@@ -32,6 +32,7 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.
 - Browse C/C++ source by default. Use `--c-family-root` to narrow capture and
   `--syntax-language` to add outlines for ambiguous headers.
 

@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { browser, buildHost, startHost, workspace } from './support.mjs';
+import { browser, buildHost, paint, startHost, workspace } from './support.mjs';
 
 if (!process.argv.includes('--no-build')) buildHost();
 
 const longFilename = 'LongFilenameToCheckCompactSourceLinks.java';
+const pluginInclude = '#include "../bridge/bridge.h"\t\t\t\t// Provides the bridge API for the native plugin and reports errors to the caller.';
+const pluginSource = pluginInclude + '\n#include <stdlib.h>\n';
 const input = await workspace({ files: {
   'bridge/client.ts': "// Loader for the native plugin\nimport '../native/plugin.c';\n",
   'bridge/bridge.h': 'void connect(void);\n',
-  'native/plugin.c': '#include "../bridge/bridge.h"\n#include <stdlib.h>\n',
+  'native/plugin.c': pluginSource,
   ['other/' + longFilename]: 'package demo; class App {}\n',
   ...Object.fromEntries(Array.from({ length: 31 }, (_, index) => [
     'other/row-' + String(index).padStart(2, '0') + '.py', '',
@@ -50,17 +52,71 @@ try {
   assert.equal(await towardBridge.evaluate(button => button === document.activeElement), true);
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'native → bridge' }).waitFor();
-  await towardNative.click();
+  await page.getByRole('button', { name: 'native/plugin.c:1' }).click();
+  const excerpt = page.getByLabel('Captured source excerpt');
+  const reference = excerpt.locator('.reference-line');
+  const literal = reference.locator('.syntax-string');
+  await literal.waitFor();
+  assert.equal(await literal.textContent(), '"../bridge/bridge.h"');
+  assert.ok(await literal.evaluate(token =>
+    getComputedStyle(token).color !== getComputedStyle(token.closest('.reference-line')).color));
+  const lineNumber = reference.locator('.evidence-line-number');
+  assert.equal(await lineNumber.textContent(), '1');
+  const parts = reference.locator('.source-chunk');
+  const continuation = reference.locator('.reflow-marker').first();
+  await continuation.waitFor({ state: 'attached' });
+  const desktopParts = await parts.allTextContents();
+  assert.equal(desktopParts.join(''), pluginInclude);
+  const desktopSize = await excerpt.evaluate(code => ({ width: code.clientWidth, scroll: code.scrollWidth }));
+  assert.ok(desktopSize.scroll <= desktopSize.width, JSON.stringify({ desktopSize, desktopParts }));
+  await page.setViewportSize({ width: 940, height: 850 });
+  await paint(page);
+  const narrowParts = await parts.allTextContents();
+  assert.notDeepEqual(narrowParts, desktopParts);
+  assert.equal(narrowParts.join(''), pluginInclude);
+  await page.setViewportSize({ width: 1260, height: 850 });
+  const copyExcerpt = () => excerpt.evaluate(code => {
+    const selection = document.getSelection();
+    selection.selectAllChildren(code);
+    const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+    code.dispatchEvent(event);
+    selection.removeAllRanges();
+    return event.clipboardData.getData('text/plain');
+  });
+  assert.equal(await copyExcerpt(), pluginSource);
+  const settings = page.locator('#workspace-settings > summary');
+  const codeLayout = page.getByLabel('Code layout', { exact: true });
+  await settings.click();
+  await codeLayout.selectOption('original');
+  await continuation.waitFor({ state: 'detached' });
+  assert.deepEqual(await parts.allTextContents(), [pluginInclude]);
+  assert.ok(await excerpt.evaluate(code => code.scrollWidth > code.clientWidth));
+  assert.equal(await copyExcerpt(), pluginSource);
+  await codeLayout.selectOption('smart');
+  await continuation.waitFor({ state: 'attached' });
+  const theme = page.getByLabel('Theme', { exact: true });
+  for (const mode of ['light', 'dark']) {
+    await theme.selectOption(mode);
+    const [gutterColor, selectedColor] = await lineNumber.evaluate(number => {
+      const swatch = document.createElement('span');
+      swatch.style.color = 'var(--selected-text)';
+      number.append(swatch);
+      const colors = [getComputedStyle(number).color, getComputedStyle(swatch).color];
+      swatch.remove();
+      return colors;
+    });
+    assert.equal(gutterColor, selectedColor, 'the highlighted line number should use the selected text color in ' + mode);
+  }
+  await theme.selectOption('light');
+  await page.keyboard.press('Escape');
 
-  const first = page.locator('#matrix-status');
-  const capture = await first.textContent();
-  const details = page.locator('#matrix-coverage summary');
-  await details.click();
+  await towardNative.click();
+  const capture = await page.locator('#matrix-status').textContent();
+  await page.locator('#matrix-coverage summary').click();
   const coverage = page.getByRole('table', { name: 'Evidence coverage by language' });
   await coverage.getByRole('rowheader', { name: 'Java', exact: true }).waitFor();
-
   await page.getByRole('button', { name: 'bridge/client.ts:2' }).click();
-  await page.locator('.reference-line').getByText('../native/plugin.c', { exact: false }).waitFor();
+  await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
   const source = page.getByRole('link', { name: 'Open in Source browser' });
   const anchor = new URL(await source.getAttribute('href'), host.url);
   assert.ok(new URLSearchParams(anchor.hash.slice(1)).get('snapshot').startsWith(capture.split(' ').at(-1)));
@@ -136,16 +192,18 @@ try {
   await page.getByRole('button', { name: 'bridge/client.ts:2' }).click();
   await source.waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.locator('#workspace-settings > summary').click();
-  await page.getByLabel('Theme', { exact: true }).selectOption('dark');
+  const lightColor = await literal.evaluate(token => getComputedStyle(token).color);
+  await settings.click();
+  await theme.selectOption('dark');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  assert.notEqual(await literal.evaluate(token => getComputedStyle(token).color), lightColor);
   await page.keyboard.press('Escape');
   if (process.env.VIZZI_MATRIX_SCREENSHOT) {
     await page.setViewportSize({ width: 1260, height: 850 });
     await page.screenshot({ path: process.env.VIZZI_MATRIX_SCREENSHOT });
   }
   assert.deepEqual(errors, []);
-  console.log('Dependency matrix: deferred startup, mixed-language cycle, file and evidence links, paging, directory drill-down, refresh, keyboard and mobile layout');
+  console.log('Dependency matrix: startup, mixed-language cycle, source links, syntax colors, reflow, copying, paging, drill-down, refresh, keyboard and mobile layout');
 } finally {
   await chrome?.close();
   await host?.close();

@@ -63,15 +63,26 @@ a { color:var(--link); }
 .matrix-evidence h2, #evidence-status, #evidence-list { overflow-wrap:anywhere; }
 #evidence-list { margin:0; padding:0; list-style:none; }
 #evidence-list li { padding:9px 0; border-top:1px solid var(--faint-border); }
-#evidence-list :is(a,code,span) { display:block; }
-#evidence-list span { margin-top:2px; color:var(--muted); }
-#evidence-list code { margin-top:4px; white-space:pre-wrap; }
+#evidence-list a, #evidence-list > li > :is(code,span) { display:block; }
+#evidence-list > li > span { margin-top:2px; color:var(--muted); }
+#evidence-list > li > code { margin-top:4px; white-space:pre-wrap; }
 #evidence-list [hidden] { display:none; }
 .evidence-location { text-align:left; padding:2px 4px; margin-left:-4px; border-color:transparent; color:var(--link); overflow-wrap:anywhere; }
 .evidence-preview { margin-top:8px; }
-.evidence-preview pre { padding:6px 0; margin:0 0 6px; overflow:auto; background:var(--background); }
-#evidence-list .evidence-preview pre span { margin:0; padding:2px 6px; color:var(--text); width:max-content; min-width:100%; }
-#evidence-list .evidence-preview .reference-line { background:var(--selected-bg); color:var(--selected-text); }
+.evidence-preview pre {
+  padding:6px 0; margin:0 0 6px; overflow:auto; background:var(--background);
+  font:11px/1.65 "DejaVu Sans Mono",monospace; tab-size:4; font-kerning:none; font-variant-ligatures:none;
+  white-space:normal; overflow-wrap:normal;
+}
+.evidence-line { display:block; position:relative; width:max-content; min-width:100%; padding-inline:calc(var(--evidence-line-digits) * 1ch + 20px) 6px; }
+.evidence-line.reference-line { background:var(--selected-bg); }
+.evidence-line-number { position:absolute; left:6px; width:calc(var(--evidence-line-digits) * 1ch); text-align:right; color:var(--gutter); user-select:none; }
+.reference-line .evidence-line-number { color:var(--selected-text); }
+.evidence-line .reflow-segment { display:block; position:relative; min-height:1lh; white-space:pre; }
+.evidence-line .reflow-wrap-space { display:inline-block; width:0; height:0; overflow:hidden; }
+.evidence-line .reflow-marker { position:absolute; left:-13px; color:var(--gutter); user-select:none; }
+.evidence-line .reflow-marker::before { content:'↪'; }
+.evidence-line .source-clip { color:var(--warning-text); }
 @media(max-width:780px) {
   main { padding:18px 12px 24px; }
   .matrix-layout:not([hidden]) { grid-template-columns:minmax(0,1fr); }

@@ -80,7 +80,9 @@ function appendClip(segment) {
 }
 
 // Display segments retain captured byte offsets through margins and clipping marks.
-export function renderReflowText(node, line, plan, margin = {bytes: 0, columns: 0}) {
+export function renderReflowText(node, line, plan, {
+    bytes: marginBytes = 0, columns: marginColumns = 0, collapseWrapSpace = false,
+} = {}) {
     const document = node.ownerDocument;
     const source = styledLine(line);
     const pieces = plan ?? [{start: 0, end: source.byteLength, indent: 0}];
@@ -105,23 +107,31 @@ export function renderReflowText(node, line, plan, margin = {bytes: 0, columns: 
         literal.className = 'source-chunk';
         let target = literal;
         let start = piece.start;
-        if (index === 0 && margin.bytes) {
+        if (index === 0 && marginBytes) {
             const hidden = document.createElement('span');
             hidden.className = 'source-margin';
-            hidden.textContent = source.text(0, margin.bytes);
+            hidden.textContent = source.text(0, marginBytes);
             literal.append(hidden);
-            if (margin.columns) {
+            if (marginColumns) {
                 const remainder = document.createElement('span');
                 remainder.className = 'source-margin-remainder';
                 remainder.setAttribute('aria-hidden', 'true');
-                remainder.style.width = margin.columns + 'ch';
+                remainder.style.width = marginColumns + 'ch';
                 literal.append(remainder);
             }
             target = document.createElement('span');
             literal.append(target);
-            start = margin.bytes;
+            start = marginBytes;
         }
-        source.append(target, start, piece.end);
+        const trailing = collapseWrapSpace && index < pieces.length - 1
+            ? source.text(start, piece.end).match(/[ \t]+$/)?.[0] : undefined;
+        source.append(target, start, piece.end - (trailing?.length ?? 0));
+        if (trailing) {
+            const space = document.createElement('span');
+            space.className = 'reflow-wrap-space';
+            space.textContent = trailing;
+            target.append(space);
+        }
         segment.append(literal);
         if (index === pieces.length - 1 && line.right) appendClip(segment);
         content.append(segment);
