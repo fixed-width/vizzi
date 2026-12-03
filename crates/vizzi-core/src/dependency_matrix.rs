@@ -2,7 +2,7 @@
 
 use crate::{
     model::{Document, DocumentVersion, FileId, ModelError, Snapshot, SnapshotId},
-    policy::Classification,
+    policy::{Classification, SourceOnlyReason},
 };
 use serde::Serialize;
 use std::{
@@ -147,14 +147,16 @@ pub struct Cell<'a> {
 /// Evidence coverage for a source language on the displayed axes.
 #[derive(Debug, Default, Serialize)]
 pub struct Coverage {
-    /// Files parsed without syntax recovery or reference truncation.
+    /// Files that completed the available scans and selected lookups.
     pub scanned: usize,
-    /// Files parsed with syntax recovery or reference truncation.
+    /// Files with some analysis and a known gap in scanning or lookup coverage.
     pub partial: usize,
     /// Supported files excluded by source availability or admission limits.
     pub skipped: usize,
-    /// Files outside the supported extraction rules.
+    /// Source files outside the supported extraction rules.
     pub unsupported: usize,
+    /// Documentation, project metadata and other files captured for browsing.
+    pub browse_only: usize,
     /// Written references with more than one captured candidate.
     pub ambiguous: usize,
     /// Written references without a supported captured target.
@@ -165,10 +167,30 @@ pub struct Coverage {
     pub external: usize,
     /// Semantic positions for which the provider could not answer.
     pub unavailable: usize,
-    /// Semantic positions deferred by the page budget.
+    /// Selected semantic positions whose lookups did not run.
     pub deferred: usize,
     /// Matched references whose target lies beyond the displayed axes.
     pub outside: usize,
+    /// Files above the matrix's source size limit.
+    pub file_size_limited: usize,
+    /// Files excluded by the syntax scan budget.
+    pub syntax_scan_limited: usize,
+    /// Files excluded by the semantic scan budget.
+    pub semantic_scan_limited: usize,
+    /// Files with syntax references beyond the per-file limit.
+    pub syntax_reference_limited: usize,
+    /// Files with semantic positions beyond the per-file limit.
+    pub semantic_position_limited: usize,
+    /// Semantic syntax anchors excluded by the span-size limit.
+    pub semantic_span_limited: usize,
+    /// Lookups deferred by the per-language request limit.
+    pub language_lookup_limited: usize,
+    /// Lookups deferred by the per-page request limit.
+    pub page_lookup_limited: usize,
+    /// Lookups deferred by the per-language time allowance.
+    pub lookup_time_limited: usize,
+    /// Verified references whose external origin does not fit on the page.
+    pub external_column_limited: usize,
 }
 
 /// Bounded matrix projection for an immutable observation.
@@ -218,8 +240,22 @@ pub enum SemanticTarget {
     Unmatched,
     /// The provider could not answer.
     Unavailable,
-    /// Query budget or cancellation prevented the lookup.
-    Deferred,
+    /// The selected lookup did not run.
+    Deferred(DeferredReason),
+}
+
+/// Why a selected semantic lookup did not run.
+pub enum DeferredReason {
+    /// The request limit for the source language was reached.
+    LanguageRequests,
+    /// The request limit for the page was reached.
+    PageRequests,
+    /// The lookup time allowance for the source language was reached.
+    LanguageTime,
+    /// An earlier lookup failed for the source language.
+    ProviderFailure,
+    /// The query was cancelled or its analysis context changed.
+    Interrupted,
 }
 
 /// Resolves captured byte positions for a matrix projection.
@@ -286,7 +322,7 @@ pub fn project_with_semantics<'a>(
     let mut parser = Parser::new();
     let mut lexical_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
     let mut semantic_answers = match semantics.as_deref_mut() {
-        Some(resolver) => semantic::resolve_page(snapshot, &groups, resolver),
+        Some(resolver) => semantic::resolve_page(snapshot, &groups, resolver, &mut coverage),
         None => BTreeMap::new(),
     };
     let mut extra_samples = EXTRA_SAMPLES;
@@ -301,24 +337,39 @@ pub fn project_with_semantics<'a>(
                     .is_some_and(|provider| provider.supports(doc))
             });
             if lexical.is_none() && semantic.is_none() {
-                coverage.unsupported += 1;
+                if matches!(
+                    doc.classification(),
+                    Classification::SourceOnly {
+                        reason: SourceOnlyReason::Documentation
+                            | SourceOnlyReason::ProjectMetadata
+                            | SourceOnlyReason::AnalysisNotRequested,
+                        ..
+                    }
+                ) {
+                    coverage.browse_only += 1;
+                } else {
+                    coverage.unsupported += 1;
+                }
                 continue;
             }
-            let Some(text) = doc
-                .resident_source()
-                .filter(|text| text.len() <= MAX_FILE_BYTES)
-            else {
+            if doc.bytes() > MAX_FILE_BYTES {
+                coverage.file_size_limited += 1;
+                coverage.skipped += 1;
+                continue;
+            }
+            let Some(text) = doc.resident_source() else {
                 coverage.skipped += 1;
                 continue;
             };
             let lexical_ready = lexical.filter(|_| admit_source(&mut lexical_budget, text.len()));
+            let lexical_limited = lexical.is_some() && lexical_ready.is_none();
+            coverage.syntax_scan_limited += usize::from(lexical_limited);
             let prepared = semantic_answers.remove(doc.path());
             if lexical_ready.is_none() && prepared.is_none() {
                 coverage.skipped += 1;
                 continue;
             }
-            let mut partial = (lexical.is_some() && lexical_ready.is_none())
-                || (semantic.is_some() && prepared.is_none());
+            let mut partial = lexical_limited || (semantic.is_some() && prepared.is_none());
             let mut scanned = false;
             let mut verified = BTreeSet::new();
             let mut admit = |coverage: &mut Coverage,
@@ -400,6 +451,7 @@ pub fn project_with_semantics<'a>(
                                 );
                             } else {
                                 coverage.external += 1;
+                                coverage.external_column_limited += 1;
                             }
                         }
                         SemanticTarget::External => coverage.external += 1,
@@ -409,9 +461,17 @@ pub fn project_with_semantics<'a>(
                             coverage.unavailable += 1;
                             partial = true;
                         }
-                        SemanticTarget::Deferred => {
+                        SemanticTarget::Deferred(reason) => {
                             coverage.deferred += 1;
                             partial = true;
+                            match reason {
+                                DeferredReason::LanguageRequests => {
+                                    coverage.language_lookup_limited += 1;
+                                }
+                                DeferredReason::PageRequests => coverage.page_lookup_limited += 1,
+                                DeferredReason::LanguageTime => coverage.lookup_time_limited += 1,
+                                DeferredReason::ProviderFailure | DeferredReason::Interrupted => {}
+                            }
                         }
                     }
                 }
@@ -437,7 +497,9 @@ pub fn project_with_semantics<'a>(
                             TargetMatch::Ambiguous => coverage.ambiguous += 1,
                         }
                     });
-                    partial |= result.is_break() || tree.root_node().has_error();
+                    let truncated = result.is_break();
+                    coverage.syntax_reference_limited += usize::from(truncated);
+                    partial |= truncated || tree.root_node().has_error();
                 } else {
                     partial = true;
                 }

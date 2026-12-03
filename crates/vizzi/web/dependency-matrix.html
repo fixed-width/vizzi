@@ -21,7 +21,7 @@
 </header>
 <main>
   <h1>Dependency matrix</h1>
-  <p class="description">Rows reference columns. Counts show observed references from captured workspace files.</p>
+  <p class="description" id="matrix-reading-note">Rows reference columns. Blank cells mean zero matches were found in this view.</p>
   <div class="matrix-controls">
     <form id="matrix-scope">
       <label>Directory <input id="directory" value="." required maxlength="4096" spellcheck="false" autocomplete="off"></label>
@@ -38,12 +38,21 @@
         <span id="matrix-external" hidden>External dependencies appear at the right</span>
         <span><span class="legend-cycle" aria-hidden="true"></span> Observed cycle</span>
       </div>
+      <div id="matrix-coverage-status" role="status">
+        <div id="coverage-warning" class="coverage-warning" hidden>
+          <strong>Incomplete coverage</strong>
+          <span>Counts and cycles may miss dependencies.</span>
+          <p id="coverage-omissions"></p>
+          <p id="coverage-limits" hidden></p>
+        </div>
+        <p id="coverage-outside" class="coverage-outside" hidden></p>
+      </div>
       <details id="matrix-coverage">
-        <summary>Coverage</summary>
-        <p>Blank cells show zero observed matches. Project settings and runtime behavior can change actual dependencies.</p>
+        <summary>Coverage details</summary>
+        <p>Scans cover supported written references in captured source. Project settings and runtime behavior can reveal additional dependencies.</p>
         <div id="coverage-table"></div>
       </details>
-      <div class="matrix-scroll" id="matrix-scroll" tabindex="0" role="region" aria-label="Scrollable dependency matrix"></div>
+      <div class="matrix-scroll" id="matrix-scroll" tabindex="0" role="region" aria-label="Scrollable dependency matrix" aria-describedby="matrix-reading-note matrix-coverage-status"></div>
       <nav class="matrix-pages" aria-label="Matrix pages">
         <button type="button" id="matrix-previous" disabled>Previous</button>
         <button type="button" id="matrix-next" disabled>Next</button>

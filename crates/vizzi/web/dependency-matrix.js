@@ -99,7 +99,8 @@ const coverageLabels = {
   scanned: 'Scanned',
   partial: 'Partial',
   skipped: 'Skipped',
-  unsupported: 'Unsupported',
+  unsupported: 'Unsupported source',
+  browse_only: 'Browse only',
   unmatched: 'Unmatched written references',
   semantic_unmatched: 'Unresolved by provider',
   ambiguous: 'Ambiguous references',
@@ -108,6 +109,29 @@ const coverageLabels = {
   deferred: 'Deferred lookups',
   outside: 'Matches outside view',
 };
+const coverageOmissions = [
+  ['partial', 'partially scanned file'],
+  ['skipped', 'skipped file'],
+  ['unsupported', 'unsupported source file'],
+  ['deferred', 'deferred lookup'],
+  ['unavailable', 'unavailable provider lookup'],
+  ['unmatched', 'unmatched written reference'],
+  ['semantic_unmatched', 'unresolved provider lookup'],
+  ['ambiguous', 'ambiguous reference'],
+  ['external', 'unplaced external reference'],
+];
+const coverageLimits = [
+  ['file_size_limited', 'file size cap'],
+  ['syntax_scan_limited', 'page syntax scan budget'],
+  ['semantic_scan_limited', 'page language-server scan budget'],
+  ['syntax_reference_limited', 'syntax reference cap per file'],
+  ['semantic_position_limited', 'language-server position cap per file'],
+  ['semantic_span_limited', 'language-server position size cap', 'position'],
+  ['language_lookup_limited', 'lookup cap per language', 'lookup'],
+  ['page_lookup_limited', 'lookup cap per page', 'lookup'],
+  ['lookup_time_limited', 'lookup time allowance', 'lookup'],
+  ['external_column_limited', 'external column cap', 'reference'],
+];
 
 function node(tag, text) {
   const result = document.createElement(tag);
@@ -412,7 +436,7 @@ function renderEvidence(expand) {
   evidenceHeading.textContent = 'Source evidence';
   if (!selection) {
     evidenceStatus.textContent = shown.data.cells.length
-      ? 'Select a count to see the source behind it.' : 'No references matched the displayed items.';
+      ? 'Select a count to see the source behind it.' : 'No matches found between the displayed items.';
     return;
   }
   evidenceHeading.textContent = shown.data.axes[selection.row].label + ' → ' +
@@ -507,6 +531,10 @@ function updateSourceLinks() {
   }
 }
 
+function quantity(count, singular) {
+  return `${count} ${singular}${count === 1 ? '' : 's'}`;
+}
+
 function renderCoverage(coverage, errors = {}) {
   const table = node('table');
   table.setAttribute('aria-label', 'Evidence coverage by language');
@@ -517,18 +545,27 @@ function renderCoverage(coverage, errors = {}) {
     headings.append(th);
   }
   const body = table.createTBody();
-  const summary = coverageDetails.querySelector('summary');
-  let scanned = 0, limited = 0;
+  const totals = {};
   for (const [language, counts] of Object.entries(coverage)) {
     const row = body.insertRow();
     const label = node('th', mapFileTypes[language] ?? language);
     label.scope = 'row';
     row.append(label);
-    for (const key of Object.keys(coverageLabels)) row.insertCell().textContent = counts[key];
-    scanned += counts.scanned;
-    limited += counts.partial + counts.skipped + counts.unsupported;
+    for (const key of Object.keys(coverageLabels)) row.insertCell().textContent = counts[key] ?? 0;
+    for (const [key, count] of Object.entries(counts)) totals[key] = (totals[key] ?? 0) + count;
   }
-  summary.textContent = 'Coverage · ' + scanned + ' scanned' + (limited ? ', ' + limited + ' limited' : '');
+  const omissions = coverageOmissions.filter(([key]) => totals[key])
+    .map(([key, label]) => quantity(totals[key], label));
+  const limits = coverageLimits.filter(([key]) => totals[key])
+    .map(([key, label, unit = 'file']) => `${label} (${quantity(totals[key], unit)})`);
+  element('coverage-omissions').textContent = omissions.length ? omissions.join(', ') + '.' : '';
+  const limitNote = element('coverage-limits');
+  limitNote.textContent = limits.length ? `Limits hit on this page include the ${limits.join(', ')}.` : '';
+  limitNote.hidden = limits.length === 0;
+  element('coverage-warning').hidden = omissions.length === 0 && limits.length === 0;
+  const outside = element('coverage-outside');
+  outside.textContent = totals.outside ? `${quantity(totals.outside, 'match')} outside this view` : '';
+  outside.hidden = !totals.outside;
   const details = Object.entries(errors).map(([language, error]) => node('p',
     (mapFileTypes[language] ?? language) + ': ' + error));
   element('coverage-table').replaceChildren(table, ...details);

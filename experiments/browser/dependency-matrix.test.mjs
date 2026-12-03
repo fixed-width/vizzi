@@ -17,6 +17,10 @@ const input = await workspace({ files: {
     'other/row-' + String(index).padStart(2, '0') + '.py', '',
   ])),
   'zeta/dep.js': "import '../bridge/client.ts';\n",
+  'samples00/repeated.ts': "import './empty.py';\n".repeat(129),
+  'samples00/oversized.ts': ' '.repeat(256 * 1024 + 1),
+  'samples29/README.md': '# Browseable documentation\n',
+  'samples29/Cargo.toml': '[package]\nname = "fixture"\nversion = "0.1.0"\n',
   ...Object.fromEntries(Array.from({ length: 30 }, (_, index) => [
     'samples' + String(index).padStart(2, '0') + '/empty.py', '',
   ])),
@@ -49,6 +53,11 @@ try {
   const towardBridge = grid.getByRole('button', { name: 'native → bridge, 1 reference, observed cycle' });
   await towardNative.waitFor();
   assert.equal(startRequests, 2);
+  const coverageStatus = page.locator('#matrix-coverage-status');
+  const coverageNotice = coverageStatus.getByText('Incomplete coverage', { exact: true });
+  await coverageStatus.getByText(/syntax reference cap per file \(1 file\)/i).waitFor();
+  await coverageStatus.getByText(/file size cap \(1 file\)/i).waitFor();
+  assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), null);
   const fileLinks = grid.getByRole('link', { name: / in Source browser$/ });
   assert.equal(await fileLinks.count(), 0);
   await towardNative.focus();
@@ -146,6 +155,7 @@ try {
   await returnToMatrix();
   await towardNative.waitFor();
   assert.equal(matrixRequests, 1, 'returning to the matrix should reuse the displayed projection');
+  await coverageNotice.waitFor();
   assert.equal(await page.getByLabel('Order').inputValue(), 'dependencies');
   assert.equal(await towardNative.getAttribute('aria-pressed'), 'true');
   await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
@@ -162,11 +172,20 @@ try {
   assert.equal(matrixRequests, 2);
   const outside = coverage.getByRole('row', { name: 'JavaScript' });
   assert.equal((await outside.getByRole('cell').allTextContents()).at(-1), '1');
+  await page.getByText('1 match outside this view', { exact: true }).waitFor();
+  await coverageNotice.waitFor({ state: 'hidden' });
+  const browseOnly = await coverage.getByRole('columnheader', { name: 'Browse only', exact: true })
+    .evaluate(header => header.cellIndex - 1);
+  for (const name of [/^cargo$/i, /^unassigned$/i]) {
+    const row = coverage.getByRole('row').filter({ has: page.getByRole('rowheader', { name }) });
+    assert.equal(await row.getByRole('cell').nth(browseOnly).textContent(), '1');
+  }
   await pages.getByRole('button', { name: 'Previous' }).click();
   await towardNative.waitFor();
 
   await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge', exact: true }).click();
   await page.getByText('bridge · 1–2 of 2 items', { exact: true }).waitFor();
+  await page.getByText('No matches found between the displayed items.', { exact: true }).waitFor();
   assert.equal(await grid.getByRole('columnheader').getByText('client.ts', { exact: true }).count(), 1);
   assert.equal(await grid.getByRole('rowheader').getByRole('link').count(), 2);
   assert.equal(await grid.getByRole('columnheader').getByRole('link').count(), 0);
@@ -209,6 +228,8 @@ try {
   await rowHeaders.getByRole('button', { name: 'Open directory other', exact: true }).click();
   const longFileLink = rowHeaders.getByRole('link', { name: 'Open ' + longFilename + ' in Source browser' });
   assert.equal(await longFileLink.evaluate(link => link.closest('th').getBoundingClientRect().width), headerWidth);
+  await coverageNotice.waitFor();
+  await coverageStatus.getByText('1 unsupported source file.', { exact: true }).waitFor();
   const previousFileLink = rowHeaders.getByRole('link', { name: 'Open row-09.py in Source browser', exact: true });
   await rowHeaders.getByRole('link', { name: 'Open row-10.py in Source browser', exact: true }).focus();
   await previousFileLink.evaluate(link => {

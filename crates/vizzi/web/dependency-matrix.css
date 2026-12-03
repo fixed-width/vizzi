@@ -52,6 +52,10 @@ a { color:var(--link); }
 .matrix-grid td button[aria-pressed="true"] { color:var(--on-accent); background:var(--accent-fill); }
 .matrix-grid td button:focus-visible { position:relative; outline-offset:0; z-index:1; }
 .matrix-pages { justify-content:flex-end; }
+.coverage-warning { padding:9px 12px; border-block:1px solid var(--warning-border); border-inline-start:3px solid var(--warning-text); background:var(--warning-bg); color:var(--warning-text); line-height:1.45; }
+.coverage-warning strong { margin-inline-end:5px; }
+.coverage-warning p { margin:3px 0 0; }
+.coverage-outside { margin:0; padding:7px 12px; color:var(--muted); }
 #matrix-coverage { padding:8px 12px; border-top:1px solid var(--faint-border); }
 #matrix-coverage summary { cursor:pointer; font-weight:650; }
 #matrix-coverage p,.matrix-evidence p { margin:7px 0 10px; color:var(--muted); }

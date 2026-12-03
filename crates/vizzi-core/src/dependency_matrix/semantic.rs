@@ -1,6 +1,6 @@
 use super::{
-    Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, SemanticResolver, SemanticTarget,
-    admit_source, references::Rules,
+    Coverage, Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, SemanticResolver,
+    SemanticTarget, admit_source, language, references::Rules,
 };
 use crate::{
     model::{Document, Snapshot},
@@ -14,6 +14,7 @@ use std::{
 use tree_sitter::{Language, Node, Parser};
 
 pub(super) const PER_FILE: usize = 24;
+const MAX_SPAN_BYTES: usize = 512;
 const DIRECTIVE_BURST: usize = 6;
 
 #[derive(Clone, Copy)]
@@ -63,13 +64,13 @@ impl LanguageRules {
         }
     }
 
-    pub(super) fn sites(
+    fn sites(
         self,
         parser: &mut Parser,
         doc: &Document,
         text: &str,
         local_crates: &BTreeSet<String>,
-    ) -> Option<(Vec<Site>, bool)> {
+    ) -> Option<FileSites> {
         parser.set_language(&self.grammar()).ok()?;
         let tree = parser.parse(text, None)?;
         let call_kind = match self {
@@ -106,15 +107,22 @@ impl LanguageRules {
         let mut import_methods = BTreeSet::new();
         let mut cursor = tree.walk();
         let mut complete = false;
+        let mut position_limited = false;
+        let mut span_limited = 0;
         loop {
             let node = cursor.node();
-            if let Some(site) = self.anchor(node, text, local_crates)
-                && site.span.len() <= 512
-                && site.span.start < site.span.end
-                && calls
-                    .binary_search_by_key(&site.position(), Site::position)
-                    .is_err()
+            let site = self.anchor(node, text, local_crates).filter(|site| {
+                site.span.start < site.span.end
+                    && calls
+                        .binary_search_by_key(&site.position(), Site::position)
+                        .is_err()
+            });
+            if site
+                .as_ref()
+                .is_some_and(|site| site.span.len() > MAX_SPAN_BYTES)
             {
+                span_limited += 1;
+            } else if let Some(site) = site {
                 if matches!(self, Self::Other(Rules::Ruby))
                     && site.kind == Kind::ResolvedImport
                     && let Some(method) = node.child_by_field_name("method")
@@ -129,7 +137,7 @@ impl LanguageRules {
                         .is_some_and(|(last, _)| &statement < last)
                 {
                     directives.pop_last();
-                    partial = true;
+                    position_limited = true;
                 }
                 let candidates = match site.directive {
                     Some(statement)
@@ -143,7 +151,7 @@ impl LanguageRules {
                 if let Some(candidates) = candidates.filter(|group| group.len() <= PER_FILE) {
                     candidates.push(site);
                 } else {
-                    partial = true;
+                    position_limited = true;
                 }
                 if local_crates.is_empty() && sites.len() > PER_FILE && directives.len() > PER_FILE
                 {
@@ -183,10 +191,22 @@ impl LanguageRules {
                 break;
             }
         }
-        partial |= !complete || selected.len() > PER_FILE;
+        position_limited |= !complete || selected.len() > PER_FILE;
         selected.truncate(PER_FILE);
-        Some((selected, partial))
+        Some(FileSites {
+            sites: selected,
+            partial: partial || position_limited || span_limited > 0,
+            position_limited,
+            span_limited,
+        })
     }
+}
+
+struct FileSites {
+    sites: Vec<Site>,
+    partial: bool,
+    position_limited: bool,
+    span_limited: usize,
 }
 
 pub(super) struct Site {
@@ -491,6 +511,7 @@ pub(super) fn resolve_page<'a>(
     snapshot: &'a Snapshot,
     groups: &[&'a [Arc<Document>]],
     resolver: &mut dyn SemanticResolver,
+    coverage: &mut BTreeMap<&'a str, Coverage>,
 ) -> BTreeMap<&'a str, FileAnswers> {
     let files_by_row = groups
         .iter()
@@ -524,6 +545,10 @@ pub(super) fn resolve_page<'a>(
     let empty = BTreeSet::new();
     for (row, doc, rules, text) in round_robin(files_by_row) {
         if !admit_source(&mut budget, text.len()) {
+            coverage
+                .entry(language(doc))
+                .or_default()
+                .semantic_scan_limited += 1;
             continue;
         }
         let local_crates = if matches!(rules, LanguageRules::Other(Rules::Rust)) {
@@ -537,9 +562,20 @@ pub(super) fn resolve_page<'a>(
         } else {
             &empty
         };
-        let Some((sites, partial)) = rules.sites(&mut parser, doc, text, local_crates) else {
+        let Some(FileSites {
+            sites,
+            partial,
+            position_limited,
+            span_limited,
+        }) = rules.sites(&mut parser, doc, text, local_crates)
+        else {
             continue;
         };
+        if position_limited || span_limited > 0 {
+            let coverage = coverage.entry(language(doc)).or_default();
+            coverage.semantic_position_limited += usize::from(position_limited);
+            coverage.semantic_span_limited += span_limited;
+        }
         answers.insert(
             doc.path(),
             FileAnswers {

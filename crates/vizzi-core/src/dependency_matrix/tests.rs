@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
+    analysis::LanguageAdapter,
+    csharp::CSharpAdapter,
     model::{Document, WorkspaceId, fixture_snapshot},
-    policy::Provenance,
+    policy::{PolicyConfig, Provenance, SourcePolicy},
 };
 use std::sync::Arc;
 
@@ -70,6 +72,38 @@ fn dependency_matrix_preserves_direction_and_source_across_languages() {
     let native = project(&source, "native", 0).unwrap();
     assert!(native.cells.is_empty());
     assert_eq!(native.coverage["c"].outside, 1);
+}
+
+#[test]
+fn dependency_matrix_distinguishes_browse_only_files_from_unsupported_source() {
+    let workspace = WorkspaceId::derive(&[b"matrix"]);
+    let policy = SourcePolicy::new(PolicyConfig::default(), std::iter::empty()).unwrap();
+    let documents = ["Cargo.toml", "README.md", "bridge.h", "data.json"]
+        .into_iter()
+        .map(|path| {
+            Arc::new(
+                Document::capture(
+                    workspace.clone(),
+                    path.into(),
+                    b"",
+                    vec![],
+                    policy.classify(path).unwrap().unwrap(),
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    let source = fixture_snapshot(workspace, documents).unwrap();
+    let view = project(&source, ".", 0).unwrap();
+    assert_eq!(view.axes.len(), 4);
+    assert_eq!(view.coverage["cargo"].browse_only, 1);
+    assert_eq!(view.coverage["json"].browse_only, 1);
+    assert_eq!(view.coverage["unassigned"].browse_only, 1);
+    assert_eq!(view.coverage["unassigned"].unsupported, 1);
+    assert_eq!(
+        view.coverage.values().map(|c| c.unsupported).sum::<usize>(),
+        1
+    );
 }
 
 #[test]
@@ -190,6 +224,8 @@ fn dependency_matrix_reports_partial_and_skipped_with_bounded_samples() {
         (coverage.scanned, coverage.partial, coverage.skipped),
         (1, 2, 1)
     );
+    assert_eq!(coverage.file_size_limited, 1);
+    assert_eq!(coverage.syntax_reference_limited, 1);
     let repeated = &matrix.cells[0];
     assert_eq!((repeated.count, repeated.evidence.len()), (128, 12));
     assert_eq!(
@@ -197,6 +233,26 @@ fn dependency_matrix_reports_partial_and_skipped_with_bounded_samples() {
         (1, 12)
     );
     assert_eq!(matrix.cells[1].count, 1);
+}
+
+#[test]
+fn dependency_matrix_reports_each_scan_budget_that_excludes_source() {
+    let text = " ".repeat(MAX_FILE_BYTES);
+    let paths: Vec<_> = (0..=MAX_SOURCE_BYTES / MAX_FILE_BYTES)
+        .map(|index| format!("src/{index:02}.ts"))
+        .collect();
+    let inputs: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), "typescript", text.as_str()))
+        .collect();
+    let source = snapshot(&inputs);
+    let view = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(0))).unwrap();
+    let coverage = &view.coverage["typescript"];
+    assert_eq!(coverage.skipped, 1);
+    assert_eq!(coverage.syntax_scan_limited, 1);
+    assert_eq!(coverage.semantic_scan_limited, 1);
+    assert_eq!(coverage.file_size_limited, 0);
+    assert_eq!(coverage.deferred, 0);
 }
 
 #[test]
@@ -392,7 +448,7 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
         }
         fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
             self.0 += 1;
-            SemanticTarget::Deferred
+            SemanticTarget::Deferred(DeferredReason::PageRequests)
         }
     }
     let text = format!("class Main {{ {} }}", "Type value;\n".repeat(35));
@@ -401,8 +457,48 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
     let matrix = project_with_semantics(&source, ".", 0, Some(&mut resolver)).unwrap();
     assert_eq!(resolver.0, 24);
     assert_eq!(matrix.coverage["java"].deferred, 24);
+    assert_eq!(matrix.coverage["java"].page_lookup_limited, 24);
+    assert_eq!(matrix.coverage["java"].semantic_position_limited, 1);
     assert_eq!(matrix.coverage["java"].partial, 1);
     assert!(matrix.cells.is_empty());
+}
+
+#[test]
+fn dependency_matrix_counts_semantic_anchors_over_the_byte_limit() {
+    let allowed = "é".repeat(256);
+    let too_long = format!("{allowed}é");
+    let caller = format!("class Caller {{ {allowed} first; {too_long} second; }}");
+    let workspace = WorkspaceId::derive(&[b"matrix"]);
+    let mut analyzer = CSharpAdapter.create().unwrap();
+    let policy = SourcePolicy::new(PolicyConfig::default(), ["csharp".into()]).unwrap();
+    let documents = [
+        ("Caller.cs", caller.as_str()),
+        ("Target.cs", "class Target {}"),
+    ]
+    .into_iter()
+    .map(|(path, text)| {
+        Arc::new(
+            Document::capture(
+                workspace.clone(),
+                path.into(),
+                text.as_bytes(),
+                vec![analyzer.analyze(text.as_bytes()).unwrap()],
+                policy.classify(path).unwrap().unwrap(),
+            )
+            .unwrap(),
+        )
+    })
+    .collect();
+    let source = fixture_snapshot(workspace, documents).unwrap();
+    let view =
+        project_with_semantics(&source, ".", 0, Some(&mut RepositoryTarget("Target.cs"))).unwrap();
+    let coverage = &view.coverage["csharp"];
+    assert_eq!((coverage.scanned, coverage.partial), (1, 1));
+    assert_eq!(coverage.semantic_span_limited, 1);
+    assert_eq!(coverage.semantic_position_limited, 0);
+    assert_eq!(coverage.deferred, 0);
+    assert_eq!(view.cells[0].count, 1);
+    assert_eq!(view.cells[0].evidence[0].written, allowed);
 }
 
 #[test]
@@ -786,6 +882,7 @@ fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
     assert_eq!(result.external_columns.len(), EXTERNAL_COLUMNS);
     assert_eq!(result.cells.len(), EXTERNAL_COLUMNS);
     assert_eq!(result.coverage["typescript"].external, 2);
+    assert_eq!(result.coverage["typescript"].external_column_limited, 2);
     assert_eq!(result.order, [0]);
     assert!(result.cells.iter().all(|cell| !cell.cycle));
 }
@@ -813,7 +910,7 @@ fn semantic_lookup_budget_reaches_imports_in_later_rows() {
 
         fn resolve(&mut self, doc: &Document, byte: usize) -> SemanticTarget {
             if self.0 == 0 {
-                return SemanticTarget::Deferred;
+                return SemanticTarget::Deferred(DeferredReason::PageRequests);
             }
             self.0 -= 1;
             if doc.path() == "b/src/lib.rs"
@@ -869,7 +966,7 @@ impl SemanticResolver for FixedLookupBudget {
 
     fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
         if self.0 == 0 {
-            return SemanticTarget::Deferred;
+            return SemanticTarget::Deferred(DeferredReason::PageRequests);
         }
         self.0 -= 1;
         SemanticTarget::Captured {

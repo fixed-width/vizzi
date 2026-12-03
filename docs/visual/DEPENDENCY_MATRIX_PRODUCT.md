@@ -26,11 +26,15 @@ spot cycles in those observations and find the source behind an unexpected conne
    The reader can open the location in Source browser when the matrix is current.
    Both actions bind the file, version and observation. Source browser
    opens inside the editor tab when embedded and in a separate tab otherwise.
-5. Coverage lists scanned, partial, skipped and unsupported files by language. It also
-   counts written references that lack a supported captured target and matches outside
-   the displayed rows and columns. An empty cell means zero observations in the
-   displayed evidence. Conditional code, compiler options and runtime behavior can
-   change actual dependencies.
+5. An **Incomplete coverage** notice above the grid identifies omissions and which
+   limits were reached. **Coverage details** lists scanned, partial, skipped and
+   unsupported source files by language, along with references that lack a verified
+   target. Documentation and project metadata remain visible as browse-only files.
+   The notice draws attention to gaps in outgoing source analysis and resolution.
+   Matches outside the displayed rows and columns have a separate count above the
+   grid. A visible note explains that blank cells mean zero matches were found in the
+   view. Conditional code, compiler options and runtime behavior can change actual
+   dependencies.
 6. The matrix uses one immutable workspace observation. A new observation is offered
    through Refresh so spatial context remains stable while the reader is inspecting it.
    Browsing a scope that uses language-server evidence after a new capture prompts
