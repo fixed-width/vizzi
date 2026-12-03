@@ -17,9 +17,11 @@ observed written references. A diagonal count shows matches within that file or 
    Use Left and Right to move between counts in reading order. Select a source
    location to preview the captured lines. **Open in Source browser** opens current
    evidence in the editor tab when embedded or in a separate browser tab.
-4. Open **Coverage** to see skipped, unsupported, ambiguous and unmatched evidence.
-   Matches outside the current directory or page are counted separately. Use
-   **Refresh to latest** after saving changes to redraw from the new capture.
+4. Check the **Incomplete coverage** notice above the grid for omissions and limits
+   reached on this page. Open **Coverage details** for counts by language, including
+   files captured for browsing such as READMEs and project manifests. Matches outside
+   the current directory or page appear separately above the grid. Use **Refresh to
+   latest** after saving changes to redraw from the new capture.
 
 The view recognizes quoted C/C++ includes, explicit relative JavaScript and TypeScript
 imports and re-exports, relative Python imports, Ruby `require_relative` and Rust
@@ -30,11 +32,12 @@ code, and language-level name resolution can reveal additional relationships.
 With a [configured language server or editor-shared provider](configure-language-servers.md),
 Vizzi also checks supported import, include, type and call positions in the displayed
 scope. A verified destination takes precedence at the same position. The inspector
-labels language-server evidence, and **Coverage** reports provider misses, external
-destinations and deferred lookups. Open a smaller directory to inspect more of its
-references. Use **Refresh to latest** to browse semantic scopes after a saved edit
-publishes a new capture.
+labels language-server evidence, and **Coverage details** reports provider misses,
+unplaced external destinations and deferred lookups. Open a smaller directory when
+files compete for the shared scan or lookup budget. Per-file limits still apply.
+Use **Refresh to latest** to browse semantic scopes after a saved edit publishes a
+new capture.
 
 Verified external packages and libraries appear as columns on the right. Click a
 count to see the workspace references and their target file or archive member.
-Coverage reports external destinations that could not be placed in a column.
+**Coverage details** reports external destinations that could not be placed in a column.

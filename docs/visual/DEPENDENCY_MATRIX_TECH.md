@@ -38,9 +38,13 @@ source files and 8 MiB per query, with a 256 KiB limit per file. It considers at
 file and retains at most 12 source samples per cell, with a first sample guaranteed
 for each populated cell and a shared allowance of 1,024 additional samples. Coverage
 reports parsing recovery, truncation, unavailable source, ambiguous targets and
-misses. The HTTP route queues lexical-only and semantic work separately outside
-publication locks. The browser discards superseded responses and uses the existing
-pinned source-window route for excerpts. Current evidence also links to Source browser.
+misses. It records which source, reference and lookup budgets excluded evidence.
+Per-file position truncation counts affected files. Semantic syntax anchors over
+512 bytes are counted separately as size exclusions and leave the file partial.
+Deferred lookups count selected positions left unqueried. The HTTP route
+queues lexical-only and semantic work separately outside publication locks. The browser
+discards superseded responses and uses the existing pinned source-window route for
+excerpts. Current evidence also links to Source browser.
 On navigation, the browser saves the last displayed projection and reading state in the
 tab's session storage. It restores them after confirming the same workspace event
 stream and a matching directory and page when supplied by the URL or a previously

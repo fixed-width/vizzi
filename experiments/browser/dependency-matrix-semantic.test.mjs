@@ -15,6 +15,7 @@ const csharp = join(tools, 'csharp-ls');
 const typescript = join(tools, 'tsgo');
 const server = fileURLToPath(new URL('./fixtures/dependency-matrix-server.mjs', import.meta.url));
 const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+const longType = 'é'.repeat(257);
 let input, host, chrome;
 try {
   for (const [executable, language] of [[jdtls, 'java'], [csharp, 'csharp'], [typescript, 'typescript']]) {
@@ -42,6 +43,11 @@ try {
       'node_modules/widget/package.json': '{"name":"widget","version":"1.2.3","types":"index.d.ts"}',
       'node_modules/widget/index.d.ts': 'export function widgetCall(): void;',
       'slow/Slow.cs': 'class Slow { SlowService field; }',
+      'dense/A.cs': 'class A { ' + 'MissingType field; '.repeat(25) + '}',
+      'dense/B.cs': 'class B { ' + 'MissingType field; '.repeat(24) + '}',
+      'dense/C.cs': 'class C { MissingType field; }',
+      'wide/Caller.cs': `class Caller { ${longType} field; }`,
+      'wide/Target.cs': `class ${longType} {}`,
     },
   });
   host = await startHost(input, 1);
@@ -134,6 +140,23 @@ try {
   const updated = await replacement;
   assert.equal(updated.status(), 200);
   assert.notEqual((await updated.json()).snapshot, data.snapshot);
+
+  await go('dense');
+  await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
+  const coverageNotice = page.getByRole('status').filter({ hasText: 'Incomplete coverage' });
+  await coverageNotice.getByText(/1 deferred lookup\b/i).waitFor();
+  await coverageNotice.getByText(/language-server position cap per file \(1 file\)/i).waitFor();
+  await coverageNotice.getByText(/lookup cap per language \(1 lookup\)/i).waitFor();
+  await page.getByText('No matches found between the displayed items.', { exact: true }).waitFor();
+
+  const wide = matrixResponse();
+  await go('wide');
+  const wideCoverage = (await (await wide).json()).coverage.csharp;
+  await page.getByText('wide · 1–2 of 2 items', { exact: true }).waitFor();
+  await coverageNotice.getByText(/language-server position size cap \(1 position\)/i).waitFor();
+  assert.equal(wideCoverage.partial, 1);
+  assert.equal(wideCoverage.semantic_position_limited, 0);
+  assert.equal(wideCoverage.deferred, 0);
 
   console.log('Semantic matrix: destination-only packages, configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
 } finally {

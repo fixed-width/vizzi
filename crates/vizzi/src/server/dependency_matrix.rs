@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 use vizzi_core::{
-    dependency_matrix::{ExternalColumn, SemanticResolver, SemanticTarget},
+    dependency_matrix::{DeferredReason, ExternalColumn, SemanticResolver, SemanticTarget},
     model::{ContentId, Document, Snapshot},
 };
 
@@ -286,22 +286,27 @@ impl SemanticResolver for MatrixResolver {
         let Some(language) = document.classification().assigned_language() else {
             return SemanticTarget::Unavailable;
         };
-        if self.cancelled.load(Ordering::Acquire)
-            || self.context_changed
-            || self.requests >= REQUESTS_PER_PAGE
-            || !is_current(&self.app, &self.snapshot)
-        {
-            return SemanticTarget::Deferred;
+        if self.cancelled.load(Ordering::Acquire) || self.context_changed {
+            return SemanticTarget::Deferred(DeferredReason::Interrupted);
+        }
+        if self.requests >= REQUESTS_PER_PAGE {
+            return SemanticTarget::Deferred(DeferredReason::PageRequests);
+        }
+        if !is_current(&self.app, &self.snapshot) {
+            return SemanticTarget::Deferred(DeferredReason::Interrupted);
         }
         let Some(provider) = self.provider.repository_provider(document) else {
             return SemanticTarget::Unavailable;
         };
         let lookup = self.lookups.entry(language.into()).or_default();
-        if lookup.requests >= REQUESTS_PER_LANGUAGE
-            || lookup.failure.is_some()
-            || lookup.warm_lookup_time >= LOOKUP_TIME
-        {
-            return SemanticTarget::Deferred;
+        if lookup.failure.is_some() {
+            return SemanticTarget::Deferred(DeferredReason::ProviderFailure);
+        }
+        if lookup.requests >= REQUESTS_PER_LANGUAGE {
+            return SemanticTarget::Deferred(DeferredReason::LanguageRequests);
+        }
+        if lookup.warm_lookup_time >= LOOKUP_TIME {
+            return SemanticTarget::Deferred(DeferredReason::LanguageTime);
         }
         lookup.requests += 1;
         self.requests += 1;
