@@ -1,14 +1,18 @@
 Vizzi - visual codebase inspection.
 
 Usage: vizzi [--root DIR] [--cache DIR] [OPTIONS]
+       vizzi trust | vizzi untrust
 
 Paths and server:
   --config FILE
-      Select a TOML settings file. Otherwise use the nearest vizzi.toml from the
-      current directory through the Git checkout root, or check only the current
-      directory outside Git. File-based language-server and editor-code settings
-      require --config. Explicit flags override file values.
+      Select a TOML file for this launch. Otherwise look for the nearest vizzi.toml
+      from the current directory through the Git checkout root, or check only the
+      current directory outside Git. Discovered configs apply after project trust.
+      Explicit flags override file values.
       File paths are relative to the config directory. Source scopes use --root.
+  trust / untrust
+      Grant or clear saved config trust for the current repository or directory.
+      Linked worktrees of the same local Git repository share the decision.
   --root DIR
       Directory to inspect [default: current directory].
   --cache DIR

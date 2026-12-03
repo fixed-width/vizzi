@@ -4,11 +4,14 @@ use serde::Deserialize;
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 use std::{
     fs::{self, File},
-    io::{ErrorKind, Read},
+    io::{self, ErrorKind, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
 use vizzi::language_servers::Configuration;
 use vizzi_core::policy::{Assignment, FamilyLanguage, PolicyConfig};
+
+mod trust;
+use trust::{Decision, Scope};
 
 const FILE_BYTES: u64 = 1024 * 1024;
 const GIT_PATH_BYTES: u64 = 1024 * 1024;
@@ -19,7 +22,7 @@ pub(super) struct Options {
     pub root: Option<PathBuf>,
     pub cache: Option<PathBuf>,
     pub workers: usize,
-    pub port: u16,
+    pub port: Option<u16>,
     pub syntax_cache_mib: usize,
     pub analysis_input_mib: usize,
     pub source_spool_mib: usize,
@@ -43,7 +46,7 @@ impl Default for Options {
             root: None,
             cache: None,
             workers: 4,
-            port: 7474,
+            port: None,
             syntax_cache_mib: 0,
             analysis_input_mib: 0,
             source_spool_mib: 0,
@@ -101,57 +104,108 @@ fn git_path(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
     Some(file.parent()?.join(target))
 }
 
-fn git_directory(directory: &Path) -> bool {
+fn git_common_directory(directory: &Path) -> Option<PathBuf> {
     if !directory.join("HEAD").is_file() {
-        return false;
+        return None;
     }
     let common_file = directory.join("commondir");
     let common = match fs::symlink_metadata(&common_file) {
         Ok(_) => git_path(&common_file, b""),
         Err(error) if error.kind() == ErrorKind::NotFound => Some(directory.to_path_buf()),
         Err(_) => None,
-    };
-    common.is_some_and(|path| path.join("objects").is_dir() && path.join("refs").is_dir())
+    }?;
+    if !common.join("objects").is_dir() || !common.join("refs").is_dir() {
+        return None;
+    }
+    fs::canonicalize(common).ok()
 }
 
-fn checkout_root(cwd: &Path) -> Option<&Path> {
+struct Checkout<'a> {
+    root: &'a Path,
+    metadata: PathBuf,
+    shared: bool,
+}
+
+fn checkout(cwd: &Path) -> Option<Checkout<'_>> {
     for directory in cwd.ancestors() {
         let marker = directory.join(".git");
         let metadata = match fs::symlink_metadata(&marker) {
-            Ok(metadata) if metadata.is_symlink() => fs::metadata(&marker).ok()?,
             Ok(metadata) => metadata,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(_) => return None,
         };
-        if metadata.is_dir() {
-            return git_directory(&marker).then_some(directory);
-        }
-        return git_path(&marker, b"gitdir: ")
-            .filter(|target| git_directory(target))
-            .map(|_| directory);
+        let admin = if fs::metadata(&marker).ok()?.is_dir() {
+            fs::canonicalize(&marker).ok()?
+        } else {
+            fs::canonicalize(git_path(&marker, b"gitdir: ")?).ok()?
+        };
+        let common = git_common_directory(&admin)?;
+        let shared = if metadata.is_dir() {
+            admin == common
+        } else {
+            metadata.is_file()
+                && admin.parent() == Some(common.join("worktrees").as_path())
+                && git_path(&admin.join("gitdir"), b"").is_some_and(|backlink| {
+                    fs::canonicalize(backlink).ok().as_ref() == Some(&marker)
+                })
+        };
+        return Some(Checkout {
+            root: directory,
+            metadata: if shared { common } else { admin },
+            shared,
+        });
     }
     None
 }
 
-fn discover_config() -> Result<Option<PathBuf>, String> {
-    let cwd =
-        std::env::current_dir().map_err(|e| format!("Cannot determine current directory: {e}"))?;
-    if let Some(file) = config_in(&cwd)? {
-        return Ok(Some(file));
-    }
-    let Some(root) = checkout_root(&cwd) else {
-        return Ok(None);
-    };
-    for directory in cwd
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
-    {
-        if let Some(file) = config_in(directory)? {
-            return Ok(Some(file));
+struct Discovery {
+    file: Option<PathBuf>,
+    root: PathBuf,
+    checkout_metadata: Option<PathBuf>,
+    shared: bool,
+}
+
+impl Discovery {
+    fn scope(&self) -> Result<Scope, String> {
+        match self.checkout_metadata.as_deref() {
+            Some(metadata) if self.shared => Scope::for_directory(metadata, None),
+            metadata => Scope::for_directory(&self.root, metadata),
         }
     }
-    Ok(None)
+
+    fn local_file(&self) -> Option<PathBuf> {
+        let resolved = fs::canonicalize(self.file.as_ref()?).ok()?;
+        resolved.starts_with(&self.root).then_some(resolved)
+    }
+
+    fn saved_trust(&self) -> Result<(Scope, Decision), String> {
+        let scope = self.scope()?;
+        let decision = scope.decision()?;
+        Ok((scope, decision))
+    }
+}
+
+fn discover_config() -> Result<Discovery, String> {
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("Cannot determine current directory: {e}"))?;
+    let cwd = fs::canonicalize(&cwd).map_err(|e| format!("Cannot resolve {cwd:?}: {e}"))?;
+    let checkout = checkout(&cwd);
+    let root = checkout
+        .as_ref()
+        .map_or(cwd.as_path(), |checkout| checkout.root);
+    let mut file = None;
+    for directory in cwd.ancestors().take_while(|dir| dir.starts_with(root)) {
+        file = config_in(directory)?;
+        if file.is_some() {
+            break;
+        }
+    }
+    Ok(Discovery {
+        file,
+        root: root.to_path_buf(),
+        shared: checkout.as_ref().is_some_and(|checkout| checkout.shared),
+        checkout_metadata: checkout.map(|checkout| checkout.metadata),
+    })
 }
 
 fn path(base: &Path, value: &mut PathBuf) {
@@ -216,22 +270,6 @@ impl Options {
         Ok(options)
     }
 
-    fn from_discovered_file(file: &Path, editor_providers: bool) -> Result<Self, String> {
-        let mut options = Self::from_file(file)?;
-        let defaults = Self::default();
-        if options.editor_code != defaults.editor_code
-            || (!editor_providers && options.language_servers != defaults.language_servers)
-        {
-            eprintln!(
-                "Vizzi: use --config to enable tool settings from {}",
-                file.display()
-            );
-        }
-        options.editor_code = defaults.editor_code;
-        options.language_servers = defaults.language_servers;
-        Ok(options)
-    }
-
     pub fn policy(&self) -> Result<PolicyConfig, String> {
         let assignments = self
             .syntax_language
@@ -262,7 +300,131 @@ impl Options {
 pub(super) enum Invocation {
     Help,
     Version,
+    Done,
     Launch(Box<Options>),
+}
+
+fn trust_command(command: &str, arguments: &[String]) -> Result<Invocation, String> {
+    let discovery = discover_config()?;
+    if command == "trust" && arguments == ["--status"] {
+        let status = discovery
+            .local_file()
+            .and_then(|_| discovery.saved_trust().ok());
+        println!(
+            "{}",
+            serde_json::json!({
+                "file": discovery.file.as_ref().map(|path| path.to_string_lossy()),
+                "decision": status.as_ref().map(|(_, decision)| decision),
+                "scope": status.as_ref().map(|(scope, _)| &scope.key),
+            })
+        );
+        return Ok(Invocation::Done);
+    }
+
+    let scope = discovery.scope()?;
+    let decision = match (command, arguments) {
+        ("trust", []) => Decision::Trusted,
+        ("untrust", []) => Decision::Undecided,
+        ("trust", [choice, key]) if matches!(choice.as_str(), "--accept" | "--defaults") => {
+            if *key != scope.key || discovery.local_file().is_none() {
+                return Err(
+                    "The project changed while choosing config trust. Open it again.".into(),
+                );
+            }
+            if choice == "--accept" {
+                Decision::Trusted
+            } else {
+                Decision::Defaults
+            }
+        }
+        _ => return Err(format!("Usage: vizzi {command}")),
+    };
+    scope.save(decision)?;
+    let action = match decision {
+        Decision::Trusted => "Trusted config discovery in",
+        Decision::Defaults => "Saved the choice to use defaults in",
+        Decision::Undecided => "Cleared config trust in",
+    };
+    eprintln!("Vizzi: {action} {:?}", discovery.root);
+    Ok(Invocation::Done)
+}
+
+fn prompt_for_trust(file: &Path, root: &Path) -> Result<Option<Decision>, String> {
+    eprint!("Vizzi found {file:?}. Trust the config and its tools in {root:?}? [y/N] ");
+    io::stderr().flush().map_err(|error| error.to_string())?;
+    let mut response = String::new();
+    if io::stdin()
+        .read_line(&mut response)
+        .map_err(|error| error.to_string())?
+        == 0
+    {
+        return Ok(None);
+    }
+    Ok(Some(match response.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Decision::Trusted,
+        _ => Decision::Defaults,
+    }))
+}
+
+fn select_config(
+    explicit: Option<PathBuf>,
+    trusted_folder: Option<PathBuf>,
+    interactive: bool,
+) -> Result<Options, String> {
+    let file = if let Some(file) = explicit {
+        std::path::absolute(file).map_err(|error| error.to_string())?
+    } else {
+        let discovery = discover_config()?;
+        let Some(file) = discovery.file.as_ref() else {
+            return Ok(Options::default());
+        };
+        let Some(resolved) = discovery.local_file() else {
+            eprintln!("Vizzi: skipped config {file:?}. It must resolve within the project.");
+            return Ok(Options::default());
+        };
+        let editor_trusted = trusted_folder
+            .map(fs::canonicalize)
+            .transpose()
+            .map_err(|error| format!("Cannot resolve trusted workspace: {error}"))?
+            .is_some_and(|folder| file.starts_with(&folder) && resolved.starts_with(folder));
+        if !editor_trusted {
+            let (scope, mut decision) = match discovery.saved_trust() {
+                Ok(saved) => saved,
+                Err(error) => {
+                    eprintln!("Vizzi: skipped config {file:?} ({error}).");
+                    return Ok(Options::default());
+                }
+            };
+            if decision == Decision::Undecided
+                && interactive
+                && let Some(choice) = prompt_for_trust(file, &discovery.root)?
+            {
+                let current = discover_config()?;
+                if current.file.as_ref() != Some(file)
+                    || current.local_file().as_ref() != Some(&resolved)
+                    || current.scope()?.key != scope.key
+                {
+                    return Err(
+                        "The project changed while choosing config trust. Launch again.".into(),
+                    );
+                }
+                scope.save(choice)?;
+                decision = choice;
+            }
+            if decision != Decision::Trusted {
+                let reason = match decision {
+                    Decision::Defaults => "saved choice to use defaults",
+                    _ => "project has not been trusted",
+                };
+                eprintln!("Vizzi: skipped config {file:?} ({reason}).");
+                return Ok(Options::default());
+            }
+        }
+        file.clone()
+    };
+    let options = Options::from_file(&file)?;
+    eprintln!("Vizzi: loaded config {file:?}");
+    Ok(options)
 }
 
 pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation, String> {
@@ -273,9 +435,15 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
     {
         return Ok(Invocation::Help);
     }
+    if let Some((command, arguments)) = arguments.split_first()
+        && matches!(command.as_str(), "trust" | "untrust")
+    {
+        return trust_command(command, arguments);
+    }
     let mut arguments = arguments.into_iter();
     let mut overrides = Vec::new();
     let mut config = None;
+    let mut trusted_folder = None;
     while let Some(argument) = arguments.next() {
         if argument == "--version" {
             return Ok(Invocation::Version);
@@ -287,10 +455,12 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
         if !matches!(
             argument.as_str(),
             "--config"
+                | "--trusted-workspace"
                 | "--root"
                 | "--cache"
                 | "--workers"
                 | "--port"
+                | "--default-port"
                 | "--syntax-cache-mib"
                 | "--analysis-input-mib"
                 | "--source-spool-mib"
@@ -320,24 +490,24 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
         let value = arguments
             .next()
             .ok_or_else(|| format!("{argument} needs a value"))?;
-        if argument == "--config" {
-            if config.replace(PathBuf::from(value)).is_some() {
-                return Err("choose one --config file".into());
+        match argument.as_str() {
+            "--config" => {
+                if config.replace(PathBuf::from(value)).is_some() {
+                    return Err("choose one --config file".into());
+                }
             }
-        } else {
-            overrides.push((argument, value));
+            "--trusted-workspace" => trusted_folder = Some(PathBuf::from(value)),
+            _ => overrides.push((argument, value)),
         }
     }
     let editor_providers = overrides
         .iter()
         .any(|(argument, _)| argument == "--vscode-connection");
-    let mut options = if let Some(file) = config {
-        Options::from_file(&file)?
-    } else if let Some(file) = discover_config()? {
-        Options::from_discovered_file(&file, editor_providers)?
-    } else {
-        Options::default()
-    };
+    let diagnostic = overrides
+        .iter()
+        .any(|(argument, _)| matches!(argument.as_str(), "--once" | "--stdio"));
+    let interactive = !diagnostic && io::stdin().is_terminal() && io::stderr().is_terminal();
+    let mut options = select_config(config, trusted_folder, interactive)?;
     if editor_providers {
         options.language_servers = Configuration::default();
     }
@@ -347,7 +517,10 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--root" => options.root = Some(value.into()),
             "--cache" => options.cache = Some(value.into()),
             "--workers" => options.workers = value.parse().map_err(invalid)?,
-            "--port" => options.port = value.parse().map_err(invalid)?,
+            "--port" => options.port = Some(value.parse().map_err(invalid)?),
+            "--default-port" => {
+                options.port.get_or_insert(value.parse().map_err(invalid)?);
+            }
             "--syntax-cache-mib" => options.syntax_cache_mib = value.parse().map_err(invalid)?,
             "--analysis-input-mib" => {
                 options.analysis_input_mib = value.parse().map_err(invalid)?
@@ -449,18 +622,6 @@ mod tests {
         contents.push(b'\n');
         fs::write(&file, &contents).unwrap();
         assert_eq!(git_path(&file, b"gitdir: "), None);
-    }
-
-    #[test]
-    fn discovery_keeps_the_default_editor_executable() {
-        let temp = tempfile::tempdir().unwrap();
-        let file = temp.path().join("vizzi.toml");
-        fs::write(&file, "editor-code = './custom-editor'\nworkers = 2\n").unwrap();
-        let discovered = Options::from_discovered_file(&file, false).unwrap();
-        assert_eq!(discovered.editor_code, Path::new("code"));
-        assert_eq!(discovered.workers, 2);
-        let explicit = Options::from_file(&file).unwrap();
-        assert_eq!(explicit.editor_code, temp.path().join("custom-editor"));
     }
 
     fn load_args(arguments: &[&str]) -> Options {
@@ -581,7 +742,7 @@ typescript-server = './bin/tsc'
 "#,
         )
         .unwrap();
-        let options = load_args(&["--config", file.to_str().unwrap()]);
+        let options = load_args(&["--config", file.to_str().unwrap(), "--default-port", "0"]);
         let base = std::path::absolute(temp.path()).unwrap();
         assert_eq!(options.root, Some(base.join("project")));
         assert_eq!(options.cache, Some(base.join("../cache")));
@@ -612,7 +773,7 @@ typescript-server = './bin/tsc'
             Some(base.join("./bin/tsc"))
         );
         assert_eq!(options.workers, 2);
-        assert_eq!(options.port, 8000);
+        assert_eq!(options.port, Some(8000));
         assert_eq!(
             (
                 options.syntax_cache_mib,
@@ -689,7 +850,7 @@ source-spool-mib = 10
         assert_eq!(options.root, Some("cli-root".into()));
         assert_eq!(options.cache, Some("cli-cache".into()));
         assert_eq!(options.workers, 32);
-        assert_eq!(options.port, 0);
+        assert_eq!(options.port, Some(0));
         assert!(options.stdio);
         assert!(!options.once);
         assert_eq!(

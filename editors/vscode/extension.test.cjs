@@ -121,7 +121,7 @@ test('open workspace launches once, uses project-local settings and stops its ow
   await open();
   assert.equal(f.launches.length,1);
   assert.equal(f.connections.length,1);
-  assert.equal(f.launches[0].configFile,config);
+  assert.equal(f.launches[0].trustedWorkspace,f.root);
   assert.equal(f.launches[0].root,await fs.realpath(f.root));
   assert.equal(f.opened.length,0);
   assert.equal(f.panels.length,1);
@@ -162,7 +162,7 @@ test('bundled installations launch their included executable without a TOML file
   await f.commands.get('vizzi.openWorkspace')();
   assert.equal(f.launches.length,1);
   assert.equal(f.launches[0].binary,binary);
-  assert.equal(f.launches[0].configFile,undefined);
+  assert.equal(f.launches[0].trustedWorkspace,f.root);
 });
 
 test('closing and reopening the editor tab reuses the server, and browser opening is explicit',async t=>{

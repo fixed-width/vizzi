@@ -23,6 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("vizzi {}", env!("VIZZI_VERSION"));
             return Ok(());
         }
+        configuration::Invocation::Done => return Ok(()),
         configuration::Invocation::Launch(options) => *options,
     };
     let policy = options.policy()?;
@@ -172,7 +173,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             stdout.flush()?;
         }
     } else {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let listener =
+            tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port.unwrap_or(7474)))
+                .await?;
         eprintln!("Vizzi: http://{}", listener.local_addr()?);
         axum::serve(listener, router)
             .with_graceful_shutdown(async move {

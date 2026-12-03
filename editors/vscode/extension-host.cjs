@@ -25,7 +25,14 @@ async function verify() {
   const storage = await fs.mkdtemp(path.join(os.tmpdir(),'vizzi-extension-native-'));
   let child;
   try {
-    const automaticConfig = `root = "."\ncache = ${JSON.stringify(path.join(storage,'browser-cache'))}\nport = 0\n`;
+    const automaticConfig = `root = "."
+cache = ${JSON.stringify(path.join(storage,'browser-cache'))}
+port = 0
+editor-code = "./standalone-editor"
+
+[language-servers]
+pyright = "./standalone-pyright"
+`;
     await fs.writeFile(path.join(root.fsPath,'vizzi.toml'),automaticConfig);
     const connection = await vscode.commands.executeCommand('vizzi.shareLanguageProviders');
     assert.ok(connection?.connectionFile,'sharing command did not publish a connection');

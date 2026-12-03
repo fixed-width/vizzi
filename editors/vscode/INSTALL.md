@@ -137,13 +137,13 @@ exclude-source = [".venv", "vendor"]
 C/C++ source is included by default. Use `c-family-root` to restrict C/C++ capture
 or [assign syntax to ambiguous headers](https://github.com/fixed-width/vizzi/blob/main/docs/how-to/browse-source.md#show-cc-source).
 
-**Open Workspace** reads this file at launch and supplies the selected project root.
+**Open Workspace** reads the discovered file in the trusted workspace and supplies the selected project root.
 VS Code's provider connection takes precedence over the file's `[language-servers]`
 settings. After changing settings, run **Stop Workspace**
 and then **Open Workspace** again. The
 [configuration reference](https://github.com/fixed-width/vizzi/blob/main/docs/reference/configuration.md)
-lists all options. For independent CLI launches, `vizzi` discovers project settings.
-Pass `--config vizzi.toml` to enable the file's managed servers.
+lists all options. For independent CLI launches, `vizzi` applies the discovered
+file after you trust the project. Select an individual file with `--config vizzi.toml`.
 
 Your TOML file can live in the project. The extension keeps its generated connection
 JSON, which contains a session credential, in VS Code's extension storage.

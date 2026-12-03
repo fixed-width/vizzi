@@ -22,7 +22,7 @@ test('a project-local config launches the native workspace and shutdown closes i
   const configFile = path.join(f.root,'vizzi.toml');
   await fs.writeFile(path.join(f.root,'sample.py'),'def sample(): pass\n');
   await fs.writeFile(configFile,'root = "."\ncache = "../cache"\nport = 0\n[language-servers]\npyright = "./unused-pyright"\npython-path = "./unused-python"\n');
-  const workspace = await startWorkspace({...f,binary,configFile});
+  const workspace = await startWorkspace({...f,binary,trustedWorkspace:f.root});
   t.after(()=>workspace.dispose());
   const response = await fetch(workspace.url+'api/status');
   assert.equal(response.status,200);
@@ -51,7 +51,7 @@ test('native configuration errors reach the user and a failed start leaves no ru
   const binary = path.resolve(process.env.VIZZI_TEST_BINARY || 'target/release/vizzi');
   const configFile = path.join(f.root,'vizzi.toml');
   await fs.writeFile(configFile,'unknown-option = true\n');
-  await assert.rejects(startWorkspace({...f,binary,configFile}),/unknown.*option/i);
+  await assert.rejects(startWorkspace({...f,binary,trustedWorkspace:f.root}),/unknown.*option/i);
   assert.match(f.messages.join(''),/Cannot load config/);
 });
 

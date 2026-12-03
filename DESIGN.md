@@ -77,8 +77,8 @@ uses configured language servers. rust-analyzer, Pyright, Ruby LSP, clangd, JDT 
 csharp-ls and the native TypeScript server share captured-source result checks and an editor-neutral
 definition/reference interface. Name matching remains an explicit fallback. See [language servers](docs/visual/LANGUAGE_SERVERS_TECH.md). Language-specific
 findings should retain their meaning when presented through shared views.
-Native launch settings can come from a discovered project TOML file or an explicitly
-selected TOML file. Tool settings in TOML require explicit file selection. Semantic
+Native launch settings can come from a trusted project TOML file or an explicitly
+selected TOML file. Either selection applies the whole configuration. Semantic
 analysis can use Vizzi-managed captured-source servers or editor-owned providers through a local
 connection. The first VS Code plugin supplies shared definitions/references; further
 editor plugins can extend the same editor-neutral provider seam. Shared editor analysis

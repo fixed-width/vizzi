@@ -31,14 +31,17 @@ default browser does not open, copy the address from `:messages`.
 For project-aware definitions and references, create a
 [Vizzi TOML configuration](../../docs/how-to/configure-vizzi.md) with the
 [managed language servers](../../docs/how-to/configure-language-servers.md) you want.
-Select the file explicitly in your `init.lua` to enable its language servers.
+On the first `:VizziOpen` with a discovered config, choose **Trust and use config**.
+Neovim and the Vizzi CLI share the saved choice. To select a specific file instead,
+set `vim.g.vizzi_config` in your `init.lua`.
 
 ```lua
 vim.g.vizzi_config = '/path/to/vizzi.toml'
 ```
 
 The directory selected by `:VizziOpen` takes precedence over the TOML root. When
-`vim.g.vizzi_config` is unset, Vizzi discovers project settings from that directory
-and the plugin requests an available port. When the setting names a file, use
+`vim.g.vizzi_config` is unset, Vizzi discovers project settings from that directory.
+The plugin requests an available port when the discovered config omits a port or
+Vizzi uses defaults. When the setting names a file, use
 `port = 0` to allow concurrent Neovim sessions or set a fixed port for one session
 at a time. Saved browser layouts are scoped to the address, including the port.
