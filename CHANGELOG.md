@@ -42,6 +42,8 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Return to the same directory, page and evidence in the Dependency matrix without
+  rescanning when switching views in the same tab.
 - Open VS Code workspaces with editor-owned language providers even when the project
   configuration also lists Vizzi-managed servers.
 - Keep name-based call and caller searches in compatible languages so a JavaScript

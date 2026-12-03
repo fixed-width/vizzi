@@ -58,6 +58,8 @@ async function verifyShallowReveal() {
 async function verifyMatrixDelivery(call, snapshot) {
  const tab=await chrome.newPage({viewport:{width:1300,height:920}});
  tab.setDefaultTimeout(5000);
+ let matrixRequests=0;
+ tab.on('request',request=>{if(new URL(request.url()).pathname==='/api/dependency-matrix')matrixRequests++;});
  try {
   const frame=await mountEditorFrame(tab,850);
   const deliver=action=>tab.evaluate(action=>window.deliver(action),action);
@@ -87,6 +89,8 @@ async function verifyMatrixDelivery(call, snapshot) {
   assert.equal(await imported.textContent(),'from .util import helper');
 
   await openMatrix();
+  await evidence.waitFor();
+  assert.equal(matrixRequests,1);
   await frame.getByRole('link',{name:'Open util.py in Source browser',exact:true}).click();
   await frame.locator('#file-title').getByText('util.py',{exact:true}).waitFor();
 
