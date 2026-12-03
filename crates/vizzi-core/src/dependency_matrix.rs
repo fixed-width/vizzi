@@ -10,11 +10,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use tree_sitter::Parser;
-
 mod references;
+mod scan;
 mod semantic;
 use references::{Rules, TargetMatch};
+use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
 const EXTERNAL_COLUMNS: usize = 16;
@@ -280,6 +280,35 @@ pub fn project_with_semantics<'a>(
     snapshot: &'a Snapshot,
     scope: &str,
     offset: usize,
+    semantics: Option<&mut dyn SemanticResolver>,
+) -> Result<Matrix<'a>, ModelError> {
+    MatrixProjector::default().project(snapshot, scope, offset, semantics)
+}
+
+/// Projects dependency matrix pages with bounded reuse of written references.
+#[derive(Default)]
+pub struct MatrixProjector {
+    scans: ScanCache,
+}
+
+impl MatrixProjector {
+    /// Projects a page from an immutable observation.
+    pub fn project<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        scope: &str,
+        offset: usize,
+        semantics: Option<&mut dyn SemanticResolver>,
+    ) -> Result<Matrix<'a>, ModelError> {
+        project_page(&self.scans, snapshot, scope, offset, semantics)
+    }
+}
+
+fn project_page<'a>(
+    cache: &ScanCache,
+    snapshot: &'a Snapshot,
+    scope: &str,
+    offset: usize,
     mut semantics: Option<&mut dyn SemanticResolver>,
 ) -> Result<Matrix<'a>, ModelError> {
     let Page {
@@ -319,10 +348,11 @@ pub fn project_with_semantics<'a>(
         positions.get(label).copied()
     };
     let mut coverage = BTreeMap::<&str, Coverage>::new();
-    let mut parser = Parser::new();
-    let mut lexical_budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    let mut scan = PageScan::new(&groups, cache);
     let mut semantic_answers = match semantics.as_deref_mut() {
-        Some(resolver) => semantic::resolve_page(snapshot, &groups, resolver, &mut coverage),
+        Some(resolver) => {
+            semantic::resolve_page(snapshot, &groups, resolver, &mut coverage, &mut scan)
+        }
         None => BTreeMap::new(),
     };
     let mut extra_samples = EXTRA_SAMPLES;
@@ -361,11 +391,11 @@ pub fn project_with_semantics<'a>(
                 coverage.skipped += 1;
                 continue;
             };
-            let lexical_ready = lexical.filter(|_| admit_source(&mut lexical_budget, text.len()));
-            let lexical_limited = lexical.is_some() && lexical_ready.is_none();
+            let lexical_ready = scan.admits(doc);
+            let lexical_limited = lexical.is_some() && !lexical_ready;
             coverage.syntax_scan_limited += usize::from(lexical_limited);
             let prepared = semantic_answers.remove(doc.path());
-            if lexical_ready.is_none() && prepared.is_none() {
+            if !lexical_ready && prepared.is_none() {
                 coverage.skipped += 1;
                 continue;
             }
@@ -476,30 +506,29 @@ pub fn project_with_semantics<'a>(
                     }
                 }
             }
-            if let Some(rules) = lexical_ready {
-                if let Some(tree) = rules.parse(&mut parser, text) {
+            if lexical_ready {
+                if let Some(written) = scan.lexical(doc, text) {
                     scanned = true;
-                    let result = rules.visit(&tree, text, |reference| {
+                    for reference in &written.items {
                         if verified.contains(&(reference.span.start, reference.span.end)) {
-                            return;
+                            continue;
                         }
-                        match reference.captured_target(snapshot, doc.path()) {
+                        match reference.captured_target(snapshot, doc.path(), text) {
                             TargetMatch::Matched(target) => admit(
                                 coverage,
                                 column_of(target),
                                 Cow::Borrowed(target),
                                 reference.kind,
-                                reference.span,
-                                reference.spelling,
+                                reference.span.clone(),
+                                reference.spelling(text),
                                 None,
                             ),
                             TargetMatch::Missing => coverage.unmatched += 1,
                             TargetMatch::Ambiguous => coverage.ambiguous += 1,
                         }
-                    });
-                    let truncated = result.is_break();
-                    coverage.syntax_reference_limited += usize::from(truncated);
-                    partial |= truncated || tree.root_node().has_error();
+                    }
+                    coverage.syntax_reference_limited += usize::from(written.truncated);
+                    partial |= written.truncated || written.recovered;
                 } else {
                     partial = true;
                 }

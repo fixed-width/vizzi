@@ -80,7 +80,7 @@ pub(super) async fn load(
     let bytes = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let mut resolver = provider.map(|provider| MatrixResolver {
-            app,
+            app: app.clone(),
             provider,
             snapshot: snapshot.clone(),
             cancelled,
@@ -91,15 +91,17 @@ pub(super) async fn load(
             requests: 0,
             context_changed: false,
         });
-        let matrix = vizzi_core::dependency_matrix::project_with_semantics(
-            &snapshot,
-            &scope,
-            offset,
-            resolver
-                .as_mut()
-                .map(|resolver| resolver as &mut dyn SemanticResolver),
-        )
-        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+        let matrix = app
+            .dependency_matrix()
+            .project(
+                &snapshot,
+                &scope,
+                offset,
+                resolver
+                    .as_mut()
+                    .map(|resolver| resolver as &mut dyn SemanticResolver),
+            )
+            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
         let detail = if let Some(resolver) = resolver {
             if resolver.context_changed || !resolver.manifests_match() {
                 return Err((

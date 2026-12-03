@@ -1,6 +1,6 @@
 use super::{
     Coverage, Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, SemanticResolver,
-    SemanticTarget, admit_source, language, references::Rules,
+    SemanticTarget, admit_source, language, references::Rules, scan::PageScan,
 };
 use crate::{
     model::{Document, Snapshot},
@@ -11,7 +11,7 @@ use std::{
     ops::Range,
     sync::Arc,
 };
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Language, Node, Tree};
 
 pub(super) const PER_FILE: usize = 24;
 const MAX_SPAN_BYTES: usize = 512;
@@ -66,13 +66,11 @@ impl LanguageRules {
 
     fn sites(
         self,
-        parser: &mut Parser,
+        tree: &Tree,
         doc: &Document,
         text: &str,
         local_crates: &BTreeSet<String>,
-    ) -> Option<FileSites> {
-        parser.set_language(&self.grammar()).ok()?;
-        let tree = parser.parse(text, None)?;
+    ) -> FileSites {
         let call_kind = match self {
             Self::Java => Kind::JavaCall,
             Self::CSharp => Kind::CSharpCall,
@@ -193,12 +191,12 @@ impl LanguageRules {
         }
         position_limited |= !complete || selected.len() > PER_FILE;
         selected.truncate(PER_FILE);
-        Some(FileSites {
+        FileSites {
             sites: selected,
             partial: partial || position_limited || span_limited > 0,
             position_limited,
             span_limited,
-        })
+        }
     }
 }
 
@@ -243,13 +241,14 @@ fn other_anchor(
             Kind::QuotedInclude => Some(Kind::ResolvedInclude),
             _ => None,
         };
+        let spelling = reference.spelling(text);
         if let Some(kind) = kind
-            && reference.spelling.starts_with(['"', '\'', '<'])
+            && spelling.starts_with(['"', '\'', '<'])
             && reference.span.len() > 2
             && (!matches!(rules, Rules::Ruby)
                 || !["#{", "#@", "#$"]
                     .iter()
-                    .any(|pattern| reference.spelling.contains(pattern)))
+                    .any(|pattern| spelling.contains(pattern)))
         {
             return Some(Site {
                 byte: reference.span.start + 1,
@@ -512,6 +511,7 @@ pub(super) fn resolve_page<'a>(
     groups: &[&'a [Arc<Document>]],
     resolver: &mut dyn SemanticResolver,
     coverage: &mut BTreeMap<&'a str, Coverage>,
+    scan: &mut PageScan<'a, '_>,
 ) -> BTreeMap<&'a str, FileAnswers> {
     let files_by_row = groups
         .iter()
@@ -522,9 +522,10 @@ pub(super) fn resolve_page<'a>(
                 .map(Arc::as_ref)
                 .filter_map(|doc| {
                     let rules = LanguageRules::for_document(doc)?;
-                    let text = doc
-                        .resident_source()
-                        .filter(|text| text.len() <= MAX_FILE_BYTES)?;
+                    if doc.bytes() > MAX_FILE_BYTES {
+                        return None;
+                    }
+                    let text = doc.resident_source()?;
                     resolver.supports(doc).then_some((row, doc, rules, text))
                 })
                 .collect();
@@ -540,7 +541,6 @@ pub(super) fn resolve_page<'a>(
     let mut rows: Vec<_> = groups.iter().map(|_| (Vec::new(), Vec::new())).collect();
     let mut answers = BTreeMap::new();
     let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
-    let mut parser = Parser::new();
     let mut cargo_dependencies = BTreeMap::new();
     let empty = BTreeSet::new();
     for (row, doc, rules, text) in round_robin(files_by_row) {
@@ -562,15 +562,15 @@ pub(super) fn resolve_page<'a>(
         } else {
             &empty
         };
-        let Some(FileSites {
+        let Some(tree) = scan.semantic_tree(doc, &rules.grammar(), text) else {
+            continue;
+        };
+        let FileSites {
             sites,
             partial,
             position_limited,
             span_limited,
-        }) = rules.sites(&mut parser, doc, text, local_crates)
-        else {
-            continue;
-        };
+        } = rules.sites(&tree, doc, text, local_crates);
         if position_limited || span_limited > 0 {
             let coverage = coverage.entry(language(doc)).or_default();
             coverage.semantic_position_limited += usize::from(position_limited);

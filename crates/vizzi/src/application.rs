@@ -10,6 +10,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use vizzi_core::{
+    dependency_matrix::MatrixProjector,
     model::Snapshot,
     publication::{Outcome, Publication},
     query::SourceSearch,
@@ -45,6 +46,7 @@ pub struct Application {
     desired: AtomicU64,
     changes: Changes,
     search: SourceSearch,
+    matrix: MatrixProjector,
 }
 /// A small status response; polling never reads source or runs analysis.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -101,6 +103,7 @@ impl Application {
             desired: AtomicU64::new(0),
             changes,
             search: SourceSearch::default(),
+            matrix: MatrixProjector::default(),
         })
     }
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -130,6 +133,9 @@ impl Application {
     }
     pub(crate) fn source_search(&self) -> &SourceSearch {
         &self.search
+    }
+    pub(crate) fn dependency_matrix(&self) -> &MatrixProjector {
+        &self.matrix
     }
     /// Publishes validated work only for the latest request.
     pub fn publish(&self, ticket: u64, refresh: Refresh) -> Outcome {
