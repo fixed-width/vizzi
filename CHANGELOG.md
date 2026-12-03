@@ -35,6 +35,10 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Open the Dependency matrix with source evidence first. Resolve with language servers
+  on demand, with progress and lookup counts while keeping the grid available.
+- Show declared local Cargo path dependencies with links to their manifest lines.
+- Reuse semantic positions from unchanged files across Dependency matrix requests.
 - Report the selected or skipped config on startup. Neovim shares the CLI's trust
   decision and VS Code uses its workspace trust automatically.
 - Use `--state-file` or the TOML key `state-file` to set where Vizzi saves native

@@ -17,6 +17,9 @@ a { color:var(--link); }
 #matrix-error { padding:8px 12px; margin:0 0 12px; color:var(--error-text); background:var(--error-bg); border:1px solid var(--error-border); border-radius:4px; }
 .matrix-layout:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,28%); gap:12px; align-items:start; }
 .matrix-panel,.matrix-evidence { min-width:0; border:1px solid var(--border); border-radius:6px; background:var(--paper); overflow:hidden; }
+.matrix-analysis:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; border-bottom:1px solid var(--faint-border); }
+#matrix-analysis-status,#matrix-analysis-counts,#matrix-analysis-time { color:var(--muted); }
+#matrix-analysis-time { font-variant-numeric:tabular-nums; }
 .matrix-legend,.matrix-pages { padding:9px 12px; }
 .matrix-legend { display:flex; gap:8px 16px; justify-content:space-between; flex-wrap:wrap; color:var(--muted); }
 .legend-cycle { display:inline-block; width:11px; height:11px; border:2px solid var(--warning-text); vertical-align:-1px; border-radius:2px; }

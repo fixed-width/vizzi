@@ -33,6 +33,12 @@
   <p id="matrix-error" role="alert" hidden></p>
   <div class="matrix-layout" id="matrix-view" hidden>
     <section class="matrix-panel" aria-label="Matrix and coverage">
+      <div class="matrix-analysis" id="matrix-analysis" hidden>
+        <button id="matrix-resolve" type="button">Resolve with language servers</button>
+        <span id="matrix-analysis-status" role="status"></span>
+        <span id="matrix-analysis-counts"></span>
+        <span id="matrix-analysis-time" aria-hidden="true"></span>
+      </div>
       <div class="matrix-legend">
         <span id="matrix-range"></span>
         <span id="matrix-external" hidden>External dependencies appear at the right</span>

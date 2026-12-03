@@ -4,7 +4,7 @@ use std::ops::Range;
 use tree_sitter::{Language, Node, Tree};
 
 const MAX_REFERENCE_BYTES: usize = 512;
-const MAX_REFERENCES: usize = 128;
+pub(super) const MAX_REFERENCES: usize = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rules {
@@ -120,7 +120,8 @@ impl Rules {
             | Kind::ResolvedCall
             | Kind::ResolvedImport
             | Kind::ResolvedInclude
-            | Kind::ResolvedType => None,
+            | Kind::ResolvedType
+            | Kind::CargoPath => None,
         });
         Some(Reference {
             kind,

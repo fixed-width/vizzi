@@ -3,8 +3,7 @@ use super::{
     SemanticTarget, admit_source, language, references::Rules, scan::PageScan,
 };
 use crate::{
-    model::{Document, Snapshot},
-    modules::join,
+    model::{ContentId, Document, Snapshot},
     syntax::Checkpoints,
 };
 use std::{
@@ -212,13 +211,14 @@ impl LanguageRules {
     }
 }
 
-struct FileSites {
+pub(super) struct FileSites {
     sites: Vec<Site>,
     partial: bool,
     position_limited: bool,
     span_limited: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct Site {
     pub(super) byte: usize,
     pub(super) span: Range<usize>,
@@ -553,7 +553,7 @@ pub(super) fn resolve_page<'a>(
     let mut answers = BTreeMap::new();
     let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
     let mut cargo_dependencies = BTreeMap::new();
-    let empty = BTreeSet::new();
+    let empty = (BTreeSet::new(), ContentId::derive(&[]));
     for (row, doc, rules, text) in round_robin(files_by_row) {
         if cancelled() {
             return None;
@@ -570,34 +570,46 @@ pub(super) fn resolve_page<'a>(
                 .map(|manifest| {
                     &*cargo_dependencies
                         .entry(manifest.path())
-                        .or_insert_with(|| local_crate_dependencies(snapshot, manifest))
+                        .or_insert_with(|| {
+                            if !scan.admits(manifest)
+                                && !groups.iter().any(|files| {
+                                    files
+                                        .binary_search_by_key(&manifest.path(), |file| file.path())
+                                        .is_ok()
+                                })
+                            {
+                                scan.admit_manifest_metadata(manifest);
+                            }
+                            local_crate_dependencies(snapshot, manifest, scan)
+                        })
                 })
                 .unwrap_or(&empty)
         } else {
             &empty
         };
-        let Some(tree) = scan.semantic_tree(doc, &rules.grammar(), text) else {
+        let (names, dependency_id) = local_crates;
+        let Some(prepared) = scan.semantic_sites(doc, dependency_id, |scan| {
+            let tree = scan.semantic_tree(doc, &rules.grammar(), text)?;
+            rules.sites(&tree, doc, text, names, cancelled)
+        }) else {
+            if cancelled() {
+                return None;
+            }
             continue;
         };
-        let FileSites {
-            sites,
-            partial,
-            position_limited,
-            span_limited,
-        } = rules.sites(&tree, doc, text, local_crates, cancelled)?;
-        if position_limited || span_limited > 0 {
+        if prepared.position_limited || prepared.span_limited > 0 {
             let coverage = coverage.entry(language(doc)).or_default();
-            coverage.semantic_position_limited += usize::from(position_limited);
-            coverage.semantic_span_limited += span_limited;
+            coverage.semantic_position_limited += usize::from(prepared.position_limited);
+            coverage.semantic_span_limited += prepared.span_limited;
         }
         answers.insert(
             doc.path(),
             FileAnswers {
-                partial,
-                sites: Vec::with_capacity(sites.len()),
+                partial: prepared.partial,
+                sites: Vec::with_capacity(prepared.sites.len()),
             },
         );
-        for site in sites {
+        for site in prepared.sites.iter().cloned() {
             if site.directive.is_some() {
                 rows[row].0.push((doc, site));
             } else {
@@ -609,6 +621,11 @@ pub(super) fn resolve_page<'a>(
     if cancelled() {
         return None;
     }
+    resolver.positions_selected(
+        rows.iter()
+            .map(|(directives, details)| directives.len() + details.len())
+            .sum(),
+    );
     let (directives, details): (Vec<_>, Vec<_>) = rows
         .into_iter()
         .map(|(mut directives, details)| {
@@ -653,34 +670,24 @@ fn cargo_manifest<'a>(snapshot: &'a Snapshot, source: &str) -> Option<&'a Docume
     None
 }
 
-fn local_crate_dependencies(snapshot: &Snapshot, manifest: &Document) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let Some(table) = manifest
+fn local_crate_dependencies<'a>(
+    snapshot: &'a Snapshot,
+    manifest: &Document,
+    scan: &mut PageScan<'a, '_>,
+) -> (BTreeSet<String>, ContentId) {
+    let paths = manifest
         .resident_source()
-        .filter(|text| text.len() <= 128 * 1024)
-        .and_then(|text| text.parse::<toml::Table>().ok())
-    else {
-        return names;
-    };
-    let directory = manifest
-        .path()
-        .rsplit_once('/')
-        .map_or("", |(parent, _)| parent);
-    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(dependencies) = table.get(section).and_then(toml::Value::as_table) {
-            for (name, dependency) in dependencies {
-                if let Some(path) = dependency.get("path").and_then(toml::Value::as_str)
-                    && let Some(root) = join(directory, path)
-                    && snapshot
-                        .file_by_path(&format!("{root}/Cargo.toml"))
-                        .is_some()
-                {
-                    names.insert(name.replace('-', "_"));
-                }
-            }
-        }
-    }
-    names
+        .and_then(|text| scan.cargo_paths(snapshot, manifest, text))
+        .and_then(|result| result.as_ref().ok());
+    let names: BTreeSet<_> = paths
+        .into_iter()
+        .flatten()
+        .filter(|path| path.target.is_some())
+        .map(|path| path.name.replace('-', "_"))
+        .collect();
+    let parts: Vec<_> = names.iter().map(|name| name.as_bytes()).collect();
+    let id = ContentId::derive(&parts);
+    (names, id)
 }
 
 fn prefer_directives<T>(

@@ -79,6 +79,14 @@ pub(crate) fn admit_matrix_dependency(
     true
 }
 
+/// Provider stages that can be reported while resolving a captured position.
+pub enum RepositoryPhase {
+    /// The provider is starting its managed session.
+    Starting,
+    /// A definition lookup is in progress.
+    Waiting,
+}
+
 /// An editor-neutral definition seam over one immutable source observation.
 pub trait Provider: Send + Sync {
     /// Selects the repository definition session that admits this document.
@@ -95,6 +103,18 @@ pub trait Provider: Send + Sync {
     ) -> Result<RepositoryAnswer, String> {
         Err("Repository definition analysis is unavailable for this language".into())
     }
+    /// Resolves a captured byte position and reports managed provider stages.
+    fn repository_definition_with_progress(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+        progress: &dyn Fn(RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
+        progress(RepositoryPhase::Waiting);
+        self.repository_definition(snapshot, path, byte)
+    }
+
     /// Finds semantic references to a captured declaration identifier.
     fn references(
         &self,

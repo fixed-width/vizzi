@@ -1,7 +1,7 @@
 //! Captured-source mirror and semantic lookup shared by non-Cargo adapters.
 use super::inputs::Inputs;
 use crate::{
-    definitions::{self, Answer, Location, Position, Provider, RepositoryAnswer},
+    definitions::{self, Answer, Location, Position, Provider, RepositoryAnswer, RepositoryPhase},
     dependency_sources::{
         ARCHIVE_REPLAY_DEPTH, ArchiveCaller, ArchiveCallerSource, Capture, Catalog,
         DecompiledDocument, FILES as DEPENDENCY_FILES, Input,
@@ -215,11 +215,20 @@ struct DecompiledUse {
     destination: Position,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LookupKind {
+#[derive(Clone, Copy)]
+enum LookupKind<'a> {
     Definition,
     References,
-    RepositoryDefinition,
+    RepositoryDefinition(&'a dyn Fn(RepositoryPhase)),
+}
+
+impl<'a> LookupKind<'a> {
+    fn progress(self) -> Option<&'a dyn Fn(RepositoryPhase)> {
+        match self {
+            Self::RepositoryDefinition(report) => Some(report),
+            _ => None,
+        }
+    }
 }
 
 struct Lookup<'a> {
@@ -229,7 +238,7 @@ struct Lookup<'a> {
     position: Position,
     language: &'a str,
     external: Option<&'a Capture>,
-    kind: LookupKind,
+    kind: LookupKind<'a>,
     imported: bool,
 }
 
@@ -635,7 +644,7 @@ impl ProjectServer {
         text: &str,
         byte: usize,
         external: Option<&Capture>,
-        kind: LookupKind,
+        kind: LookupKind<'_>,
     ) -> Result<RepositoryAnswer, String> {
         let lang = language(doc).ok_or("Semantic language is unavailable")?;
         if !self.profile.accepts(lang) {
@@ -705,7 +714,12 @@ impl ProjectServer {
                 state.workspace = previous;
                 return Err("Reopen archive source from its caller to continue navigation".into());
             }
-            _ => self.workspace(&snapshot, inputs)?,
+            _ => {
+                if let Some(report) = kind.progress() {
+                    report(RepositoryPhase::Starting);
+                }
+                self.workspace(&snapshot, inputs)?
+            }
         };
         let mut keep_on_error = false;
         let answer = self.lookup_workspace(
@@ -747,8 +761,8 @@ impl ProjectServer {
             kind,
             imported,
         } = query;
-        let references = kind == LookupKind::References;
-        let repository_only = kind == LookupKind::RepositoryDefinition;
+        let references = matches!(kind, LookupKind::References);
+        let repository_only = matches!(kind, LookupKind::RepositoryDefinition(_));
         let configuration = workspace.configuration.clone();
         let archived = external.filter(|capture| capture.input.archive.is_some());
         workspace.sync(snapshot, self.profile.as_ref(), imported)?;
@@ -895,10 +909,12 @@ impl ProjectServer {
         let mut stable = false;
         let caller_position = position;
         for _ in 0..3 {
-            let raw =
-                workspace
-                    .client
-                    .lookup_locations(&request_uri, request_position, references)?;
+            let raw = workspace.client.lookup_locations_with_progress(
+                &request_uri,
+                request_position,
+                references,
+                kind.progress(),
+            )?;
             if let (Some(reader), Some(request_doc)) = (&mut mirror_source, request_doc) {
                 verify_mirror_source(reader, request_doc)?;
             }
@@ -1318,6 +1334,16 @@ impl Provider for ProjectServer {
         path: &str,
         byte: usize,
     ) -> Result<RepositoryAnswer, String> {
+        self.repository_definition_with_progress(snapshot, path, byte, &|_| {})
+    }
+
+    fn repository_definition_with_progress(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+        progress: &dyn Fn(RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
         let doc = snapshot
             .file_by_path(path)
             .ok_or("Repository source is unavailable")?;
@@ -1328,7 +1354,7 @@ impl Provider for ProjectServer {
             &text,
             byte,
             None,
-            LookupKind::RepositoryDefinition,
+            LookupKind::RepositoryDefinition(progress),
         )
     }
 
@@ -1728,9 +1754,15 @@ mod mirror_tests {
                 .snapshot
         };
         let first = capture(None);
+        let stages = std::cell::RefCell::new(Vec::new());
         let definition = |snapshot| {
             provider
-                .repository_definition(snapshot, "app.ts", 9)
+                .repository_definition_with_progress(snapshot, "app.ts", 9, &|phase| {
+                    stages.borrow_mut().push(match phase {
+                        definitions::RepositoryPhase::Starting => "starting",
+                        definitions::RepositoryPhase::Waiting => "waiting",
+                    });
+                })
                 .unwrap()
                 .definitions
                 .locations[0]
@@ -1748,7 +1780,9 @@ mod mirror_tests {
                 .reconciliations
         };
         assert_eq!(definition(first.clone()), 0);
+        assert_eq!(stages.take(), ["starting", "waiting"]);
         assert_eq!(definition(first.clone()), 0);
+        assert_eq!(stages.take(), ["waiting"]);
         assert_eq!(reconciliations(), 0);
 
         fs::write(

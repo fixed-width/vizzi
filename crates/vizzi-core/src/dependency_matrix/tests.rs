@@ -1278,9 +1278,200 @@ fn rust_path_dependency_imports_get_an_early_lookup() {
         ("target/Cargo.toml", "cargo", "[package]\nname='target'"),
         ("target/lib.rs", "rust", ""),
     ]);
-    assert!(project(&source, ".", 0).unwrap().cells.is_empty());
     let view = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(1))).unwrap();
-    assert_eq!(view.cells.len(), 1);
-    assert_eq!(view.cells[0].evidence[0].written, "Wanted");
-    assert_eq!(view.cells[0].evidence[0].line, 2);
+    let evidence = view.cells[0]
+        .evidence
+        .iter()
+        .find(|item| item.kind == Kind::ResolvedImport)
+        .unwrap();
+    assert_eq!(evidence.written, "Wanted");
+    assert_eq!(evidence.line, 2);
+}
+
+#[test]
+fn repeated_semantic_projection_reuses_positions_and_resolves_again() {
+    struct Resolver(usize);
+    impl SemanticResolver for Resolver {
+        fn supports(&self, document: &Document) -> bool {
+            document.path() == "app.ts"
+        }
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            self.0 += 1;
+            SemanticTarget::Captured {
+                path: "target.ts".into(),
+                context: self.0.to_string(),
+            }
+        }
+    }
+    let source = snapshot(&[
+        ("app.ts", "typescript", "import './target.ts';"),
+        ("target.ts", "typescript", ""),
+    ]);
+    let projector = MatrixProjector::default();
+    let mut resolver = Resolver(0);
+    let first = projector
+        .project(&source, ".", 0, Some(&mut resolver))
+        .unwrap();
+    let another = snapshot(&[
+        (
+            "app.ts",
+            "typescript",
+            "import './target.ts'; const other = 2;",
+        ),
+        ("target.ts", "typescript", ""),
+    ]);
+    projector
+        .project(&another, ".", 0, Some(&mut Resolver(0)))
+        .unwrap();
+    let parses = projector.scans.parses.load(Ordering::Relaxed);
+    let second = projector
+        .project(&source, ".", 0, Some(&mut resolver))
+        .unwrap();
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed), parses);
+    assert_eq!(
+        first.cells[0].evidence[0].semantic_context.as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        second.cells[0].evidence[0].semantic_context.as_deref(),
+        Some("2")
+    );
+}
+
+#[test]
+fn cargo_path_edge_links_the_written_path_to_the_captured_manifest() {
+    let source = snapshot(&[
+        (
+            "app/Cargo.toml",
+            "cargo",
+            "[package]\nname = 'app'\n[dependencies]\nrenamed = { path = '../lib', package = 'lib' }\nmissing = { path = '../absent' }\nbinary = '1'\n[target.'cfg(unix)'.build-dependencies]\nlocal = { path = '../lib' }\n",
+        ),
+        ("lib/Cargo.toml", "cargo", "[package]\nname = 'lib'"),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    let cell = &matrix.cells[0];
+    assert_eq!((cell.row, cell.column, cell.count), (0, 1, 2));
+    assert_eq!(cell.evidence[1].line, 8);
+    assert_eq!(cell.evidence[0].source, "app/Cargo.toml");
+    assert_eq!(cell.evidence[0].target, "lib/Cargo.toml");
+    assert_eq!(cell.evidence[0].line, 4);
+    assert_eq!(cell.evidence[0].written, "'../lib'");
+    assert_eq!(matrix.coverage["cargo"].unmatched, 1);
+}
+
+#[test]
+fn changing_cargo_dependency_names_invalidates_semantic_priority_for_unchanged_files() {
+    fn with_dependency(name: &str) -> Snapshot {
+        snapshot(&[
+            (
+                "app/Cargo.toml",
+                "cargo",
+                &format!("[dependencies]\n{name} = {{ path = '../target' }}"),
+            ),
+            (
+                "app/src/lib.rs",
+                "rust",
+                "use std::fmt::Debug;\nuse local_dep::Wanted;",
+            ),
+            ("target/Cargo.toml", "cargo", "[package]\nname = 'target'"),
+            ("target/lib.rs", "rust", ""),
+        ])
+    }
+    let first = with_dependency("local_dep");
+    let changed = with_dependency("other");
+    let projector = MatrixProjector::default();
+    for (capture, expected) in [(&first, "Wanted"), (&changed, "Debug")] {
+        let matrix = projector
+            .project(capture, ".", 0, Some(&mut FixedLookupBudget(1)))
+            .unwrap();
+        let written = matrix
+            .cells
+            .iter()
+            .flat_map(|cell| &cell.evidence)
+            .find(|evidence| evidence.kind == Kind::ResolvedImport)
+            .map(|evidence| evidence.written);
+        assert_eq!(written, Some(expected));
+    }
+}
+
+#[test]
+fn cargo_manifest_evidence_obeys_the_file_reference_budget() {
+    let mut manifest = String::from("[dependencies]\n");
+    for index in 0..=MAX_REFERENCES {
+        use std::fmt::Write as _;
+        writeln!(manifest, "dep_{index} = {{ path = '../lib' }}").unwrap();
+    }
+    let source = snapshot(&[
+        ("app/Cargo.toml", "cargo", &manifest),
+        ("lib/Cargo.toml", "cargo", "[package]\nname = 'lib'"),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    assert_eq!(matrix.cells[0].count, MAX_REFERENCES);
+    assert_eq!(matrix.coverage["cargo"].syntax_reference_limited, 1);
+    assert_eq!(matrix.coverage["cargo"].partial, 1);
+}
+
+#[test]
+fn cargo_manifests_share_the_page_file_and_byte_allowances() {
+    let declaration = "[dependencies]\nlocal = { path = '../../../target' }\n";
+    let mut large = String::from(declaration);
+    large.push('#');
+    large.push_str(&" ".repeat(128 * 1024 - large.len()));
+    for (body, allowed) in [(declaration, MAX_PARSED_FILES), (&large, 64)] {
+        let paths: Vec<_> = (0..=allowed)
+            .map(|index| format!("apps/group/app{index:04}/Cargo.toml"))
+            .collect();
+        let mut files: Vec<_> = paths
+            .iter()
+            .map(|path| (path.as_str(), "cargo", body))
+            .collect();
+        files.extend([
+            (
+                "apps/000/main.ts",
+                "typescript",
+                "import '../../anchor.ts';",
+            ),
+            ("anchor.ts", "typescript", ""),
+            ("target/Cargo.toml", "cargo", "[package]\nname = 'target'"),
+        ]);
+        let source = snapshot(&files);
+        let matrix = project(&source, "apps", 0).unwrap();
+        let coverage = &matrix.coverage["cargo"];
+        assert_eq!(matrix.coverage["typescript"].outside, 1);
+        assert_eq!(coverage.outside, allowed - 1);
+        assert_eq!(coverage.syntax_scan_limited, 2);
+        assert_eq!(coverage.skipped, 2);
+    }
+}
+
+#[test]
+fn cargo_manifest_omissions_are_distinguished_from_browse_only_manifests() {
+    let large = format!(
+        "[dependencies]\nlocal = {{ path = '../target' }}\n#{}",
+        " ".repeat(130 * 1024)
+    );
+    let source = snapshot(&[
+        ("a/Cargo.toml", "cargo", "[invalid"),
+        ("b/Cargo.toml", "cargo", &large),
+        ("target/Cargo.toml", "cargo", "[package]\nname = 'target'"),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    let coverage = &matrix.coverage["cargo"];
+    assert_eq!(coverage.browse_only, 1);
+    assert_eq!(coverage.skipped, 2);
+    assert_eq!(coverage.file_size_limited, 1);
+}
+
+#[test]
+fn cargo_legacy_dependency_tables_create_manifest_edges() {
+    let source = snapshot(&[
+        (
+            "app/Cargo.toml",
+            "cargo",
+            "[package]\nname = 'app'\nedition = '2021'\n[dev_dependencies]\nlocal = { path = '../lib' }\n[target.'cfg(unix)'.build_dependencies]\nlocal = { path = '../lib' }",
+        ),
+        ("lib/Cargo.toml", "cargo", "[package]\nname = 'lib'"),
+    ]);
+    let matrix = project(&source, ".", 0).unwrap();
+    assert_eq!(matrix.cells.first().map(|cell| cell.count), Some(2));
 }

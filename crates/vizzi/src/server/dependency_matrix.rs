@@ -1,13 +1,15 @@
 use super::{ApiError, Application};
 use crate::definitions::{self, Provider};
 use axum::{
+    body::Body,
     extract::{Extension, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    convert::Infallible,
     path::PathBuf,
     sync::{
         Arc,
@@ -15,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use vizzi_core::{
     dependency_matrix::{DeferredReason, ExternalColumn, SemanticResolver, SemanticTarget},
     model::{ContentId, Document, Snapshot},
@@ -33,6 +35,10 @@ pub(super) struct MatrixQuery {
     snapshot: String,
     scope: Option<String>,
     offset: Option<usize>,
+    #[serde(default)]
+    source_only: bool,
+    #[serde(default)]
+    stream: bool,
 }
 
 pub(super) async fn load(
@@ -40,24 +46,127 @@ pub(super) async fn load(
     Query(query): Query<MatrixQuery>,
     provider: Option<Extension<Arc<dyn Provider>>>,
 ) -> Result<Response, ApiError> {
+    let provider = provider.map(|Extension(provider)| provider);
+    if query.stream {
+        return Ok(stream_matrix(app, query, provider));
+    }
+    let Some(bytes) = matrix_bytes(app, query, provider, None).await? else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(Serialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+enum Progress {
+    Queued,
+    Scanning,
+    Starting {
+        language: String,
+    },
+    Waiting {
+        language: String,
+        first: bool,
+        checked: usize,
+        selected: usize,
+    },
+    Resolving {
+        checked: usize,
+        selected: usize,
+    },
+}
+
+#[derive(Serialize)]
+struct LookupCounts {
+    checked: usize,
+    selected: usize,
+}
+
+type ProgressSender = watch::Sender<Progress>;
+
+fn report(sender: &Option<ProgressSender>, update: Progress) {
+    if let Some(sender) = sender {
+        sender.send_replace(update);
+    }
+}
+
+fn stream_matrix(
+    app: Arc<Application>,
+    query: MatrixQuery,
+    provider: Option<Arc<dyn Provider>>,
+) -> Response {
+    let (sender, mut receiver) = watch::channel(Progress::Queued);
+    receiver.mark_changed();
+    let load = Box::pin(matrix_bytes(app, query, provider, Some(sender.clone())));
+    let stream = futures_util::stream::unfold(Some((load, receiver, sender)), |state| async move {
+        let (mut load, mut receiver, sender) = state?;
+        tokio::select! {
+            biased;
+            Ok(()) = receiver.changed() => {
+                let mut bytes = serde_json::to_vec(&*receiver.borrow_and_update()).ok()?;
+                bytes.push(b'\n');
+                Some((Ok::<_, Infallible>(bytes), Some((load, receiver, sender))))
+            }
+            result = &mut load => {
+                let mut bytes = match result {
+                    Ok(Some(matrix)) => {
+                        let mut bytes = Vec::with_capacity(matrix.len() + 12);
+                        bytes.extend_from_slice(b"{\"matrix\":");
+                        bytes.extend_from_slice(&matrix);
+                        bytes.push(b'}');
+                        bytes
+                    }
+                    Ok(None) => return None,
+                    Err((status, error)) => serde_json::to_vec(&serde_json::json!({
+                        "status": status.as_u16(),
+                        "error": error,
+                    })).ok()?,
+                };
+                bytes.push(b'\n');
+                Some((Ok(bytes), None))
+            }
+        }
+    });
+    (
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+async fn matrix_bytes(
+    app: Arc<Application>,
+    query: MatrixQuery,
+    provider: Option<Arc<dyn Provider>>,
+    progress: Option<ProgressSender>,
+) -> Result<Option<Vec<u8>>, ApiError> {
     let scope = query.scope.unwrap_or_else(|| ".".into());
     let offset = query.offset.unwrap_or_default();
     let snapshot = pinned(&app, &query.snapshot)?;
-    let provider = match provider {
-        Some(Extension(provider))
-            if vizzi_core::dependency_matrix::has_semantic_sources(
-                &snapshot,
-                &scope,
-                offset,
-                |doc| provider.repository_provider(doc).is_some(),
-            )
-            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))? =>
-        {
-            require_current(&app, &snapshot)?;
-            Some(provider)
-        }
-        _ => None,
+    let semantic_available = if let Some(provider) = provider.as_ref() {
+        vizzi_core::dependency_matrix::has_semantic_sources(&snapshot, &scope, offset, |doc| {
+            provider.repository_provider(doc).is_some()
+        })
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+    } else {
+        false
     };
+    let provider = provider.filter(|_| semantic_available && !query.source_only);
+    if provider.is_some() {
+        require_current(&app, &snapshot)?;
+    }
     drop(snapshot);
 
     let gate = if provider.is_some() {
@@ -77,9 +186,10 @@ pub(super) async fn load(
     }
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel = CancelOnDrop(cancelled.clone());
-    let bytes = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let is_cancelled = || cancelled.load(Ordering::Acquire);
+        report(&progress, Progress::Scanning);
         let mut resolver = provider.map(|provider| MatrixResolver {
             app: app.clone(),
             provider,
@@ -90,6 +200,8 @@ pub(super) async fn load(
             origins: BTreeMap::new(),
             manifests: BTreeMap::new(),
             requests: 0,
+            selected: 0,
+            progress,
             context_changed: false,
         });
         let Some(matrix) = app
@@ -107,7 +219,7 @@ pub(super) async fn load(
         else {
             return Ok(None);
         };
-        let detail = if let Some(resolver) = resolver {
+        let (detail, lookup_counts) = if let Some(resolver) = resolver {
             if resolver.context_changed || !resolver.manifests_match() {
                 return Err((
                     StatusCode::CONFLICT,
@@ -115,13 +227,20 @@ pub(super) async fn load(
                 ));
             }
             require_current(&resolver.app, &snapshot)?;
-            resolver
+            let failures = resolver
                 .lookups
                 .into_iter()
                 .filter_map(|(language, lookup)| lookup.failure.map(|failure| (language, failure)))
-                .collect()
+                .collect();
+            (
+                failures,
+                Some(LookupCounts {
+                    checked: resolver.requests,
+                    selected: resolver.selected,
+                }),
+            )
         } else {
-            BTreeMap::new()
+            (BTreeMap::new(), None)
         };
         if is_cancelled() {
             return Ok(None);
@@ -131,10 +250,15 @@ pub(super) async fn load(
             #[serde(flatten)]
             matrix: vizzi_core::dependency_matrix::Matrix<'a>,
             semantic_errors: BTreeMap<String, String>,
+            semantic_available: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            lookup_counts: Option<LookupCounts>,
         }
         serde_json::to_vec(&ResponseData {
             matrix,
             semantic_errors: detail,
+            semantic_available,
+            lookup_counts,
         })
         .map(Some)
         .map_err(|_| {
@@ -150,19 +274,7 @@ pub(super) async fn load(
             StatusCode::SERVICE_UNAVAILABLE,
             "Could not prepare the dependency matrix".into(),
         )
-    })??;
-    let Some(bytes) = bytes else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    };
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/json"),
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response())
+    })?
 }
 
 fn pinned(app: &Application, snapshot: &str) -> Result<Arc<Snapshot>, ApiError> {
@@ -213,6 +325,8 @@ struct MatrixResolver {
     origins: BTreeMap<String, ExternalColumn>,
     manifests: BTreeMap<PathBuf, ContentId>,
     requests: usize,
+    selected: usize,
+    progress: Option<ProgressSender>,
     context_changed: bool,
 }
 
@@ -296,6 +410,17 @@ impl SemanticResolver for MatrixResolver {
         self.provider.repository_provider(document).is_some()
     }
 
+    fn positions_selected(&mut self, count: usize) {
+        self.selected = count;
+        report(
+            &self.progress,
+            Progress::Resolving {
+                checked: 0,
+                selected: count,
+            },
+        );
+    }
+
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget {
         let Some(language) = document.classification().assigned_language() else {
             return SemanticTarget::Unavailable;
@@ -325,7 +450,29 @@ impl SemanticResolver for MatrixResolver {
         lookup.requests += 1;
         self.requests += 1;
         let started = Instant::now();
-        let answer = provider.repository_definition(self.snapshot.clone(), document.path(), byte);
+        let answer = provider.repository_definition_with_progress(
+            self.snapshot.clone(),
+            document.path(),
+            byte,
+            &|phase| {
+                if self.progress.is_none() {
+                    return;
+                }
+                let language = language.to_owned();
+                report(
+                    &self.progress,
+                    match phase {
+                        definitions::RepositoryPhase::Starting => Progress::Starting { language },
+                        definitions::RepositoryPhase::Waiting => Progress::Waiting {
+                            language,
+                            first: lookup.requests == 1,
+                            checked: self.requests - 1,
+                            selected: self.selected,
+                        },
+                    },
+                );
+            },
+        );
         if lookup.requests > 1 {
             lookup.warm_lookup_time += started.elapsed();
         }

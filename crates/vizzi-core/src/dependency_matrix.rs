@@ -10,10 +10,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod cargo;
 mod references;
 mod scan;
 mod semantic;
-use references::{Rules, TargetMatch};
+use references::{MAX_REFERENCES, Rules, TargetMatch};
 use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
@@ -42,6 +43,8 @@ pub enum Kind {
     RustModule,
     /// Rust literal source include.
     RustInclude,
+    /// Explicit local Cargo path dependency declared in a captured manifest.
+    CargoPath,
     /// Java type position resolved by the configured language server.
     JavaType,
     /// Java call resolved by the configured language server.
@@ -262,6 +265,8 @@ pub enum DeferredReason {
 pub trait SemanticResolver {
     /// Whether a provider includes this document in its analysis scope.
     fn supports(&self, document: &Document) -> bool;
+    /// Reports the number of selected positions before any provider lookups run.
+    fn positions_selected(&mut self, _count: usize) {}
     /// Resolves a position in the current source capture.
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget;
 }
@@ -400,13 +405,14 @@ fn project_page<'a>(
             }
             let coverage = coverage.entry(language(doc)).or_default();
             let assigned = doc.classification().assigned_language();
+            let manifest = cargo::is_manifest(doc);
             let lexical = assigned.and_then(Rules::for_language);
             let semantic = semantic::LanguageRules::for_document(doc).filter(|_| {
                 semantics
                     .as_ref()
                     .is_some_and(|provider| provider.supports(doc))
             });
-            if lexical.is_none() && semantic.is_none() {
+            if !manifest && lexical.is_none() && semantic.is_none() {
                 if matches!(
                     doc.classification(),
                     Classification::SourceOnly {
@@ -422,7 +428,12 @@ fn project_page<'a>(
                 }
                 continue;
             }
-            if doc.bytes() > MAX_FILE_BYTES {
+            let size_limit = if manifest {
+                cargo::MAX_BYTES
+            } else {
+                MAX_FILE_BYTES
+            };
+            if doc.bytes() > size_limit {
                 coverage.file_size_limited += 1;
                 coverage.skipped += 1;
                 continue;
@@ -432,13 +443,28 @@ fn project_page<'a>(
                 continue;
             };
             let lexical_ready = scan.admits(doc);
-            let lexical_limited = lexical.is_some() && !lexical_ready;
+            let lexical_limited = (manifest || lexical.is_some()) && !lexical_ready;
             coverage.syntax_scan_limited += usize::from(lexical_limited);
             let prepared = semantic_answers.remove(doc.path());
             if !lexical_ready && prepared.is_none() {
                 coverage.skipped += 1;
                 continue;
             }
+            let declared = if manifest {
+                match scan.cargo_paths(snapshot, doc, text) {
+                    Some(Ok(paths)) if paths.is_empty() => {
+                        coverage.browse_only += 1;
+                        continue;
+                    }
+                    Some(Ok(paths)) => paths.as_slice(),
+                    _ => {
+                        coverage.skipped += 1;
+                        continue;
+                    }
+                }
+            } else {
+                &[]
+            };
             let mut partial = lexical_limited || (semantic.is_some() && prepared.is_none());
             let mut scanned = false;
             let mut verified = BTreeSet::new();
@@ -479,6 +505,28 @@ fn project_page<'a>(
                     });
                 }
             };
+            if declared.len() > MAX_REFERENCES {
+                coverage.syntax_reference_limited += 1;
+                partial = true;
+            }
+            for path in declared.iter().take(MAX_REFERENCES) {
+                scanned = true;
+                let Some(target) = path.target else {
+                    coverage.unmatched += 1;
+                    continue;
+                };
+                if let Some(written) = text.get(path.span.clone()) {
+                    admit(
+                        coverage,
+                        column_of(target),
+                        Cow::Borrowed(target),
+                        Kind::CargoPath,
+                        path.span.clone(),
+                        written,
+                        None,
+                    );
+                }
+            }
             if let Some(prepared) = prepared {
                 scanned = true;
                 partial |= prepared.partial;
@@ -546,7 +594,7 @@ fn project_page<'a>(
                     }
                 }
             }
-            if lexical_ready {
+            if lexical_ready && !manifest {
                 if let Some(written) = scan.lexical(doc, text) {
                     scanned = true;
                     for reference in &written.items {
