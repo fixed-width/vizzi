@@ -252,6 +252,7 @@ try {
   await page.getByLabel('Order').selectOption('dependencies');
   await page.locator('#matrix-coverage summary').click();
   await leaveMatrix();
+  await page.locator('#snapshot').getByText(/^[0-9a-f]{8}$/).waitFor();
   const find = page.getByRole('searchbox', { name: 'Find source' });
   const plugin = page.locator('#file-title').getByText('native/plugin.c', { exact: true });
   await find.fill('plugin.c');
