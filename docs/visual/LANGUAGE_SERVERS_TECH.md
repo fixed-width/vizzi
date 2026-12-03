@@ -26,6 +26,9 @@ result bounds and refusal of edit/execute requests stay shared.
 
 Project mirrors are bounded and reuse unchanged documents. didOpen carries the actual
 language ID; changed/deleted captures use change/close and filesystem notifications.
+Rust and the ordinary managed text sessions reuse a fully applied observation for
+subsequent lookups. Their mirror records a new observation after its source
+synchronization succeeds. Project input and dependency checks still run per lookup.
 Python/C-family versioned diagnostic acknowledgements gate changed-document lookups.
 Ruby LSP uses its indexing progress, full-capture reopen and an ordered document-symbol
 request; this avoids sending unsupported un-ranged changes to its incremental-only API.

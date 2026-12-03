@@ -551,6 +551,58 @@ fn file_locations(locations: Vec<(Url, Position)>) -> Vec<(Option<PathBuf>, Posi
 fn locations(result: Value) -> Result<Vec<(Option<PathBuf>, Position)>, String> {
     Ok(file_locations(locations_with_limit(result, 64)?))
 }
+
+#[cfg(all(test, unix))]
+pub(crate) fn mirror_test_peer(directory: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let executable = directory.join("mirror-peer");
+    std::fs::write(
+        &executable,
+        r#"#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+def read():
+    headers = {}
+    while (line := sys.stdin.buffer.readline()) != b'\r\n':
+        if not line:
+            sys.exit(0)
+        key, value = line.split(b':', 1)
+        headers[key.lower()] = value.strip()
+    return json.loads(sys.stdin.buffer.read(int(headers[b'content-length'])))
+
+def send(message):
+    body = json.dumps({'jsonrpc': '2.0', **message}).encode()
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+    sys.stdout.buffer.flush()
+
+opened = set()
+while True:
+    message = read()
+    method = message['method']
+    if method == 'initialize':
+        send({'id': message['id'], 'result': {'capabilities': {'definitionProvider': True}}})
+    elif method == 'initialized':
+        send({'method': 'experimental/serverStatus', 'params': {'quiescent': True}})
+    elif method == 'textDocument/didOpen':
+        opened.add(message['params']['textDocument']['uri'])
+    elif method == 'textDocument/definition':
+        caller = message['params']['textDocument']['uri']
+        assert caller in opened
+        target = Path.cwd() / ('helper' + Path(caller).suffix)
+        line = next(i for i, text in enumerate(target.read_text().splitlines()) if 'target' in text)
+        point = {'line': line, 'character': 0}
+        send({'id': message['id'], 'result': [{'uri': target.as_uri(),
+             'range': {'start': point, 'end': point}}]})
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    executable
+}
+
 fn locations_with_limit(result: Value, limit: usize) -> Result<Vec<(Url, Position)>, String> {
     let items = match result {
         Value::Null => vec![],
