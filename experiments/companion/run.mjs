@@ -14,7 +14,7 @@ await writeFile(editor, '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$0.args"\n');
 await chmod(editor, 0o700);
 const input = {
   root: resolve(option('--source')), cache: join(output, 'analysis'),
-  sourceArguments: ['--investigation-file', join(output, 'investigation.json'), '--editor-code', editor],
+  sourceArguments: ['--state-file', join(output, 'investigation.json'), '--editor-code', editor],
 };
 const report = {
   schema: 1, source: input.root,

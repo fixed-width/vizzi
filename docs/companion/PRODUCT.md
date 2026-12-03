@@ -63,7 +63,7 @@ if an old snapshot expires. A successful handoff verifies the source just before
 the editor opens a live working file, which can change afterwards. The CLI cannot inspect an existing unsaved editor buffer. A plugin handshake
 would be needed to guarantee which bytes the editor eventually displays.
 
-Persistence is optional via an explicit investigation-file launch setting outside the
+Persistence is optional via an explicit `--state-file` launch setting outside the
 source root and separate from disposable analysis cache data. When no file is configured,
 the UI identifies session state and offers export. Atomic saves precede publication, so
 write failure preserves the last saved investigation. Refreshing the source index updates

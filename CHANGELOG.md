@@ -34,6 +34,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Use `--state-file` or the TOML key `state-file` to set where Vizzi saves native
+  application state. The previous `investigation-file` spelling remains an alias.
 - Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.
 - Browse C/C++ source by default. Use `--c-family-root` to narrow capture and
   `--syntax-language` to add outlines for ambiguous headers.

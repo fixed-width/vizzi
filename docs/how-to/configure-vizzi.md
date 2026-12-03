@@ -20,7 +20,7 @@ the source root even when you launch from a subdirectory.
 
 Paths in the file are relative to its directory. Source scopes such as `.venv` are
 relative to `root`; bare executable names use PATH. Omit `cache` to use the usual
-platform cache. An explicit cache or investigation file must remain outside the source.
+platform cache. Explicit `cache` and `state-file` paths must be outside the source root.
 
 To enable Pyright from this example or to select another settings file, pass
 `--config FILE`.

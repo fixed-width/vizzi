@@ -58,7 +58,7 @@ their × button; dismissing a message does not cancel its operation.
 - [Configure language servers](configure-language-servers.md) for Python, Rust, Ruby and C/C++
   type-aware calls, references and locally available dependency source.
 - [Keep saved locations between server runs](investigate-with-vscode.md) with an external
-  `--investigation-file`. Visual task layouts already use browser storage.
+  `--state-file`.
 - [Limit C/C++ capture or assign header syntax](browse-source.md#show-cc-source).
 
 Vizzi does not build the inspected project. Analysis support varies by language and

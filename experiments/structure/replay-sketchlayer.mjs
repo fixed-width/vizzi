@@ -12,7 +12,7 @@ try{
  chromium=await browser({desktopBus:false});
  for(const [position,c]of cohort.cases.entries()){
   const directory=join(output,c.id);await mkdir(directory);const editor=join(directory,'record-editor');await writeFile(editor,'#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$0.args"\n');await chmod(editor,0o700);
-  host=await startHost({root:prepared.sourceRoot,cache:join(directory,'analysis'),sourceArguments:['--editor-code',editor,'--investigation-file',join(directory,'investigation.json')]},1);
+  host=await startHost({root:prepared.sourceRoot,cache:join(directory,'analysis'),sourceArguments:['--editor-code',editor,'--state-file',join(directory,'investigation.json')]},1);
   page=await chromium.newPage({viewport:{width:1440,height:1000}});const errors=[],operations=[];page.on('pageerror',e=>errors.push(e.message));page.on('response',async response=>{if(new URL(response.url()).pathname==='/api/structure'&&response.request().method()==='POST')operations.push({request:response.request().postDataJSON(),status:response.status()});});
   await page.goto(host.url+'/investigate?trial=structure');await page.waitForFunction(()=>document.querySelector('#source-state').textContent.includes('ready'));
   const idle=()=>page.waitForFunction(()=>document.querySelector('#structure-results').getAttribute('aria-busy')==='false');

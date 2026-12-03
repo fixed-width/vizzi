@@ -6,7 +6,7 @@ For users checking what will remain after navigation, reload or a server restart
 | --- | --- | --- |
 | Visual tasks | Browser local storage | Same browser profile and origin; task/source bindings may become unavailable |
 | Theme and display preferences | Browser local storage | Shared across views at the same origin |
-| Saved locations, notes and reader connections | Server memory, or `--investigation-file` | Session-only without a file; persisted with a configured file |
+| Saved locations, notes and reader connections | Server memory, or `--state-file` | Session-only without a file; persisted with a configured file |
 | Captured source and pinned views | Native retained source/session data | Older captures can expire; pinning is not permanent storage |
 | Active review comparison | Running server | Not persisted across server restart |
 | Function-history captures | Running server | Up to 24 sessions and 32 MiB of selected source; older sessions expire |

@@ -10,11 +10,11 @@ Start Vizzi with a state file outside both the inspected project and its cache:
 ```sh
 ./target/release/vizzi \
   --root /path/to/project \
-  --investigation-file "$HOME/.local/share/vizzi/my-project/locations.json" \
+  --state-file "$HOME/.local/share/vizzi/my-project/state.json" \
   --workers 1
 ```
 
-The parent directory is created when needed. Without `--investigation-file`, locations
+The parent directory is created when needed. Without `--state-file`, locations
 belong to the running server session. The [storage reference](../reference/storage.md)
 describes which data each storage mechanism retains.
 

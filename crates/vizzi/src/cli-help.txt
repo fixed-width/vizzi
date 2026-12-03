@@ -14,6 +14,11 @@ Paths and server:
   --cache DIR
       Derived-data cache [default: platform user cache, separate per project].
       Must be outside the source root, including through symlinks.
+  --state-file FILE
+      Persist Vizzi's native application state, including saved locations, notes
+      and reader connections.
+      Must be outside both root and cache [default: session memory only].
+      Visual task layouts are saved separately in browser storage.
   --port N
       HTTP port on 127.0.0.1 [default: 7474]. Use 0 for an available port.
   --workers N
@@ -73,11 +78,7 @@ Language servers (optional; disabled until configured):
       Default: compile_commands.json, then compile_flags.txt in the source root.
       Vizzi does not build the project to generate these files.
 
-Saved locations and editor:
-  --investigation-file FILE
-      Persist saved locations, notes and reader connections to this file.
-      Must be outside both root and cache [default: session memory only].
-      Visual task layouts are saved separately in browser storage.
+Editor integration:
   --editor-connection FILE
       Bind return navigation to the launching editor window (plugin-managed).
       Command-line only; overrides --editor-code without a fallback.

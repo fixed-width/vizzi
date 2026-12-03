@@ -78,6 +78,36 @@ fn explicit_relative_root_and_cache_override_defaults() {
 }
 
 #[test]
+fn the_state_file_must_be_outside_the_source_root_and_cache() {
+    let fixture = Fixture::new();
+    let cache = fixture.directory.path().join("cache");
+    fixture.status(
+        fixture.command(fixture.directory.path()).args([
+            "--root",
+            "source",
+            "--cache",
+            "cache",
+            "--state-file",
+            "state.json",
+        ]),
+        &fixture.source,
+    );
+    for state in [fixture.source.join("state.json"), cache.join("state.json")] {
+        let output = fixture
+            .command(&fixture.source)
+            .arg("--cache")
+            .arg(&cache)
+            .arg("--state-file")
+            .arg(state)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("must be outside"), "{error}");
+    }
+}
+
+#[test]
 fn help_describes_optional_paths_without_creating_cache_data() {
     let fixture = Fixture::new();
     let output = fixture
@@ -89,6 +119,7 @@ fn help_describes_optional_paths_without_creating_cache_data() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("[--root DIR]"));
     assert!(text.contains("[--cache DIR]"));
+    assert!(text.contains("--state-file FILE"));
     assert!(text.contains("--version"));
     assert!(text.contains("current directory"));
     let (_, language_options) = text.split_once("--ruby-lsp EXECUTABLE").unwrap();

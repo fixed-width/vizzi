@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {buildHost,browser,startHost,workspace} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
 const input=await workspace({files:{'lib.rs':'fn entry() {}\n'}});
-input.sourceArguments=['--investigation-file',join(input.cache,'..','saved.json')];
+input.sourceArguments=['--state-file',join(input.cache,'..','saved.json')];
 let host,chromium;
 try{
  host=await startHost(input,1);chromium=await browser({desktopBus:false});
