@@ -300,7 +300,28 @@ impl MatrixProjector {
         offset: usize,
         semantics: Option<&mut dyn SemanticResolver>,
     ) -> Result<Matrix<'a>, ModelError> {
-        project_page(&self.scans, snapshot, scope, offset, semantics)
+        self.project_cancellable(snapshot, scope, offset, semantics, &|| false)?
+            .ok_or_else(|| {
+                ModelError("Uncancelled dependency matrix projection was interrupted".into())
+            })
+    }
+
+    /// Projects a page, returning `None` if cancellation interrupts the query.
+    pub fn project_cancellable<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        scope: &str,
+        offset: usize,
+        semantics: Option<&mut dyn SemanticResolver>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Matrix<'a>>, ModelError> {
+        let stopped = std::cell::Cell::new(false);
+        let check = || {
+            let stop = stopped.get() || cancelled();
+            stopped.set(stop);
+            stop
+        };
+        project_page(&self.scans, snapshot, scope, offset, semantics, &check)
     }
 }
 
@@ -310,7 +331,11 @@ fn project_page<'a>(
     scope: &str,
     offset: usize,
     mut semantics: Option<&mut dyn SemanticResolver>,
-) -> Result<Matrix<'a>, ModelError> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Matrix<'a>>, ModelError> {
+    if cancelled() {
+        return Ok(None);
+    }
     let Page {
         prefix,
         groups,
@@ -348,16 +373,31 @@ fn project_page<'a>(
         positions.get(label).copied()
     };
     let mut coverage = BTreeMap::<&str, Coverage>::new();
-    let mut scan = PageScan::new(&groups, cache);
+    let Some(mut scan) = PageScan::new(&groups, cache, cancelled) else {
+        return Ok(None);
+    };
     let mut semantic_answers = match semantics.as_deref_mut() {
         Some(resolver) => {
-            semantic::resolve_page(snapshot, &groups, resolver, &mut coverage, &mut scan)
+            let Some(answers) = semantic::resolve_page(
+                snapshot,
+                &groups,
+                resolver,
+                &mut coverage,
+                &mut scan,
+                cancelled,
+            ) else {
+                return Ok(None);
+            };
+            answers
         }
         None => BTreeMap::new(),
     };
     let mut extra_samples = EXTRA_SAMPLES;
     for (row, group) in groups.into_iter().enumerate() {
         for doc in group {
+            if cancelled() {
+                return Ok(None);
+            }
             let coverage = coverage.entry(language(doc)).or_default();
             let assigned = doc.classification().assigned_language();
             let lexical = assigned.and_then(Rules::for_language);
@@ -545,7 +585,7 @@ fn project_page<'a>(
     let mut cells: Vec<_> = cells.into_values().collect();
     let order = dependencies_first(axes.len(), &mut cells);
     let external_columns = sort_external_columns(axes.len(), external_columns, &mut cells);
-    Ok(Matrix {
+    Ok((!cancelled()).then_some(Matrix {
         snapshot: snapshot.id(),
         axes,
         external_columns,
@@ -555,7 +595,7 @@ fn project_page<'a>(
         total,
         offset,
         page_size: PAGE_SIZE,
-    })
+    }))
 }
 
 fn external_slot(columns: &mut Vec<ExternalColumn>, column: ExternalColumn) -> Option<usize> {

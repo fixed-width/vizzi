@@ -39,6 +39,7 @@ remains in Git and the project documentation.
 - Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.
 - Flag incomplete Dependency matrix coverage above the grid and show which scan or lookup limits were reached.
 - Reuse written dependency references from unchanged files when drilling down or refreshing the matrix.
+- Stop dependency matrix scans sooner when the reader moves to another directory or page.
 - Browse C/C++ source by default. Use `--c-family-root` to narrow capture and
   `--syntax-language` to add outlines for ambiguous headers.
 

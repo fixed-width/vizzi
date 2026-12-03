@@ -112,6 +112,11 @@ TypeScript providers, the repeated root median was 1.86 seconds before the chang
 and 1.79 seconds after it, with five requests per build and overlapping timing ranges.
 The two builds returned the same cells, evidence locations and coverage.
 
+A local release probe closed the HTTP connection for a cold lexical scan of a
+100-file directory after the worker began scanning. The replacement request for a
+two-file scope took 297–327 ms before cooperative cancellation and 1.5–4.0 ms after
+it, in two runs per build.
+
 A focused cargo-mutants run exercised 18 mutations in projection, ordering and the
 reference limit. Fourteen were caught initially. A fixture with a cycle after the
 first axis caught one more in a targeted rerun. One survivor duplicates an already
@@ -146,11 +151,14 @@ ordering, and the provider verifies the destination.
 A query admits at most 24 semantic requests per file, 48 per language and 96 per page.
 After its first lookup, each language has a four-second allowance for time spent
 in its own provider lookups.
-Client cancellation stops new lookups. A server already handling a request uses its
-existing startup and request timeouts. Replacement semantic queries wait for that
-work to finish. Lexical-only scopes can load independently. Managed provider admission
-uses the same source rules as navigation. Semantic scope changes require the current
-capture, and a superseded capture asks the reader to refresh.
+When a client disconnect drops the matrix request, the worker checks cancellation
+during source preparation, Tree-sitter parsing, reference and position extraction,
+and projection. It releases its work slot without returning a partial matrix.
+Completed written-reference scans can be reused. A provider lookup already in flight
+uses its existing startup and request timeouts. A replacement semantic query waits
+for that lookup to finish, while lexical-only scopes can load independently.
+Managed provider admission uses the same source rules as navigation. Semantic scope
+changes require the current capture, and a superseded capture asks the reader to refresh.
 
 The mixed-language Chromium fixture exercised both managed protocols, verified type
 and call evidence, and checked external and competing destinations. The editor bridge

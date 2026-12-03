@@ -79,11 +79,12 @@ pub(super) async fn load(
     let _cancel = CancelOnDrop(cancelled.clone());
     let bytes = tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let is_cancelled = || cancelled.load(Ordering::Acquire);
         let mut resolver = provider.map(|provider| MatrixResolver {
             app: app.clone(),
             provider,
             snapshot: snapshot.clone(),
-            cancelled,
+            cancelled: cancelled.clone(),
             lookups: BTreeMap::new(),
             contexts: BTreeMap::new(),
             origins: BTreeMap::new(),
@@ -91,17 +92,21 @@ pub(super) async fn load(
             requests: 0,
             context_changed: false,
         });
-        let matrix = app
+        let Some(matrix) = app
             .dependency_matrix()
-            .project(
+            .project_cancellable(
                 &snapshot,
                 &scope,
                 offset,
                 resolver
                     .as_mut()
                     .map(|resolver| resolver as &mut dyn SemanticResolver),
+                &is_cancelled,
             )
-            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+        else {
+            return Ok(None);
+        };
         let detail = if let Some(resolver) = resolver {
             if resolver.context_changed || !resolver.manifests_match() {
                 return Err((
@@ -118,6 +123,9 @@ pub(super) async fn load(
         } else {
             BTreeMap::new()
         };
+        if is_cancelled() {
+            return Ok(None);
+        }
         #[derive(serde::Serialize)]
         struct ResponseData<'a> {
             #[serde(flatten)]
@@ -128,6 +136,7 @@ pub(super) async fn load(
             matrix,
             semantic_errors: detail,
         })
+        .map(Some)
         .map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -142,6 +151,9 @@ pub(super) async fn load(
             "Could not prepare the dependency matrix".into(),
         )
     })??;
+    let Some(bytes) = bytes else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
     Ok((
         [
             (header::CONTENT_TYPE, "application/json"),

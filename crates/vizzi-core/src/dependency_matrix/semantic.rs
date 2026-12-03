@@ -5,6 +5,7 @@ use super::{
 use crate::{
     model::{Document, Snapshot},
     modules::join,
+    syntax::Checkpoints,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -70,7 +71,12 @@ impl LanguageRules {
         doc: &Document,
         text: &str,
         local_crates: &BTreeSet<String>,
-    ) -> FileSites {
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<FileSites> {
+        if cancelled() {
+            return None;
+        }
+        let mut checkpoints = Checkpoints::new(cancelled);
         let call_kind = match self {
             Self::Java => Kind::JavaCall,
             Self::CSharp => Kind::CSharpCall,
@@ -84,6 +90,9 @@ impl LanguageRules {
             .find_map(|analysis| analysis.calls.as_ref())
         {
             for site in &facts.sites {
+                if checkpoints.poll() {
+                    return None;
+                }
                 if let Some(span) = site.name_span.clone()
                     && text.get(span.clone()).is_some_and(|name| !name.is_empty())
                 {
@@ -108,6 +117,9 @@ impl LanguageRules {
         let mut position_limited = false;
         let mut span_limited = 0;
         loop {
+            if checkpoints.poll() {
+                return None;
+            }
             let node = cursor.node();
             let site = self.anchor(node, text, local_crates).filter(|site| {
                 site.span.start < site.span.end
@@ -191,12 +203,12 @@ impl LanguageRules {
         }
         position_limited |= !complete || selected.len() > PER_FILE;
         selected.truncate(PER_FILE);
-        FileSites {
+        (!cancelled()).then_some(FileSites {
             sites: selected,
             partial: partial || position_limited || span_limited > 0,
             position_limited,
             span_limited,
-        }
+        })
     }
 }
 
@@ -512,31 +524,30 @@ pub(super) fn resolve_page<'a>(
     resolver: &mut dyn SemanticResolver,
     coverage: &mut BTreeMap<&'a str, Coverage>,
     scan: &mut PageScan<'a, '_>,
-) -> BTreeMap<&'a str, FileAnswers> {
-    let files_by_row = groups
-        .iter()
-        .enumerate()
-        .map(|(row, group)| {
-            let mut files: Vec<_> = group
-                .iter()
-                .map(Arc::as_ref)
-                .filter_map(|doc| {
-                    let rules = LanguageRules::for_document(doc)?;
-                    if doc.bytes() > MAX_FILE_BYTES {
-                        return None;
-                    }
-                    let text = doc.resident_source()?;
-                    resolver.supports(doc).then_some((row, doc, rules, text))
-                })
-                .collect();
-            files.sort_by_key(|(_, doc, _, _)| {
-                let crate_entry = doc.classification().assigned_language() == Some("rust")
-                    && matches!(doc.path().rsplit('/').next(), Some("lib.rs" | "main.rs"));
-                (!crate_entry, doc.path())
-            });
-            files.into_iter()
-        })
-        .collect();
+    cancelled: &dyn Fn() -> bool,
+) -> Option<BTreeMap<&'a str, FileAnswers>> {
+    let mut files_by_row = Vec::with_capacity(groups.len());
+    for (row, &group) in groups.iter().enumerate() {
+        let mut files = Vec::new();
+        for doc in group.iter().map(Arc::as_ref) {
+            if cancelled() {
+                return None;
+            }
+            if let Some(rules) = LanguageRules::for_document(doc)
+                && doc.bytes() <= MAX_FILE_BYTES
+                && let Some(text) = doc.resident_source()
+                && resolver.supports(doc)
+            {
+                files.push((row, doc, rules, text));
+            }
+        }
+        files.sort_by_key(|(_, doc, _, _)| {
+            let crate_entry = doc.classification().assigned_language() == Some("rust")
+                && matches!(doc.path().rsplit('/').next(), Some("lib.rs" | "main.rs"));
+            (!crate_entry, doc.path())
+        });
+        files_by_row.push(files.into_iter());
+    }
 
     let mut rows: Vec<_> = groups.iter().map(|_| (Vec::new(), Vec::new())).collect();
     let mut answers = BTreeMap::new();
@@ -544,6 +555,9 @@ pub(super) fn resolve_page<'a>(
     let mut cargo_dependencies = BTreeMap::new();
     let empty = BTreeSet::new();
     for (row, doc, rules, text) in round_robin(files_by_row) {
+        if cancelled() {
+            return None;
+        }
         if !admit_source(&mut budget, text.len()) {
             coverage
                 .entry(language(doc))
@@ -570,7 +584,7 @@ pub(super) fn resolve_page<'a>(
             partial,
             position_limited,
             span_limited,
-        } = rules.sites(&tree, doc, text, local_crates);
+        } = rules.sites(&tree, doc, text, local_crates, cancelled)?;
         if position_limited || span_limited > 0 {
             let coverage = coverage.entry(language(doc)).or_default();
             coverage.semantic_position_limited += usize::from(position_limited);
@@ -592,6 +606,9 @@ pub(super) fn resolve_page<'a>(
         }
     }
 
+    if cancelled() {
+        return None;
+    }
     let (directives, details): (Vec<_>, Vec<_>) = rows
         .into_iter()
         .map(|(mut directives, details)| {
@@ -600,15 +617,21 @@ pub(super) fn resolve_page<'a>(
         })
         .unzip();
     for (doc, site) in prefer_directives(round_robin(directives), round_robin(details)) {
+        if cancelled() {
+            return None;
+        }
         if let Some(file) = answers.get_mut(doc.path()) {
             let target = resolver.resolve(doc, site.byte);
             file.sites.push((site, target));
         }
     }
     for file in answers.values_mut() {
+        if cancelled() {
+            return None;
+        }
         file.sites.sort_unstable_by_key(|(site, _)| site.span.start);
     }
-    answers
+    Some(answers)
 }
 
 fn cargo_manifest<'a>(snapshot: &'a Snapshot, source: &str) -> Option<&'a Document> {
