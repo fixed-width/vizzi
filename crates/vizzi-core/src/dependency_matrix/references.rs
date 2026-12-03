@@ -1,5 +1,5 @@
 use super::Kind;
-use crate::{model::Snapshot, modules};
+use crate::{model::Snapshot, modules, syntax::Checkpoints};
 use std::ops::Range;
 use tree_sitter::{Language, Node, Tree};
 
@@ -130,10 +130,19 @@ impl Rules {
         })
     }
 
-    pub(super) fn scan(self, tree: &Tree, text: &str) -> WrittenReferences {
+    pub(super) fn scan(
+        self,
+        tree: &Tree,
+        text: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<WrittenReferences> {
+        let mut checkpoints = Checkpoints::new(cancelled);
         let mut cursor = tree.walk();
         let mut references = Vec::new();
         let truncated = 'walk: loop {
+            if checkpoints.poll() {
+                return None;
+            }
             if let Some(reference) = self.reference(cursor.node(), text) {
                 if references.len() == MAX_REFERENCES {
                     break true;
@@ -149,11 +158,11 @@ impl Rules {
                 }
             }
         };
-        WrittenReferences {
+        (!cancelled()).then(|| WrittenReferences {
             items: references.into_boxed_slice(),
             truncated,
             recovered: tree.root_node().has_error(),
-        }
+        })
     }
 }
 

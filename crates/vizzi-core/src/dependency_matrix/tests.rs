@@ -5,8 +5,10 @@ use crate::{
     model::{Document, WorkspaceId, fixture_snapshot},
     policy::{PolicyConfig, Provenance, SourcePolicy},
 };
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::{
+    cell::Cell,
+    sync::{Arc, atomic::Ordering},
+};
 
 fn snapshot(files: &[(&str, &str, &str)]) -> Snapshot {
     let workspace = WorkspaceId::derive(&[b"matrix"]);
@@ -31,6 +33,106 @@ fn snapshot(files: &[(&str, &str, &str)]) -> Snapshot {
         })
         .collect();
     fixture_snapshot(workspace, documents).unwrap()
+}
+
+#[test]
+fn dependency_matrix_cancels_lexical_admission_before_parsing() {
+    let source = snapshot(&[
+        ("app.ts", "typescript", "import './target.ts';"),
+        ("target.ts", "typescript", "export const value = 1;"),
+    ]);
+    let projector = MatrixProjector::default();
+    let cancelled = || projector.scans.admission_text_reads.load(Ordering::Relaxed) >= 1;
+    assert!(
+        projector
+            .project_cancellable(&source, ".", 0, None, &cancelled)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        projector.scans.admission_text_reads.load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn dependency_matrix_retries_a_file_after_cancelling_its_parse() {
+    let text = format!("import './target.ts';\n{}", "let value = 0;\n".repeat(4096));
+    let source = snapshot(&[
+        ("app.ts", "typescript", &text),
+        ("target.ts", "typescript", "export const value = 1;"),
+    ]);
+    let projector = MatrixProjector::default();
+    let fired = Cell::new(false);
+    let cancelled = || projector.scans.parses.load(Ordering::Relaxed) == 1 && !fired.replace(true);
+    assert!(
+        projector
+            .project_cancellable(&source, ".", 0, None, &cancelled)
+            .unwrap()
+            .is_none()
+    );
+    assert!(fired.get());
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed), 1);
+
+    let retried = projector.project(&source, ".", 0, None).unwrap();
+    let fresh = project(&source, ".", 0).unwrap();
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed), 3);
+    assert_eq!(
+        serde_json::to_value(retried).unwrap(),
+        serde_json::to_value(fresh).unwrap()
+    );
+}
+
+#[test]
+fn dependency_matrix_cancels_after_an_active_lookup_returns() {
+    struct LookupFixture<'a> {
+        cancel_on_lookup: Option<&'a Cell<bool>>,
+        lookups: usize,
+    }
+
+    impl SemanticResolver for LookupFixture<'_> {
+        fn supports(&self, doc: &Document) -> bool {
+            doc.path() == "app.ts"
+        }
+
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            self.lookups += 1;
+            if let Some(flag) = self.cancel_on_lookup {
+                flag.set(true);
+            }
+            SemanticTarget::Unmatched
+        }
+    }
+
+    let source = snapshot(&[
+        ("app.ts", "typescript", "import './a.ts'; import './b.ts';"),
+        ("a.ts", "typescript", ""),
+        ("b.ts", "typescript", ""),
+    ]);
+    let projector = MatrixProjector::default();
+    let cancelled = Cell::new(false);
+    let mut interrupted = LookupFixture {
+        cancel_on_lookup: Some(&cancelled),
+        lookups: 0,
+    };
+    assert!(
+        projector
+            .project_cancellable(&source, ".", 0, Some(&mut interrupted), &|| cancelled.get())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(interrupted.lookups, 1);
+
+    let mut ready = LookupFixture {
+        cancel_on_lookup: None,
+        lookups: 0,
+    };
+    let view = projector
+        .project(&source, ".", 0, Some(&mut ready))
+        .unwrap();
+    assert_eq!(ready.lookups, 2);
+    assert_eq!(view.cells.len(), 2);
 }
 
 #[test]

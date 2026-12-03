@@ -5,9 +5,10 @@ use super::{
 use crate::model::{ContentId, Document};
 use std::{
     collections::{BTreeMap, VecDeque},
+    ops::ControlFlow,
     sync::{Arc, Mutex},
 };
-use tree_sitter::{Language, Parser, Tree};
+use tree_sitter::{Language, ParseOptions, ParseState, Parser, Tree};
 
 const CACHE_FILES: usize = 4096;
 const CACHE_BYTES: usize = 4 * 1024 * 1024;
@@ -77,46 +78,59 @@ pub(super) struct PageScan<'a, 'cache> {
     admitted: BTreeMap<&'a str, LexicalFile>,
     parser: Parser,
     cache: &'cache ScanCache,
+    cancelled: &'cache dyn Fn() -> bool,
 }
 
 impl<'a, 'cache> PageScan<'a, 'cache> {
-    pub(super) fn new(groups: &[&'a [Arc<Document>]], cache: &'cache ScanCache) -> Self {
+    pub(super) fn new(
+        groups: &[&'a [Arc<Document>]],
+        cache: &'cache ScanCache,
+        cancelled: &'cache dyn Fn() -> bool,
+    ) -> Option<Self> {
         let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
-        let mut admitted: BTreeMap<_, _> = groups
-            .iter()
-            .flat_map(|&row| row)
-            .filter_map(|doc| {
-                let rules = Rules::for_language(doc.classification().assigned_language()?)?;
-                if doc.bytes() > MAX_FILE_BYTES {
-                    return None;
-                }
-                #[cfg(test)]
-                cache
-                    .admission_text_reads
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let text = doc.resident_source()?;
-                admit_source(&mut budget, text.len()).then(|| {
-                    (
-                        doc.path(),
-                        LexicalFile {
-                            key: (rules, doc.content().clone()),
-                            written: None,
-                        },
-                    )
-                })
-            })
-            .collect();
+        let mut admitted = BTreeMap::new();
+        for doc in groups.iter().flat_map(|&row| row) {
+            if cancelled() {
+                return None;
+            }
+            let Some(rules) = doc
+                .classification()
+                .assigned_language()
+                .and_then(Rules::for_language)
+            else {
+                continue;
+            };
+            if doc.bytes() > MAX_FILE_BYTES {
+                continue;
+            }
+            #[cfg(test)]
+            cache
+                .admission_text_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(text) = doc.resident_source()
+                && admit_source(&mut budget, text.len())
+            {
+                admitted.insert(
+                    doc.path(),
+                    LexicalFile {
+                        key: (rules, doc.content().clone()),
+                        written: None,
+                    },
+                );
+            }
+        }
         // Keep the page's hits alive while its misses can evict them from the shared cache.
         if let Ok(state) = cache.state.lock() {
             for file in admitted.values_mut() {
                 file.written = state.scans.get(&file.key).cloned();
             }
         }
-        Self {
+        Some(Self {
             admitted,
             parser: Parser::new(),
             cache,
-        }
+            cancelled,
+        })
     }
 
     pub(super) fn admits(&self, doc: &Document) -> bool {
@@ -129,7 +143,22 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         self.cache
             .parses
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.parser.parse(text, None)
+        let mut progress = |_: &ParseState| {
+            if (self.cancelled)() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let tree = self.parser.parse_with_options(
+            &mut |offset, _| text.as_bytes().get(offset..).unwrap_or_default(),
+            None,
+            Some(ParseOptions::new().progress_callback(&mut progress)),
+        );
+        if tree.is_none() {
+            self.parser.reset();
+        }
+        tree
     }
 
     pub(super) fn semantic_tree(
@@ -142,9 +171,9 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         if let Some(file) = self.admitted.get_mut(doc.path())
             && file.written.is_none()
         {
-            file.written = self
-                .cache
-                .references(file.key.clone(), || Some(file.key.0.scan(&tree, text)));
+            file.written = self.cache.references(file.key.clone(), || {
+                file.key.0.scan(&tree, text, self.cancelled)
+            });
         }
         Some(tree)
     }
@@ -155,7 +184,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         written.or_else(|| {
             self.cache.references(key, || {
                 let tree = self.parse(&rules.grammar(), text)?;
-                Some(rules.scan(&tree, text))
+                rules.scan(&tree, text, self.cancelled)
             })
         })
     }
@@ -164,9 +193,30 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn key(index: usize) -> Key {
         (Rules::Rust, ContentId::derive(&[&index.to_le_bytes()]))
+    }
+
+    #[test]
+    fn cancelled_parse_returns_no_tree_and_can_parse_new_input() {
+        let polls = Cell::new(0);
+        let cancelled = || {
+            let poll = polls.get() + 1;
+            polls.set(poll);
+            poll == 8
+        };
+        let cache = ScanCache::default();
+        let mut scan = PageScan::new(&[], &cache, &cancelled).unwrap();
+        let grammar = Rules::TypeScript.grammar();
+        let source = "let value = 0;\n".repeat(4096);
+        assert!(scan.parse(&grammar, &source).is_none());
+
+        let replacement = "export const target = 1;";
+        let tree = scan.parse(&grammar, replacement).unwrap();
+        assert!(!tree.root_node().has_error());
+        assert_eq!(tree.root_node().end_byte(), replacement.len());
     }
 
     #[test]
@@ -197,12 +247,12 @@ mod tests {
         let mut parser = Parser::new();
         parser.set_language(&rules.grammar()).unwrap();
         let tree = parser.parse(&source, None).unwrap();
-        let scans_fit = CACHE_BYTES / rules.scan(&tree, &source).bytes();
+        let scans_fit = CACHE_BYTES / rules.scan(&tree, &source, &|| false).unwrap().bytes();
         assert!(scans_fit < CACHE_FILES);
         for index in 0..=scans_fit {
             assert!(
                 cache
-                    .references(key(index), || Some(rules.scan(&tree, &source)))
+                    .references(key(index), || rules.scan(&tree, &source, &|| false))
                     .is_some()
             );
         }
