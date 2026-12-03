@@ -32,9 +32,10 @@ providers so Vizzi does not need a second language-server process.
    their current-directory interpretation. No shell or environment expansion is done.
 5. Help remains available without reading the configuration or creating storage.
 6. File-based `[language-servers]` and `editor-code` settings take effect when
-   `--config` selects the file. The `--vscode-connection` flag replaces the file's
-   provider settings. Combining editor and managed modes in the effective configuration
-   is an error. No connection attempt or server process is needed for `--once` capture.
+   `--config` selects the file. Discovery applies workspace settings silently.
+   The `--vscode-connection` flag replaces the file's provider settings. Combining
+   editor and managed modes in the effective configuration is an error. No connection
+   attempt or server process is needed for `--once` capture.
 7. The VS Code plugin offers an explicit **Vizzi: Share Language Providers (Advanced)** command,
    selects one local workspace folder, and displays its connection file and launch
    command. It requires a trusted local workspace. Different roots get independent

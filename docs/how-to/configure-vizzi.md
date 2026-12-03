@@ -22,8 +22,8 @@ Paths in the file are relative to its directory. Source scopes such as `.venv` a
 relative to `root`; bare executable names use PATH. Omit `cache` to use the usual
 platform cache. Explicit `cache` and `state-file` paths must be outside the source root.
 
-To enable Pyright from this example or to select another settings file, pass
-`--config FILE`.
+Select a trusted settings file with `--config FILE` to enable its tools, such as
+Pyright in this example.
 Override individual settings for one run with their normal command-line options.
 
 ```sh

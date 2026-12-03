@@ -34,6 +34,7 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Apply discovered workspace settings quietly.
 - Use `--state-file` or the TOML key `state-file` to set where Vizzi saves native
   application state. The previous `investigation-file` spelling remains an alias.
 - Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.

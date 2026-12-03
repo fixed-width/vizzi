@@ -6,8 +6,8 @@ Paths and server:
   --config FILE
       Select a TOML settings file. Otherwise use the nearest vizzi.toml from the
       current directory through the Git checkout root, or check only the current
-      directory outside Git. File-based language-server and editor-code settings
-      require --config. Explicit flags override file values.
+      directory outside Git. For a trusted file, use --config to enable its
+      language-server and editor-code settings. Explicit flags override file values.
       File paths are relative to the config directory. Source scopes use --root.
   --root DIR
       Directory to inspect [default: current directory].

@@ -406,7 +406,7 @@ fn cli_editor_connection_overrides_the_files_provider_settings() {
     fs::write(root.join("source.py"), "def src(): pass\n").unwrap();
     fs::write(
         root.join("vizzi.toml"),
-        "exclude-source = ['vizzi.toml']\n[language-servers]\npyright = './pyright'\npython-path = './python'\n",
+        "editor-code = './editor'\nexclude-source = ['vizzi.toml']\n[language-servers]\npyright = './pyright'\npython-path = './python'\n",
     )
     .unwrap();
     for selection in [&[][..], &["--config", "vizzi.toml"][..]] {
@@ -422,7 +422,11 @@ fn cli_editor_connection_overrides_the_files_provider_settings() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(output.stderr.is_empty());
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(status["measurements"]["files"], 1);
     }
@@ -444,7 +448,7 @@ fn discovery_rejects_non_regular_config_entries() {
 }
 
 #[test]
-fn file_based_language_servers_require_explicit_selection() {
+fn discovered_language_servers_require_explicit_trust() {
     use std::{io::Write, process::Stdio};
 
     let temp = tempfile::tempdir().unwrap();
@@ -483,14 +487,79 @@ fn file_based_language_servers_require_explicit_selection() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("use --config to enable tool settings"),
-            !args.contains(&"--config")
-        );
         let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let capabilities: serde_json::Value =
             serde_json::from_str(response["body"].as_str().unwrap()).unwrap();
         assert_eq!(capabilities["definition_provider"], enabled, "{args:?}");
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn discovered_editor_executable_requires_explicit_trust() {
+    use serde_json::{Value, json};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::fs::PermissionsExt,
+        process::Stdio,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let cwd = root.join("subdirectory");
+    fs::create_dir_all(&cwd).unwrap();
+    git(&root, &["init"]);
+    fs::write(root.join("source.py"), "def item(): pass\n").unwrap();
+    fs::write(
+        root.join("vizzi.toml"),
+        "root = '.'\neditor-code = './editor'\n",
+    )
+    .unwrap();
+    let editor = root.join("editor");
+    fs::write(&editor, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (args, status) in [
+        (&[][..], 502),
+        (&["--config", "../vizzi.toml"][..], 200),
+        (&["--editor-code", "../editor"][..], 200),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+            .current_dir(&cwd)
+            .args(args)
+            .args(["--stdio", "--cache"])
+            .arg(temp.path().join("cache"))
+            .env("PATH", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut responses = BufReader::new(child.stdout.take().unwrap()).lines();
+        let lookup = json!({"id": 1, "uri": "/api/investigation/lookup?path=source.py"});
+        writeln!(input, "{lookup}").unwrap();
+        let response: Value = serde_json::from_str(&responses.next().unwrap().unwrap()).unwrap();
+        assert_eq!(response["status"], 200, "{response}");
+        let source: Value = serde_json::from_str(response["body"].as_str().unwrap()).unwrap();
+        let open = json!({"id": 2, "uri": "/api/editor/open", "method": "POST", "body": {
+            "snapshot": source["snapshot"], "file": source["file"], "version": source["version"], "line": 1
+        }});
+        writeln!(input, "{open}").unwrap();
+        drop(input);
+        let response: Value = serde_json::from_str(&responses.next().unwrap().unwrap()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(response["status"], status, "{args:?}: {response}");
+        assert!(output.status.success());
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

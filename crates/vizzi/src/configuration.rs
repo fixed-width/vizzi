@@ -216,17 +216,9 @@ impl Options {
         Ok(options)
     }
 
-    fn from_discovered_file(file: &Path, editor_providers: bool) -> Result<Self, String> {
+    fn from_discovered_file(file: &Path) -> Result<Self, String> {
         let mut options = Self::from_file(file)?;
         let defaults = Self::default();
-        if options.editor_code != defaults.editor_code
-            || (!editor_providers && options.language_servers != defaults.language_servers)
-        {
-            eprintln!(
-                "Vizzi: use --config to enable tool settings from {}",
-                file.display()
-            );
-        }
         options.editor_code = defaults.editor_code;
         options.language_servers = defaults.language_servers;
         Ok(options)
@@ -334,7 +326,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
     let mut options = if let Some(file) = config {
         Options::from_file(&file)?
     } else if let Some(file) = discover_config()? {
-        Options::from_discovered_file(&file, editor_providers)?
+        Options::from_discovered_file(&file)?
     } else {
         Options::default()
     };
@@ -449,18 +441,6 @@ mod tests {
         contents.push(b'\n');
         fs::write(&file, &contents).unwrap();
         assert_eq!(git_path(&file, b"gitdir: "), None);
-    }
-
-    #[test]
-    fn discovery_keeps_the_default_editor_executable() {
-        let temp = tempfile::tempdir().unwrap();
-        let file = temp.path().join("vizzi.toml");
-        fs::write(&file, "editor-code = './custom-editor'\nworkers = 2\n").unwrap();
-        let discovered = Options::from_discovered_file(&file, false).unwrap();
-        assert_eq!(discovered.editor_code, Path::new("code"));
-        assert_eq!(discovered.workers, 2);
-        let explicit = Options::from_file(&file).unwrap();
-        assert_eq!(explicit.editor_code, temp.path().join("custom-editor"));
     }
 
     fn load_args(arguments: &[&str]) -> Options {

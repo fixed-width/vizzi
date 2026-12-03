@@ -17,8 +17,9 @@ config loading. A second `--config` is an error.
 Built-in defaults apply first, then the file, then explicit command-line options.
 Scalar options on the CLI replace file values. Repeated CLI source-selection options
 append to their file arrays; normal scope specificity and conflict checks apply.
-Discovery applies workspace settings. Pass `--config` to enable a file's
-`[language-servers]` and `editor-code` settings. Launch flags can also select tools.
+Discovery applies workspace settings. Select a trusted file with `--config` to
+enable its `[language-servers]` and `editor-code` settings. Launch flags can also
+select individual tools.
 
 File paths are relative to the configuration file's directory, including a relative
 `root`. An omitted root still means the process's current directory. Bare executable
