@@ -34,6 +34,8 @@ async function launch(cleanups, directory, root, name) {
     cwd: root,
     env: {
       ...process.env,
+      HOME: directory,
+      XDG_CONFIG_HOME: join(directory, 'config'),
       XDG_RUNTIME_DIR: runtime,
       XDG_CACHE_HOME: join(directory, 'cache'),
       NVIM_LOG_FILE: join(runtime, 'nvim.log'),
@@ -107,6 +109,11 @@ async function workspace(t, files) {
       vim.fn.writefile({url}, vim.env.VIZZI_NVIM_URLS, 'a')
       return {}
     end
+    vim.ui.select = function(items, _, choose)
+      vim.g.vizzi_trust_prompts = (vim.g.vizzi_trust_prompts or 0) + 1
+      local choice = vim.g.vizzi_test_trust_choice or 2
+      choose(items[choice], choice)
+    end
   `);
   const cleanups = [];
   t.after(async () => {
@@ -118,6 +125,31 @@ async function workspace(t, files) {
   });
   return {directory, root, cleanups, launch: name => launch(cleanups, directory, root, name)};
 }
+
+test('Neovim prompts once and loads all settings from a trusted discovered config', {timeout: 15000}, async t => {
+  const fixture = await workspace(t, {
+    'main.rs': 'pub fn entry() {}\n',
+    'vizzi.toml': 'exclude-source = ["vizzi.toml"]\n[language-servers]\nrust-analyzer = "./fixture-analyzer"\n',
+  });
+  const first = await fixture.launch('first');
+  await first.evaluate('(function() vim.g.vizzi_test_trust_choice = 1; return true end)()');
+  await first.command('VizziOpen');
+  const firstUrl = await first.url();
+  assert.equal(await first.evaluate('vim.g.vizzi_trust_prompts'), '1');
+  const capabilities = await fetch(new URL('/api/structure', firstUrl)).then(response => response.json());
+  assert.equal(capabilities.definition_provider, true);
+  await editorRequest(firstUrl, 'main.rs');
+  const status = await fetch(new URL('/api/status', firstUrl)).then(response => response.json());
+  assert.equal(status.measurements.files, 1);
+
+  const second = await fixture.launch('second');
+  await second.command('VizziOpen');
+  const secondUrl = await second.url();
+  assert.notEqual(firstUrl, secondUrl);
+  assert.equal(await second.evaluate('vim.g.vizzi_trust_prompts or 0'), '0');
+  const reopened = await fetch(new URL('/api/structure', secondUrl)).then(response => response.json());
+  assert.equal(reopened.definition_provider, true);
+});
 
 async function editorRequest(url, file) {
   const post = (path, body) => fetch(new URL(path, url), {
@@ -167,7 +199,7 @@ test('Neovim opens a native workspace and returns to its owning split', {timeout
     ? await openFromBrowser(url, cleanups)
     : await editorRequest(url, file);
   const status = await (await fetch(new URL('/api/status', url))).json();
-  assert.equal(status.measurements.files, 1);
+  assert.equal(status.measurements.files, 2);
   let response = await open();
   assert.equal(response.status, 200, await response.text());
   assert.equal(await first.evaluate('vim.api.nvim_get_current_win()'), originWindow);
@@ -207,6 +239,7 @@ test('Neovim opens a native workspace and returns to its owning split', {timeout
   assert.ok((await fetch(otherUrl)).ok);
   await first.command('VizziOpen');
   const restartedUrl = await first.url(3);
+  assert.equal(await first.evaluate('vim.g.vizzi_trust_prompts'), '1');
   const replacement = join(directory, 'other project');
   await mkdir(replacement);
   const escaped = await first.evaluate('vim.fn.fnameescape(' + JSON.stringify(replacement) + ')');

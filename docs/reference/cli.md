@@ -17,7 +17,7 @@ and launch examples without starting the server or creating cache data.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--config FILE` | Nearest `vizzi.toml` through the Git checkout root | Select a trusted file explicitly and enable its tool settings. CLI values override file values. Source-rule lists append. See [configuration files](configuration.md). |
+| `--config FILE` | Nearest eligible `vizzi.toml` through the Git checkout root | Select a TOML file for this launch. CLI values override file values. Source-rule lists append. See [configuration files](configuration.md). |
 | `--root DIR` | Current directory | Directory to inspect, without searching parent directories for a repository. Git review uses a repository root; Rust semantic navigation uses a Cargo project/workspace. |
 | `--cache DIR` | Platform user cache, scoped to the source root | Override the cache directory. Must be outside the inspected root, including through symlinks. See [cache locations](storage.md#cache-location). |
 | `--state-file FILE` | Session memory | Persist native application state, including saved locations, notes and reader connections. The file must be outside the source root and the analysis cache. See [storage and persistence](storage.md). |

@@ -1,11 +1,11 @@
 const {spawn} = require('node:child_process');
 
-async function startWorkspace({binary,root,connectionFile,configFile,output,onExit=()=>{},timeout=15000,signal,createOrigin}) {
+async function startWorkspace({binary,root,connectionFile,trustedWorkspace,output,onExit=()=>{},timeout=15000,signal,createOrigin}) {
   if (signal?.aborted) throw new Error('Vizzi startup cancelled.');
   const origin = await createOrigin?.();
   if (signal?.aborted) {await origin?.dispose();throw new Error('Vizzi startup cancelled.');}
-  const args = configFile ? ['--config',configFile] : [];
-  args.push('--root',root,'--vscode-connection',connectionFile,'--workers','1');
+  const args = ['--root',root,'--vscode-connection',connectionFile];
+  if (trustedWorkspace) args.push('--trusted-workspace',trustedWorkspace);
   if (origin) args.push('--editor-connection',origin.file);
   output.appendLine(`Starting Vizzi for ${root}`);
   let child;

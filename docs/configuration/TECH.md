@@ -99,15 +99,26 @@ set `VIZZI_NVIM_BROWSER=1` to exercise the browser's **Editor** button.
 - The binary-private `configuration` module selects a TOML file using `--config` or
   discovery. Ancestor lookup requires the nearest `.git` directory or gitfile to
   identify checkout metadata with `HEAD`, an object store and refs. Gitfiles and
-  `commondir` may use relative paths. Deserialize one strict TOML layer, resolve its
-  paths against its directory, then apply CLI flags. Bound config input to 1 MiB.
-  Validate ownership selection before creating caches.
+  `commondir` may use relative paths. Check trust before reading a discovered file.
+  Resolve one selected TOML layer before applying overrides. Bound config input to
+  1 MiB and validate effective options before creating caches. Config discovery
+  follows a link only when the file resolves within the checkout or config directory.
+- Store one decision per local identity under the platform Vizzi config directory.
+  Use canonical paths and filesystem identity to distinguish replacement checkouts.
+  A linked worktree shares its common Git directory's identity only when its
+  registration points back to the checkout's gitfile. A primary checkout with
+  relocated Git metadata has a directory-local decision when the metadata lacks
+  a registration for that checkout. Write decisions atomically so concurrent
+  launches cannot read a partial record.
+- Neovim asks the native binary for discovery and trust status, then binds the
+  user's choice to that scope before launching. VS Code passes the trusted folder
+  boundary for selection on that launch. Neither editor needs to parse TOML.
 - Add `vscode_connection` to native language-server configuration. A selected connection
   routes all definition/reference requests through an `editor_bridge` Provider, with no
   managed adapters constructed. An explicit connection flag replaces the file's
   language-server settings before applying CLI flags. Reject mixed providers in the
-  effective settings. A discovered file supplies workspace settings. Explicit file
-  selection also enables tool settings, including executable paths and provider connections.
+  effective settings. Explicit and trusted discovered files go through the same
+  config loader.
 - The VS Code extension lives in `editors/vscode`, with no runtime npm dependencies.
   `package.py` stages its runtime files and project licenses for VSCE 4.1.0, producing
   a locally installable VSIX for use in the existing editor window.

@@ -14,11 +14,6 @@ fn capture(cwd: &Path, cache: &Path, args: &[&str]) -> serde_json::Value {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
@@ -51,6 +46,163 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn discovered_config_is_applied_as_a_unit_after_trust() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    let file = root.join("vizzi.toml");
+    fs::write(
+        &file,
+        "root = '.'\n[language-servers]\nrust-analyzer = './analyzer'\n",
+    )
+    .unwrap();
+    git(&root, &["init"]);
+
+    let command = |cwd: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vizzi"));
+        command
+            .current_dir(cwd)
+            .env("HOME", temp.path().join("settings"))
+            .env("XDG_CONFIG_HOME", temp.path().join("settings"));
+        command
+    };
+    let check = |cwd: &Path, expected| {
+        let mut child = command(cwd)
+            .args(["--stdio", "--cache"])
+            .arg(temp.path().join("cache"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"{\"id\":1,\"uri\":\"/api/structure\"}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let capabilities: serde_json::Value =
+            serde_json::from_str(response["body"].as_str().unwrap()).unwrap();
+        assert_eq!(capabilities["definition_provider"], expected);
+        assert!(stderr.contains(if expected { "loaded" } else { "skipped" }));
+        assert!(stderr.contains("vizzi.toml"));
+    };
+
+    check(&root.join("src"), false);
+    let output = command(&root).arg("trust").output().unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    check(&root.join("src"), true);
+    let output = command(&root).arg("untrust").output().unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    check(&root.join("src"), false);
+}
+
+#[cfg(unix)]
+#[test]
+fn unavailable_trust_storage_still_allows_exploration_with_defaults() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let settings = temp.path().join("settings");
+    fs::create_dir(&root).unwrap();
+    fs::write(&settings, "unusable config directory").unwrap();
+    fs::write(root.join("vizzi.toml"), "workers = 0\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(&root)
+        .env("HOME", &settings)
+        .env("XDG_CONFIG_HOME", &settings)
+        .args(["--once", "--cache"])
+        .arg(temp.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cannot read config trust"));
+    let _: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_is_shared_by_registered_worktrees_and_scoped_to_a_local_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let linked = temp.path().join("linked");
+    let other = temp.path().join("other");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    fs::write(root.join("vizzi.toml"), "workers = 2\n").unwrap();
+    git(&root, &["add", "vizzi.toml"]);
+    git(&root, &["commit", "-m", "Fixture"]);
+    git(&root, &["worktree", "add", "--detach", "../linked"]);
+    git(temp.path(), &["clone", "project", "other"]);
+
+    let command = |cwd: &Path, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+            .current_dir(cwd)
+            .env("HOME", temp.path().join("settings"))
+            .env("XDG_CONFIG_HOME", temp.path().join("settings"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let status = |cwd: &Path| -> serde_json::Value {
+        serde_json::from_slice(&command(cwd, &["trust", "--status"])).unwrap()
+    };
+
+    let scope = status(&root)["scope"].as_str().unwrap().to_owned();
+    assert_eq!(status(&linked)["scope"], scope);
+    command(&linked, &["trust", "--defaults", &scope]);
+    assert_eq!(status(&root)["decision"], "defaults");
+    command(&root, &["trust"]);
+    assert_eq!(status(&linked)["decision"], "trusted");
+    assert_eq!(status(&other)["decision"], "undecided");
+
+    let unrelated = temp.path().join("unregistered");
+    fs::create_dir(&unrelated).unwrap();
+    fs::copy(linked.join(".git"), unrelated.join(".git")).unwrap();
+    fs::copy(root.join("vizzi.toml"), unrelated.join("vizzi.toml")).unwrap();
+    assert_eq!(status(&unrelated)["decision"], "undecided");
+
+    fs::rename(&root, temp.path().join("old")).unwrap();
+    git(temp.path(), &["clone", "other", "project"]);
+    assert_eq!(status(&root)["decision"], "undecided");
+}
+
+#[test]
+fn editor_trust_applies_only_to_the_selected_workspace_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("checkout");
+    let folder = root.join("editor-folder");
+    let cache = temp.path().join("cache");
+    fs::create_dir_all(&folder).unwrap();
+    git(&root, &["init"]);
+    fs::write(root.join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(folder.join("source.py"), "def src(): pass\n").unwrap();
+    let status = capture(&folder, &cache, &["--trusted-workspace", "."]);
+    assert_eq!(status["measurements"]["files"], 1);
+
+    fs::write(folder.join("vizzi.toml"), "exclude-source = ['.']\n").unwrap();
+    let status = capture(&folder, &cache, &["--trusted-workspace", "."]);
+    assert_eq!(status["measurements"]["files"], 0);
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(folder.join("vizzi.toml")).unwrap();
+        std::os::unix::fs::symlink("../vizzi.toml", folder.join("vizzi.toml")).unwrap();
+        let status = capture(&folder, &cache, &["--trusted-workspace", "."]);
+        assert_eq!(status["measurements"]["files"], 1);
+    }
+}
+
 #[test]
 fn discovers_the_nearest_config_up_to_the_checkout_root() {
     let temp = tempfile::tempdir().unwrap();
@@ -62,16 +214,21 @@ fn discovers_the_nearest_config_up_to_the_checkout_root() {
     git(&root, &["init"]);
     fs::write(package.join("package.py"), "def pkg(): pass\n").unwrap();
     fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
+    let trusted = root.to_str().unwrap();
 
     for directory in [&root, &package, &cwd] {
         fs::write(directory.join("vizzi.toml"), "root = '.'\n").unwrap();
-        let status = capture(&cwd, &cache, &[]);
+        let status = capture(&cwd, &cache, &["--trusted-workspace", trusted]);
         assert_eq!(
             status["name"],
             directory.canonicalize().unwrap().to_str().unwrap()
         );
     }
-    let status = capture(&cwd, &cache, &["--root", ".."]);
+    let status = capture(
+        &cwd,
+        &cache,
+        &["--trusted-workspace", trusted, "--root", ".."],
+    );
     assert_eq!(
         status["name"],
         package.canonicalize().unwrap().to_str().unwrap()
@@ -83,7 +240,7 @@ fn discovers_the_nearest_config_up_to_the_checkout_root() {
         let metadata = temp.path().join("metadata");
         fs::rename(root.join(".git"), &metadata).unwrap();
         std::os::unix::fs::symlink(&metadata, root.join(".git")).unwrap();
-        let status = capture(&cwd, &cache, &[]);
+        let status = capture(&cwd, &cache, &["--trusted-workspace", trusted]);
         assert_eq!(
             status["name"],
             root.canonicalize().unwrap().to_str().unwrap()
@@ -111,13 +268,14 @@ fn discovery_does_not_inherit_settings_across_a_worktree_boundary() {
     .unwrap();
     fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
 
-    let status = capture(&cwd, &cache, &[]);
+    let trusted = ["--trusted-workspace", worktree.to_str().unwrap()];
+    let status = capture(&cwd, &cache, &trusted);
     assert_eq!(
         status["name"],
         cwd.canonicalize().unwrap().to_str().unwrap()
     );
     fs::write(worktree.join("vizzi.toml"), "root = '.'\n").unwrap();
-    let status = capture(&cwd, &cache, &[]);
+    let status = capture(&cwd, &cache, &trusted);
     assert_eq!(
         status["name"],
         worktree.canonicalize().unwrap().to_str().unwrap()
@@ -179,7 +337,10 @@ fn outside_git_discovery_checks_only_the_current_directory() {
         "exclude-source = ['source.py', 'vizzi.toml']\n",
     )
     .unwrap();
-    assert_eq!(capture(&cwd, &cache, &[])["measurements"]["files"], 0);
+    assert_eq!(
+        capture(&cwd, &cache, &["--trusted-workspace", "."])["measurements"]["files"],
+        0
+    );
 }
 
 #[test]
@@ -390,6 +551,7 @@ fn explicit_editor_config_skips_discovery_and_connects_lazily() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
         .current_dir(&root)
+        .args(["--trusted-workspace", "."])
         .args(["--once", "--cache"])
         .arg(cache)
         .output()
@@ -409,7 +571,7 @@ fn cli_editor_connection_overrides_the_files_provider_settings() {
         "editor-code = './editor'\nexclude-source = ['vizzi.toml']\n[language-servers]\npyright = './pyright'\npython-path = './python'\n",
     )
     .unwrap();
-    for selection in [&[][..], &["--config", "vizzi.toml"][..]] {
+    for selection in [["--trusted-workspace", "."], ["--config", "vizzi.toml"]] {
         let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
             .current_dir(&root)
             .args(selection)
@@ -423,7 +585,7 @@ fn cli_editor_connection_overrides_the_files_provider_settings() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(
-            output.stderr.is_empty(),
+            String::from_utf8_lossy(&output.stderr).contains("loaded config"),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -438,7 +600,7 @@ fn discovery_rejects_non_regular_config_entries() {
     fs::create_dir(temp.path().join("vizzi.toml")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
         .current_dir(temp.path())
-        .arg("--once")
+        .args(["--trusted-workspace", ".", "--once"])
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -448,7 +610,7 @@ fn discovery_rejects_non_regular_config_entries() {
 }
 
 #[test]
-fn discovered_language_servers_require_explicit_trust() {
+fn discovered_language_servers_require_a_trusted_selection() {
     use std::{io::Write, process::Stdio};
 
     let temp = tempfile::tempdir().unwrap();
@@ -492,7 +654,11 @@ fn discovered_language_servers_require_explicit_trust() {
             serde_json::from_str(response["body"].as_str().unwrap()).unwrap();
         assert_eq!(capabilities["definition_provider"], enabled, "{args:?}");
         assert!(
-            output.stderr.is_empty(),
+            String::from_utf8_lossy(&output.stderr).contains(if args.contains(&"--config") {
+                "loaded config"
+            } else {
+                "skipped config"
+            }),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -501,7 +667,7 @@ fn discovered_language_servers_require_explicit_trust() {
 
 #[cfg(unix)]
 #[test]
-fn discovered_editor_executable_requires_explicit_trust() {
+fn discovered_editor_executable_requires_a_trusted_selection() {
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Write},
@@ -532,7 +698,7 @@ fn discovered_editor_executable_requires_explicit_trust() {
         let mut child = Command::new(env!("CARGO_BIN_EXE_vizzi"))
             .current_dir(&cwd)
             .args(args)
-            .args(["--stdio", "--cache"])
+            .args(["--stdio", "--root", "..", "--cache"])
             .arg(temp.path().join("cache"))
             .env("PATH", "")
             .stdin(Stdio::piped())
@@ -557,7 +723,11 @@ fn discovered_editor_executable_requires_explicit_trust() {
         assert_eq!(response["status"], status, "{args:?}: {response}");
         assert!(output.status.success());
         assert!(
-            output.stderr.is_empty(),
+            String::from_utf8_lossy(&output.stderr).contains(if args.contains(&"--config") {
+                "loaded config"
+            } else {
+                "skipped config"
+            }),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );

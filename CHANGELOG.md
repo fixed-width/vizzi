@@ -9,7 +9,8 @@ remains in Git and the project documentation.
 ### Added
 
 - Discover `vizzi.toml` from the current directory up to the Git checkout root.
-  Use `--config` to pick a file explicitly and enable its tool settings.
+  Trust a local repository once to apply its whole config on future launches, including
+  from linked worktrees. Use `--config` to select a file for a single launch.
 - Inspect captured dependencies in a matrix with directory drill-down, cycle highlighting,
   language coverage and links to the source behind each populated cell.
 - Open an individual file in the Source browser from the icon beside its matrix row label.
@@ -34,7 +35,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
-- Apply discovered workspace settings quietly.
+- Report the selected or skipped config on startup. Neovim shares the CLI's trust
+  decision and VS Code uses its workspace trust automatically.
 - Use `--state-file` or the TOML key `state-file` to set where Vizzi saves native
   application state. The previous `investigation-file` spelling remains an alias.
 - Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.

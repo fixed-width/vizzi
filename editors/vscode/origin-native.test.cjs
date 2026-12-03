@@ -15,7 +15,7 @@ test('native return navigation pins its launch, verifies saved bytes and never f
   const configFile=path.join(root,'vizzi.toml');
   await fs.writeFile(configFile,'root="."\nport=0\neditor-code="/no/fallback/editor"\n');
   const received=[];let origin;
-  const workspace=await startWorkspace({binary:path.resolve(process.env.VIZZI_TEST_BINARY||'target/release/vizzi'),root,configFile,
+  const workspace=await startWorkspace({binary:path.resolve(process.env.VIZZI_TEST_BINARY||'target/release/vizzi'),root,trustedWorkspace:root,
     connectionFile:path.join(directory,'unused-semantic.json'),output:{append(){},appendLine(){}},
     createOrigin:async()=>origin=await startOriginEditor({root,storage:path.join(directory,'origins'),name:'Fixture editor',open:async request=>{received.push(request);}})});
   t.after(()=>workspace.dispose());

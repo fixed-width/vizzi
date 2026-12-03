@@ -14,16 +14,16 @@ pyright = "pyright-langserver"
 python-path = "./.venv/bin/python"
 ```
 
-Run `vizzi` from that directory or a subdirectory in the same Git checkout. Vizzi
-uses the closest `vizzi.toml`. The example's `root = "."` makes the file's directory
-the source root even when you launch from a subdirectory.
+Run `vizzi` from that directory or a subdirectory in the same Git checkout. When
+Vizzi finds the file, choose to trust the project. Future launches apply the entire
+file automatically. The example's `root = "."` makes the file's directory the source
+root even when you launch from a subdirectory.
 
 Paths in the file are relative to its directory. Source scopes such as `.venv` are
 relative to `root`; bare executable names use PATH. Omit `cache` to use the usual
 platform cache. Explicit `cache` and `state-file` paths must be outside the source root.
 
-Select a trusted settings file with `--config FILE` to enable its tools, such as
-Pyright in this example.
+Select a settings file for one launch with `--config FILE`.
 Override individual settings for one run with their normal command-line options.
 
 ```sh

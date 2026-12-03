@@ -29,6 +29,7 @@ function createWorkspaceRuntime(vscode, context, output) {
     return {
       root,
       editorRoot,
+      trustedWorkspace: await fs.realpath(selection.folderUri.fsPath),
       connectionFile
     };
   }
@@ -71,10 +72,6 @@ function createWorkspaceRuntime(vscode, context, output) {
     await fs.access(binary).catch(() => {
       throw new Error('The Vizzi executable is missing. Install a bundled VSIX for your platform, or set Vizzi: Executable Path for development.');
     });
-    const config = path.join(project.root, 'vizzi.toml');
-    const configFile = await fs.stat(config).then(() => config, error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
     signal.throwIfAborted();
     let workspace;
     async function verifyArchive(capture,handOffSignal) {
@@ -91,7 +88,6 @@ function createWorkspaceRuntime(vscode, context, output) {
     }, () => startWorkspace({
       binary,
       ...project,
-      configFile,
       output,
       signal,
       onExit,

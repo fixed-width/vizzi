@@ -48,15 +48,77 @@ local function retire(session)
   end
 end
 
+local function is_pending(intent)
+  return pending == intent and not leaving and api.nvim_win_is_valid(intent.window)
+end
+
+local function start_intent(intent)
+  if not is_pending(intent) then
+    return
+  end
+  pending = nil
+  local ok, failure = pcall(start, intent)
+  if not ok then
+    report(failure)
+  end
+end
+
+local function trust_command(intent, args, on_success)
+  local command = { intent.executable, 'trust' }
+  vim.list_extend(command, args)
+  local ok, failure = pcall(vim.system, command, { cwd = intent.root, text = true }, vim.schedule_wrap(function(result)
+    if not is_pending(intent) then
+      return
+    end
+    if result.code ~= 0 then
+      pending = nil
+      report(vim.trim(result.stderr or 'Could not check config trust'))
+      return
+    end
+    on_success(result.stdout)
+  end))
+  if not ok then
+    pending = nil
+    report(failure)
+  end
+end
+
 local function start_pending()
   local intent = pending
-  pending = nil
-  if intent and not leaving and api.nvim_win_is_valid(intent.window) then
-    local ok, failure = pcall(start, intent)
-    if not ok then
-      report(failure)
-    end
+  if not intent or not is_pending(intent) or intent.checking then
+    return
   end
+  if intent.config then
+    start_intent(intent)
+    return
+  end
+  intent.checking = true
+  trust_command(intent, { '--status' }, function(stdout)
+    local ok, status = pcall(vim.json.decode, stdout)
+    if not ok or type(status) ~= 'table' then
+      pending = nil
+      report('Could not read config trust status')
+      return
+    end
+    if status.decision ~= 'undecided' or type(status.scope) ~= 'string' then
+      start_intent(intent)
+      return
+    end
+    vim.ui.select({ 'Trust and use config', 'Use defaults' }, {
+      prompt = 'Vizzi found ' .. status.file .. '. Trust this config and its tools?',
+    }, function(_, index)
+      if not is_pending(intent) then
+        return
+      end
+      if not index then
+        pending = nil
+        return
+      end
+      trust_command(intent, { index == 1 and '--accept' or '--defaults', status.scope }, function()
+        start_intent(intent)
+      end)
+    end)
+  end)
 end
 
 start = function(intent)
@@ -69,7 +131,7 @@ start = function(intent)
   if intent.config then
     vim.list_extend(args, { '--config', intent.config })
   else
-    vim.list_extend(args, { '--port', '0' })
+    vim.list_extend(args, { '--default-port', '0' })
   end
   local diagnostic = ''
   local ready = false
@@ -92,6 +154,11 @@ start = function(intent)
           end
           cancel_timer(session.startup_timer)
           session.url = ('http://127.0.0.1:%d/'):format(port)
+          local config_status = diagnostic:match('(Vizzi: loaded config [^\r\n]+)')
+            or diagnostic:match('(Vizzi: skipped config [^\r\n]+)')
+          if config_status then
+            api.nvim_echo({ { config_status } }, true, {})
+          end
           present(session)
         end
       end)
@@ -140,6 +207,9 @@ local function enqueue(directory)
   local root = uv.fs_realpath(path)
   local stat = root and uv.fs_stat(root)
   assert(stat and stat.type == 'directory', 'Choose an existing project directory')
+  if pending and pending.root == root and is_pending(pending) then
+    return
+  end
   if active and not active.stopping and active.root == root and not active.process:is_closing()
     and api.nvim_win_is_valid(active.window) then
     if active.url then

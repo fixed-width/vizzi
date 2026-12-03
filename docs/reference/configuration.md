@@ -3,7 +3,7 @@
 For users looking up persisted native launch settings. Setup examples are in
 [save launch settings](../how-to/configure-vizzi.md).
 
-`--config FILE` selects one TOML file. Without it, Vizzi uses the nearest
+`--config FILE` selects one TOML file for the current launch. Without it, Vizzi finds the nearest
 `vizzi.toml` from the current directory through the Git checkout root, including linked
 worktrees and submodules. Outside Git or with invalid checkout metadata, it checks
 only the current directory. Discovery uses the working directory even when `--root`
@@ -12,14 +12,25 @@ The file is read once at startup and is limited to 1 MiB. Unknown keys, duplicat
 incorrect types and invalid effective settings are errors. Help and version requests skip
 config loading. A second `--config` is an error.
 
+## Config trust
+
+The first interactive launch offers to trust the discovered file's repository or use
+defaults. Vizzi saves the choice in its user configuration directory. Both choices
+apply to the local Git repository and its registered linked worktrees. Outside Git the
+decision belongs to the directory containing `vizzi.toml`.
+
+Run `vizzi trust` to grant trust or `vizzi untrust` to clear the saved choice from the
+project directory. Noninteractive launches, `--once`, and `--stdio` use the saved
+choice and default to skipping an undecided config. An explicitly selected file
+applies to a single launch. Config selection status goes to stderr.
+
 ## Precedence and paths
 
 Built-in defaults apply first, then the file, then explicit command-line options.
 Scalar options on the CLI replace file values. Repeated CLI source-selection options
 append to their file arrays; normal scope specificity and conflict checks apply.
-Discovery applies workspace settings. Select a trusted file with `--config` to
-enable its `[language-servers]` and `editor-code` settings. Launch flags can also
-select individual tools.
+Every selected file applies its `[language-servers]` and `editor-code` settings.
+Editor-supplied connections and native launch flags can override those settings.
 
 File paths are relative to the configuration file's directory, including a relative
 `root`. An omitted root still means the process's current directory. Bare executable
