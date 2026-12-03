@@ -41,6 +41,14 @@ reports parsing recovery, truncation, unavailable source, ambiguous targets and
 misses. The HTTP route queues lexical-only and semantic work separately outside
 publication locks. The browser discards superseded responses and uses the existing
 pinned source-window route for excerpts. Current evidence also links to Source browser.
+On navigation, the browser saves the last displayed projection and reading state in the
+tab's session storage. It restores them after confirming the same workspace event
+stream and a matching directory and page when supplied by the URL or a previously
+displayed history entry. This includes the queryless workspace root. An open preview
+uses the saved capture's source-window route. The matrix limits its session entry to
+2,097,152 UTF-16 code units to leave room for Source browser reading state. If the full
+entry exceeds that limit or the storage quota, the matrix saves its directory, page,
+order and coverage panel and rebuilds the projection when the reader returns.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
 actions route through the existing view transitions. Evidence links navigate in the
 embedded frame so the editor sandbox can keep its existing permissions.

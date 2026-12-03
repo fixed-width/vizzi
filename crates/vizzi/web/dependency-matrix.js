@@ -25,14 +25,46 @@ const up = element('matrix-up');
 const previous = element('matrix-previous');
 const next = element('matrix-next');
 const region = element('matrix-scroll');
+const coverageDetails = element('matrix-coverage');
 const evidenceHeading = element('evidence-heading');
 const evidenceStatus = element('evidence-status');
 const evidenceList = element('evidence-list');
 const query = new URLSearchParams(location.search);
 const initialScope = query.get('scope') || '.';
-const initialOffset = Number(query.get('offset'));
+const offsetParam = Number(query.get('offset'));
+const initialOffset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
+const sessionKey = 'vizzi.dependency-matrix.v1';
+const sessionLimit = 2 * 1024 * 1024;
 directory.value = initialScope;
-let shown, latest, request, retry, selection, previewRequest, startupState;
+let shown, latest, stream, request, retry, selection, expandedEvidence, previewRequest, startupState;
+let saved = readMatrixSession();
+
+function readMatrixSession() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(sessionKey));
+    if (typeof saved?.scope !== 'string' || !Number.isSafeInteger(saved.offset)) return;
+    const hasLocation = history.state?.matrixLocation || query.has('scope') || query.has('offset');
+    if (hasLocation &&
+        (saved.scope !== initialScope || saved.offset !== initialOffset)) return;
+    return saved;
+  } catch {}
+}
+
+window.addEventListener('pagehide', () => {
+  if (!shown) return;
+  const { scope, data, stream } = shown;
+  const position = { stream, scope, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open };
+  try {
+    const full = JSON.stringify({
+      ...position, data, cell: data.cells.indexOf(selection),
+      preview: selection?.evidence.indexOf(expandedEvidence),
+      scroll: [region.scrollLeft, region.scrollTop],
+    });
+    sessionStorage.setItem(sessionKey, full.length <= sessionLimit ? full : JSON.stringify(position));
+  } catch {
+    try { sessionStorage.setItem(sessionKey, JSON.stringify(position)); } catch {}
+  }
+});
 
 const previewCode = node('pre');
 previewCode.setAttribute('aria-label', 'Captured source excerpt');
@@ -131,9 +163,21 @@ followChanges({
   session: () => ({
     receive(change) {
       latest = change.status;
-      startup.receive(latest, change.stream);
+      stream = change.stream;
+      startup.receive(latest, stream);
       if (!shown && !request && !retry && latest.snapshot) {
-        void load(latest.snapshot, initialScope, Number.isSafeInteger(initialOffset) && initialOffset > 0 ? initialOffset : 0);
+        const resume = saved?.stream === stream ? saved : undefined;
+        saved = undefined;
+        if (resume) {
+          order.value = resume.order;
+          coverageDetails.open = resume.coverageOpen;
+        }
+        if (resume?.data) {
+          showMatrix({ scope: resume.scope, data: resume.data, stream }, resume);
+          controls();
+        } else {
+          void load(latest.snapshot, resume?.scope ?? initialScope, resume?.offset ?? initialOffset);
+        }
       } else if (!request && !retry && shown && latest.snapshot) {
         showCaptureStatus();
       }
@@ -149,6 +193,7 @@ followChanges({
 async function load(snapshot, scope, offset = 0) {
   request?.abort();
   const controller = new AbortController();
+  const requestedStream = stream;
   request = controller;
   retry = undefined;
   region.setAttribute('aria-busy', 'true');
@@ -159,23 +204,7 @@ async function load(snapshot, scope, offset = 0) {
     const params = new URLSearchParams({ snapshot, scope, offset });
     const data = await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
     if (request !== controller) return;
-    shown = { scope, data };
-    selection = undefined;
-    directory.value = scope;
-    const url = new URL(location.href);
-    if (scope === '.') url.searchParams.delete('scope');
-    else url.searchParams.set('scope', scope);
-    if (data.offset) url.searchParams.set('offset', data.offset);
-    else url.searchParams.delete('offset');
-    history.replaceState(null, '', url);
-    const restoreFocus = region.contains(document.activeElement);
-    renderMatrix();
-    if (restoreFocus) region.focus({ preventScroll: true });
-    renderCoverage(data.coverage, data.semantic_errors);
-    renderEvidence();
-    region.scrollTo(0, 0);
-    element('matrix-view').hidden = false;
-    showCaptureStatus();
+    showMatrix({ scope, data, stream: requestedStream });
   } catch (error) {
     if (request !== controller) return;
     retry = { scope, offset, error: error.status };
@@ -190,6 +219,27 @@ async function load(snapshot, scope, offset = 0) {
       controls();
     }
   }
+}
+
+function showMatrix(matrix, resume) {
+  shown = matrix;
+  const { scope, data } = matrix;
+  selection = data.cells[resume?.cell];
+  directory.value = scope;
+  const url = new URL(location.href);
+  if (scope === '.') url.searchParams.delete('scope');
+  else url.searchParams.set('scope', scope);
+  if (data.offset) url.searchParams.set('offset', data.offset);
+  else url.searchParams.delete('offset');
+  history.replaceState({ ...history.state, matrixLocation: true }, '', url);
+  const restoreFocus = region.contains(document.activeElement);
+  renderMatrix();
+  renderCoverage(data.coverage, data.semantic_errors);
+  element('matrix-view').hidden = false;
+  renderEvidence(selection?.evidence[resume?.preview]);
+  region.scrollTo(...(resume?.scroll ?? [0, 0]));
+  if (restoreFocus) region.focus({ preventScroll: true });
+  showCaptureStatus();
 }
 
 function browse(scope, offset) {
@@ -354,9 +404,10 @@ function cellLabel(cell) {
     (cell.count === 1 ? ' reference' : ' references') + (cell.cycle ? ', observed cycle' : '');
 }
 
-function renderEvidence() {
+function renderEvidence(expand) {
   previewRequest?.abort();
   previewRequest = undefined;
+  expandedEvidence = undefined;
   evidenceList.replaceChildren();
   evidenceHeading.textContent = 'Source evidence';
   if (!selection) {
@@ -379,6 +430,7 @@ function renderEvidence() {
     open.addEventListener('click', () => void showPreview(entry, open, item));
     entry.append(open, node('span', kindLabels[item.kind]), node('code', item.written), node('span', 'Target file: ' + item.target));
     evidenceList.append(entry);
+    if (item === expand) void showPreview(entry, open, item);
   }
 }
 
@@ -387,8 +439,10 @@ async function showPreview(entry, button, item) {
   const same = button.getAttribute('aria-expanded') === 'true';
   evidenceList.querySelector('.evidence-preview')?.remove();
   evidenceList.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
+  expandedEvidence = undefined;
   if (same) return;
 
+  expandedEvidence = item;
   const controller = new AbortController();
   previewRequest = controller;
   const { snapshot } = shown.data;
@@ -429,6 +483,7 @@ async function showPreview(entry, button, item) {
         ? 'This capture expired. Refresh the matrix for current source.'
         : error.message;
       button.setAttribute('aria-expanded', 'false');
+      expandedEvidence = undefined;
     }
   }
 }
@@ -462,7 +517,7 @@ function renderCoverage(coverage, errors = {}) {
     headings.append(th);
   }
   const body = table.createTBody();
-  const summary = element('matrix-coverage').querySelector('summary');
+  const summary = coverageDetails.querySelector('summary');
   let scanned = 0, limited = 0;
   for (const [language, counts] of Object.entries(coverage)) {
     const row = body.insertRow();

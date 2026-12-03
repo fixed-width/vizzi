@@ -30,6 +30,10 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  let matrixRequests = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/dependency-matrix') matrixRequests++;
+  });
   let startRequests = 0;
   await page.route('**/api/workspace/start', route => {
     if (++startRequests === 1) return route.fulfill({ status: 503, body: 'Index start unavailable' });
@@ -127,9 +131,35 @@ try {
 
   await page.getByLabel('Order').selectOption('dependencies');
   assert.equal(await towardNative.getAttribute('aria-pressed'), 'true');
+  const scroll = page.getByRole('region', { name: 'Scrollable dependency matrix' });
+  const position = await scroll.evaluate(region => {
+    region.scrollTo(280, 90);
+    return [region.scrollLeft, region.scrollTop];
+  });
+  assert.ok(position.every(value => value > 0));
+  const leaveMatrix = async () => {
+    await header.getByRole('link', { name: 'Source browser' }).click();
+    assert.equal(await header.getByRole('link', { name: 'Source browser' }).getAttribute('aria-current'), 'page');
+  };
+  const returnToMatrix = () => header.getByRole('link', { name: 'Dependency matrix' }).click();
+  await leaveMatrix();
+  await returnToMatrix();
+  await towardNative.waitFor();
+  assert.equal(matrixRequests, 1, 'returning to the matrix should reuse the displayed projection');
+  assert.equal(await page.getByLabel('Order').inputValue(), 'dependencies');
+  assert.equal(await towardNative.getAttribute('aria-pressed'), 'true');
+  await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
+  assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), '');
+  assert.deepEqual(await scroll.evaluate(region => [region.scrollLeft, region.scrollTop]), position);
+
   const pages = page.getByRole('navigation', { name: 'Matrix pages' });
   await pages.getByRole('button', { name: 'Next' }).click();
-  await page.getByText('. · 33–34 of 34 items', { exact: true }).waitFor();
+  const secondPage = page.getByText('. · 33–34 of 34 items', { exact: true });
+  await secondPage.waitFor();
+  await leaveMatrix();
+  await returnToMatrix();
+  await secondPage.waitFor();
+  assert.equal(matrixRequests, 2);
   const outside = coverage.getByRole('row', { name: 'JavaScript' });
   assert.equal((await outside.getByRole('cell').allTextContents()).at(-1), '1');
   await pages.getByRole('button', { name: 'Previous' }).click();
@@ -154,9 +184,14 @@ try {
 
   await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge', exact: true }).click();
   await fileLink.waitFor();
+  const beforeUpdate = matrixRequests;
+  await leaveMatrix();
   await writeFile(join(input.root, 'native', 'plugin.c'), '#include <stdlib.h>\n');
+  await returnToMatrix();
   const refresh = page.getByRole('button', { name: 'Refresh to latest', exact: true });
   await refresh.waitFor();
+  assert.equal(matrixRequests, beforeUpdate);
+  assert.equal(await page.getByLabel('Directory', { exact: true }).inputValue(), 'bridge');
   assert.equal(await fileLinks.count(), 0);
   await page.getByRole('button', { name: 'Up', exact: true }).click();
   await towardBridge.click();
@@ -202,8 +237,53 @@ try {
     await page.setViewportSize({ width: 1260, height: 850 });
     await page.screenshot({ path: process.env.VIZZI_MATRIX_SCREENSHOT });
   }
+  const beforeDirectLink = matrixRequests;
+  await page.goto(host.url + '/dependency-matrix?scope=bridge');
+  await fileLink.waitFor();
+  assert.equal(matrixRequests, beforeDirectLink + 1);
+
+  await page.route('**/api/dependency-matrix?*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), padding: 'x'.repeat(2304 * 1024) } });
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.locator('#matrix-scroll[aria-busy="false"]').waitFor();
+  const afterLargeProjection = matrixRequests;
+  await page.getByLabel('Order').selectOption('dependencies');
+  await page.locator('#matrix-coverage summary').click();
+  await leaveMatrix();
+  await page.locator('#snapshot').getByText(/^[0-9a-f]{8}$/).waitFor();
+  const find = page.getByRole('searchbox', { name: 'Find source' });
+  const plugin = page.locator('#file-title').getByText('native/plugin.c', { exact: true });
+  await find.fill('plugin.c');
+  await page.getByRole('list', { name: 'Source matches' }).getByRole('button', { name: /plugin\.c/ }).first().click();
+  await plugin.waitFor();
+  await returnToMatrix();
+  await fileLink.waitFor();
+  assert.equal(matrixRequests, afterLargeProjection + 1, 'an oversized projection should be rebuilt on return');
+  assert.equal(await page.getByLabel('Order').inputValue(), 'dependencies');
+  assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), '');
+  await leaveMatrix();
+  await plugin.waitFor();
+  assert.equal(await find.inputValue(), 'plugin.c');
   assert.deepEqual(errors, []);
-  console.log('Dependency matrix: startup, mixed-language cycle, source links, syntax colors, reflow, copying, paging, drill-down, refresh, keyboard and mobile layout');
+
+  const historyPage = await chrome.newPage();
+  historyPage.setDefaultTimeout(5000);
+  await historyPage.goto(host.url + '/dependency-matrix');
+  const historyNav = historyPage.getByRole('navigation', { name: 'View modes' });
+  const historyRange = historyPage.locator('#matrix-range');
+  await historyRange.getByText('. · 1–32 of 34 items', { exact: true }).waitFor();
+  await historyNav.getByRole('link', { name: 'Source browser' }).click();
+  await historyNav.getByRole('link', { name: 'Dependency matrix' }).click();
+  await historyPage.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge' }).click();
+  await historyRange.getByText('bridge · 1–2 of 2 items', { exact: true }).waitFor();
+  await historyPage.goBack();
+  await historyPage.goBack();
+  await historyPage.getByRole('table', { name: 'References from row to column' }).waitFor();
+  assert.equal(await historyRange.textContent(), '. · 1–32 of 34 items', 'Back should revisit the original root entry');
+  await historyPage.close();
+  console.log('Dependency matrix: startup, mixed-language cycle, source links, syntax colors, reflow, copying, paging, drill-down, view restoration, Back navigation, storage fallback, refresh, keyboard and mobile layout');
 } finally {
   await chrome?.close();
   await host?.close();

@@ -3,8 +3,12 @@
 The Dependency matrix helps a reader see how files and directories refer to one another,
 spot cycles in those observations and find the source behind an unexpected connection.
 
-1. **Dependency matrix** in the shared header opens the current workspace at its root.
-   It uses saved, captured source and can start the workspace index on demand.
+1. **Dependency matrix** in the shared header first opens the current workspace at its root.
+   It uses saved, captured source and can start the workspace index on demand. Returning
+   from another view in the same tab restores the displayed capture, directory, page,
+   order, grid scroll position, coverage panel, selected cell and open evidence preview.
+   When source changes while the reader is away, **Refresh to latest** offers the new
+   capture.
 2. Workspace items appear on both axes. Rows reference columns. Each populated cell
    counts written references to its destination. The diagonal shows references
    within an item, such as two files in the same directory. Opening a directory
