@@ -20,7 +20,7 @@ use std::{
 };
 use vizzi_core::{
     comparison::{EntryKind, ReviewPath},
-    model::{ContentId, Document, Snapshot},
+    model::{ContentId, Document, Snapshot, SnapshotId},
     structure::{CallLookup, Symbol},
 };
 
@@ -194,6 +194,7 @@ struct Workspace {
     directory: tempfile::TempDir,
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
+    mirrored_snapshot: SnapshotId,
     rejected_configs: BTreeMap<PathBuf, String>,
     files: BTreeMap<String, String>,
     opened: BTreeSet<PathBuf>,
@@ -203,6 +204,8 @@ struct Workspace {
     reached_manifests: BTreeMap<PathBuf, ContentId>,
     matrix_manifests: BTreeMap<PathBuf, ContentId>,
     next: i32,
+    #[cfg(test)]
+    reconciliations: usize,
 }
 
 #[derive(Clone)]
@@ -375,6 +378,7 @@ impl ProjectServer {
             client,
             _private_state: prepared.private_state,
             configuration,
+            mirrored_snapshot: snapshot.id().clone(),
             rejected_configs: prepared.rejected_configs,
             files,
             opened: BTreeSet::new(),
@@ -384,6 +388,8 @@ impl ProjectServer {
             reached_manifests: BTreeMap::new(),
             matrix_manifests: BTreeMap::new(),
             next: 0,
+            #[cfg(test)]
+            reconciliations: 0,
         })
     }
     fn lookup_source(&self, doc: &Document, external: bool) -> Result<String, String> {
@@ -745,7 +751,7 @@ impl ProjectServer {
         let repository_only = kind == LookupKind::RepositoryDefinition;
         let configuration = workspace.configuration.clone();
         let archived = external.filter(|capture| capture.input.archive.is_some());
-        workspace.sync(snapshot, self.profile.as_ref())?;
+        workspace.sync(snapshot, self.profile.as_ref(), imported)?;
         let mut mirror_source = (imported || self.profile.checks_mirror_source())
             .then(|| DirectoryInput::open(workspace.directory.path()))
             .transpose()
@@ -1573,9 +1579,21 @@ impl Workspace {
         self.files.insert(key, version);
         Ok(true)
     }
-    fn sync(&mut self, snapshot: &Snapshot, profile: &dyn Profile) -> Result<(), String> {
-        if self.client.document_sync == DocumentSync::Disk {
+    fn sync(
+        &mut self,
+        snapshot: &Snapshot,
+        profile: &dyn Profile,
+        imported: bool,
+    ) -> Result<(), String> {
+        // Imported sessions can remain active after a partial reconciliation.
+        if self.client.document_sync == DocumentSync::Disk
+            || (!imported && self.mirrored_snapshot == *snapshot.id())
+        {
             return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.reconciliations += 1;
         }
         let docs = snapshot
             .documents()
@@ -1631,6 +1649,7 @@ impl Workspace {
             self.files
                 .insert(doc.path().into(), doc.version().as_str().into());
         }
+        self.mirrored_snapshot.clone_from(snapshot.id());
         Ok(())
     }
 }
@@ -1648,4 +1667,98 @@ pub(super) fn empty_snapshot() -> &'static Snapshot {
         )
         .unwrap()
     })
+}
+
+#[cfg(all(test, unix))]
+mod mirror_tests {
+    use super::*;
+    use crate::{
+        cache::Cache,
+        engine::Engine,
+        language_servers::inputs::InputFiles,
+        lsp::{Readiness, Setup},
+        source::Directory,
+    };
+
+    struct TypeScriptFixture;
+
+    impl Profile for TypeScriptFixture {
+        fn languages(&self) -> &'static [&'static str] {
+            &["typescript"]
+        }
+
+        fn inputs<'a>(&'a self, _: &'a Path, _: &'a Snapshot) -> Result<Inputs<'a>, String> {
+            Ok(InputFiles::default().freeze("mirror-fixture", &[], |_| {
+                Ok(Setup {
+                    arguments: vec![],
+                    initialization: json!({}),
+                    configuration: json!({}),
+                    readiness: Readiness::Immediate,
+                    document_sync: DocumentSync::Ordered,
+                    environment: vec![],
+                })
+            }))
+        }
+    }
+
+    #[test]
+    fn project_mirror_reuses_an_applied_capture_and_syncs_a_saved_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("app.ts"), "import './helper';\n").unwrap();
+        fs::write(root.path().join("helper.ts"), "export const target = 1;\n").unwrap();
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("index")),
+            1,
+        )
+        .unwrap();
+        let provider = ProjectServer::new(
+            root.path().into(),
+            cache.path().join("semantic"),
+            crate::lsp::mirror_test_peer(cache.path()),
+            TypeScriptFixture,
+            Arc::new(Catalog::new(cache.path().join("dependencies.json"))),
+        );
+        let capture = |previous| {
+            engine
+                .refresh(previous, &|| false)
+                .unwrap()
+                .unwrap()
+                .snapshot
+        };
+        let first = capture(None);
+        let definition = |snapshot| {
+            provider
+                .repository_definition(snapshot, "app.ts", 9)
+                .unwrap()
+                .definitions
+                .locations[0]
+                .position
+                .line
+        };
+        let reconciliations = || {
+            provider
+                .state
+                .lock()
+                .unwrap()
+                .workspace
+                .as_ref()
+                .unwrap()
+                .reconciliations
+        };
+        assert_eq!(definition(first.clone()), 0);
+        assert_eq!(definition(first.clone()), 0);
+        assert_eq!(reconciliations(), 0);
+
+        fs::write(
+            root.path().join("helper.ts"),
+            "\nexport const target = 1;\n",
+        )
+        .unwrap();
+        assert_eq!(definition(capture(Some(&first))), 1);
+        assert_eq!(reconciliations(), 1);
+        assert_eq!(definition(first), 0);
+        assert_eq!(reconciliations(), 2);
+    }
 }

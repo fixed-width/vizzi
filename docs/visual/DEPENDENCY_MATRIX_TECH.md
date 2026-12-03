@@ -106,6 +106,12 @@ used Rust and TypeScript providers. The first configured request included provid
 startup and took 16.48 and 14.99 seconds in one run per binary. These timings exclude
 browser rendering.
 
+Reusing fully applied managed mirrors skipped repository reconciliation during
+lookups on the same observation. In a follow-up release comparison with Rust and
+TypeScript providers, the repeated root median was 1.86 seconds before the change
+and 1.79 seconds after it, with five requests per build and overlapping timing ranges.
+The two builds returned the same cells, evidence locations and coverage.
+
 A focused cargo-mutants run exercised 18 mutations in projection, ordering and the
 reference limit. Fourteen were caught initially. A fixture with a cycle after the
 first axis caught one more in a targeted rerun. One survivor duplicates an already

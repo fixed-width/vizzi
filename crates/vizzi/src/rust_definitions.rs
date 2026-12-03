@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use vizzi_core::{
-    model::{Document, Snapshot},
+    model::{Document, Snapshot, SnapshotId},
     structure::CallLookup,
 };
 const FILE_BYTES: usize = 8 * 1024 * 1024;
@@ -54,9 +54,12 @@ struct Workspace {
     directory: tempfile::TempDir,
     client: Client,
     configuration: String,
+    mirrored_snapshot: SnapshotId,
     files: BTreeMap<String, String>,
     opened: BTreeMap<String, i32>,
     next: i32,
+    #[cfg(test)]
+    reconciliations: usize,
 }
 fn relative(path: &str) -> Result<(), String> {
     if path.is_empty()
@@ -223,9 +226,12 @@ impl Workspace {
             directory,
             client,
             configuration,
+            mirrored_snapshot: snapshot.id().clone(),
             files,
             opened: BTreeMap::new(),
             next: 0,
+            #[cfg(test)]
+            reconciliations: 0,
         })
     }
     fn open(&mut self, path: &str, source: &str) -> Result<(), String> {
@@ -241,6 +247,13 @@ impl Workspace {
         }
     }
     fn sync(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        if self.mirrored_snapshot == *snapshot.id() {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.reconciliations += 1;
+        }
         let current = snapshot
             .documents()
             .iter()
@@ -280,6 +293,7 @@ impl Workspace {
             self.files
                 .insert(doc.path().into(), doc.version().as_str().into());
         }
+        self.mirrored_snapshot.clone_from(snapshot.id());
         Ok(())
     }
     fn context(&self, snapshot: &Snapshot) -> String {
@@ -667,6 +681,70 @@ mod captured_project_inputs {
         host::{Host, HostOptions},
         source::Directory,
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn rust_mirror_reuses_an_applied_capture_and_syncs_a_saved_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            (
+                "Cargo.toml",
+                "[package]\nname='mirror_fixture'\nversion='0.1.0'\n[lib]\npath='lib.rs'\n",
+            ),
+            ("lib.rs", "mod helper; fn run() { helper::target(); }\n"),
+            ("helper.rs", "pub fn target() {}\n"),
+        ] {
+            fs::write(root.path().join(path), text).unwrap();
+        }
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("index")),
+            1,
+        )
+        .unwrap();
+        let provider = RustAnalyzer::new(
+            root.path().into(),
+            cache.path().canonicalize().unwrap().join("semantic"),
+            crate::lsp::mirror_test_peer(cache.path()),
+        );
+        let capture = |previous| {
+            engine
+                .refresh(previous, &|| false)
+                .unwrap()
+                .unwrap()
+                .snapshot
+        };
+        let first = capture(None);
+        let definition = |snapshot| {
+            provider
+                .repository_definition(snapshot, "lib.rs", 31)
+                .unwrap()
+                .definitions
+                .locations[0]
+                .position
+                .line
+        };
+        let reconciliations = || {
+            provider
+                .state
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .reconciliations
+        };
+        assert_eq!(definition(first.clone()), 0);
+        assert_eq!(definition(first.clone()), 0);
+        assert_eq!(reconciliations(), 0);
+
+        fs::write(root.path().join("helper.rs"), "\npub fn target() {}\n").unwrap();
+        assert_eq!(definition(capture(Some(&first))), 1);
+        assert_eq!(reconciliations(), 1);
+        assert_eq!(definition(first), 0);
+        assert_eq!(reconciliations(), 2);
+    }
+
     #[test]
     fn manifests_follow_the_captured_observation_even_when_working_files_change_or_disappear() {
         let root = tempfile::tempdir().unwrap();
