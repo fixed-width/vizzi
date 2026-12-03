@@ -6,6 +6,7 @@ use crate::{
     policy::{PolicyConfig, Provenance, SourcePolicy},
 };
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 fn snapshot(files: &[(&str, &str, &str)]) -> Snapshot {
     let workspace = WorkspaceId::derive(&[b"matrix"]);
@@ -30,6 +31,132 @@ fn snapshot(files: &[(&str, &str, &str)]) -> Snapshot {
         })
         .collect();
     fixture_snapshot(workspace, documents).unwrap()
+}
+
+#[test]
+fn dependency_matrix_reuses_unchanged_references_after_a_saved_edit() {
+    let input = "mod target;\n";
+    let before = snapshot(&[("src/lib.rs", "rust", input)]);
+    let after = snapshot(&[("src/lib.rs", "rust", input), ("src/target.rs", "rust", "")]);
+    let projector = MatrixProjector::default();
+
+    let original = projector.project(&before, ".", 0, None).unwrap();
+    assert!(original.cells.is_empty());
+    let updated = projector.project(&after, "src", 0, None).unwrap();
+    let fresh = project(&after, "src", 0).unwrap();
+    assert_eq!(updated.cells[0].evidence[0].target, "src/target.rs");
+    assert_eq!(
+        serde_json::to_value(updated).unwrap(),
+        serde_json::to_value(fresh).unwrap()
+    );
+    assert_eq!(
+        projector
+            .scans
+            .parses
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+}
+
+#[test]
+fn dependency_matrix_reuses_available_scans_on_an_overfull_page() {
+    let references = "mod dependency;\n".repeat(128);
+    let sources: Vec<_> = (0..MAX_PARSED_FILES)
+        .map(|i| {
+            (
+                format!("src/file{i:04}.rs"),
+                format!("// {i}\n{references}"),
+            )
+        })
+        .collect();
+    let inputs: Vec<_> = sources
+        .iter()
+        .map(|(path, text)| (path.as_str(), "rust", text.as_str()))
+        .collect();
+    let source = snapshot(&inputs);
+    let projector = MatrixProjector::default();
+
+    let cold = projector.project(&source, ".", 0, None).unwrap();
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed), inputs.len());
+    let warm = projector.project(&source, ".", 0, None).unwrap();
+    let reparsed = projector.scans.parses.load(Ordering::Relaxed) - inputs.len();
+    assert!(reparsed > 0, "the page must exceed the cache budget");
+    assert!(reparsed < inputs.len(), "all source files were reparsed");
+    assert_eq!(
+        serde_json::to_value(warm).unwrap(),
+        serde_json::to_value(cold).unwrap()
+    );
+}
+
+#[test]
+fn dependency_matrix_skips_oversized_source_before_lexical_text_access() {
+    let oversized = " ".repeat(MAX_FILE_BYTES + 1);
+    let source = snapshot(&[("large.rs", "rust", &oversized)]);
+    let projector = MatrixProjector::default();
+
+    let matrix = projector.project(&source, ".", 0, None).unwrap();
+    assert_eq!(matrix.coverage["rust"].file_size_limited, 1);
+    assert_eq!(
+        projector.scans.admission_text_reads.load(Ordering::Relaxed),
+        0
+    );
+}
+
+#[test]
+fn dependency_matrix_distinguishes_grammars_for_identical_source_bytes() {
+    let input = "import './target.ts';\n";
+    let rust = snapshot(&[("src/lib.rs", "rust", input)]);
+    let script = snapshot(&[
+        ("src/lib.ts", "typescript", input),
+        ("src/target.ts", "typescript", ""),
+    ]);
+    let projector = MatrixProjector::default();
+    assert!(
+        projector
+            .project(&rust, ".", 0, None)
+            .unwrap()
+            .cells
+            .is_empty()
+    );
+    let view = projector.project(&script, "src", 0, None).unwrap();
+    assert_eq!(view.cells[0].evidence[0].target, "src/target.ts");
+}
+
+#[test]
+fn dependency_matrix_shares_the_parse_between_lexical_and_semantic_scans() {
+    let source = snapshot(&[
+        ("src/lib.rs", "rust", "mod target;\n"),
+        ("src/target.rs", "rust", ""),
+    ]);
+    let projector = MatrixProjector::default();
+    let resolved = projector
+        .project(
+            &source,
+            "src",
+            0,
+            Some(&mut RepositoryTarget("src/target.rs")),
+        )
+        .unwrap();
+    assert_eq!(resolved.cells[0].count, 1);
+    assert_eq!(resolved.cells[0].evidence[0].kind, Kind::ResolvedImport);
+    assert_eq!(
+        projector
+            .scans
+            .parses
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+
+    let lexical = projector.project(&source, "src", 0, None).unwrap();
+    assert_eq!(lexical.cells[0].count, 1);
+    assert_eq!(lexical.cells[0].evidence[0].kind, Kind::RustModule);
+    assert_eq!(
+        projector
+            .scans
+            .parses
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
 }
 
 #[test]

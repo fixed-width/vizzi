@@ -38,6 +38,7 @@ remains in Git and the project documentation.
   application state. The previous `investigation-file` spelling remains an alias.
 - Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.
 - Flag incomplete Dependency matrix coverage above the grid and show which scan or lookup limits were reached.
+- Reuse written dependency references from unchanged files when drilling down or refreshing the matrix.
 - Browse C/C++ source by default. Use `--c-family-root` to narrow capture and
   `--syntax-language` to add outlines for ambiguous headers.
 

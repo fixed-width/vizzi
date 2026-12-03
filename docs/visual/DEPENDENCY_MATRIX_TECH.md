@@ -25,7 +25,15 @@ paths.
 | Other languages | Files remain visible as axes. | Outgoing analysis is unavailable. |
 
 The query runs on demand over resident capture bytes with the registered Tree-sitter
-grammars and indexed call anchors. A verified cross-file definition replaces a
+grammars and indexed call anchors. Lexical and semantic preparation share a parse
+when both admit a file. Per source workspace, a bounded in-memory cache reuses written
+lexical references by captured byte identity and grammar across pages and observations.
+The cache holds up to 4,096 scans and 4 MiB of reference data and evicts the oldest
+insertions. A page holds its cached scans before parsing any misses, so it can use
+those scans even if its misses evict them. Each projection applies the file size cap
+before reading resident text and matches written references using the selected
+observation and source path.
+A verified cross-file definition replaces a
 lexical match at the same written span. Provider misses, conflicts and unavailable
 queries keep lexical evidence eligible. Coverage distinguishes lexical misses from
 unresolved provider positions. Each rule preserves evidence without changing matrix
@@ -78,6 +86,25 @@ keyboard operation and a 375-pixel viewport. In one local optimized run on Vizzi
 itself, the root query took 1.25 seconds. The `crates/vizzi-core/src` and
 `crates/vizzi/web` queries took 80 and 53 milliseconds respectively. These are
 single observations from an already indexed workspace.
+
+With written-reference reuse, an optimized comparison on the same archived Vizzi
+source workspace and one analysis worker measured the following matrix response times
+after capture:
+
+| Query | Earlier scan | With reuse |
+| --- | ---: | ---: |
+| Lexical root, first | 1.11 s | 1.15 s |
+| Lexical `crates` drill-down after root | 801 ms | 3.8 ms |
+| Lexical root, repeat median | 1.18 s | 5.6 ms |
+| Lexical root after a saved edit | 1.18 s | 6.6 ms |
+| Configured root, repeat median | 3.16 s | 1.84 s |
+
+Repeat medians use five requests. The saved edit added a target of a previously
+unmatched Ruby reference. Lexical responses matched byte for byte between binaries,
+including a query against the retained capture after the edit. The configured runs
+used Rust and TypeScript providers. The first configured request included provider
+startup and took 16.48 and 14.99 seconds in one run per binary. These timings exclude
+browser rendering.
 
 A focused cargo-mutants run exercised 18 mutations in projection, ordering and the
 reference limit. Fourteen were caught initially. A fixture with a cycle after the

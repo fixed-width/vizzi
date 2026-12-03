@@ -1,12 +1,12 @@
 use super::Kind;
 use crate::{model::Snapshot, modules};
-use std::ops::ControlFlow;
-use tree_sitter::{Language, Node, Parser, Tree};
+use std::ops::Range;
+use tree_sitter::{Language, Node, Tree};
 
 const MAX_REFERENCE_BYTES: usize = 512;
 const MAX_REFERENCES: usize = 128;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rules {
     C,
     Cpp,
@@ -47,12 +47,7 @@ impl Rules {
         .into()
     }
 
-    pub(super) fn parse(self, parser: &mut Parser, text: &str) -> Option<Tree> {
-        parser.set_language(&self.grammar()).ok()?;
-        parser.parse(text, None)
-    }
-
-    pub(super) fn reference<'a>(self, node: Node<'_>, text: &'a str) -> Option<Reference<'a>> {
+    pub(super) fn reference(self, node: Node<'_>, text: &str) -> Option<Reference> {
         let child = |field| node.child_by_field_name(field);
         let (kind, anchor) = match (self, node.kind()) {
             (Self::C | Self::Cpp, "preproc_include") => (Kind::QuotedInclude, child("path")),
@@ -103,24 +98,20 @@ impl Rules {
             .and_then(|n| text.get(n.byte_range()))
             .filter(|s| s.len() <= MAX_REFERENCE_BYTES);
         let target = spelling.and_then(|spelling| match kind {
-            Kind::QuotedInclude => simple_literal(spelling, &['"']).map(Target::Relative),
+            Kind::QuotedInclude => simple_literal(spelling, &['"']).map(|_| Target::Quoted),
             Kind::EcmaImport | Kind::EcmaExport => simple_literal(spelling, &['"', '\''])
                 .filter(|s| {
                     (s.starts_with("./") || s.starts_with("../")) && !s.contains(['?', '#', '%'])
                 })
-                .map(Target::Relative),
-            Kind::PythonRelative => spelling
-                .starts_with('.')
-                .then_some(Target::Python(spelling)),
+                .map(|_| Target::Quoted),
+            Kind::PythonRelative => spelling.starts_with('.').then_some(Target::Python),
             Kind::RubyRelative => simple_literal(spelling, &['"', '\''])
                 .filter(|s| !s.contains("#{") && !s.contains("#@") && !s.contains("#$"))
-                .map(Target::Ruby),
-            Kind::RustInclude => rust_include(spelling).map(Target::Explicit),
+                .map(|_| Target::Ruby),
+            Kind::RustInclude => rust_include(spelling).map(|path| Target::Decoded(path.into())),
             Kind::RustModule => match rust_path_attribute(node, text)? {
-                Some(path) => Some(Target::Explicit(path)),
-                None => Some(Target::RustModule(
-                    spelling.strip_prefix("r#").unwrap_or(spelling),
-                )),
+                Some(path) => Some(Target::Decoded(path.into())),
+                None => Some(Target::RustModule),
             },
             Kind::JavaType
             | Kind::JavaCall
@@ -134,52 +125,72 @@ impl Rules {
         Some(Reference {
             kind,
             span: anchor.unwrap_or(node).byte_range(),
-            spelling: spelling.unwrap_or(""),
+            spelled: spelling.is_some(),
             target,
         })
     }
 
-    pub(super) fn visit<'a>(
-        self,
-        tree: &Tree,
-        text: &'a str,
-        mut use_reference: impl FnMut(Reference<'a>),
-    ) -> ControlFlow<()> {
+    pub(super) fn scan(self, tree: &Tree, text: &str) -> WrittenReferences {
         let mut cursor = tree.walk();
-        let mut seen = 0;
-        loop {
+        let mut references = Vec::new();
+        let truncated = 'walk: loop {
             if let Some(reference) = self.reference(cursor.node(), text) {
-                if seen == MAX_REFERENCES {
-                    return ControlFlow::Break(());
+                if references.len() == MAX_REFERENCES {
+                    break true;
                 }
-                use_reference(reference);
-                seen += 1;
+                references.push(reference);
             }
             if cursor.goto_first_child() {
                 continue;
             }
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
-                    return ControlFlow::Continue(());
+                    break 'walk false;
                 }
             }
+        };
+        WrittenReferences {
+            items: references.into_boxed_slice(),
+            truncated,
+            recovered: tree.root_node().has_error(),
         }
     }
 }
 
-pub(super) struct Reference<'a> {
-    pub(super) kind: Kind,
-    pub(super) span: std::ops::Range<usize>,
-    pub(super) spelling: &'a str,
-    target: Option<Target<'a>>,
+pub(super) struct WrittenReferences {
+    pub(super) items: Box<[Reference]>,
+    pub(super) truncated: bool,
+    pub(super) recovered: bool,
 }
 
-enum Target<'a> {
-    Relative(&'a str),
-    Explicit(String),
-    Python(&'a str),
-    Ruby(&'a str),
-    RustModule(&'a str),
+impl WrittenReferences {
+    pub(super) fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + size_of_val(&*self.items)
+            + self
+                .items
+                .iter()
+                .map(|reference| match &reference.target {
+                    Some(Target::Decoded(path)) => path.len(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+    }
+}
+
+pub(super) struct Reference {
+    pub(super) kind: Kind,
+    pub(super) span: Range<usize>,
+    spelled: bool,
+    target: Option<Target>,
+}
+
+enum Target {
+    Quoted,
+    Decoded(Box<str>),
+    Python,
+    Ruby,
+    RustModule,
 }
 
 pub(super) enum TargetMatch<'a> {
@@ -188,13 +199,22 @@ pub(super) enum TargetMatch<'a> {
     Ambiguous,
 }
 
-impl Reference<'_> {
+impl Reference {
+    pub(super) fn spelling<'a>(&self, text: &'a str) -> &'a str {
+        if self.spelled {
+            text.get(self.span.clone()).unwrap_or_default()
+        } else {
+            ""
+        }
+    }
+
     pub(super) fn captured_target<'a>(
         &self,
         snapshot: &'a Snapshot,
         source: &str,
+        text: &str,
     ) -> TargetMatch<'a> {
-        let Some(candidates) = self.candidate_paths(snapshot, source) else {
+        let Some(candidates) = self.candidate_paths(snapshot, source, text) else {
             return TargetMatch::Missing;
         };
         let mut found = candidates
@@ -207,21 +227,28 @@ impl Reference<'_> {
         }
     }
 
-    fn candidate_paths(&self, snapshot: &Snapshot, source: &str) -> Option<Vec<String>> {
+    fn candidate_paths(
+        &self,
+        snapshot: &Snapshot,
+        source: &str,
+        text: &str,
+    ) -> Option<Vec<String>> {
         let parent = parent(source);
         Some(match self.target.as_ref()? {
-            Target::Relative(path) => vec![local_path(parent, path)?],
-            Target::Explicit(path) => vec![local_path(parent, path)?],
-            Target::Ruby(path) => {
-                let path = local_path(parent, path)?;
+            Target::Quoted => vec![local_path(parent, unquote(self.spelling(text))?)?],
+            Target::Decoded(path) => vec![local_path(parent, path)?],
+            Target::Ruby => {
+                let path = local_path(parent, unquote(self.spelling(text))?)?;
                 vec![if path.ends_with(".rb") {
                     path
                 } else {
                     format!("{path}.rb")
                 }]
             }
-            Target::Python(name) => python_paths(snapshot, parent, name)?,
-            Target::RustModule(name) => {
+            Target::Python => python_paths(snapshot, parent, self.spelling(text))?,
+            Target::RustModule => {
+                let spelling = self.spelling(text);
+                let name = spelling.strip_prefix("r#").unwrap_or(spelling);
                 let mut candidates = vec![
                     local_path(parent, &format!("{name}.rs"))?,
                     local_path(parent, &format!("{name}/mod.rs"))?,
@@ -237,6 +264,10 @@ impl Reference<'_> {
             }
         })
     }
+}
+
+fn unquote(text: &str) -> Option<&str> {
+    text.get(1..text.len().checked_sub(1)?)
 }
 
 fn simple_literal<'a>(text: &'a str, delimiters: &[char]) -> Option<&'a str> {
