@@ -11,7 +11,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use vizzi_core::{
-    dependency_matrix::MatrixProjector,
+    dependency_matrix::{MatrixLimits, MatrixProjector},
     model::Snapshot,
     publication::{Outcome, Publication},
     query::SourceSearch,
@@ -47,7 +47,7 @@ pub struct Application {
     desired: AtomicU64,
     changes: Changes,
     search: SourceSearch,
-    matrix: MatrixProjector,
+    matrix: OnceLock<MatrixProjector>,
     matrix_cache: OnceLock<crate::matrix_cache::MatrixCache>,
     matrix_answers: crate::definitions::MatrixAnswers,
 }
@@ -106,7 +106,7 @@ impl Application {
             desired: AtomicU64::new(0),
             changes,
             search: SourceSearch::default(),
-            matrix: MatrixProjector::default(),
+            matrix: OnceLock::new(),
             matrix_cache: OnceLock::new(),
             matrix_answers: crate::definitions::MatrixAnswers::default(),
         })
@@ -140,7 +140,14 @@ impl Application {
         &self.search
     }
     pub(crate) fn dependency_matrix(&self) -> &MatrixProjector {
-        &self.matrix
+        self.matrix.get_or_init(MatrixProjector::default)
+    }
+
+    /// Configures dependency matrix limits before the first matrix request.
+    pub fn set_matrix_limits(&self, limits: MatrixLimits) -> Result<(), &'static str> {
+        self.matrix
+            .set(MatrixProjector::new(limits))
+            .map_err(|_| "Dependency matrix is already configured")
     }
 
     /// Sets the optional native cache path before serving matrix requests.

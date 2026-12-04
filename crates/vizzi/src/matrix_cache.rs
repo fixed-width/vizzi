@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use vizzi_core::{
-    dependency_matrix::{MatrixProjector, MatrixScans},
+    dependency_matrix::{MatrixLimits, MatrixProjector, MatrixScans},
     model::SnapshotId,
 };
 
@@ -28,10 +28,17 @@ pub(crate) struct PageKey {
     configuration: String,
     #[serde(default)]
     analysis: String,
+    #[serde(default)]
+    limits: MatrixLimits,
 }
 
 impl PageKey {
-    pub(crate) fn new(scope: String, offset: usize, configuration: String) -> Self {
+    pub(crate) fn new(
+        scope: String,
+        offset: usize,
+        configuration: String,
+        limits: MatrixLimits,
+    ) -> Self {
         static ANALYSIS: OnceLock<String> = OnceLock::new();
         let analysis = ANALYSIS.get_or_init(|| {
             blake3::Hasher::new()
@@ -46,6 +53,7 @@ impl PageKey {
             offset,
             configuration,
             analysis: analysis.clone(),
+            limits,
         }
     }
 }
@@ -270,7 +278,7 @@ mod tests {
         let path = directory.path().join("matrix.json");
         let snapshot = SnapshotId::derive(&[b"fixture"]);
         let projector = MatrixProjector::default();
-        let mut old = PageKey::new(".".into(), 0, "provider".into());
+        let mut old = PageKey::new(".".into(), 0, "provider".into(), projector.limits());
         old.analysis = "previous-build".into();
         MatrixCache::new(path.clone())
             .checkpoint(
@@ -286,10 +294,46 @@ mod tests {
 
         let reopened = MatrixCache::new(path);
         reopened.prepare(&projector);
-        let mut previous_build = PageKey::new(".".into(), 0, "provider".into());
+        let mut previous_build = PageKey::new(".".into(), 0, "provider".into(), projector.limits());
         previous_build.analysis = "previous-build".into();
         assert!(reopened.restored_page(&snapshot, &previous_build).is_some());
-        let current_build = PageKey::new(".".into(), 0, "provider".into());
+        let current_build = PageKey::new(".".into(), 0, "provider".into(), projector.limits());
         assert!(reopened.restored_page(&snapshot, &current_build).is_none());
+    }
+
+    #[test]
+    fn reopening_requires_both_matrix_limits_to_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("matrix.json");
+        let snapshot = SnapshotId::derive(&[b"fixture"]);
+        let projector = MatrixProjector::default();
+        let limits = projector.limits();
+        let key = |limits| PageKey::new(".".into(), 0, "provider".into(), limits);
+        MatrixCache::new(path.clone())
+            .checkpoint(
+                &projector,
+                &snapshot,
+                Some(SavedPage {
+                    key: key(limits),
+                    matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
+                }),
+                || Ok::<_, ()>(()),
+            )
+            .unwrap();
+        let reopened = MatrixCache::new(path);
+        reopened.prepare(&projector);
+        assert!(reopened.restored_page(&snapshot, &key(limits)).is_some());
+        for changed in [
+            MatrixLimits {
+                external_columns: 32,
+                ..limits
+            },
+            MatrixLimits {
+                semantic_positions_per_file: 64,
+                ..limits
+            },
+        ] {
+            assert!(reopened.restored_page(&snapshot, &key(changed)).is_none());
+        }
     }
 }

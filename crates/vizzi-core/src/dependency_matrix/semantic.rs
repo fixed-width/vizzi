@@ -14,7 +14,6 @@ use std::{
 };
 use tree_sitter::{Language, Node, Tree};
 
-pub(super) const PER_FILE: usize = 24;
 const MAX_SPAN_BYTES: usize = 512;
 const DIRECTIVE_BURST: usize = 6;
 
@@ -71,6 +70,7 @@ impl LanguageRules {
         doc: &Document,
         text: &str,
         local_crates: &BTreeSet<String>,
+        positions_per_file: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<FileSites> {
         if cancelled() {
@@ -140,7 +140,7 @@ impl LanguageRules {
                     import_methods.insert((method.start_byte(), method.end_byte()));
                 }
                 if let Some(statement) = site.directive
-                    && directives.len() > PER_FILE
+                    && directives.len() > positions_per_file
                     && !directives.contains_key(&statement)
                     && directives
                         .last_key_value()
@@ -151,19 +151,24 @@ impl LanguageRules {
                 }
                 let candidates = match site.directive {
                     Some(statement)
-                        if directives.len() <= PER_FILE || directives.contains_key(&statement) =>
+                        if directives.len() <= positions_per_file
+                            || directives.contains_key(&statement) =>
                     {
                         Some(directives.entry(statement).or_default())
                     }
                     Some(_) => None,
                     None => Some(&mut sites),
                 };
-                if let Some(candidates) = candidates.filter(|group| group.len() <= PER_FILE) {
+                if let Some(candidates) =
+                    candidates.filter(|group| group.len() <= positions_per_file)
+                {
                     candidates.push(site);
                 } else {
                     position_limited = true;
                 }
-                if local_crates.is_empty() && sites.len() > PER_FILE && directives.len() > PER_FILE
+                if local_crates.is_empty()
+                    && sites.len() > positions_per_file
+                    && directives.len() > positions_per_file
                 {
                     break;
                 }
@@ -193,16 +198,17 @@ impl LanguageRules {
         })
         .flatten();
         let mut selected = Vec::new();
+        let mut seen = BTreeSet::new();
         for site in prefer_directives(directives, details) {
-            if !selected.iter().any(|seen: &Site| seen.span == site.span) {
+            if seen.insert(site.position()) {
                 selected.push(site);
             }
-            if selected.len() > PER_FILE {
+            if selected.len() > positions_per_file {
                 break;
             }
         }
-        position_limited |= !complete || selected.len() > PER_FILE;
-        selected.truncate(PER_FILE);
+        position_limited |= !complete || selected.len() > positions_per_file;
+        selected.truncate(positions_per_file);
         (!cancelled()).then_some(FileSites {
             sites: selected,
             partial: partial || position_limited || span_limited > 0,
@@ -533,6 +539,7 @@ pub(super) fn prepare_page<'a>(
     supports: &dyn Fn(&Document) -> bool,
     coverage: &mut BTreeMap<&'a str, Coverage>,
     scan: &mut PageScan<'a, '_>,
+    positions_per_file: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<PreparedPage<'a>> {
     let mut files_by_row = Vec::with_capacity(groups.len());
@@ -562,6 +569,7 @@ pub(super) fn prepare_page<'a>(
     let mut answers = BTreeMap::new();
     let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
     let mut cargo_dependencies = BTreeMap::new();
+    let mut admitted = Vec::new();
     let empty = (BTreeSet::new(), ContentId::derive(&[]));
     for (row, doc, rules, text) in round_robin(files_by_row) {
         if cancelled() {
@@ -574,32 +582,43 @@ pub(super) fn prepare_page<'a>(
                 .semantic_scan_limited += 1;
             continue;
         }
-        let local_crates = if matches!(rules, LanguageRules::Other(Rules::Rust)) {
-            cargo_manifest(snapshot, doc.path())
-                .map(|manifest| {
-                    &*cargo_dependencies
-                        .entry(manifest.path())
-                        .or_insert_with(|| {
-                            if !scan.admits(manifest)
-                                && !groups.iter().any(|files| {
-                                    files
-                                        .binary_search_by_key(&manifest.path(), |file| file.path())
-                                        .is_ok()
-                                })
-                            {
-                                scan.admit_manifest_metadata(manifest);
-                            }
-                            local_crate_dependencies(snapshot, manifest, scan)
-                        })
-                })
-                .unwrap_or(&empty)
-        } else {
-            &empty
+        let manifest = match rules {
+            LanguageRules::Other(Rules::Rust) => cargo_manifest(snapshot, doc.path()),
+            _ => None,
         };
-        let (names, dependency_id) = local_crates;
+        if let Some(manifest) = manifest {
+            cargo_dependencies
+                .entry(manifest.path())
+                .or_insert_with(|| {
+                    if !scan.admits(manifest)
+                        && !groups.iter().any(|files| {
+                            files
+                                .binary_search_by_key(&manifest.path(), |file| file.path())
+                                .is_ok()
+                        })
+                    {
+                        scan.admit_manifest_metadata(manifest);
+                    }
+                    local_crate_dependencies(snapshot, manifest, scan)
+                });
+        }
+        admitted.push((row, doc, rules, text, manifest.map(Document::path)));
+    }
+
+    let admitted = admitted.iter().map(|&(row, doc, rules, text, manifest)| {
+        let metadata = manifest
+            .and_then(|path| cargo_dependencies.get(path))
+            .unwrap_or(&empty);
+        (row, doc, rules, text, metadata)
+    });
+    scan.retain_semantic_sites(admitted.clone().map(|(_, doc, _, _, (_, id))| (doc, id)));
+    for (row, doc, rules, text, (names, dependency_id)) in admitted {
+        if cancelled() {
+            return None;
+        }
         let Some(prepared) = scan.semantic_sites(doc, dependency_id, |scan| {
             let tree = scan.semantic_tree(doc, &rules.grammar(), text)?;
-            rules.sites(&tree, doc, text, names, cancelled)
+            rules.sites(&tree, doc, text, names, positions_per_file, cancelled)
         }) else {
             if cancelled() {
                 return None;
@@ -636,6 +655,7 @@ pub(super) fn resolve_page<'a>(
     resolver: &mut dyn SemanticResolver,
     coverage: &mut BTreeMap<&'a str, Coverage>,
     scan: &mut PageScan<'a, '_>,
+    positions_per_file: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<BTreeMap<&'a str, FileAnswers>> {
     let PreparedPage { rows, mut answers } = prepare_page(
@@ -644,6 +664,7 @@ pub(super) fn resolve_page<'a>(
         &|document| resolver.supports(document),
         coverage,
         scan,
+        positions_per_file,
         cancelled,
     )?;
     if cancelled() {

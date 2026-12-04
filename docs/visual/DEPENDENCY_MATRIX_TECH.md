@@ -47,7 +47,7 @@ unresolved provider positions. Each rule preserves evidence without changing mat
 grouping or source navigation. Java import names and C# generic names can still
 be queried when parser recovery leaves their anchors intact. The file remains partial.
 
-A page has at most 32 repository axes and 16 additional external columns. Lexical
+A page has at most 32 repository axes and defaults to 16 additional external columns. Lexical
 and semantic parsing each admit up to 1,024
 source files and 8 MiB per query, with a 256 KiB limit per code file. It considers at
 most 128 recognized references per file and retains at most 12 source samples per cell, with a first sample guaranteed
@@ -59,7 +59,9 @@ Per-file position truncation counts affected files. Semantic syntax anchors over
 Deferred lookups count selected positions left unqueried. The HTTP route
 queues lexical-only and semantic work separately outside publication locks. The browser
 requests the source projection first and prepares semantic positions during the
-same parse for eligible files. It automatically starts the semantic stream for a
+same parse for eligible files. Each pass holds its cached positions before parsing
+other files, so eviction during a scan does not invalidate hits on that page.
+The browser automatically starts the semantic stream for a
 current capture when a provider is available. Managed providers report startup and
 definition progress, then the stream ends with a validated matrix or error.
 Dropping a stream cancels its remaining work. Managed definition answers already
@@ -195,11 +197,13 @@ statement, including aliased Python imports. Rust imports of declared path
 dependencies with captured manifests get an early turn. Cargo metadata informs
 ordering, and the provider verifies the destination.
 
-A query selects at most 24 semantic positions per file. The interactive stream attempts
+A query defaults to at most 24 semantic positions per file. The interactive stream attempts
 all selected positions, subject to cancellation, captured context checks and each
 provider's request timeout. A provider error leaves the remaining positions in that
 language deferred. Non-streamed JSON queries retain the preview limits of 48 lookups
 per language, 96 per page and four seconds per language after its first lookup.
+Semantic position checkpoints require a matching per-file limit. Completed pages
+also require a matching external column limit.
 
 In a local optimized run on the Vizzi checkout, interactive enrichment attempted all
 12,784 selected positions at the root. The matrix showed 5,927 references. The first
@@ -279,13 +283,14 @@ for workspace reuse checks. An edit rebuilds resolution before the next lookup.
 Newly reached manifests do not change the active context during a matrix query.
 The matrix rechecks them again before publishing.
 
-The projector appends up to 16 verified external origins after the repository columns
+By default, the projector appends up to 16 verified external origins after the repository columns
 and sorts them by label, version, language and identity. Separate installations
 retain distinct identities even when labels and versions match. The repository
 ordering and cycle detector use only repository edges. Targets without a verified
 origin, including generic source origins, and external columns beyond the limit
 remain in Coverage. Ambiguous repository or dependency locations keep the existing
 ambiguity rule.
+Both defaults can be overridden in the [launch configuration](../reference/configuration.md#dependency-matrix-limits).
 
 Chromium checked the destination-only package header, stable order and referring
 source preview. Installed tsc, rust-analyzer and csharp-ls verified npm package,

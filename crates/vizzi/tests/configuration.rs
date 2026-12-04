@@ -433,6 +433,27 @@ fn managed_java_configuration_loads_without_launching_the_server() {
 }
 
 #[test]
+fn explicit_matrix_limits_are_valid_launch_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config = root.path().join("vizzi.toml");
+    let source = root.path().join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("app.ts"), "export const value = 1;").unwrap();
+    fs::write(
+        &config,
+        "root = 'source'\n[limits.dependency-matrix]\nsemantic-positions-per-file = 64\nexternal-columns = 0\n",
+    )
+    .unwrap();
+    let status = capture(
+        root.path(),
+        cache.path(),
+        &["--config", config.to_str().unwrap()],
+    );
+    assert_eq!(status["measurements"]["files"], 1);
+}
+
+#[test]
 fn invalid_configurations_fail_before_creating_analysis_storage() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("vizzi.toml");
@@ -448,6 +469,10 @@ fn invalid_configurations_fail_before_creating_analysis_storage() {
         "once = true",
         "stdio = true",
         "syntax-language = ['.=rust']",
+        "[limits]\nunknown = 1",
+        "[limits.dependency-matrix]\nexternal-column = 16",
+        "[limits.dependency-matrix]\nexternal-columns = -1",
+        "[limits.dependency-matrix]\nsemantic-positions-per-file = '24'",
         "[language-servers]\nunknown = 'tool'",
         "[language-servers]\npython-path = 'python'",
         "[language-servers]\ncompile-commands = 'commands.json'",

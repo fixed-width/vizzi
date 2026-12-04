@@ -251,7 +251,38 @@ try {
   assert.equal(scans.length, liveScans);
   await reopened.close();
 
-  console.log('Semantic matrix: destination-only packages, configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
+  await host.close();
+  const config = join(tools, 'limits.toml');
+  await writeFile(config, '[limits.dependency-matrix]\nsemantic-positions-per-file = 26\nexternal-columns = 0\n');
+  host = await startHost({ ...input, sourceArguments: [...input.sourceArguments, '--config', config] }, 1);
+  const configured = await chrome.newPage();
+  configured.setDefaultTimeout(10000);
+  await configured.goto(host.url + '/dependency-matrix?scope=.');
+  await configured.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
+  await configured.getByText(/external column cap \(2 references\)/i).waitFor();
+  assert.equal(await configured.getByText(/^Saved scan · /).count(), 0);
+  assert.equal(await configured.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).count(), 0);
+  await configured.getByLabel('Directory', { exact: true }).fill('dense');
+  await configured.getByRole('button', { name: 'Go', exact: true }).click();
+  await configured.getByText('50 of 50 selected positions checked (100%)').waitFor();
+  assert.equal(await configured.getByText(/language-server position cap per file/i).count(), 0);
+  await configured.close();
+
+  await host.close();
+  await writeFile(config, '[limits.dependency-matrix]\nsemantic-positions-per-file = 0\n');
+  host = await startHost({ ...input, sourceArguments: [...input.sourceArguments, '--config', config] }, 1);
+  const zero = await chrome.newPage();
+  zero.setDefaultTimeout(10000);
+  await zero.goto(host.url + '/dependency-matrix?scope=app');
+  const limitedSummary = 'No positions selected because of the per-file language-server limit';
+  await zero.getByText(limitedSummary, { exact: true }).waitFor();
+  await zero.getByText(/language-server position cap per file \(2 files\)/i).waitFor();
+  await zero.getByLabel('Directory', { exact: true }).fill('empty');
+  await zero.getByRole('button', { name: 'Go', exact: true }).click();
+  await zero.getByText('No language-server positions found on this page', { exact: true }).waitFor();
+  await zero.close();
+
+  console.log('Semantic matrix: destination-only packages, configured limits and roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
 } finally {
   await writeFile(join(tools, 'release-initialize'), '');
   await writeFile(join(tools, 'release'), '');

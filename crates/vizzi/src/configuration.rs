@@ -9,10 +9,17 @@ use std::{
 };
 use vizzi::language_servers::Configuration;
 use vizzi::trust::{Decision, Scope};
+use vizzi_core::dependency_matrix::MatrixLimits;
 use vizzi_core::policy::{Assignment, FamilyLanguage, PolicyConfig};
 
 const FILE_BYTES: u64 = 1024 * 1024;
 const GIT_PATH_BYTES: u64 = 1024 * 1024;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub(super) struct Limits {
+    pub dependency_matrix: MatrixLimits,
+}
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -20,6 +27,7 @@ pub(super) struct Options {
     pub root: Option<PathBuf>,
     pub cache: Option<PathBuf>,
     pub matrix_cache_file: Option<PathBuf>,
+    pub limits: Limits,
     pub workers: usize,
     pub port: Option<u16>,
     pub syntax_cache_mib: usize,
@@ -47,6 +55,7 @@ impl Default for Options {
             root: None,
             cache: None,
             matrix_cache_file: None,
+            limits: Limits::default(),
             workers: 4,
             port: None,
             syntax_cache_mib: 0,

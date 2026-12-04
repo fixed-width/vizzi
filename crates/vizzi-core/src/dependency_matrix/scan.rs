@@ -1,5 +1,6 @@
 use super::{
-    MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, admit_source, cargo,
+    DEFAULT_SEMANTIC_POSITIONS, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, admit_source,
+    cargo,
     references::{Rules, WrittenReferences},
     semantic::FileSites,
 };
@@ -17,6 +18,7 @@ use tree_sitter::{Language, ParseOptions, ParseState, Parser, Tree};
 
 const CACHE_FILES: usize = 4096;
 const CACHE_BYTES: usize = 4 * 1024 * 1024;
+const CACHE_POSITIONS: usize = CACHE_FILES * DEFAULT_SEMANTIC_POSITIONS;
 type Key = (Rules, ContentId);
 
 #[derive(Default)]
@@ -43,6 +45,8 @@ type SiteKey = (DocumentVersion, ContentId);
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MatrixScans {
     version: String,
+    #[serde(default)]
+    semantic_positions_per_file: usize,
     references: Vec<(Key, Arc<WrittenReferences>)>,
     sites: Vec<(SiteKey, Arc<FileSites>)>,
 }
@@ -66,7 +70,7 @@ pub(super) fn scan_version() -> &'static str {
 }
 
 impl ScanCache {
-    pub(super) fn restore(&self, scans: MatrixScans) {
+    pub(super) fn restore(&self, scans: MatrixScans, positions_per_file: usize) {
         if scans.version != scan_version() {
             return;
         }
@@ -79,20 +83,19 @@ impl ScanCache {
                 }
             }
         }
-        if let Ok(mut cache) = self.site_cache.lock()
+        if scans.semantic_positions_per_file == positions_per_file
+            && let Ok(mut cache) = self.site_cache.lock()
             && cache.files.is_empty()
         {
             for (key, sites) in scans.sites.into_iter().take(CACHE_FILES) {
-                if sites.sites.len() <= super::semantic::PER_FILE && !cache.files.contains_key(&key)
-                {
-                    cache.oldest.push_back(key.clone());
-                    cache.files.insert(key, sites);
+                if sites.sites.len() <= positions_per_file {
+                    cache.insert(key, sites);
                 }
             }
         }
     }
 
-    pub(super) fn checkpoint(&self) -> Option<MatrixScans> {
+    pub(super) fn checkpoint(&self, positions_per_file: usize) -> Option<MatrixScans> {
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return None;
         }
@@ -100,6 +103,7 @@ impl ScanCache {
         let sites = self.site_cache.lock().ok()?;
         Some(MatrixScans {
             version: scan_version().to_owned(),
+            semantic_positions_per_file: positions_per_file,
             references: state
                 .oldest
                 .iter()
@@ -160,10 +164,58 @@ impl CacheState {
     }
 }
 
-#[derive(Default)]
 struct SiteCache {
     files: BTreeMap<SiteKey, Arc<FileSites>>,
     oldest: VecDeque<SiteKey>,
+    positions: usize,
+    position_limit: usize,
+}
+
+impl Default for SiteCache {
+    fn default() -> Self {
+        Self {
+            files: BTreeMap::new(),
+            oldest: VecDeque::new(),
+            positions: 0,
+            position_limit: CACHE_POSITIONS,
+        }
+    }
+}
+
+#[cfg(test)]
+impl ScanCache {
+    pub(super) fn with_semantic_capacity(positions: usize) -> Self {
+        Self {
+            site_cache: Mutex::new(SiteCache {
+                position_limit: positions,
+                ..SiteCache::default()
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+impl SiteCache {
+    fn insert(&mut self, key: SiteKey, sites: Arc<FileSites>) -> bool {
+        let count = sites.sites.len();
+        if count > self.position_limit || self.files.contains_key(&key) {
+            return false;
+        }
+        while self.files.len() >= CACHE_FILES || self.positions + count > self.position_limit {
+            let Some(evicted) = self
+                .oldest
+                .pop_front()
+                .and_then(|key| self.files.remove(&key))
+            else {
+                return false;
+            };
+            self.positions -= evicted.sites.len();
+        }
+        self.positions += count;
+        self.oldest.push_back(key.clone());
+        self.files.insert(key, sites);
+        true
+    }
 }
 
 type ManifestPaths<'a> = Result<Vec<cargo::DeclaredPath<'a>>, ()>;
@@ -178,6 +230,7 @@ enum LexicalFile<'a> {
 
 pub(super) struct PageScan<'a, 'cache> {
     admitted: BTreeMap<&'a str, LexicalFile<'a>>,
+    retained_sites: BTreeMap<SiteKey, Arc<FileSites>>,
     budget: (usize, usize),
     parser: Parser,
     cache: &'cache ScanCache,
@@ -237,6 +290,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         }
         Some(Self {
             admitted,
+            retained_sites: BTreeMap::new(),
             budget,
             parser: Parser::new(),
             cache,
@@ -295,6 +349,20 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         tree
     }
 
+    pub(super) fn retain_semantic_sites<'docs>(
+        &mut self,
+        files: impl Iterator<Item = (&'docs Document, &'docs ContentId)>,
+    ) {
+        if let Ok(cache) = self.cache.site_cache.lock() {
+            for (doc, dependencies) in files {
+                let key = (doc.version().clone(), dependencies.clone());
+                if let Some(sites) = cache.files.get(&key) {
+                    self.retained_sites.insert(key, sites.clone());
+                }
+            }
+        }
+    }
+
     pub(super) fn semantic_sites(
         &mut self,
         doc: &Document,
@@ -302,6 +370,9 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         prepare: impl FnOnce(&mut Self) -> Option<FileSites>,
     ) -> Option<Arc<FileSites>> {
         let key = (doc.version().clone(), dependencies.clone());
+        if let Some(sites) = self.retained_sites.remove(&key) {
+            return Some(sites);
+        }
         if let Ok(cache) = self.cache.site_cache.lock()
             && let Some(sites) = cache.files.get(&key)
         {
@@ -314,14 +385,9 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         if let Some(existing) = cache.files.get(&key) {
             return Some(existing.clone());
         }
-        if cache.files.len() == CACHE_FILES
-            && let Some(oldest) = cache.oldest.pop_front()
-        {
-            cache.files.remove(&oldest);
+        if cache.insert(key, sites.clone()) {
+            self.cache.dirty.store(true, Ordering::Release);
         }
-        cache.oldest.push_back(key.clone());
-        cache.files.insert(key, sites.clone());
-        self.cache.dirty.store(true, Ordering::Release);
         Some(sites)
     }
 

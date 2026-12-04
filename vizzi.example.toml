@@ -59,6 +59,13 @@ root = "."
 # Private session backing storage for captured source.
 # source-spool-mib = 256
 
+[limits.dependency-matrix]
+# Source positions selected for language-server lookups in each file. Use 0
+# for source-only evidence. Larger values can take longer to resolve.
+# semantic-positions-per-file = 24
+# External dependency columns per page. Use 0 to hide those columns.
+# external-columns = 16
+
 [language-servers]
 # Semantic providers are optional. Enable the managed servers you have installed
 # for the languages you use. Bare names use PATH. Paths such as ./tools/clangd

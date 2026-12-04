@@ -39,6 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         source_spool_mib,
         state_file,
         matrix_cache_file,
+        limits,
         editor_code,
         editor_connection,
         language_servers,
@@ -129,6 +130,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Host::prepare(engine)?
     });
     let application = host.application();
+    application.set_matrix_limits(limits.dependency_matrix)?;
     application.set_matrix_cache_file(matrix_cache_file)?;
     let reviews = Arc::new(vizzi::review_application::ReviewApplication::start(
         host.clone(),

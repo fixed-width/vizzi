@@ -65,6 +65,20 @@ navigation to the launching window, overriding `editor-code` without fallback.
 The config file holds launch settings; [browser preferences and saved state](storage.md)
 have separate storage.
 
+## Dependency matrix limits
+
+The optional `[limits.dependency-matrix]` table accepts nonnegative integers.
+Omitted keys use their defaults. The limits apply to all languages, including
+analysis from Vizzi-managed servers and editor-shared providers.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `semantic-positions-per-file` | 24 | Maximum number of source positions selected for language-server lookups in each file. Zero selects no positions and leaves source-based evidence available. |
+| `external-columns` | 16 | Maximum number of external dependency columns shown per page. Zero hides those columns and keeps their omitted reference counts in Coverage. |
+
+Changing either setting makes saved matrix pages produced with different limits
+ineligible for reuse. Coverage reports when either limit omits evidence.
+
 ## Language-server keys
 
 These keys appear under `[language-servers]` and accept strings unless otherwise noted.
