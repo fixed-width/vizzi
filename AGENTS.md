@@ -6,6 +6,11 @@ Build coordinated codebase views for learning unfamiliar code and reviewing chan
   scope, implementation plans, and progress in their own documents.
 - Read [DESIGN.md](DESIGN.md) for current project design and scope. Develop from
   explicit architectural requirements and small, validated implementations.
+- Apply cross-language feature requirements to every supported language and provider.
+  A narrower first implementation does not fulfill the shared requirement. When a
+  hard external technical constraint forces a difference, tell the user which
+  languages are affected, what users will see and what evidence supports the exception
+  before shipping. Exercise shared behavior with more than one language or provider.
 - Use Rust with the 2024 edition, declared in workspace package metadata and inherited
   by implementation crates. Choose the supported compiler version separately.
 

@@ -1,54 +1,71 @@
 //! Native checkpoints for rebuildable Dependency matrix data.
 
-use crate::definitions::Location;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::{
-    collections::BTreeMap,
+    collections::VecDeque,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 use vizzi_core::{
     dependency_matrix::{MatrixProjector, MatrixScans},
-    model::{FileId, SnapshotId},
+    model::SnapshotId,
 };
 
 const FORMAT: &str = "vizzi-dependency-matrix";
 const PREFIX: &[u8] = b"{\"format\":\"vizzi-dependency-matrix\",";
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const FILE_BYTES: usize = 32 * 1024 * 1024;
-const ANSWER_BYTES: usize = 8 * 1024 * 1024;
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+const PAGE_LIMIT: usize = 24;
 
-#[derive(Serialize, Deserialize)]
-pub(crate) struct SavedAnswer {
-    pub(crate) fingerprint: Arc<str>,
-    pub(crate) locations: Vec<Location>,
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PageKey {
+    scope: String,
+    offset: usize,
+    configuration: String,
+    #[serde(default)]
+    analysis: String,
 }
 
-impl SavedAnswer {
-    fn bytes(&self) -> usize {
-        192 + self.fingerprint.len()
-            + self
-                .locations
-                .iter()
-                .map(|location| 128 + 6 * location.path.len())
-                .sum::<usize>()
+impl PageKey {
+    pub(crate) fn new(scope: String, offset: usize, configuration: String) -> Self {
+        static ANALYSIS: OnceLock<String> = OnceLock::new();
+        let analysis = ANALYSIS.get_or_init(|| {
+            blake3::Hasher::new()
+                .update(vizzi_core::dependency_matrix::analysis_version().as_bytes())
+                .update(include_bytes!("server/dependency_matrix.rs"))
+                .finalize()
+                .to_hex()
+                .to_string()
+        });
+        Self {
+            scope,
+            offset,
+            configuration,
+            analysis: analysis.clone(),
+        }
     }
 }
 
-pub(crate) type AnswerBatch = Vec<(FileId, usize, SavedAnswer)>;
-
 #[derive(Serialize, Deserialize)]
-struct Answers {
-    snapshot: SnapshotId,
-    files: BTreeMap<FileId, BTreeMap<usize, Arc<SavedAnswer>>>,
+pub(crate) struct SavedPage {
+    pub(crate) key: PageKey,
+    pub(crate) matrix: Box<RawValue>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+struct Pages {
+    snapshot: SnapshotId,
+    entries: VecDeque<Arc<SavedPage>>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Data {
-    scans: Option<MatrixScans>,
-    answers: Option<Answers>,
+    scans: Option<Arc<MatrixScans>>,
+    pages: Option<Pages>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,7 +87,7 @@ pub(crate) struct MatrixCache {
     path: PathBuf,
     state: Mutex<State>,
     #[cfg(test)]
-    after_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    after_stage: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl MatrixCache {
@@ -79,7 +96,7 @@ impl MatrixCache {
             path,
             state: Mutex::default(),
             #[cfg(test)]
-            after_write: Mutex::default(),
+            after_stage: Mutex::default(),
         }
     }
 
@@ -89,96 +106,91 @@ impl MatrixCache {
         {
             state.data = load(&self.path).unwrap_or_default();
             if let Some(scans) = &state.data.scans {
-                projector.restore_scans(scans.clone());
+                projector.restore_scans(scans.as_ref().clone());
             }
             state.loaded = true;
         }
     }
 
-    pub(crate) fn answer(
-        &self,
-        snapshot: &SnapshotId,
-        file: &FileId,
-        byte: usize,
-    ) -> Option<Arc<SavedAnswer>> {
+    pub(crate) fn restored_page(&self, snapshot: &SnapshotId, key: &PageKey) -> Option<Vec<u8>> {
         let state = self.state.lock().ok()?;
-        let answers = state.data.answers.as_ref()?;
-        if &answers.snapshot != snapshot {
+        let pages = state.data.pages.as_ref()?;
+        if &pages.snapshot != snapshot {
             return None;
         }
-        answers.files.get(file)?.get(&byte).cloned()
+        let page = pages.entries.iter().find(|page| &page.key == key)?;
+        let mut data: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(page.matrix.get()).ok()?;
+        data.insert("saved_scan".into(), true.into());
+        serde_json::to_vec(&data).ok()
     }
 
-    pub(crate) fn clear_answers(&self, projector: &MatrixProjector, snapshot: &SnapshotId) {
-        if let Ok(mut state) = self.state.lock()
-            && state
-                .data
-                .answers
-                .as_ref()
-                .is_some_and(|answers| &answers.snapshot == snapshot)
-        {
-            state.data.answers = None;
-            state.dirty = true;
-            self.write_checkpoint(&mut state, projector);
-        }
-    }
-
-    pub(crate) fn checkpoint(
+    pub(crate) fn checkpoint<E>(
         &self,
         projector: &MatrixProjector,
         snapshot: &SnapshotId,
-        batch: AnswerBatch,
-    ) {
-        if let Ok(mut state) = self.state.lock() {
-            if !batch.is_empty() {
-                let answers = state.data.answers.get_or_insert_with(|| Answers {
-                    snapshot: snapshot.clone(),
-                    files: BTreeMap::new(),
-                });
-                if &answers.snapshot != snapshot {
-                    answers.snapshot.clone_from(snapshot);
-                    answers.files.clear();
-                }
-                let mut bytes = answers
-                    .files
-                    .values()
-                    .flat_map(BTreeMap::values)
-                    .map(|answer| answer.bytes())
-                    .sum::<usize>();
-                let mut changed = false;
-                for (file, byte, answer) in batch {
-                    let weight = answer.bytes();
-                    let positions = answers.files.entry(file).or_default();
-                    let replaced = positions.get(&byte).map_or(0, |answer| answer.bytes());
-                    if bytes - replaced + weight <= ANSWER_BYTES {
-                        positions.insert(byte, Arc::new(answer));
-                        bytes = bytes - replaced + weight;
-                        changed = true;
-                    }
-                }
-                state.dirty |= changed;
-            }
-            self.write_checkpoint(&mut state, projector);
-        }
-    }
-
-    fn write_checkpoint(&self, state: &mut State, projector: &MatrixProjector) {
+        page: Option<SavedPage>,
+        validate: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Ok(mut state) = self.state.lock() else {
+            return validate();
+        };
         if let Some(scans) = projector.take_scan_checkpoint() {
-            state.data.scans = Some(scans);
+            state.data.scans = Some(Arc::new(scans));
             state.dirty = true;
         }
-        if state.dirty && store(&self.path, &state.data).is_ok() {
-            state.dirty = false;
-            #[cfg(test)]
-            if let Some(after_write) = self.after_write.lock().unwrap().take() {
-                after_write();
-            }
+        let page = page.filter(|page| page.matrix.get().len() <= PAGE_BYTES);
+        if !state.dirty && page.is_none() {
+            return validate();
         }
+        let mut data = state.data.clone();
+        if let Some(page) = page {
+            let pages = data.pages.get_or_insert_with(|| Pages {
+                snapshot: snapshot.clone(),
+                entries: VecDeque::new(),
+            });
+            if &pages.snapshot != snapshot {
+                pages.snapshot.clone_from(snapshot);
+                pages.entries.clear();
+            }
+            pages.entries.retain(|previous| page.key != previous.key);
+            let mut bytes = page.matrix.get().len()
+                + pages
+                    .entries
+                    .iter()
+                    .map(|entry| entry.matrix.get().len())
+                    .sum::<usize>();
+            while pages.entries.len() >= PAGE_LIMIT || bytes > PAGE_BYTES {
+                let Some(oldest) = pages.entries.pop_front() else {
+                    break;
+                };
+                bytes -= oldest.matrix.get().len();
+            }
+            pages.entries.push_back(Arc::new(page));
+        }
+        let mut staged = stage(&self.path, &data);
+        if staged
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::FileTooLarge)
+            && data.pages.take().is_some()
+        {
+            staged = stage(&self.path, &data);
+        }
+        #[cfg(test)]
+        if staged.is_ok()
+            && let Some(after_stage) = self.after_stage.lock().unwrap().take()
+        {
+            after_stage();
+        }
+        validate()?;
+        state.dirty = staged.and_then(|file| publish(&self.path, file)).is_err();
+        state.data = data;
+        Ok(())
     }
 
     #[cfg(test)]
-    pub(crate) fn after_next_write(&self, after_write: impl FnOnce() + Send + 'static) {
-        *self.after_write.lock().unwrap() = Some(Box::new(after_write));
+    pub(crate) fn after_next_stage(&self, after_stage: impl FnOnce() + Send + 'static) {
+        *self.after_stage.lock().unwrap() = Some(Box::new(after_stage));
     }
 }
 
@@ -195,15 +207,18 @@ fn load(path: &Path) -> Option<Data> {
     if bytes.len() > FILE_BYTES || !bytes.starts_with(PREFIX) {
         return None;
     }
-    let record: Record<Data> = serde_json::from_slice(&bytes).ok()?;
-    let payload = serde_json::to_vec(&record.data).ok()?;
-    (record.format == FORMAT
-        && record.schema == SCHEMA
-        && record.checksum == blake3::hash(&payload).to_hex().as_str())
-    .then_some(record.data)
+    let record: Record<&RawValue> = serde_json::from_slice(&bytes).ok()?;
+    let payload = record.data.get();
+    if record.format != FORMAT
+        || !matches!(record.schema, 1 | SCHEMA)
+        || record.checksum != blake3::hash(payload.as_bytes()).to_hex().as_str()
+    {
+        return None;
+    }
+    serde_json::from_str(payload).ok()
 }
 
-fn store(path: &Path, data: &Data) -> io::Result<()> {
+fn stage(path: &Path, data: &Data) -> io::Result<tempfile::NamedTempFile> {
     let payload = serde_json::to_vec(data)?;
     let bytes = serde_json::to_vec(&Record {
         format: FORMAT.to_owned(),
@@ -212,7 +227,10 @@ fn store(path: &Path, data: &Data) -> io::Result<()> {
         data,
     })?;
     if bytes.len() > FILE_BYTES {
-        return Err(io::Error::other("Matrix cache exceeds its size limit"));
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "Matrix cache exceeds its size limit",
+        ));
     }
     let parent = path
         .parent()
@@ -220,6 +238,10 @@ fn store(path: &Path, data: &Data) -> io::Result<()> {
     fs::create_dir_all(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary.write_all(&bytes)?;
+    Ok(temporary)
+}
+
+fn publish(path: &Path, temporary: tempfile::NamedTempFile) -> io::Result<()> {
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -235,5 +257,39 @@ fn store(path: &Path, data: &Data) -> io::Result<()> {
             Ok(())
         }
         Err(error) => Err(error.error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_rejects_a_page_from_an_older_analysis_build() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("matrix.json");
+        let snapshot = SnapshotId::derive(&[b"fixture"]);
+        let projector = MatrixProjector::default();
+        let mut old = PageKey::new(".".into(), 0, "provider".into());
+        old.analysis = "previous-build".into();
+        MatrixCache::new(path.clone())
+            .checkpoint(
+                &projector,
+                &snapshot,
+                Some(SavedPage {
+                    key: old,
+                    matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
+                }),
+                || Ok::<_, ()>(()),
+            )
+            .unwrap();
+
+        let reopened = MatrixCache::new(path);
+        reopened.prepare(&projector);
+        let mut previous_build = PageKey::new(".".into(), 0, "provider".into());
+        previous_build.analysis = "previous-build".into();
+        assert!(reopened.restored_page(&snapshot, &previous_build).is_some());
+        let current_build = PageKey::new(".".into(), 0, "provider".into());
+        assert!(reopened.restored_page(&snapshot, &current_build).is_none());
     }
 }

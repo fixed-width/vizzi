@@ -45,19 +45,16 @@ selection uses the platform library and has not yet been qualified on those syst
 
 ## Dependency matrix cache
 
-The native host saves written references and selected semantic positions to
-`dependency-matrix.json` in the workspace cache. It reuses scans for unchanged
-files and builds the grid from the current capture. Set `matrix-cache-file` in
-TOML or pass `--matrix-cache-file FILE` to place the file outside the source root.
+The native host saves written references, selected semantic positions, and completed
+matrix pages to `dependency-matrix.json` in the workspace cache. Set `matrix-cache-file`
+in TOML or pass `--matrix-cache-file FILE` to place the file outside the source root.
 The file can be removed while Vizzi is stopped. Vizzi recomputes missing or
 unreadable results the next time it opens the matrix.
 
-Across restarts, Vizzi can also reuse managed TypeScript answers for projects
-whose resolution inputs it can verify locally. Configure `--typescript-server`
-with the path to the native TypeScript server binary to enable this reuse for
-eligible JavaScript, TypeScript and TSX projects. Vizzi performs live lookups
-with launchers, linked package installations, and compiler settings that can
-introduce external inputs. **Refresh to latest** forces fresh semantic lookups.
+A completed page reopens as a saved scan when the capture and provider launch
+configuration match. This applies to all supported providers.
+**Refresh** runs fresh language-server lookups, including any changes the server
+can see outside the captured workspace.
 
 ## Current task bounds
 

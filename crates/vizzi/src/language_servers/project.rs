@@ -1,10 +1,7 @@
 //! Captured-source mirror and semantic lookup shared by non-Cargo adapters.
-use super::{inputs::Inputs, typescript::MatrixExecutable};
+use super::inputs::Inputs;
 use crate::{
-    definitions::{
-        self, Answer, Location, MatrixCacheContext, Position, Provider, RepositoryAnswer,
-        RepositoryPhase,
-    },
+    definitions::{self, Answer, Location, Position, Provider, RepositoryAnswer, RepositoryPhase},
     dependency_sources::{
         ARCHIVE_REPLAY_DEPTH, ArchiveCaller, ArchiveCallerSource, Capture, Catalog,
         DecompiledDocument, FILES as DEPENDENCY_FILES, Input,
@@ -16,14 +13,13 @@ use crate::{
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 use vizzi_core::{
     comparison::{EntryKind, ReviewPath},
-    dependency_matrix::ecmascript_paths_stay_in_capture,
     model::{ContentId, Document, Snapshot, SnapshotId},
     structure::{CallLookup, Symbol},
 };
@@ -191,19 +187,18 @@ pub(super) struct ProjectServer {
     sources: Arc<Catalog>,
     state: Mutex<Session>,
     import_gate: Mutex<()>,
+    imported_configuration: Mutex<Option<String>>,
 }
 #[derive(Default)]
 struct Session {
     workspace: Option<Workspace>,
     imported: bool,
-    matrix_sources: Option<(SnapshotId, bool)>,
 }
 struct Workspace {
     client: Client,
     directory: tempfile::TempDir,
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
-    matrix_executable: Option<MatrixExecutable>,
     mirrored_snapshot: SnapshotId,
     rejected_configs: BTreeMap<PathBuf, String>,
     files: BTreeMap<String, String>,
@@ -216,22 +211,6 @@ struct Workspace {
     next: i32,
     #[cfg(test)]
     reconciliations: usize,
-}
-
-fn mirror_is_isolated(path: &Path) -> bool {
-    path.ancestors().skip(1).all(|parent| {
-        [
-            "node_modules",
-            "package.json",
-            "tsconfig.json",
-            "jsconfig.json",
-        ]
-        .into_iter()
-        .all(|name| {
-            fs::symlink_metadata(parent.join(name))
-                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        })
-    })
 }
 
 #[derive(Clone)]
@@ -381,6 +360,7 @@ impl ProjectServer {
             sources,
             state: Mutex::new(Session::default()),
             import_gate: Mutex::new(()),
+            imported_configuration: Mutex::default(),
         }
     }
     fn workspace(&self, snapshot: &Snapshot, inputs: Inputs<'_>) -> Result<Workspace, String> {
@@ -406,13 +386,7 @@ impl ProjectServer {
             files.insert(doc.path().into(), doc.version().as_str().into());
         }
         let configuration = inputs.digest().to_owned();
-        let cache_candidate = inputs.matrix_cache;
         let prepared = inputs.prepare(directory.path())?;
-        let matrix_executable = if cache_candidate && prepared.matrix_cache {
-            MatrixExecutable::from_path(&self.executable)
-        } else {
-            None
-        };
         let client = if let Some(permission) = self.profile.csharp_project_loading() {
             Client::configured_with_permit(
                 &self.executable,
@@ -428,7 +402,6 @@ impl ProjectServer {
             client,
             _private_state: prepared.private_state,
             configuration,
-            matrix_executable,
             mirrored_snapshot: snapshot.id().clone(),
             rejected_configs: prepared.rejected_configs,
             files,
@@ -1342,6 +1315,17 @@ impl ProjectServer {
     }
 }
 impl Provider for ProjectServer {
+    fn matrix_configuration(&self) -> String {
+        self.imported_configuration
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or_else(
+                || "standalone".into(),
+                |configuration| format!("imported:{configuration}"),
+            )
+    }
+
     fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
         self.profile.includes_document(document).then_some(self)
     }
@@ -1362,86 +1346,6 @@ impl Provider for ProjectServer {
             return None;
         }
         workspace.context(snapshot).ok()
-    }
-
-    fn matrix_cache_context(
-        &self,
-        snapshot: &Snapshot,
-        cancelled: &dyn Fn() -> bool,
-        start: Option<&dyn Fn(RepositoryPhase)>,
-    ) -> Option<MatrixCacheContext> {
-        if cancelled() {
-            return None;
-        }
-        let mut state = self.state.lock().ok()?;
-        let inputs = self.inputs(snapshot, state.imported).ok()?;
-        if !inputs.matrix_cache || cancelled() {
-            return None;
-        }
-        let configuration = inputs.digest().to_owned();
-        if state.workspace.is_none() {
-            start?(RepositoryPhase::Starting);
-            state.workspace = Some(self.workspace(snapshot, inputs).ok()?);
-        }
-        state.workspace.as_ref()?.matrix_executable.as_ref()?;
-        if !state
-            .matrix_sources
-            .as_ref()
-            .is_some_and(|(id, _)| id == snapshot.id())
-        {
-            drop(state);
-            let mut bytes = 0;
-            let local = snapshot
-                .documents()
-                .iter()
-                .filter(|doc| self.profile.includes_document(doc))
-                .all(|doc| {
-                    bytes += doc.bytes();
-                    !cancelled()
-                        && bytes <= FILE_BYTES
-                        && doc.resident_source().is_some_and(|text| {
-                            ecmascript_paths_stay_in_capture(doc, text, cancelled)
-                        })
-                });
-            if cancelled() {
-                return None;
-            }
-            state = self.state.lock().ok()?;
-            state.matrix_sources = Some((snapshot.id().clone(), local));
-        }
-        if !state.matrix_sources.as_ref()?.1 {
-            return None;
-        }
-        let workspace = state.workspace.as_mut()?;
-        if workspace.mirrored_snapshot != *snapshot.id()
-            || workspace.configuration != configuration
-            || !workspace.client.is_open()
-            || workspace.client.version == "unknown"
-            || !workspace.external.is_empty()
-            || !workspace.rejected_configs.is_empty()
-            || !workspace.matrix_manifests.is_empty()
-            || !mirror_is_isolated(workspace.directory.path())
-        {
-            return None;
-        }
-        let executable = workspace
-            .matrix_executable
-            .as_ref()?
-            .fingerprint(cancelled)?;
-        let fingerprint = ContentId::derive(&[
-            b"typescript-matrix-semantic-v1",
-            include_bytes!("project.rs"),
-            include_bytes!("typescript.rs"),
-            include_bytes!("../lsp.rs"),
-            snapshot.id().as_str().as_bytes(),
-            configuration.as_bytes(),
-            executable.as_bytes(),
-            workspace.client.version.as_bytes(),
-        ]);
-        Some(MatrixCacheContext {
-            fingerprint: fingerprint.as_str().into(),
-            session: workspace.context(snapshot).ok()?,
-        })
     }
 
     fn repository_definition(
@@ -1517,7 +1421,12 @@ impl Provider for ProjectServer {
             );
         }
         state.imported = true;
+        let configuration = workspace.configuration.clone();
         state.workspace = Some(workspace);
+        *self
+            .imported_configuration
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(configuration);
         Ok(())
     }
 
@@ -1857,13 +1766,78 @@ mod mirror_tests {
         server_path: Option<std::ffi::OsString>,
     }
 
+    #[test]
+    fn importing_java_changes_the_matrix_configuration_in_the_same_host() {
+        struct JavaFixture;
+
+        impl Profile for JavaFixture {
+            fn languages(&self) -> &'static [&'static str] {
+                &["java"]
+            }
+
+            fn inputs<'a>(&'a self, _: &'a Path, _: &'a Snapshot) -> Result<Inputs<'a>, String> {
+                Ok(InputFiles::default().freeze("java-fixture", &[], |_| {
+                    Ok(Setup {
+                        arguments: vec![],
+                        initialization: json!({}),
+                        configuration: json!({}),
+                        readiness: Readiness::Immediate,
+                        document_sync: DocumentSync::Ordered,
+                        environment: vec![],
+                    })
+                }))
+            }
+
+            fn imported_inputs<'a>(
+                &'a self,
+                root: &'a Path,
+                snapshot: &'a Snapshot,
+            ) -> Result<Inputs<'a>, String> {
+                self.inputs(root, snapshot)
+            }
+
+            fn verify_import(&self, _: &mut Client, _: &Path, _: &Snapshot) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("App.java"), "class App {}").unwrap();
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("analysis")),
+            1,
+        )
+        .unwrap();
+        let snapshot = engine.refresh(None, &|| false).unwrap().unwrap().snapshot;
+        let mut servers = super::super::Servers::new(
+            root.path().into(),
+            cache.path().into(),
+            super::super::Configuration::default(),
+        )
+        .unwrap();
+        let launcher = crate::lsp::mirror_test_peer(cache.path());
+        servers.add_project(
+            root.path().into(),
+            cache.path().join("java"),
+            launcher,
+            JavaFixture,
+        );
+        let standalone = servers.matrix_configuration();
+        servers
+            .import_java_project(snapshot.clone(), &|| Some(snapshot.clone()))
+            .unwrap();
+        assert_ne!(servers.matrix_configuration(), standalone);
+    }
+
     impl Profile for TypeScriptFixture {
         fn languages(&self) -> &'static [&'static str] {
             &["typescript"]
         }
 
         fn inputs<'a>(&'a self, _: &'a Path, _: &'a Snapshot) -> Result<Inputs<'a>, String> {
-            let mut inputs = InputFiles::default().freeze("mirror-fixture", &[], |_| {
+            Ok(InputFiles::default().freeze("mirror-fixture", &[], |_| {
                 Ok(Setup {
                     arguments: vec![],
                     initialization: json!({}),
@@ -1876,9 +1850,7 @@ mod mirror_tests {
                         .map(|path| ("PATH".into(), Some(path.clone())))
                         .collect(),
                 })
-            });
-            inputs.matrix_cache = self.server_path.is_some();
-            Ok(inputs)
+            }))
         }
     }
 

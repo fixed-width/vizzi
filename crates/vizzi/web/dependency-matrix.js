@@ -352,11 +352,12 @@ function showAnalysisSummary(data) {
     analysisStatus.textContent = 'Source evidence ready';
     return;
   }
+  const prefix = data.saved_scan ? 'Saved scan · ' : '';
   if (counts.selected === 0) {
-    analysisStatus.textContent = 'No language-server positions found on this page';
+    analysisStatus.textContent = prefix + 'No language-server positions found on this page';
     return;
   }
-  analysisStatus.textContent = lookupSummary(counts) +
+  analysisStatus.textContent = prefix + lookupSummary(counts) +
     (counts.reused ? ' · ' + lookupNumber.format(counts.reused) + ' reused' : '');
 }
 
@@ -419,7 +420,10 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
   try {
     const params = new URLSearchParams({ snapshot, scope, offset });
     if (enrich) params.set('stream', 'true');
-    else params.set('source_only', 'true');
+    else {
+      params.set('source_only', 'true');
+      if (!refresh) params.set('resume', 'true');
+    }
     if (refresh) params.set('refresh', 'true');
     const data = enrich ? await streamedMatrix(params, controller)
       : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });

@@ -47,7 +47,7 @@ pub struct MatrixScans {
     sites: Vec<(SiteKey, Arc<FileSites>)>,
 }
 
-fn scan_version() -> &'static str {
+pub(super) fn scan_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
         let mut hash = blake3::Hasher::new();
@@ -57,6 +57,7 @@ fn scan_version() -> &'static str {
             include_bytes!("references.rs").as_slice(),
             include_bytes!("semantic.rs").as_slice(),
             include_bytes!("scan.rs").as_slice(),
+            include_bytes!("cargo.rs").as_slice(),
         ] {
             hash.update(input);
         }
