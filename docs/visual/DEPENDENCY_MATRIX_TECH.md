@@ -74,6 +74,11 @@ tab within 2,097,152 UTF-16 code units. Keys contain the workspace stream, snaps
 directory and page offset. An oversized current projection retains its reading
 location for rebuilding. Current evidence links to Source browser, and a restored
 preview uses the original pinned source-window route.
+The evidence filter uses the Source browser matcher over the retained samples.
+The browser splits requests at the JSON body limit and retries busy batches. The
+host admits one filter worker at a time, with up to 12 samples and 4 KiB of filter
+text per request. Source previews have their own worker capacity. The browser reapplies
+the saved evidence scroll offset after laying out a restored preview.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
 actions route through the existing view transitions. Evidence links navigate in the
 embedded frame so the editor sandbox can keep its existing permissions.

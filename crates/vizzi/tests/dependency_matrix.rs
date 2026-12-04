@@ -116,6 +116,77 @@ async fn matrix(files: &[(&str, &str)], provider: Arc<dyn Provider>) -> axum::re
         .unwrap()
 }
 
+#[tokio::test]
+async fn evidence_filter_matches_sample_fields_in_cell_order() {
+    let app = router(Arc::new(Application::new("matrix".into()).unwrap()));
+    let rows = serde_json::json!([
+        {"source": "wire/NativeBridge.c", "target": "ApiClient.h", "line": 7,
+         "written": "client.h", "kind": "C include"},
+        {"source": "web/module.ts", "target": "ApiConfig.ts", "line": 17,
+         "written": "resolveRemoteConfig", "kind": "TypeScript import"},
+    ]);
+    for (filter, regex, expected) in [
+        ("NB", false, vec![0]),
+        ("ApiC", false, vec![0, 1]),
+        ("RRC", false, vec![1]),
+        ("TypeScript import", false, vec![1]),
+        (r"^wire/NativeBridge\.c$", true, vec![0]),
+        (r"^WIRE/NativeBridge\.c:7$", true, vec![0]),
+        ("RRC", true, vec![]),
+        ("^absent$", true, vec![]),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(evidence_filter_request(filter, regex, &rows))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{filter}");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            serde_json::from_slice::<Vec<usize>>(&bytes).unwrap(),
+            expected,
+            "{filter}"
+        );
+    }
+    let response = app
+        .oneshot(evidence_filter_request("[", true, &rows))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+fn evidence_filter_request(filter: &str, regex: bool, rows: &serde_json::Value) -> Request<Body> {
+    Request::post("/api/dependency-matrix/filter-evidence")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({"filter": filter, "regex": regex, "rows": rows}).to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn evidence_filter_rejects_work_larger_than_a_cell_or_filter() {
+    let app = router(Arc::new(Application::new("matrix".into()).unwrap()));
+    let row = serde_json::json!({"source": "a.c", "target": "b.h", "line": 1,
+        "written": "b.h", "kind": "C include"});
+    let cell_rows = serde_json::json!(vec![row.clone(); 12]);
+    let too_many_rows = serde_json::json!(vec![row.clone(); 13]);
+    let one_row = serde_json::json!([row]);
+    let long_filter = "a".repeat(4097);
+    let within_limits = evidence_filter_request(&long_filter[..4096], false, &cell_rows);
+    assert_eq!(
+        app.clone().oneshot(within_limits).await.unwrap().status(),
+        StatusCode::OK
+    );
+    for request in [
+        evidence_filter_request("a", false, &too_many_rows),
+        evidence_filter_request(&long_filter, false, &one_row),
+    ] {
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
 struct PreparingProvider {
     first_file_checks: AtomicUsize,
     later_file_checks: AtomicUsize,

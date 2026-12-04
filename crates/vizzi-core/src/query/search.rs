@@ -108,25 +108,41 @@ enum Matcher {
     Pattern(Regex),
 }
 
-impl Matcher {
-    fn new(query: &ViewQuery) -> Result<Self, regex::Error> {
-        if query.search_regex {
-            RegexBuilder::new(&query.filter)
-                .case_insensitive(!query.search_case_sensitive)
-                .build()
-                .map(Self::Pattern)
+/// Compiled source filter shared by source search and source location lists.
+pub struct SourceMatcher(Matcher);
+
+impl SourceMatcher {
+    /// Builds a literal and CamelHumps matcher or a regular expression matcher.
+    pub fn new(text: &str, regex: bool, case_sensitive: bool) -> Result<Self, regex::Error> {
+        let matcher = if regex {
+            Matcher::Pattern(
+                RegexBuilder::new(text)
+                    .case_insensitive(!case_sensitive)
+                    .build()?,
+            )
         } else {
-            Ok(Self::Plain(Query::with_case(
-                &query.filter,
-                query.search_case_sensitive,
-            )))
+            Matcher::Plain(Query::with_case(text, case_sensitive))
+        };
+        Ok(Self(matcher))
+    }
+
+    /// Matches a path, including its filename stem for CamelHumps.
+    pub fn matches_path(&mut self, path: &str) -> bool {
+        self.rank_file(path).is_some()
+    }
+
+    /// Matches written text or a label.
+    pub fn matches_text(&mut self, text: &str) -> bool {
+        match &mut self.0 {
+            Matcher::Plain(query) => query.rank_declaration(text, None).is_some(),
+            Matcher::Pattern(regex) => regex.is_match(text),
         }
     }
 
     fn rank_file(&mut self, path: &str) -> Option<Rank> {
-        match self {
-            Self::Plain(query) => query.rank_file(path),
-            Self::Pattern(regex) => {
+        match &mut self.0 {
+            Matcher::Plain(query) => query.rank_file(path),
+            Matcher::Pattern(regex) => {
                 let filename = basename(path);
                 if regex.is_match(filename) {
                     Some(Rank::Substring)
@@ -139,14 +155,14 @@ impl Matcher {
 
     fn rank_declaration(&mut self, analysis: &Analysis, index: usize) -> Option<Rank> {
         let fact = &analysis.facts[index];
-        match self {
-            Self::Plain(query) => {
+        match &mut self.0 {
+            Matcher::Plain(query) => {
                 let qualified = query
                     .uses_qualification()
                     .then(|| qualified_name(analysis, index));
                 query.rank_declaration(&fact.name, qualified.as_deref())
             }
-            Self::Pattern(regex) => {
+            Matcher::Pattern(regex) => {
                 if regex.is_match(&fact.name) {
                     Some(Rank::Substring)
                 } else if fact.parent.is_some() && regex.is_match(&qualified_name(analysis, index))
@@ -287,7 +303,11 @@ impl Ranked {
         let mut filter = MapFilter::for_types(&query.types);
         let docs = snapshot.documents();
         let scope = browse::exact_scope(docs, query.search_scope());
-        let mut matcher = match Matcher::new(query) {
+        let mut matcher = match SourceMatcher::new(
+            &query.filter,
+            query.search_regex,
+            query.search_case_sensitive,
+        ) {
             Ok(matcher) => matcher,
             Err(error) => {
                 for doc in &docs[scope] {

@@ -6,6 +6,7 @@ import { followChanges } from '/updates.js';
 import { createStartup } from '/startup.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
+import { nearScrollEnd } from '/matches.js';
 
 installAppHeader(document.querySelector('header'));
 const editorDelivery = installWorkspaceDelivery({
@@ -38,6 +39,14 @@ const evidencePanel = element('matrix-evidence');
 const evidenceHeading = element('evidence-heading');
 const evidenceStatus = element('evidence-status');
 const evidenceList = element('evidence-list');
+const evidenceFilter = element('evidence-filter');
+const evidenceRegex = element('evidence-regex');
+const evidenceFilterStatus = element('evidence-filter-status');
+const evidencePageSize = 8;
+const evidenceFilterBatchRows = 12;
+const evidenceFilterBodyLimit = 2 * 1024 * 1024;
+const evidenceEntries = new Map();
+let matchingEvidence = [], filterTimer, filterRequest;
 const query = new URLSearchParams(location.search);
 const initialScope = query.get('scope') || '.';
 const offsetParam = Number(query.get('offset'));
@@ -84,6 +93,7 @@ function rememberShown(blocked) {
   const view = {
     cell: shown.data.cells.indexOf(selection),
     preview: selection?.evidence.indexOf(expandedEvidence),
+    evidence: evidenceReading(),
     scroll: [region.scrollLeft, region.scrollTop],
   };
   remember(shown, view, blocked ?? shown.blocked);
@@ -92,6 +102,7 @@ function rememberShown(blocked) {
 
 window.addEventListener('pagehide', () => {
   request?.abort();
+  cancelEvidenceFilter();
   if (!shown) return;
   rememberShown();
   const { scope, data, stream } = shown;
@@ -378,7 +389,7 @@ function selectionFor(data) {
   const preview = data.cells[cell]?.evidence.findIndex(item =>
     item.file === expandedEvidence?.file && item.line === expandedEvidence?.line &&
     item.target === expandedEvidence?.target && item.written === expandedEvidence?.written);
-  return { cell, preview, scroll: [region.scrollLeft, region.scrollTop] };
+  return { cell, preview, evidence: evidenceReading(), scroll: [region.scrollLeft, region.scrollTop] };
 }
 
 function maybeEnrich(refresh = false) {
@@ -485,7 +496,7 @@ function showMatrix(matrix, resume) {
   renderCoverage(data.coverage, data.semantic_errors);
   showAnalysisSummary(data);
   element('matrix-view').hidden = false;
-  renderEvidence(selection?.evidence[resume?.preview]);
+  renderEvidence(selection?.evidence[resume?.preview], resume?.evidence);
   region.scrollTo(...(resume?.scroll ?? [0, 0]));
   if (restoreFocus) region.focus({ preventScroll: true });
   showCaptureStatus();
@@ -661,11 +672,23 @@ function announceResult(message) {
   if (resultStatus.textContent !== message) resultStatus.textContent = message;
 }
 
-function renderEvidence(expand) {
-  previewRequest?.abort();
-  previewRequest = undefined;
-  expandedEvidence = undefined;
+function evidenceReading() {
+  if (selection) return {
+    filter: evidenceFilter.value, regex: evidenceRegex.checked,
+    extent: evidenceList.childElementCount, scroll: evidenceList.scrollTop,
+  };
+}
+
+function renderEvidence(expand, reading) {
+  cancelEvidenceFilter();
+  clearPreview();
+  evidenceEntries.clear();
+  matchingEvidence = [];
   evidenceList.replaceChildren();
+  evidenceFilter.value = reading?.filter ?? '';
+  evidenceRegex.checked = reading?.regex === true;
+  evidenceFilter.removeAttribute('aria-invalid');
+  evidenceFilterStatus.textContent = '';
   evidencePanel.hidden = !selection;
   if (!selection) {
     if (!shown.data.axes.length) announceResult(noFiles);
@@ -679,25 +702,135 @@ function renderEvidence(expand) {
     (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +
     (selection.cycle ? '. Part of an observed cycle.' : '.');
   announceResult(evidenceHeading.textContent + '. ' + evidenceStatus.textContent);
-  for (const item of selection.evidence) {
-    const entry = node('li');
-    const open = node('button', item.source + ':' + item.line);
-    open.type = 'button';
-    open.className = 'evidence-location';
-    open.setAttribute('aria-expanded', 'false');
-    open.addEventListener('click', () => void showPreview(entry, open, item));
-    entry.append(open, node('span', kindLabels[item.kind]), node('code', item.written), node('span', 'Target file: ' + item.target));
-    evidenceList.append(entry);
-    if (item === expand) void showPreview(entry, open, item);
+  void filterEvidence({ ...reading, expand });
+}
+
+function createEvidenceEntry(item) {
+  const entry = node('li');
+  const open = node('button', item.source + ':' + item.line);
+  open.type = 'button';
+  open.className = 'evidence-location';
+  open.setAttribute('aria-expanded', 'false');
+  open.addEventListener('click', () => void showPreview(entry, open, item));
+  entry.append(open, node('span', kindLabels[item.kind]), node('code', item.written), node('span', 'Target file: ' + item.target));
+  return entry;
+}
+
+function evidenceEntry(item) {
+  const entry = evidenceEntries.get(item) ?? createEvidenceEntry(item);
+  evidenceEntries.set(item, entry);
+  return entry;
+}
+
+function fillEvidenceViewport() {
+  const extent = evidenceList.childElementCount;
+  if (extent < matchingEvidence.length && evidenceList.clientHeight && nearScrollEnd(evidenceList)) {
+    evidenceList.append(...matchingEvidence.slice(extent, extent + evidencePageSize).map(evidenceEntry));
   }
 }
 
-async function showPreview(entry, button, item) {
+function showEvidenceRows(items, { expand = expandedEvidence, extent = 0, scroll = 0 } = {}) {
+  if (!items.includes(expandedEvidence)) clearPreview();
+  matchingEvidence = items;
+  const active = document.activeElement;
+  const focused = items.findIndex(item => evidenceEntries.get(item)?.contains(active));
+  const expanded = items.indexOf(expand);
+  const end = Math.max(evidencePageSize, expanded + 1, focused + 1, extent);
+  const entries = new Set(items.slice(0, end).map(evidenceEntry));
+  for (const row of [...evidenceList.children]) {
+    if (!entries.has(row)) row.remove();
+  }
+  let next = evidenceList.firstElementChild;
+  for (const row of entries) {
+    if (row === next) next = next.nextElementSibling;
+    else evidenceList.insertBefore(row, next);
+  }
+  if (focused < 0) evidenceList.scrollTop = scroll;
+  if (expanded >= 0 && expand !== expandedEvidence) {
+    const row = evidenceEntries.get(expand);
+    void showPreview(row, row.firstElementChild, expand, scroll);
+  }
+}
+
+function cancelEvidenceFilter() {
+  clearTimeout(filterTimer);
+  filterRequest?.abort();
+  filterRequest = undefined;
+  evidenceList.removeAttribute('aria-busy');
+}
+
+async function filterEvidenceBatch(items, query, signal) {
+  signal.throwIfAborted();
+  const rows = items.map(({ source, target, written, kind, line }) => ({
+    source, target, written, kind: kindLabels[kind] ?? kind, line,
+  }));
+  const body = new Blob([JSON.stringify({ ...query, rows })]);
+  if (items.length > 1 && (body.size > evidenceFilterBodyLimit || items.length > evidenceFilterBatchRows)) {
+    const middle = Math.ceil(items.length / 2);
+    const before = await filterEvidenceBatch(items.slice(0, middle), query, signal);
+    const after = await filterEvidenceBatch(items.slice(middle), query, signal);
+    return before.concat(after);
+  }
+  const indexes = await transport('/api/dependency-matrix/filter-evidence', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal,
+  });
+  return indexes.map(index => items[index]);
+}
+
+async function filterEvidence(reading) {
+  const regex = evidenceRegex.checked;
+  const filter = regex ? evidenceFilter.value : evidenceFilter.value.trim();
+  const items = selection.evidence;
+  evidenceFilter.removeAttribute('aria-invalid');
+  if (!filter) {
+    evidenceFilterStatus.textContent = '';
+    showEvidenceRows(items, reading);
+    return;
+  }
+
+  const controller = new AbortController();
+  filterRequest = controller;
+  evidenceList.setAttribute('aria-busy', 'true');
+  try {
+    const matches = await filterEvidenceBatch(items, { filter, regex }, controller.signal);
+    if (filterRequest !== controller) return;
+    showEvidenceRows(matches, reading);
+    evidenceFilterStatus.textContent = matches.length ? quantity(matches.length, 'matching sample') : 'No matching samples';
+  } catch (error) {
+    if (filterRequest !== controller) return;
+    showEvidenceRows([]);
+    evidenceFilterStatus.textContent = error.status === 400 ? error.message : 'Could not filter source evidence.';
+    if (error.status === 400) evidenceFilter.setAttribute('aria-invalid', 'true');
+  } finally {
+    if (filterRequest === controller) {
+      filterRequest = undefined;
+      evidenceList.removeAttribute('aria-busy');
+    }
+  }
+}
+
+evidenceList.addEventListener('scroll', fillEvidenceViewport, { passive: true });
+new ResizeObserver(fillEvidenceViewport).observe(evidenceList);
+evidenceFilter.addEventListener('input', () => {
+  cancelEvidenceFilter();
+  filterTimer = setTimeout(() => void filterEvidence(), 160);
+});
+evidenceRegex.addEventListener('change', () => {
+  cancelEvidenceFilter();
+  void filterEvidence();
+});
+
+function clearPreview() {
   previewRequest?.abort();
-  const same = button.getAttribute('aria-expanded') === 'true';
+  previewRequest = undefined;
   evidenceList.querySelector('.evidence-preview')?.remove();
   evidenceList.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
   expandedEvidence = undefined;
+}
+
+async function showPreview(entry, button, item, savedScroll) {
+  const same = button.getAttribute('aria-expanded') === 'true';
+  clearPreview();
   if (same) return;
 
   expandedEvidence = item;
@@ -711,6 +844,8 @@ async function showPreview(entry, button, item) {
   preview.append(message);
   entry.append(preview);
   button.setAttribute('aria-expanded', 'true');
+  const waitingScroll = evidenceList.scrollTop;
+  const waitingMatches = matchingEvidence;
   const params = new URLSearchParams({
     snapshot, file: item.file, version: item.version,
     line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1, reflow: true,
@@ -732,9 +867,12 @@ async function showPreview(entry, button, item) {
       row.append(number, text);
       return { row, text, line };
     });
+    const restoreScroll = savedScroll !== undefined && waitingMatches === matchingEvidence &&
+      waitingScroll === evidenceList.scrollTop;
     previewCode.replaceChildren(...previewRows.map(({ row }) => row));
     preview.replaceChildren(previewCode, sourceLink('Open in Source browser', snapshot, item));
     renderPreviewCode();
+    if (restoreScroll) evidenceList.scrollTop = savedScroll;
   } catch (error) {
     if (!controller.signal.aborted) {
       message.textContent = error.status === 409

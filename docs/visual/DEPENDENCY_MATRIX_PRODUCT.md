@@ -27,7 +27,10 @@ spot cycles in those observations and find the source behind an unexpected conne
    describes the grouped observations. It may involve different files in each group.
 4. Selecting a populated cell shows the direction, count, relationship kinds and a
    bounded sample of source locations. The evidence panel is hidden until a cell is
-   selected. Closing it gives the matrix the full width and returns focus to the cell.
+   selected. The × button closes it, gives the matrix the full width and returns
+   focus to the cell. The filter covers all samples in the selected cell and supports
+   the same CamelHumps and regex matching as the Source browser. Scrolling the sample
+   list reveals further pages while keeping the filter available.
    Each entry names its source, target and written reference. The reader can preview
    the source around the originating line while its capture is retained, with syntax
    coloring and the shared **Code layout** setting.

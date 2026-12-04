@@ -36,9 +36,6 @@ h2 { font-family: "DejaVu Sans Mono", monospace; font-size: 13px; letter-spacing
 .panel-heading p { margin: 7px 0 0; color: var(--subdued); font-size: 11px; }
 .search { display: flex; align-items: center; gap: 14px; padding: 20px 0 6px; font-size: 11px; color: var(--muted); }
 .search > label { flex:none; }
-.search-options { display:flex; flex-wrap:wrap; gap:2px 12px; margin:0 0 10px; color:var(--muted); font-size:11px; }
-.search-options label { display:flex; align-items:center; gap:6px; min-width:0; min-height:24px; white-space:nowrap; }
-.search-options input { flex:none; width:auto; margin:0; accent-color:var(--focus); }
 #search-directory { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #search-error { margin:0; color:var(--error-text); font-size:11px; overflow-wrap:anywhere; }
 #search-error:not(:empty) { margin:0 0 10px; }
@@ -143,8 +140,6 @@ footer { min-height: 36px; padding: 10px 24px; border-top: 1px solid var(--borde
 .theme-control select { font:inherit;color:var(--text);background:var(--paper);border:1px solid var(--border);padding:5px;border-radius:4px; }
 .message-row { display:flex;align-items:start;gap:8px; }
 .message-row > [data-message-text] { flex:1;min-width:0; }
-.message-close { flex:none;align-self:start;padding:0 4px;line-height:18px;font-size:16px;border:0;background:transparent;color:inherit; }
-.message-close:hover { background:var(--hover); }
 .syntax-keyword,.syntax-attribute { font-weight:650; }
 .syntax-type { font-weight:700; }
 .syntax-function,.syntax-number,.syntax-constant { font-weight:550; }
@@ -175,8 +170,6 @@ footer { min-height: 36px; padding: 10px 24px; border-top: 1px solid var(--borde
 .outline .message-close { width:auto;height:auto;padding:0 4px;display:inline; }
 
 a { color:var(--link); }
-
-.message-close::before { content:"×"; }
 
 .outline-entry button { padding:4px 7px;line-height:13px; }
 .outline-entry small { padding-top:2px;line-height:11px; }
