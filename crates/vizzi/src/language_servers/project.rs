@@ -1,5 +1,5 @@
 //! Captured-source mirror and semantic lookup shared by non-Cargo adapters.
-use super::{inputs::Inputs, typescript::matrix_executable_digest};
+use super::{inputs::Inputs, typescript::MatrixExecutable};
 use crate::{
     definitions::{
         self, Answer, Location, MatrixCacheContext, Position, Provider, RepositoryAnswer,
@@ -199,7 +199,7 @@ struct Workspace {
     directory: tempfile::TempDir,
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
-    matrix_executable: Option<String>,
+    matrix_executable: Option<MatrixExecutable>,
     mirrored_snapshot: SnapshotId,
     rejected_configs: BTreeMap<PathBuf, String>,
     files: BTreeMap<String, String>,
@@ -405,7 +405,7 @@ impl ProjectServer {
         let cache_candidate = inputs.matrix_cache;
         let prepared = inputs.prepare(directory.path())?;
         let matrix_executable = if cache_candidate && prepared.matrix_cache {
-            matrix_executable_digest(&self.executable)
+            MatrixExecutable::from_path(&self.executable)
         } else {
             None
         };
@@ -1408,6 +1408,10 @@ impl Provider for ProjectServer {
         {
             return None;
         }
+        let executable = workspace
+            .matrix_executable
+            .as_ref()?
+            .fingerprint(cancelled)?;
         let fingerprint = ContentId::derive(&[
             b"typescript-matrix-semantic-v1",
             include_bytes!("project.rs"),
@@ -1415,7 +1419,7 @@ impl Provider for ProjectServer {
             include_bytes!("../lsp.rs"),
             snapshot.id().as_str().as_bytes(),
             configuration.as_bytes(),
-            workspace.matrix_executable.as_deref()?.as_bytes(),
+            executable.as_bytes(),
             workspace.client.version.as_bytes(),
         ]);
         Some(MatrixCacheContext {

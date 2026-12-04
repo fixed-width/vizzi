@@ -94,10 +94,10 @@ fingerprint. The portable projector retains the same cache bounds on restore.
 Semantic checkpoints store workspace positions and completed definition answers
 for one captured observation. Managed TypeScript is the first provider to supply
 a restart-stable fingerprint. It requires matching captured source, frozen
-project inputs, native executable contents and server version. Vizzi verifies
-an explicitly configured TypeScript binary while leaving executable lookup to
-the normal launcher. Reuse requires source paths inside the capture and compiler
-settings whose resolution inputs are closed over it. A restored answer attaches
+project inputs, native executable contents, bundled declarations and server
+version. Vizzi verifies an explicitly configured TypeScript binary while leaving
+executable lookup to the normal launcher. Reuse requires source paths and compiler
+settings that keep resolution inside the capture. A restored answer attaches
 to the current provider session. The host rechecks that session and the current
 capture after writing the checkpoint and encoding the result.
 An explicit refresh clears the capture's saved answers and performs live lookups.
