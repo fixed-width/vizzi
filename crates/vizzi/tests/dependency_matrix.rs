@@ -287,3 +287,238 @@ async fn a_slow_java_lookup_does_not_spend_the_rust_time_allowance() {
     );
     assert_eq!(result["coverage"]["rust"]["deferred"], 0);
 }
+
+#[derive(Default)]
+struct AllDefinitions {
+    requests: AtomicUsize,
+    context: AtomicUsize,
+    context_checks: AtomicUsize,
+    invalid_context_check: AtomicUsize,
+    pause: Option<LookupPause>,
+}
+
+struct LookupPause {
+    entered: Mutex<Option<oneshot::Sender<()>>>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Provider for AllDefinitions {
+    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
+        (document.path() != "target.ts").then_some(self)
+    }
+
+    fn repository_context(&self, _: &Snapshot) -> Option<String> {
+        let check = self.context_checks.fetch_add(1, Ordering::Relaxed) + 1;
+        (check != self.invalid_context_check.load(Ordering::Relaxed))
+            .then(|| self.context.load(Ordering::Relaxed).to_string())
+    }
+
+    fn repository_definition(
+        &self,
+        _: Arc<Snapshot>,
+        _: &str,
+        _: usize,
+    ) -> Result<RepositoryAnswer, String> {
+        if self.requests.fetch_add(1, Ordering::Relaxed) == 1
+            && let Some(pause) = &self.pause
+        {
+            pause
+                .entered
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
+            pause
+                .release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
+        Ok(Answer {
+            locations: vec![Location {
+                capture: None,
+                path: "target.ts".into(),
+                position: Position {
+                    line: 0,
+                    character: 0,
+                },
+            }],
+            outside: 0,
+            context: self.context.load(Ordering::Relaxed).to_string(),
+        }
+        .into())
+    }
+
+    fn resolve(&self, _: Arc<Snapshot>, _: &CallLookup) -> Result<Answer, String> {
+        Err("Expected repository definition lookup".into())
+    }
+}
+
+#[tokio::test]
+async fn streamed_enrichment_visits_every_selected_position_beyond_the_preview_caps() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let imports = "import './target.ts';\n".repeat(24);
+    let files = [
+        ("a.ts", imports.as_str()),
+        ("b.ts", imports.as_str()),
+        ("c.ts", imports.as_str()),
+        ("d.ts", imports.as_str()),
+        ("e.ts", imports.as_str()),
+        ("target.ts", "export const value = 1;"),
+    ];
+    let (router, snapshot) = matrix_router(
+        root.path(),
+        cache.path(),
+        &files,
+        Arc::new(AllDefinitions::default()),
+    );
+    let preview = router
+        .clone()
+        .oneshot(matrix_request(&snapshot, "."))
+        .await
+        .unwrap();
+    let preview: serde_json::Value =
+        serde_json::from_slice(&preview.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(preview["lookup_counts"]["checked"], 48);
+    assert_eq!(preview["lookup_counts"]["selected"], 120);
+
+    let request = Request::get(format!(
+        "/api/dependency-matrix?snapshot={snapshot}&stream=true"
+    ))
+    .body(Body::empty())
+    .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+    let result: serde_json::Value = serde_json::from_str(end).unwrap();
+    let matrix = &result["matrix"];
+    assert_eq!(matrix["lookup_counts"]["checked"], 120);
+    assert_eq!(matrix["lookup_counts"]["selected"], 120);
+    assert_eq!(matrix["coverage"]["typescript"]["deferred"], 0);
+    let late = matrix["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cell| cell["row"] == 4 && cell["column"] == 5)
+        .unwrap();
+    assert_eq!(late["kinds"]["resolved_import"], 24);
+}
+
+#[tokio::test]
+async fn overlapping_enrichments_reuse_definitions_until_context_change_or_refresh() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let provider = Arc::new(AllDefinitions::default());
+    let (router, snapshot) = matrix_router(
+        root.path(),
+        cache.path(),
+        &[
+            ("app/main.ts", "import '../target.ts';"),
+            ("target.ts", "export const value = 1;"),
+        ],
+        provider.clone(),
+    );
+    let fetch = |scope: &str, refresh: bool| {
+        let request = Request::get(format!(
+            "/api/dependency-matrix?snapshot={snapshot}&scope={scope}&stream=true&refresh={refresh}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+            serde_json::from_str::<serde_json::Value>(end).unwrap()
+        }
+    };
+
+    let root_result = fetch(".", false).await;
+    let root_matrix = &root_result["matrix"];
+    assert_eq!(root_matrix["lookup_counts"]["reused"], 0);
+    assert_eq!(root_matrix["cells"][0]["kinds"]["resolved_import"], 1);
+
+    let narrower_result = fetch("app", false).await;
+    let narrower = &narrower_result["matrix"];
+    assert_eq!(narrower["lookup_counts"]["reused"], 1);
+    assert_eq!(narrower["coverage"]["typescript"]["outside"], 1);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+
+    provider.context.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(
+        fetch(".", false).await["matrix"]["lookup_counts"]["reused"],
+        0
+    );
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        fetch(".", true).await["matrix"]["lookup_counts"]["reused"],
+        0
+    );
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 3);
+
+    let checks = provider.context_checks.load(Ordering::Relaxed);
+    provider
+        .invalid_context_check
+        .store(checks + 2, Ordering::Relaxed);
+    let drifted = fetch("app", false).await;
+    assert_eq!(drifted["status"], 409);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test]
+async fn interrupted_enrichment_keeps_completed_answers_for_the_next_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (entered, second_lookup) = oneshot::channel();
+    let (release, released) = mpsc::channel();
+    let provider = Arc::new(AllDefinitions {
+        pause: Some(LookupPause {
+            entered: Mutex::new(Some(entered)),
+            release: Mutex::new(released),
+        }),
+        ..AllDefinitions::default()
+    });
+    let (router, snapshot) = matrix_router(
+        root.path(),
+        cache.path(),
+        &[
+            (
+                "app/main.ts",
+                "import '../target.ts';\nimport '../target.ts';\nimport '../target.ts';",
+            ),
+            ("target.ts", "export const value = 1;"),
+        ],
+        provider.clone(),
+    );
+    let stream_request = |scope| {
+        Request::get(format!(
+            "/api/dependency-matrix?snapshot={snapshot}&scope={scope}&stream=true"
+        ))
+        .body(Body::empty())
+        .unwrap()
+    };
+    let initial = router.clone().oneshot(stream_request("."));
+    let abandoned = tokio::spawn(async move {
+        initial.await.unwrap().into_body().collect().await.unwrap();
+    });
+    tokio::time::timeout(Duration::from_secs(10), second_lookup)
+        .await
+        .unwrap()
+        .unwrap();
+    abandoned.abort();
+    assert!(abandoned.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+
+    let resumed = router.oneshot(stream_request("app")).await.unwrap();
+    let bytes = resumed.into_body().collect().await.unwrap().to_bytes();
+    let end = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
+    let matrix = serde_json::from_str::<serde_json::Value>(end).unwrap();
+    assert_eq!(matrix["matrix"]["lookup_counts"]["checked"], 3);
+    assert_eq!(matrix["matrix"]["lookup_counts"]["reused"], 2);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 3);
+}

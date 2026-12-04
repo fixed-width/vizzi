@@ -58,19 +58,20 @@ Per-file position truncation counts affected files. Semantic syntax anchors over
 512 bytes are counted separately as size exclusions and leave the file partial.
 Deferred lookups count selected positions left unqueried. The HTTP route
 queues lexical-only and semantic work separately outside publication locks. The browser
-requests the source projection first. Explicit enrichment streams stage and lookup progress
-and ends with a validated matrix or error. Managed providers report mirror and server
-startup before reporting that a definition request is in progress. Dropping the response
-cancels the same worker used by the JSON route. The browser discards superseded responses
-and uses the existing pinned source-window route for excerpts. Current evidence also links to Source browser.
-On navigation, the browser saves the last displayed projection and reading state in the
-tab's session storage. It restores them after confirming the same workspace event
-stream and a matching directory and page when supplied by the URL or a previously
-displayed history entry. This includes the queryless workspace root. An open preview
-uses the saved capture's source-window route. The matrix limits its session entry to
-2,097,152 UTF-16 code units to leave room for Source browser reading state. If the full
-entry exceeds that limit or the storage quota, the matrix saves its directory, page,
-order and coverage panel and rebuilds the projection when the reader returns.
+requests the source projection first and prepares semantic positions during the
+same parse for eligible files. It automatically starts the semantic stream for a
+current capture when a provider is available. Managed providers report startup and
+definition progress, then the stream ends with a validated matrix or error.
+Dropping a stream cancels its remaining work. Managed definition answers already
+verified during that scan can be reused for overlapping pages on the same capture.
+The workspace retains up to 8 MiB of answers, keyed by captured file and position.
+Reuse checks the managed provider's configuration and session context before and
+after the projection. Refresh deliberately starts a fresh semantic scan.
+The browser retains up to 24 page projections and their own reading positions per
+tab within 2,097,152 UTF-16 code units. Keys contain the workspace stream, snapshot,
+directory and page offset. An oversized current projection retains its reading
+location for rebuilding. Current evidence links to Source browser, and a restored
+preview uses the original pinned source-window route.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
 actions route through the existing view transitions. Evidence links navigate in the
 embedded frame so the editor sandbox can keep its existing permissions.
@@ -166,9 +167,25 @@ statement, including aliased Python imports. Rust imports of declared path
 dependencies with captured manifests get an early turn. Cargo metadata informs
 ordering, and the provider verifies the destination.
 
-A query admits at most 24 semantic requests per file, 48 per language and 96 per page.
-After its first lookup, each language has a four-second allowance for time spent
-in its own provider lookups.
+A query selects at most 24 semantic positions per file. The interactive stream attempts
+all selected positions, subject to cancellation, captured context checks and each
+provider's request timeout. A provider error leaves the remaining positions in that
+language deferred. Non-streamed JSON queries retain the preview limits of 48 lookups
+per language, 96 per page and four seconds per language after its first lookup.
+
+In a local optimized run on the Vizzi checkout, interactive enrichment attempted all
+12,784 selected positions at the root. The matrix showed 5,927 references. The first
+request took 64 seconds and a repeat took 21 seconds. The source projection was available
+during both requests. A warm `crates` query attempted 7,814 positions in 9.2 seconds and
+showed 469 references between different repository axes. These are single HTTP
+observations after capture, with local verification running during the cold request.
+
+With managed answer reuse enabled, a later optimized run on the live checkout reused
+all 12,784 root answers in 114 ms. Drilling into `crates` reused all 7,814 answers in
+61 ms. The first root scan in that run took 2.56 seconds for source and position
+preparation followed by 59.6 seconds for enrichment. These are individual HTTP
+observations. Returning to a cached grid in the same tab sends no matrix request.
+
 When a client disconnect drops the matrix request, the worker checks cancellation
 during source preparation, Tree-sitter parsing, reference and position extraction,
 and projection. It releases its work slot without returning a partial matrix.

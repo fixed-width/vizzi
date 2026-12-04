@@ -1285,34 +1285,7 @@ impl ProjectServer {
                 },
             );
         }
-        let mut hash = blake3::Hasher::new();
-        hash.update(include_bytes!("project.rs"));
-        hash.update(include_bytes!("inputs.rs"));
-        hash.update(include_bytes!("../lsp.rs"));
-        for value in [
-            snapshot.id().as_str(),
-            &configuration,
-            &workspace.client.version,
-            workspace
-                .directory
-                .path()
-                .to_str()
-                .ok_or("Semantic directory is not UTF-8")?,
-        ] {
-            hash.update(value.as_bytes());
-        }
-        for path in &workspace.external {
-            let path = path.to_string_lossy();
-            if let Some(version) = workspace.files.get(path.as_ref()) {
-                hash.update(path.as_bytes());
-                hash.update(version.as_bytes());
-            }
-        }
-        for (root, manifest) in &workspace.reached_manifests {
-            hash.update(root.as_os_str().as_encoded_bytes());
-            hash.update(manifest.as_str().as_bytes());
-        }
-        let context = hash.finalize().to_hex().to_string();
+        let context = workspace.context(snapshot)?;
         Ok(RepositoryAnswer {
             definitions: Answer {
                 locations,
@@ -1326,6 +1299,24 @@ impl ProjectServer {
 impl Provider for ProjectServer {
     fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
         self.profile.includes_document(document).then_some(self)
+    }
+
+    fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
+        let mut state = self.state.lock().ok()?;
+        let configuration = self
+            .inputs(snapshot, state.imported)
+            .ok()?
+            .digest()
+            .to_owned();
+        let workspace = state.workspace.as_mut()?;
+        if workspace.mirrored_snapshot != *snapshot.id()
+            || workspace.configuration != configuration
+            || !workspace.client.is_open()
+            || !workspace.manifests_unchanged()
+        {
+            return None;
+        }
+        workspace.context(snapshot).ok()
     }
 
     fn repository_definition(
@@ -1500,6 +1491,36 @@ impl Provider for ProjectServer {
     }
 }
 impl Workspace {
+    fn context(&self, snapshot: &Snapshot) -> Result<String, String> {
+        let mut hash = blake3::Hasher::new();
+        hash.update(include_bytes!("project.rs"));
+        hash.update(include_bytes!("inputs.rs"));
+        hash.update(include_bytes!("../lsp.rs"));
+        for value in [
+            snapshot.id().as_str(),
+            &self.configuration,
+            &self.client.version,
+            self.directory
+                .path()
+                .to_str()
+                .ok_or("Semantic directory is not UTF-8")?,
+        ] {
+            hash.update(value.as_bytes());
+        }
+        for path in &self.external {
+            let path = path.to_string_lossy();
+            if let Some(version) = self.files.get(path.as_ref()) {
+                hash.update(path.as_bytes());
+                hash.update(version.as_bytes());
+            }
+        }
+        for (root, manifest) in &self.reached_manifests {
+            hash.update(root.as_os_str().as_encoded_bytes());
+            hash.update(manifest.as_str().as_bytes());
+        }
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
     fn manifests_unchanged(&self) -> bool {
         self.reached_manifests
             .iter()

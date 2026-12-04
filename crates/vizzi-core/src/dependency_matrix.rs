@@ -320,13 +320,45 @@ impl MatrixProjector {
         semantics: Option<&mut dyn SemanticResolver>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
+        self.project_with(snapshot, scope, offset, semantics, None, cancelled)
+    }
+
+    /// Projects source evidence and prepares positions for a subsequent enrichment.
+    pub fn project_source_cancellable<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        scope: &str,
+        offset: usize,
+        supports: &dyn Fn(&Document) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Matrix<'a>>, ModelError> {
+        self.project_with(snapshot, scope, offset, None, Some(supports), cancelled)
+    }
+
+    fn project_with<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        scope: &str,
+        offset: usize,
+        semantics: Option<&mut dyn SemanticResolver>,
+        prepare: Option<&dyn Fn(&Document) -> bool>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Matrix<'a>>, ModelError> {
         let stopped = std::cell::Cell::new(false);
         let check = || {
             let stop = stopped.get() || cancelled();
             stopped.set(stop);
             stop
         };
-        project_page(&self.scans, snapshot, scope, offset, semantics, &check)
+        project_page(
+            &self.scans,
+            snapshot,
+            scope,
+            offset,
+            semantics,
+            prepare,
+            &check,
+        )
     }
 }
 
@@ -336,6 +368,7 @@ fn project_page<'a>(
     scope: &str,
     offset: usize,
     mut semantics: Option<&mut dyn SemanticResolver>,
+    prepare: Option<&dyn Fn(&Document) -> bool>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Matrix<'a>>, ModelError> {
     if cancelled() {
@@ -381,6 +414,19 @@ fn project_page<'a>(
     let Some(mut scan) = PageScan::new(&groups, cache, cancelled) else {
         return Ok(None);
     };
+    if let Some(supports) = prepare
+        && semantic::prepare_page(
+            snapshot,
+            &groups,
+            supports,
+            &mut BTreeMap::new(),
+            &mut scan,
+            cancelled,
+        )
+        .is_none()
+    {
+        return Ok(None);
+    }
     let mut semantic_answers = match semantics.as_deref_mut() {
         Some(resolver) => {
             let Some(answers) = semantic::resolve_page(

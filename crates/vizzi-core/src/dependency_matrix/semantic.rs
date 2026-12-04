@@ -518,14 +518,21 @@ pub(super) struct FileAnswers {
     pub(super) sites: Vec<(Site, SemanticTarget)>,
 }
 
-pub(super) fn resolve_page<'a>(
+type Positions<'a> = Vec<(&'a Document, Site)>;
+
+pub(super) struct PreparedPage<'a> {
+    rows: Vec<(Positions<'a>, Positions<'a>)>,
+    answers: BTreeMap<&'a str, FileAnswers>,
+}
+
+pub(super) fn prepare_page<'a>(
     snapshot: &'a Snapshot,
     groups: &[&'a [Arc<Document>]],
-    resolver: &mut dyn SemanticResolver,
+    supports: &dyn Fn(&Document) -> bool,
     coverage: &mut BTreeMap<&'a str, Coverage>,
     scan: &mut PageScan<'a, '_>,
     cancelled: &dyn Fn() -> bool,
-) -> Option<BTreeMap<&'a str, FileAnswers>> {
+) -> Option<PreparedPage<'a>> {
     let mut files_by_row = Vec::with_capacity(groups.len());
     for (row, &group) in groups.iter().enumerate() {
         let mut files = Vec::new();
@@ -536,7 +543,7 @@ pub(super) fn resolve_page<'a>(
             if let Some(rules) = LanguageRules::for_document(doc)
                 && doc.bytes() <= MAX_FILE_BYTES
                 && let Some(text) = doc.resident_source()
-                && resolver.supports(doc)
+                && supports(doc)
             {
                 files.push((row, doc, rules, text));
             }
@@ -618,6 +625,25 @@ pub(super) fn resolve_page<'a>(
         }
     }
 
+    Some(PreparedPage { rows, answers })
+}
+
+pub(super) fn resolve_page<'a>(
+    snapshot: &'a Snapshot,
+    groups: &[&'a [Arc<Document>]],
+    resolver: &mut dyn SemanticResolver,
+    coverage: &mut BTreeMap<&'a str, Coverage>,
+    scan: &mut PageScan<'a, '_>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<BTreeMap<&'a str, FileAnswers>> {
+    let PreparedPage { rows, mut answers } = prepare_page(
+        snapshot,
+        groups,
+        &|document| resolver.supports(document),
+        coverage,
+        scan,
+        cancelled,
+    )?;
     if cancelled() {
         return None;
     }

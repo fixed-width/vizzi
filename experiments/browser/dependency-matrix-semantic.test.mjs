@@ -58,17 +58,11 @@ try {
     const url = new URL(response.url());
     return url.pathname === '/api/dependency-matrix' && url.searchParams.has(mode) && response.status() !== 429;
   });
-  const resolve = page.getByRole('button', { name: 'Resolve with language servers', exact: true });
-  const enrich = async beforeFinish => {
-    const streamed = matrixResponse('stream');
-    await resolve.click();
-    const response = await streamed;
-    assert.equal(response.status(), 200);
-    await beforeFinish?.();
-    await resolve.waitFor();
-    assert.ok(await page.locator('#matrix-error').isHidden());
-    return response.url();
-  };
+  const pageRequests = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/dependency-matrix') pageRequests.push(url.search);
+  });
   const readStream = async url => {
     const response = await fetch(url);
     const events = (await response.text()).trim().split('\n').map(JSON.parse);
@@ -80,7 +74,9 @@ try {
     await page.getByRole('button', { name: 'Go', exact: true }).click();
   };
 
+  await writeFile(join(tools, 'hold-initialize'), '');
   const matrix = matrixResponse();
+  const initialEnrichment = matrixResponse('stream');
   await page.goto(host.url + '/dependency-matrix');
   const response = await matrix;
   assert.equal(response.status(), 200);
@@ -88,13 +84,10 @@ try {
   assert.equal(source.semantic_available, true);
   assert.equal(source.lookup_counts, undefined);
   assert.deepEqual(source.external_columns, []);
-  await page.getByText('Source evidence ready', { exact: true }).waitFor();
-  await writeFile(join(tools, 'hold-initialize'), '');
-  const data = await readStream(await enrich(async () => {
-    await page.getByText('Starting TypeScript language server', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'web → web, 1 reference', exact: true }).waitFor();
-    await writeFile(join(tools, 'release-initialize'), '');
-  }));
+  await page.getByText('Starting TypeScript language server', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'web → web, 1 reference', exact: true }).waitFor();
+  await writeFile(join(tools, 'release-initialize'), '');
+  const data = await readStream((await initialEnrichment).url());
   assert.equal(data.snapshot, source.snapshot);
   assert.ok(data.lookup_counts.checked > 0);
   assert.deepEqual(data.semantic_errors, {});
@@ -133,10 +126,32 @@ try {
   await page.locator('#evidence-list').getByText('C# call, language-server definition', { exact: true }).waitFor();
   await page.locator('#evidence-list').getByText('Java call, language-server definition', { exact: true }).waitFor();
 
+  await go('lexical');
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
+  const beforeReturning = pageRequests.length;
+  await go('.');
+  await originalCell.waitFor();
+  assert.equal(await originalCell.getAttribute('aria-pressed'), 'true');
+  assert.equal(pageRequests.length, beforeReturning, 'returning to a resolved directory should issue no scan');
+
+  await go('lexical');
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
+  await go('.');
+  await originalCell.waitFor();
+  assert.equal(pageRequests.length, beforeReturning, 'reload should retain other resolved directories');
+
   await writeFile(join(tools, 'enable'), '');
+  await writeFile(join(input.root, 'slow', 'Slow.cs'), 'class Slow { SlowService updated; }');
+  const refreshToLatest = page.getByRole('button', { name: 'Refresh to latest', exact: true });
+  await refreshToLatest.waitFor();
   await go('slow');
   await page.getByText('slow · 1–1 of 1 items', { exact: true }).waitFor();
-  await resolve.click();
+  const newSource = matrixResponse();
+  await refreshToLatest.click();
+  const currentSnapshot = (await (await newSource).json()).snapshot;
+  assert.notEqual(currentSnapshot, data.snapshot);
   await page.getByText('Waiting for the first definition from C# language server', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Stop language-server analysis' }).count(), 1);
   const deadline = Date.now() + 5000;
@@ -153,47 +168,45 @@ try {
   const endpoint = (snapshot, scope) => host.url + '/api/dependency-matrix?' +
     new URLSearchParams({ snapshot, scope });
   let settled = false;
-  const waiting = fetch(endpoint(data.snapshot, 'app')).finally(() => { settled = true; });
+  const waiting = fetch(endpoint(currentSnapshot, 'app')).finally(() => { settled = true; });
   await pause(1800);
   assert.equal(settled, false, 'A semantic scope should wait for the busy provider');
   await writeFile(join(tools, 'release'), '');
   assert.equal((await waiting).status, 200);
 
   await go('.');
-  await enrich();
   await originalCell.waitFor();
   await writeFile(join(input.root, 'lexical', 'extra.rb'), '');
   const refresh = page.getByRole('button', { name: 'Refresh to latest', exact: true });
   await refresh.waitFor();
-  const retained = await fetch(endpoint(data.snapshot, 'lexical'));
+  const retained = await fetch(endpoint(currentSnapshot, 'lexical'));
   assert.equal(retained.status, 200);
   assert.deepEqual((await retained.json()).axes.map(axis => axis.label), ['entry.rb', 'target.rb']);
-  const stale = await fetch(endpoint(data.snapshot, 'app') + '&stream=true');
+  const stale = await fetch(endpoint(currentSnapshot, 'app') + '&stream=true');
   const staleError = (await stale.text()).trim().split('\n').map(JSON.parse).at(-1);
   assert.equal(staleError.status, 409);
   assert.match(staleError.error, /Refresh the matrix to analyze current source/);
   await go('app');
   await page.getByText('app · 1–2 of 2 items', { exact: true }).waitFor();
-  assert.ok(await resolve.isDisabled());
+  assert.ok(await page.getByRole('button', { name: 'Resolve with language servers', exact: true }).isDisabled());
   const replacement = matrixResponse();
   await refresh.click();
   const updated = await replacement;
   assert.equal(updated.status(), 200);
-  assert.notEqual((await updated.json()).snapshot, data.snapshot);
+  assert.notEqual((await updated.json()).snapshot, currentSnapshot);
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
-  await enrich();
   const coverageNotice = page.getByRole('status').filter({ hasText: 'Incomplete coverage' });
-  await coverageNotice.getByText(/1 deferred lookup\b/i).waitFor();
+  await page.getByText('49 of 49 selected positions checked (100%)').waitFor();
   await coverageNotice.getByText(/language-server position cap per file \(1 file\)/i).waitFor();
-  await coverageNotice.getByText(/lookup cap per language \(1 lookup\)/i).waitFor();
-  await page.getByText('48 of 49 selected positions checked · lookup limit reached', { exact: true }).waitFor();
+  assert.equal(await coverageNotice.getByText(/deferred lookup|lookup cap per language/i).count(), 0);
   await page.getByText('No matches found between the displayed items.', { exact: true }).waitFor();
 
+  const wide = matrixResponse('stream');
   await go('wide');
   await page.getByText('wide · 1–2 of 2 items', { exact: true }).waitFor();
-  const wideCoverage = (await readStream(await enrich())).coverage.csharp;
+  const wideCoverage = (await readStream((await wide).url())).coverage.csharp;
   await coverageNotice.getByText(/language-server position size cap \(1 position\)/i).waitFor();
   assert.equal(wideCoverage.partial, 1);
   assert.equal(wideCoverage.semantic_position_limited, 0);

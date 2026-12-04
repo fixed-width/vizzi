@@ -30,14 +30,15 @@ source. Blank cells show zero observed matches. Build settings, dynamically load
 code, and language-level name resolution can reveal additional relationships.
 
 With a [configured language server or editor-shared provider](configure-language-servers.md),
-select **Resolve with language servers** to check supported import, include, type and call
-positions on the displayed page. The source-backed grid stays available while the status
-shows which provider is working and how many lookups ran. **Stop language-server analysis**
-keeps the displayed results. A verified destination takes precedence at the same position. The inspector
+Vizzi automatically checks supported import, include, type and call positions on the
+displayed page. Returning to a recent directory or page restores its saved matrix. The source-backed grid stays available while the status
+shows which provider is working and what percentage of the selected positions it has
+checked. Vizzi attempts the selected positions for the whole page. **Stop language-server
+analysis** keeps the displayed results. Select **Resolve with language servers** to resume. A verified destination takes precedence at the same position. The inspector
 labels language-server evidence, and **Coverage details** reports provider misses,
 unplaced external destinations and deferred lookups. Open a smaller directory when
 files compete for the shared scan or lookup budget. Per-file limits still apply.
-Use **Refresh to latest** after a saved edit, then resolve again for the new capture.
+Use **Refresh to latest** after a saved edit to analyze the new capture.
 
 Verified external packages and libraries appear as columns on the right. Click a
 count to see the workspace references and their target file or archive member.

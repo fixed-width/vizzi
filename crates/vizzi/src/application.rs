@@ -47,6 +47,7 @@ pub struct Application {
     changes: Changes,
     search: SourceSearch,
     matrix: MatrixProjector,
+    matrix_answers: crate::definitions::MatrixAnswers,
 }
 /// A small status response; polling never reads source or runs analysis.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -104,6 +105,7 @@ impl Application {
             changes,
             search: SourceSearch::default(),
             matrix: MatrixProjector::default(),
+            matrix_answers: crate::definitions::MatrixAnswers::default(),
         })
     }
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -137,6 +139,11 @@ impl Application {
     pub(crate) fn dependency_matrix(&self) -> &MatrixProjector {
         &self.matrix
     }
+
+    pub(crate) fn matrix_answers(&self) -> &crate::definitions::MatrixAnswers {
+        &self.matrix_answers
+    }
+
     /// Publishes validated work only for the latest request.
     pub fn publish(&self, ticket: u64, refresh: Refresh) -> Outcome {
         self.publish_as(ticket, refresh, None)

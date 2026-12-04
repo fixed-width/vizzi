@@ -1475,3 +1475,23 @@ fn cargo_legacy_dependency_tables_create_manifest_edges() {
     let matrix = project(&source, ".", 0).unwrap();
     assert_eq!(matrix.cells.first().map(|cell| cell.count), Some(2));
 }
+
+#[test]
+fn source_projection_prepares_the_semantic_positions_without_a_second_parse() {
+    let source = snapshot(&[
+        ("app.ts", "typescript", "import './target.ts';"),
+        ("target.ts", "typescript", ""),
+    ]);
+    let projector = MatrixProjector::default();
+    let shown = projector
+        .project_source_cancellable(&source, ".", 0, &|_| true, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.cells[0].evidence[0].kind, Kind::EcmaImport);
+    let parses = projector.scans.parses.load(Ordering::Relaxed);
+    let mut resolver = FixedLookupBudget(1);
+    let _ = projector
+        .project(&source, ".", 0, Some(&mut resolver))
+        .unwrap();
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed), parses);
+}

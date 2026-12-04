@@ -35,8 +35,10 @@ remains in Git and the project documentation.
 
 ### Changed
 
-- Open the Dependency matrix with source evidence first. Resolve with language servers
-  on demand, with progress and lookup counts while keeping the grid available.
+- Open the Dependency matrix with source evidence first and start available language
+  servers automatically. Show progress and the percentage of selected positions checked.
+- Keep completed matrix pages and their reading positions when navigating. Reuse
+  verified managed definitions when scopes overlap on the same capture.
 - Show declared local Cargo path dependencies with links to their manifest lines.
 - Reuse semantic positions from unchanged files across Dependency matrix requests.
 - Report the selected or skipped config on startup. Neovim shares the CLI's trust

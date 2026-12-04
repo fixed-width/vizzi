@@ -4,17 +4,16 @@ The Dependency matrix helps a reader see how files and directories refer to one 
 spot cycles in those observations and find the source behind an unexpected connection.
 
 1. **Dependency matrix** in the shared header first opens the current workspace at its root.
-   It first shows evidence from saved, captured source and can start the workspace index on
-   demand. **Resolve with language servers** enriches the current page when a provider is
-   available. **Stop language-server analysis** keeps the displayed results. The grid
-   stays usable while the requested analysis runs. Progress names the
-   current stage and provider, and the finished view reports attempted and selected lookups
-   alongside the existing coverage limits. Moving to a different page or refreshing starts
-   with source evidence. Returning
-   from another view in the same tab restores the displayed capture, directory, page,
-   order, grid scroll position, coverage panel, selected cell and open evidence preview.
-   When source changes while the reader is away, **Refresh to latest** offers the new
-   capture.
+   It first shows evidence from saved, captured source and can start the workspace index
+   on demand. Language-server analysis starts automatically when this page has an
+   available provider. The grid stays usable during analysis. Progress names the
+   provider and shows the percentage of selected positions checked.
+   **Stop language-server analysis** keeps the current results and pauses automatic
+   analysis for that page. **Resolve with language servers** resumes it. Completed
+   pages and their reading positions are retained when the reader changes directories
+   or pagination. Returning to a retained page restores the grid and its evidence.
+   The same tab also restores recently visited pages after a view change. **Refresh
+   to latest** opens the new capture and starts analysis for the displayed page.
 2. Workspace items appear on both axes. Rows reference columns. Each populated cell
    counts written references to its destination. Declared local Cargo path dependencies
    have their own evidence kind and link to the declaring manifest. The diagonal shows references

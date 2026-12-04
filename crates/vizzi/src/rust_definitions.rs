@@ -306,6 +306,7 @@ impl Workspace {
             snapshot.id().as_str(),
             self.configuration.as_str(),
             self.client.version.as_str(),
+            self.directory.path().to_str().unwrap_or_default(),
         ] {
             hash.update(&(value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());
@@ -326,6 +327,16 @@ impl Workspace {
 impl Provider for RustAnalyzer {
     fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
         rust(document).then_some(self)
+    }
+
+    fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
+        let configuration = digest(&inputs(&self.root, snapshot).ok()?);
+        let mut state = self.state.lock().ok()?;
+        let workspace = state.as_mut()?;
+        (workspace.mirrored_snapshot == *snapshot.id()
+            && workspace.configuration == configuration
+            && workspace.client.is_open())
+        .then(|| workspace.context(snapshot))
     }
 
     fn repository_definition(

@@ -26,6 +26,7 @@ use vizzi_core::{
 const REQUESTS_PER_LANGUAGE: usize = 48;
 const REQUESTS_PER_PAGE: usize = 96;
 const LOOKUP_TIME: Duration = Duration::from_secs(4);
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 static LEXICAL_WORK: Semaphore = Semaphore::const_new(1);
 static SEMANTIC_WORK: Semaphore = Semaphore::const_new(1);
@@ -39,6 +40,8 @@ pub(super) struct MatrixQuery {
     source_only: bool,
     #[serde(default)]
     stream: bool,
+    #[serde(default)]
+    refresh: bool,
 }
 
 pub(super) async fn load(
@@ -88,6 +91,7 @@ enum Progress {
 struct LookupCounts {
     checked: usize,
     selected: usize,
+    reused: usize,
 }
 
 type ProgressSender = watch::Sender<Progress>;
@@ -163,6 +167,11 @@ async fn matrix_bytes(
     } else {
         false
     };
+    let prepare = if semantic_available && query.source_only && is_current(&app, &snapshot) {
+        provider.clone()
+    } else {
+        None
+    };
     let provider = provider.filter(|_| semantic_available && !query.source_only);
     if provider.is_some() {
         require_current(&app, &snapshot)?;
@@ -189,6 +198,9 @@ async fn matrix_bytes(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let is_cancelled = || cancelled.load(Ordering::Acquire);
+        if query.refresh && provider.is_some() {
+            app.matrix_answers().clear();
+        }
         report(&progress, Progress::Scanning);
         let mut resolver = provider.map(|provider| MatrixResolver {
             app: app.clone(),
@@ -197,16 +209,28 @@ async fn matrix_bytes(
             cancelled: cancelled.clone(),
             lookups: BTreeMap::new(),
             contexts: BTreeMap::new(),
+            cached_contexts: BTreeMap::new(),
             origins: BTreeMap::new(),
             manifests: BTreeMap::new(),
             requests: 0,
+            reused: 0,
             selected: 0,
+            bounded_lookups: !query.stream,
+            last_progress: None,
             progress,
             context_changed: false,
         });
-        let Some(matrix) = app
-            .dependency_matrix()
-            .project_cancellable(
+        let projector = app.dependency_matrix();
+        let projected = if let Some(provider) = prepare {
+            projector.project_source_cancellable(
+                &snapshot,
+                &scope,
+                offset,
+                &|doc| provider.repository_provider(doc).is_some(),
+                &is_cancelled,
+            )
+        } else {
+            projector.project_cancellable(
                 &snapshot,
                 &scope,
                 offset,
@@ -215,12 +239,17 @@ async fn matrix_bytes(
                     .map(|resolver| resolver as &mut dyn SemanticResolver),
                 &is_cancelled,
             )
-            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+        };
+        let Some(matrix) =
+            projected.map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
         else {
             return Ok(None);
         };
         let (detail, lookup_counts) = if let Some(resolver) = resolver {
-            if resolver.context_changed || !resolver.manifests_match() {
+            if resolver.context_changed
+                || !resolver.manifests_match()
+                || !resolver.cached_contexts_match()
+            {
                 return Err((
                     StatusCode::CONFLICT,
                     "Semantic analysis changed during the matrix query. Refresh to retry.".into(),
@@ -237,6 +266,7 @@ async fn matrix_bytes(
                 Some(LookupCounts {
                     checked: resolver.requests,
                     selected: resolver.selected,
+                    reused: resolver.reused,
                 }),
             )
         } else {
@@ -315,6 +345,13 @@ struct LanguageLookups {
     warm_lookup_time: Duration,
 }
 
+struct CachedContext {
+    document: String,
+    context: Option<String>,
+    reused: bool,
+    after_lookup: bool,
+}
+
 struct MatrixResolver {
     app: Arc<Application>,
     provider: Arc<dyn Provider>,
@@ -322,10 +359,14 @@ struct MatrixResolver {
     cancelled: Arc<AtomicBool>,
     lookups: BTreeMap<String, LanguageLookups>,
     contexts: BTreeMap<usize, String>,
+    cached_contexts: BTreeMap<usize, CachedContext>,
     origins: BTreeMap<String, ExternalColumn>,
     manifests: BTreeMap<PathBuf, ContentId>,
     requests: usize,
+    reused: usize,
     selected: usize,
+    bounded_lookups: bool,
+    last_progress: Option<Instant>,
     progress: Option<ProgressSender>,
     context_changed: bool,
 }
@@ -338,10 +379,39 @@ impl MatrixResolver {
         })
     }
 
-    fn interpret(&mut self, answer: definitions::RepositoryAnswer) -> SemanticTarget {
+    fn cached_contexts_match(&self) -> bool {
+        self.cached_contexts
+            .values()
+            .filter(|entry| entry.reused)
+            .all(|entry| {
+                self.snapshot
+                    .file_by_path(&entry.document)
+                    .and_then(|doc| self.provider.repository_provider(doc))
+                    .and_then(|provider| provider.repository_context(&self.snapshot))
+                    == entry.context
+            })
+    }
+
+    fn record_answer(
+        &mut self,
+        backend: usize,
+        answer: &definitions::RepositoryAnswer,
+    ) -> SemanticTarget {
+        let expected = self
+            .contexts
+            .entry(backend)
+            .or_insert_with(|| answer.definitions.context.clone());
+        if expected != &answer.definitions.context {
+            self.context_changed = true;
+            return SemanticTarget::Unavailable;
+        }
+        self.interpret(answer)
+    }
+
+    fn interpret(&mut self, answer: &definitions::RepositoryAnswer) -> SemanticTarget {
         let mut external = answer.definitions.outside > 0;
         let mut path = None;
-        for location in answer.definitions.locations {
+        for location in &answer.definitions.locations {
             let Some(doc) = self
                 .snapshot
                 .file_by_path(&location.path)
@@ -364,11 +434,11 @@ impl MatrixResolver {
             {
                 return SemanticTarget::Ambiguous;
             }
-            path = Some(location.path);
+            path = Some(location.path.clone());
         }
         let mut named = None;
-        for dependency in answer.dependencies {
-            let target = dependency.target;
+        for dependency in &answer.dependencies {
+            let target = &dependency.target;
             let expected = self
                 .origins
                 .entry(target.column.id.clone())
@@ -377,28 +447,34 @@ impl MatrixResolver {
                 self.context_changed = true;
                 return SemanticTarget::Unavailable;
             }
-            if let Some((root, manifest)) = dependency.manifest {
+            if let Some((root, manifest)) = &dependency.manifest {
                 let expected = self
                     .manifests
-                    .entry(root)
+                    .entry(root.clone())
                     .or_insert_with(|| manifest.clone());
-                if expected != &manifest {
+                if expected != manifest {
                     self.context_changed = true;
                     return SemanticTarget::Unavailable;
                 }
             }
-            if named.as_ref().is_some_and(|known| known != &target) {
+            if named.is_some_and(|known| known != target) {
                 return SemanticTarget::Ambiguous;
             }
             named = Some(target);
         }
-        let context = answer.definitions.context;
+        let context = &answer.definitions.context;
         match (path, named, external) {
             (Some(_), Some(_), _) | (_, Some(_), true) | (Some(_), None, true) => {
                 SemanticTarget::Ambiguous
             }
-            (Some(path), None, false) => SemanticTarget::Captured { path, context },
-            (None, Some(target), false) => SemanticTarget::NamedExternal { target, context },
+            (Some(path), None, false) => SemanticTarget::Captured {
+                path,
+                context: context.clone(),
+            },
+            (None, Some(target), false) => SemanticTarget::NamedExternal {
+                target: target.clone(),
+                context: context.clone(),
+            },
             (None, None, true) => SemanticTarget::External,
             (None, None, false) => SemanticTarget::Unmatched,
         }
@@ -428,7 +504,7 @@ impl SemanticResolver for MatrixResolver {
         if self.cancelled.load(Ordering::Acquire) || self.context_changed {
             return SemanticTarget::Deferred(DeferredReason::Interrupted);
         }
-        if self.requests >= REQUESTS_PER_PAGE {
+        if self.bounded_lookups && self.requests >= REQUESTS_PER_PAGE {
             return SemanticTarget::Deferred(DeferredReason::PageRequests);
         }
         if !is_current(&self.app, &self.snapshot) {
@@ -437,19 +513,49 @@ impl SemanticResolver for MatrixResolver {
         let Some(provider) = self.provider.repository_provider(document) else {
             return SemanticTarget::Unavailable;
         };
+        let backend = std::ptr::from_ref(provider).cast::<()>().addr();
+        if !self.bounded_lookups
+            && let Some(answer) = self
+                .app
+                .matrix_answers()
+                .get(&self.snapshot, document, byte)
+        {
+            let cached = self
+                .cached_contexts
+                .entry(backend)
+                .or_insert_with(|| CachedContext {
+                    document: document.path().into(),
+                    context: provider.repository_context(&self.snapshot),
+                    reused: false,
+                    after_lookup: false,
+                });
+            if cached.context.as_deref() == Some(&answer.definitions.context) {
+                cached.reused = true;
+                self.requests += 1;
+                self.reused += 1;
+                return self.record_answer(backend, &answer);
+            }
+        }
         let lookup = self.lookups.entry(language.into()).or_default();
         if lookup.failure.is_some() {
             return SemanticTarget::Deferred(DeferredReason::ProviderFailure);
         }
-        if lookup.requests >= REQUESTS_PER_LANGUAGE {
+        if self.bounded_lookups && lookup.requests >= REQUESTS_PER_LANGUAGE {
             return SemanticTarget::Deferred(DeferredReason::LanguageRequests);
         }
-        if lookup.warm_lookup_time >= LOOKUP_TIME {
+        if self.bounded_lookups && lookup.warm_lookup_time >= LOOKUP_TIME {
             return SemanticTarget::Deferred(DeferredReason::LanguageTime);
         }
         lookup.requests += 1;
         self.requests += 1;
         let started = Instant::now();
+        let report_waiting = lookup.requests == 1
+            || self
+                .last_progress
+                .is_none_or(|last| started.duration_since(last) >= PROGRESS_INTERVAL);
+        if report_waiting {
+            self.last_progress = Some(started);
+        }
         let answer = provider.repository_definition_with_progress(
             self.snapshot.clone(),
             document.path(),
@@ -463,17 +569,20 @@ impl SemanticResolver for MatrixResolver {
                     &self.progress,
                     match phase {
                         definitions::RepositoryPhase::Starting => Progress::Starting { language },
-                        definitions::RepositoryPhase::Waiting => Progress::Waiting {
-                            language,
-                            first: lookup.requests == 1,
-                            checked: self.requests - 1,
-                            selected: self.selected,
-                        },
+                        definitions::RepositoryPhase::Waiting if report_waiting => {
+                            Progress::Waiting {
+                                language,
+                                first: lookup.requests == 1,
+                                checked: self.requests - 1,
+                                selected: self.selected,
+                            }
+                        }
+                        definitions::RepositoryPhase::Waiting => return,
                     },
                 );
             },
         );
-        if lookup.requests > 1 {
+        if self.bounded_lookups && lookup.requests > 1 {
             lookup.warm_lookup_time += started.elapsed();
         }
         let answer = match answer {
@@ -483,15 +592,31 @@ impl SemanticResolver for MatrixResolver {
                 return SemanticTarget::Unavailable;
             }
         };
-        let provider_address = std::ptr::from_ref(provider).cast::<()>().addr();
-        let expected = self
-            .contexts
-            .entry(provider_address)
-            .or_insert_with(|| answer.definitions.context.clone());
-        if expected != &answer.definitions.context {
-            self.context_changed = true;
-            return SemanticTarget::Unavailable;
+        let retain = if self.bounded_lookups {
+            false
+        } else {
+            let cached = self
+                .cached_contexts
+                .entry(backend)
+                .or_insert_with(|| CachedContext {
+                    document: document.path().into(),
+                    context: None,
+                    reused: false,
+                    after_lookup: false,
+                });
+            if !cached.reused && !cached.after_lookup {
+                cached.context = provider.repository_context(&self.snapshot);
+                cached.after_lookup = true;
+            }
+            cached.context.as_deref() == Some(&answer.definitions.context)
+        };
+        let answer = Arc::new(answer);
+        let result = self.record_answer(backend, &answer);
+        if retain && !self.context_changed && !matches!(result, SemanticTarget::Unavailable) {
+            self.app
+                .matrix_answers()
+                .insert(&self.snapshot, document, byte, answer);
         }
-        self.interpret(answer)
+        result
     }
 }
