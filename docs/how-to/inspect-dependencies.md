@@ -25,18 +25,20 @@ observed written references. A diagonal count shows matches within that file or 
 
 The view recognizes quoted C/C++ includes, explicit relative JavaScript and TypeScript
 imports and re-exports, relative Python imports, Ruby `require_relative` and Rust
-file-scope module declarations and literal includes. Each rule works from captured
+file-scope module declarations, literal includes and declared Cargo path dependencies. Each rule works from captured
 source. Blank cells show zero observed matches. Build settings, dynamically loaded
 code, and language-level name resolution can reveal additional relationships.
 
 With a [configured language server or editor-shared provider](configure-language-servers.md),
-Vizzi also checks supported import, include, type and call positions in the displayed
-scope. A verified destination takes precedence at the same position. The inspector
+Vizzi automatically checks supported import, include, type and call positions on the
+displayed page. Returning to a recent directory or page restores its saved matrix. The source-backed grid stays available while the status
+shows which provider is working and what percentage of the selected positions it has
+checked. Vizzi attempts the selected positions for the whole page. **Stop language-server
+analysis** keeps the displayed results. Select **Resolve with language servers** to resume. A verified destination takes precedence at the same position. The inspector
 labels language-server evidence, and **Coverage details** reports provider misses,
 unplaced external destinations and deferred lookups. Open a smaller directory when
 files compete for the shared scan or lookup budget. Per-file limits still apply.
-Use **Refresh to latest** to browse semantic scopes after a saved edit publishes a
-new capture.
+Use **Refresh to latest** after a saved edit to analyze the new capture.
 
 Verified external packages and libraries appear as columns on the right. Click a
 count to see the workspace references and their target file or archive member.

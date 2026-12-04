@@ -20,7 +20,7 @@ paths.
 | JavaScript, TypeScript and TSX | Static imports and re-exports with explicit local paths, including TypeScript import-equals. | Static import and re-export specifiers, written calls and TypeScript type positions. The provider can resolve aliases and inferred extensions. |
 | Python | Explicit relative from-import module names in a captured package chain. | Absolute and relative imports, imported names and written calls. |
 | Ruby | Written literal `require_relative`. | Literal `require` and `require_relative`, constants and written calls. |
-| Rust | File-scope external modules and literal `include!`. | Terminal names and grouped `self` in `use` paths, external module declarations in file or inline scopes, written calls and type positions. |
+| Rust | File-scope external modules, literal `include!` and captured local Cargo path declarations. | Terminal names and grouped `self` in `use` paths, external module declarations in file or inline scopes, written calls and type positions. |
 | Java and C# | — | Written type and call positions as well as supported imports. |
 | Other languages | Files remain visible as axes. | Outgoing analysis is unavailable. |
 
@@ -32,7 +32,14 @@ The cache holds up to 4,096 scans and 4 MiB of reference data and evicts the old
 insertions. A page holds its cached scans before parsing any misses, so it can use
 those scans even if its misses evict them. Each projection applies the file size cap
 before reading resident text and matches written references using the selected
-observation and source path.
+observation and source path. A second bounded cache reuses selected semantic positions by
+document version and the captured set of local Cargo dependency names that influences
+priority. It holds up to 4,096 files and evicts in insertion order. Cargo declarations
+come from normal, development, build and target-specific dependency sections, including
+legacy underscore spellings. Paths without a captured target count as unmatched. Cargo
+manifest parsing uses the lexical page allowance and a 128 KiB file limit. Malformed
+and oversized manifests appear in coverage as skipped. Provider lookups and validation
+still run for the selected capture.
 A verified cross-file definition replaces a
 lexical match at the same written span. Provider misses, conflicts and unavailable
 queries keep lexical evidence eligible. Coverage distinguishes lexical misses from
@@ -42,8 +49,8 @@ be queried when parser recovery leaves their anchors intact. The file remains pa
 
 A page has at most 32 repository axes and 16 additional external columns. Lexical
 and semantic parsing each admit up to 1,024
-source files and 8 MiB per query, with a 256 KiB limit per file. It considers at most 128 recognized references per
-file and retains at most 12 source samples per cell, with a first sample guaranteed
+source files and 8 MiB per query, with a 256 KiB limit per code file. It considers at
+most 128 recognized references per file and retains at most 12 source samples per cell, with a first sample guaranteed
 for each populated cell and a shared allowance of 1,024 additional samples. Coverage
 reports parsing recovery, truncation, unavailable source, ambiguous targets and
 misses. It records which source, reference and lookup budgets excluded evidence.
@@ -51,16 +58,20 @@ Per-file position truncation counts affected files. Semantic syntax anchors over
 512 bytes are counted separately as size exclusions and leave the file partial.
 Deferred lookups count selected positions left unqueried. The HTTP route
 queues lexical-only and semantic work separately outside publication locks. The browser
-discards superseded responses and uses the existing pinned source-window route for
-excerpts. Current evidence also links to Source browser.
-On navigation, the browser saves the last displayed projection and reading state in the
-tab's session storage. It restores them after confirming the same workspace event
-stream and a matching directory and page when supplied by the URL or a previously
-displayed history entry. This includes the queryless workspace root. An open preview
-uses the saved capture's source-window route. The matrix limits its session entry to
-2,097,152 UTF-16 code units to leave room for Source browser reading state. If the full
-entry exceeds that limit or the storage quota, the matrix saves its directory, page,
-order and coverage panel and rebuilds the projection when the reader returns.
+requests the source projection first and prepares semantic positions during the
+same parse for eligible files. It automatically starts the semantic stream for a
+current capture when a provider is available. Managed providers report startup and
+definition progress, then the stream ends with a validated matrix or error.
+Dropping a stream cancels its remaining work. Managed definition answers already
+verified during that scan can be reused for overlapping pages on the same capture.
+The workspace retains up to 8 MiB of answers, keyed by captured file and position.
+Reuse checks the managed provider's configuration and session context before and
+after the projection. Refresh deliberately starts a fresh semantic scan.
+The browser retains up to 24 page projections and their own reading positions per
+tab within 2,097,152 UTF-16 code units. Keys contain the workspace stream, snapshot,
+directory and page offset. An oversized current projection retains its reading
+location for rebuilding. Current evidence links to Source browser, and a restored
+preview uses the original pinned source-window route.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
 actions route through the existing view transitions. Evidence links navigate in the
 embedded frame so the editor sandbox can keep its existing permissions.
@@ -112,6 +123,14 @@ TypeScript providers, the repeated root median was 1.86 seconds before the chang
 and 1.79 seconds after it, with five requests per build and overlapping timing ranges.
 The two builds returned the same cells, evidence locations and coverage.
 
+On the same archived Vizzi revision with Rust and TypeScript configured, source-first
+opening returned the root grid in 864 ms. The first explicit enrichment took 10.7 s,
+including provider startup. Repeat enrichment fell from a 1.62 s median in the previous
+build to 116 ms with cached semantic positions, with 96 of 11,988 selected lookups
+attempted in each run. First-request figures are single observations and repeat medians
+use five requests. These optimized localhost measurements start after capture and end
+with the HTTP response.
+
 A local release probe closed the HTTP connection for a cold lexical scan of a
 100-file directory after the worker began scanning. The replacement request for a
 two-file scope took 297–327 ms before cooperative cancellation and 1.5–4.0 ms after
@@ -148,9 +167,25 @@ statement, including aliased Python imports. Rust imports of declared path
 dependencies with captured manifests get an early turn. Cargo metadata informs
 ordering, and the provider verifies the destination.
 
-A query admits at most 24 semantic requests per file, 48 per language and 96 per page.
-After its first lookup, each language has a four-second allowance for time spent
-in its own provider lookups.
+A query selects at most 24 semantic positions per file. The interactive stream attempts
+all selected positions, subject to cancellation, captured context checks and each
+provider's request timeout. A provider error leaves the remaining positions in that
+language deferred. Non-streamed JSON queries retain the preview limits of 48 lookups
+per language, 96 per page and four seconds per language after its first lookup.
+
+In a local optimized run on the Vizzi checkout, interactive enrichment attempted all
+12,784 selected positions at the root. The matrix showed 5,927 references. The first
+request took 64 seconds and a repeat took 21 seconds. The source projection was available
+during both requests. A warm `crates` query attempted 7,814 positions in 9.2 seconds and
+showed 469 references between different repository axes. These are single HTTP
+observations after capture, with local verification running during the cold request.
+
+With managed answer reuse enabled, a later optimized run on the live checkout reused
+all 12,784 root answers in 114 ms. Drilling into `crates` reused all 7,814 answers in
+61 ms. The first root scan in that run took 2.56 seconds for source and position
+preparation followed by 59.6 seconds for enrichment. These are individual HTTP
+observations. Returning to a cached grid in the same tab sends no matrix request.
+
 When a client disconnect drops the matrix request, the worker checks cancellation
 during source preparation, Tree-sitter parsing, reference and position extraction,
 and projection. It releases its work slot without returning a partial matrix.

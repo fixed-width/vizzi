@@ -521,9 +521,22 @@ impl Client {
         position: Position,
         references: bool,
     ) -> Result<Vec<(Url, Position)>, String> {
+        self.lookup_locations_with_progress(uri, position, references, None)
+    }
+
+    pub(crate) fn lookup_locations_with_progress(
+        &mut self,
+        uri: &str,
+        position: Position,
+        references: bool,
+        progress: Option<&dyn Fn(crate::definitions::RepositoryPhase)>,
+    ) -> Result<Vec<(Url, Position)>, String> {
         // csharp-ls loads the project when the first lookup requests a document.
         let loading_csharp = matches!(self.readiness, Readiness::CSharpProject(_)) && !self.ready;
-        if !loading_csharp {
+        if !loading_csharp && !self.ready {
+            if let Some(report) = progress {
+                report(crate::definitions::RepositoryPhase::Starting);
+            }
             self.wait_ready()?;
         }
         let mut params = json!({"textDocument":{"uri":uri},"position":position});
@@ -534,6 +547,9 @@ impl Client {
             ("textDocument/definition", 64)
         };
         let timeout = Duration::from_secs(if loading_csharp { 120 } else { 10 });
+        if let Some(report) = progress {
+            report(crate::definitions::RepositoryPhase::Waiting);
+        }
         let result = self.request(method, params, timeout)?;
         if loading_csharp && !self.ready {
             return Err("csharp-ls replied before loading the captured project".into());

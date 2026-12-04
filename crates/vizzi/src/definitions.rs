@@ -1,9 +1,13 @@
 //! Host definition providers with captured-source positions and explicit semantic context.
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use vizzi_core::{
     dependency_matrix::ExternalTarget,
-    model::{ContentId, Document, Snapshot},
+    model::{ContentId, Document, FileId, Snapshot, SnapshotId},
     structure::{CallLookup, Symbol},
 };
 
@@ -52,6 +56,127 @@ pub struct RepositoryAnswer {
     pub dependencies: Vec<RepositoryDependency>,
 }
 
+type PositionKey = (FileId, usize);
+const MATRIX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct MatrixAnswers(Mutex<MatrixAnswerState>);
+
+#[derive(Default)]
+struct MatrixAnswerState {
+    snapshot: Option<SnapshotId>,
+    answers: BTreeMap<PositionKey, (Arc<RepositoryAnswer>, usize)>,
+    oldest: VecDeque<PositionKey>,
+    bytes: usize,
+}
+
+impl MatrixAnswers {
+    pub(crate) fn get(
+        &self,
+        snapshot: &Snapshot,
+        doc: &Document,
+        byte: usize,
+    ) -> Option<Arc<RepositoryAnswer>> {
+        let state = self.0.lock().ok()?;
+        if state.snapshot.as_ref() != Some(snapshot.id()) {
+            return None;
+        }
+        state
+            .answers
+            .get(&(doc.id().clone(), byte))
+            .map(|(answer, _)| answer.clone())
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            *state = MatrixAnswerState::default();
+        }
+    }
+
+    pub(crate) fn insert(
+        &self,
+        snapshot: &Snapshot,
+        doc: &Document,
+        byte: usize,
+        answer: Arc<RepositoryAnswer>,
+    ) {
+        let bytes = size_of::<RepositoryAnswer>()
+            + 2 * (size_of::<PositionKey>() + doc.id().as_str().len())
+            + answer.definitions.context.len()
+            + answer
+                .definitions
+                .locations
+                .iter()
+                .map(|location| {
+                    size_of::<Location>()
+                        + location.path.len()
+                        + location.capture.as_ref().map_or(0, String::len)
+                })
+                .sum::<usize>()
+            + answer
+                .dependencies
+                .iter()
+                .map(|dependency| {
+                    let column = &dependency.target.column;
+                    size_of::<RepositoryDependency>()
+                        + dependency.target.path.len()
+                        + column.id.len()
+                        + column.label.len()
+                        + column.language.len()
+                        + column.version.as_ref().map_or(0, String::len)
+                        + dependency.manifest.as_ref().map_or(0, |(path, content)| {
+                            path.as_os_str().len() + content.as_str().len()
+                        })
+                })
+                .sum::<usize>();
+        if bytes > MATRIX_ANSWER_BYTES {
+            return;
+        }
+        let Ok(mut state) = self.0.lock() else {
+            return;
+        };
+        if state.snapshot.as_ref() != Some(snapshot.id()) {
+            *state = MatrixAnswerState {
+                snapshot: Some(snapshot.id().clone()),
+                ..MatrixAnswerState::default()
+            };
+        }
+        let key = (doc.id().clone(), byte);
+        if let Some((previous, _)) = state.answers.get(&key) {
+            if answer.definitions.context == previous.definitions.context {
+                return;
+            }
+            let previous_context = previous.definitions.context.clone();
+            let MatrixAnswerState {
+                answers,
+                oldest,
+                bytes,
+                ..
+            } = &mut *state;
+            answers.retain(|_, (entry, weight)| {
+                if entry.definitions.context == previous_context {
+                    *bytes -= *weight;
+                    false
+                } else {
+                    true
+                }
+            });
+            oldest.retain(|key| answers.contains_key(key));
+        }
+        while state.bytes + bytes > MATRIX_ANSWER_BYTES {
+            let Some(oldest) = state.oldest.pop_front() else {
+                return;
+            };
+            if let Some((_, weight)) = state.answers.remove(&oldest) {
+                state.bytes -= weight;
+            }
+        }
+        state.bytes += bytes;
+        state.oldest.push_back(key.clone());
+        state.answers.insert(key, (answer, bytes));
+    }
+}
+
 impl From<Answer> for RepositoryAnswer {
     fn from(definitions: Answer) -> Self {
         Self {
@@ -79,6 +204,14 @@ pub(crate) fn admit_matrix_dependency(
     true
 }
 
+/// Provider stages that can be reported while resolving a captured position.
+pub enum RepositoryPhase {
+    /// The provider is starting its managed session.
+    Starting,
+    /// A definition lookup is in progress.
+    Waiting,
+}
+
 /// An editor-neutral definition seam over one immutable source observation.
 pub trait Provider: Send + Sync {
     /// Selects the repository definition session that admits this document.
@@ -95,6 +228,23 @@ pub trait Provider: Send + Sync {
     ) -> Result<RepositoryAnswer, String> {
         Err("Repository definition analysis is unavailable for this language".into())
     }
+    /// Resolves a captured byte position and reports managed provider stages.
+    fn repository_definition_with_progress(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+        progress: &dyn Fn(RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
+        progress(RepositoryPhase::Waiting);
+        self.repository_definition(snapshot, path, byte)
+    }
+
+    /// Returns the current verified context of a managed repository session.
+    fn repository_context(&self, _snapshot: &Snapshot) -> Option<String> {
+        None
+    }
+
     /// Finds semantic references to a captured declaration identifier.
     fn references(
         &self,

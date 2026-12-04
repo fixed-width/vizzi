@@ -54,18 +54,42 @@ try {
   chrome = await browser({ desktopBus: false });
   const page = await chrome.newPage({ viewport: { width: 1200, height: 850 } });
   page.setDefaultTimeout(10000);
-  const matrixResponse = () => page.waitForResponse(response =>
-    new URL(response.url()).pathname === '/api/dependency-matrix' && response.status() !== 429);
+  const matrixResponse = (mode = 'source_only') => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/dependency-matrix' && url.searchParams.has(mode) && response.status() !== 429;
+  });
+  const pageRequests = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/dependency-matrix') pageRequests.push(url.search);
+  });
+  const readStream = async url => {
+    const response = await fetch(url);
+    const events = (await response.text()).trim().split('\n').map(JSON.parse);
+    assert.equal(events[0].stage, 'queued');
+    return events.at(-1).matrix;
+  };
   const go = async scope => {
     await page.getByLabel('Directory', { exact: true }).fill(scope);
     await page.getByRole('button', { name: 'Go', exact: true }).click();
   };
 
+  await writeFile(join(tools, 'hold-initialize'), '');
   const matrix = matrixResponse();
+  const initialEnrichment = matrixResponse('stream');
   await page.goto(host.url + '/dependency-matrix');
   const response = await matrix;
   assert.equal(response.status(), 200);
-  const data = await response.json();
+  const source = await response.json();
+  assert.equal(source.semantic_available, true);
+  assert.equal(source.lookup_counts, undefined);
+  assert.deepEqual(source.external_columns, []);
+  await page.getByText('Starting TypeScript language server', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'web → web, 1 reference', exact: true }).waitFor();
+  await writeFile(join(tools, 'release-initialize'), '');
+  const data = await readStream((await initialEnrichment).url());
+  assert.equal(data.snapshot, source.snapshot);
+  assert.ok(data.lookup_counts.checked > 0);
   assert.deepEqual(data.semantic_errors, {});
   const appToLib = data.cells.find(cell => data.axes[cell.row].label === 'app' && data.axes[cell.column].label === 'lib');
   assert.deepEqual(appToLib.kinds, { java_type: 2, java_call: 1, c_sharp_type: 1, c_sharp_call: 1 });
@@ -102,8 +126,34 @@ try {
   await page.locator('#evidence-list').getByText('C# call, language-server definition', { exact: true }).waitFor();
   await page.locator('#evidence-list').getByText('Java call, language-server definition', { exact: true }).waitFor();
 
+  await go('lexical');
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
+  const beforeReturning = pageRequests.length;
+  await go('.');
+  await originalCell.waitFor();
+  assert.equal(await originalCell.getAttribute('aria-pressed'), 'true');
+  assert.equal(pageRequests.length, beforeReturning, 'returning to a resolved directory should issue no scan');
+
+  await go('lexical');
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
+  await go('.');
+  await originalCell.waitFor();
+  assert.equal(pageRequests.length, beforeReturning, 'reload should retain other resolved directories');
+
   await writeFile(join(tools, 'enable'), '');
+  await writeFile(join(input.root, 'slow', 'Slow.cs'), 'class Slow { SlowService updated; }');
+  const refreshToLatest = page.getByRole('button', { name: 'Refresh to latest', exact: true });
+  await refreshToLatest.waitFor();
   await go('slow');
+  await page.getByText('slow · 1–1 of 1 items', { exact: true }).waitFor();
+  const newSource = matrixResponse();
+  await refreshToLatest.click();
+  const currentSnapshot = (await (await newSource).json()).snapshot;
+  assert.notEqual(currentSnapshot, data.snapshot);
+  await page.getByText('Waiting for the first definition from C# language server', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Stop language-server analysis' }).count(), 1);
   const deadline = Date.now() + 5000;
   while (!(await stat(join(tools, 'started')).catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -111,12 +161,14 @@ try {
     assert.ok(Date.now() < deadline, 'The slow language-server query did not start');
     await pause(20);
   }
+  await page.getByRole('button', { name: 'Stop language-server analysis' }).click();
+  await page.getByText('Source evidence ready', { exact: true }).waitFor();
   await go('lexical');
   await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor({ timeout: 5000 });
   const endpoint = (snapshot, scope) => host.url + '/api/dependency-matrix?' +
     new URLSearchParams({ snapshot, scope });
   let settled = false;
-  const waiting = fetch(endpoint(data.snapshot, 'app')).finally(() => { settled = true; });
+  const waiting = fetch(endpoint(currentSnapshot, 'app')).finally(() => { settled = true; });
   await pause(1800);
   assert.equal(settled, false, 'A semantic scope should wait for the busy provider');
   await writeFile(join(tools, 'release'), '');
@@ -127,32 +179,34 @@ try {
   await writeFile(join(input.root, 'lexical', 'extra.rb'), '');
   const refresh = page.getByRole('button', { name: 'Refresh to latest', exact: true });
   await refresh.waitFor();
-  const retained = await fetch(endpoint(data.snapshot, 'lexical'));
+  const retained = await fetch(endpoint(currentSnapshot, 'lexical'));
   assert.equal(retained.status, 200);
   assert.deepEqual((await retained.json()).axes.map(axis => axis.label), ['entry.rb', 'target.rb']);
-  const stale = matrixResponse();
+  const stale = await fetch(endpoint(currentSnapshot, 'app') + '&stream=true');
+  const staleError = (await stale.text()).trim().split('\n').map(JSON.parse).at(-1);
+  assert.equal(staleError.status, 409);
+  assert.match(staleError.error, /Refresh the matrix to analyze current source/);
   await go('app');
-  assert.equal((await stale).status(), 409);
-  await page.getByRole('alert').getByText('Refresh the matrix to analyze current source', { exact: false }).waitFor();
-  assert.equal(await originalCell.count(), 1);
+  await page.getByText('app · 1–2 of 2 items', { exact: true }).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Resolve with language servers', exact: true }).isDisabled());
   const replacement = matrixResponse();
   await refresh.click();
   const updated = await replacement;
   assert.equal(updated.status(), 200);
-  assert.notEqual((await updated.json()).snapshot, data.snapshot);
+  assert.notEqual((await updated.json()).snapshot, currentSnapshot);
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
   const coverageNotice = page.getByRole('status').filter({ hasText: 'Incomplete coverage' });
-  await coverageNotice.getByText(/1 deferred lookup\b/i).waitFor();
+  await page.getByText('49 of 49 selected positions checked (100%)').waitFor();
   await coverageNotice.getByText(/language-server position cap per file \(1 file\)/i).waitFor();
-  await coverageNotice.getByText(/lookup cap per language \(1 lookup\)/i).waitFor();
+  assert.equal(await coverageNotice.getByText(/deferred lookup|lookup cap per language/i).count(), 0);
   await page.getByText('No matches found between the displayed items.', { exact: true }).waitFor();
 
-  const wide = matrixResponse();
+  const wide = matrixResponse('stream');
   await go('wide');
-  const wideCoverage = (await (await wide).json()).coverage.csharp;
   await page.getByText('wide · 1–2 of 2 items', { exact: true }).waitFor();
+  const wideCoverage = (await readStream((await wide).url())).coverage.csharp;
   await coverageNotice.getByText(/language-server position size cap \(1 position\)/i).waitFor();
   assert.equal(wideCoverage.partial, 1);
   assert.equal(wideCoverage.semantic_position_limited, 0);
@@ -160,6 +214,7 @@ try {
 
   console.log('Semantic matrix: destination-only packages, configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
 } finally {
+  await writeFile(join(tools, 'release-initialize'), '');
   await writeFile(join(tools, 'release'), '');
   await chrome?.close();
   await host?.close();

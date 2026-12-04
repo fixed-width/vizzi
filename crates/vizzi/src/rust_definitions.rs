@@ -306,6 +306,7 @@ impl Workspace {
             snapshot.id().as_str(),
             self.configuration.as_str(),
             self.client.version.as_str(),
+            self.directory.path().to_str().unwrap_or_default(),
         ] {
             hash.update(&(value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());
@@ -328,17 +329,37 @@ impl Provider for RustAnalyzer {
         rust(document).then_some(self)
     }
 
+    fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
+        let configuration = digest(&inputs(&self.root, snapshot).ok()?);
+        let mut state = self.state.lock().ok()?;
+        let workspace = state.as_mut()?;
+        (workspace.mirrored_snapshot == *snapshot.id()
+            && workspace.configuration == configuration
+            && workspace.client.is_open())
+        .then(|| workspace.context(snapshot))
+    }
+
     fn repository_definition(
         &self,
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
     ) -> Result<RepositoryAnswer, String> {
+        self.repository_definition_with_progress(snapshot, path, byte, &|_| {})
+    }
+
+    fn repository_definition_with_progress(
+        &self,
+        snapshot: Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+        progress: &dyn Fn(definitions::RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
         let doc = snapshot
             .file_by_path(path)
             .filter(|doc| rust(doc))
             .ok_or("Captured Rust source is unavailable")?;
-        self.lookup_definition(&snapshot, doc, &text(doc)?, byte, None, true)
+        self.lookup_definition(&snapshot, doc, &text(doc)?, byte, None, Some(progress))
     }
 
     fn references(
@@ -487,7 +508,7 @@ impl Provider for RustAnalyzer {
             &caller,
             identifier.start,
             external.as_deref(),
-            false,
+            None,
         )
         .map(|answer| answer.definitions)
     }
@@ -500,8 +521,9 @@ impl RustAnalyzer {
         caller: &str,
         byte: usize,
         external: Option<&crate::dependency_sources::Capture>,
-        repository_only: bool,
+        progress: Option<&dyn Fn(definitions::RepositoryPhase)>,
     ) -> Result<RepositoryAnswer, String> {
+        let repository_only = progress.is_some();
         let mut state = self
             .state
             .lock()
@@ -511,7 +533,12 @@ impl RustAnalyzer {
         let configuration = digest(&values);
         let mut workspace = match state.take() {
             Some(w) if w.configuration == configuration => w,
-            _ => Workspace::new(self, snapshot, &values, configuration.clone())?,
+            _ => {
+                if let Some(report) = progress {
+                    report(definitions::RepositoryPhase::Starting);
+                }
+                Workspace::new(self, snapshot, &values, configuration.clone())?
+            }
         };
         workspace.sync(snapshot)?;
         if external.is_none() && !workspace.opened.contains_key(doc.path()) {
@@ -543,6 +570,9 @@ impl RustAnalyzer {
         let mut outside = 0;
         let mut verified = vec![];
         let mut stable = false;
+        if let Some(report) = progress {
+            report(definitions::RepositoryPhase::Waiting);
+        }
         for _ in 0..3 {
             let definitions = workspace.client.definitions(&caller_path, position)?;
             locations.clear();

@@ -1,8 +1,9 @@
 use super::{
-    MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, admit_source,
+    MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, admit_source, cargo,
     references::{Rules, WrittenReferences},
+    semantic::FileSites,
 };
-use crate::model::{ContentId, Document};
+use crate::model::{ContentId, Document, DocumentVersion, Snapshot};
 use std::{
     collections::{BTreeMap, VecDeque},
     ops::ControlFlow,
@@ -17,6 +18,7 @@ type Key = (Rules, ContentId);
 #[derive(Default)]
 pub(super) struct ScanCache {
     state: Mutex<CacheState>,
+    site_cache: Mutex<SiteCache>,
     #[cfg(test)]
     pub(super) parses: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -69,13 +71,27 @@ impl ScanCache {
     }
 }
 
-struct LexicalFile {
-    key: Key,
-    written: Option<Arc<WrittenReferences>>,
+type SiteKey = (DocumentVersion, ContentId);
+
+#[derive(Default)]
+struct SiteCache {
+    files: BTreeMap<SiteKey, Arc<FileSites>>,
+    oldest: VecDeque<SiteKey>,
+}
+
+type ManifestPaths<'a> = Result<Vec<cargo::DeclaredPath<'a>>, ()>;
+
+enum LexicalFile<'a> {
+    Source {
+        key: Key,
+        written: Option<Arc<WrittenReferences>>,
+    },
+    Manifest(Option<ManifestPaths<'a>>),
 }
 
 pub(super) struct PageScan<'a, 'cache> {
-    admitted: BTreeMap<&'a str, LexicalFile>,
+    admitted: BTreeMap<&'a str, LexicalFile<'a>>,
+    budget: (usize, usize),
     parser: Parser,
     cache: &'cache ScanCache,
     cancelled: &'cache dyn Fn() -> bool,
@@ -93,16 +109,27 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
             if cancelled() {
                 return None;
             }
-            let Some(rules) = doc
-                .classification()
-                .assigned_language()
-                .and_then(Rules::for_language)
-            else {
-                continue;
+            let file = if cargo::is_manifest(doc) {
+                if doc.bytes() > cargo::MAX_BYTES {
+                    continue;
+                }
+                LexicalFile::Manifest(None)
+            } else {
+                let Some(rules) = doc
+                    .classification()
+                    .assigned_language()
+                    .and_then(Rules::for_language)
+                else {
+                    continue;
+                };
+                if doc.bytes() > MAX_FILE_BYTES {
+                    continue;
+                }
+                LexicalFile::Source {
+                    key: (rules, doc.content().clone()),
+                    written: None,
+                }
             };
-            if doc.bytes() > MAX_FILE_BYTES {
-                continue;
-            }
             #[cfg(test)]
             cache
                 .admission_text_reads
@@ -110,23 +137,20 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
             if let Some(text) = doc.resident_source()
                 && admit_source(&mut budget, text.len())
             {
-                admitted.insert(
-                    doc.path(),
-                    LexicalFile {
-                        key: (rules, doc.content().clone()),
-                        written: None,
-                    },
-                );
+                admitted.insert(doc.path(), file);
             }
         }
         // Keep the page's hits alive while its misses can evict them from the shared cache.
         if let Ok(state) = cache.state.lock() {
             for file in admitted.values_mut() {
-                file.written = state.scans.get(&file.key).cloned();
+                if let LexicalFile::Source { key, written } = file {
+                    *written = state.scans.get(key).cloned();
+                }
             }
         }
         Some(Self {
             admitted,
+            budget,
             parser: Parser::new(),
             cache,
             cancelled,
@@ -135,6 +159,29 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
 
     pub(super) fn admits(&self, doc: &Document) -> bool {
         self.admitted.contains_key(doc.path())
+    }
+
+    pub(super) fn admit_manifest_metadata(&mut self, doc: &'a Document) {
+        if !self.admits(doc)
+            && doc.bytes() <= cargo::MAX_BYTES
+            && let Some(text) = doc.resident_source()
+            && admit_source(&mut self.budget, text.len())
+        {
+            self.admitted
+                .insert(doc.path(), LexicalFile::Manifest(None));
+        }
+    }
+
+    pub(super) fn cargo_paths(
+        &mut self,
+        snapshot: &'a Snapshot,
+        doc: &Document,
+        text: &str,
+    ) -> Option<&ManifestPaths<'a>> {
+        let LexicalFile::Manifest(paths) = self.admitted.get_mut(doc.path())? else {
+            return None;
+        };
+        Some(paths.get_or_insert_with(|| cargo::paths(snapshot, doc.path(), text)))
     }
 
     fn parse(&mut self, grammar: &Language, text: &str) -> Option<Tree> {
@@ -161,6 +208,35 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         tree
     }
 
+    pub(super) fn semantic_sites(
+        &mut self,
+        doc: &Document,
+        dependencies: &ContentId,
+        prepare: impl FnOnce(&mut Self) -> Option<FileSites>,
+    ) -> Option<Arc<FileSites>> {
+        let key = (doc.version().clone(), dependencies.clone());
+        if let Ok(cache) = self.cache.site_cache.lock()
+            && let Some(sites) = cache.files.get(&key)
+        {
+            return Some(sites.clone());
+        }
+        let sites = Arc::new(prepare(self)?);
+        let Ok(mut cache) = self.cache.site_cache.lock() else {
+            return Some(sites);
+        };
+        if let Some(existing) = cache.files.get(&key) {
+            return Some(existing.clone());
+        }
+        if cache.files.len() == CACHE_FILES
+            && let Some(oldest) = cache.oldest.pop_front()
+        {
+            cache.files.remove(&oldest);
+        }
+        cache.oldest.push_back(key.clone());
+        cache.files.insert(key, sites.clone());
+        Some(sites)
+    }
+
     pub(super) fn semantic_tree(
         &mut self,
         doc: &Document,
@@ -168,18 +244,20 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         text: &str,
     ) -> Option<Tree> {
         let tree = self.parse(grammar, text)?;
-        if let Some(file) = self.admitted.get_mut(doc.path())
-            && file.written.is_none()
+        if let Some(LexicalFile::Source { key, written }) = self.admitted.get_mut(doc.path())
+            && written.is_none()
         {
-            file.written = self.cache.references(file.key.clone(), || {
-                file.key.0.scan(&tree, text, self.cancelled)
-            });
+            *written = self
+                .cache
+                .references(key.clone(), || key.0.scan(&tree, text, self.cancelled));
         }
         Some(tree)
     }
 
     pub(super) fn lexical(&mut self, doc: &Document, text: &str) -> Option<Arc<WrittenReferences>> {
-        let LexicalFile { key, written } = self.admitted.remove(doc.path())?;
+        let LexicalFile::Source { key, written } = self.admitted.remove(doc.path())? else {
+            return None;
+        };
         let rules = key.0;
         written.or_else(|| {
             self.cache.references(key, || {

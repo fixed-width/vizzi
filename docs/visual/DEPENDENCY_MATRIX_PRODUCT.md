@@ -4,13 +4,19 @@ The Dependency matrix helps a reader see how files and directories refer to one 
 spot cycles in those observations and find the source behind an unexpected connection.
 
 1. **Dependency matrix** in the shared header first opens the current workspace at its root.
-   It uses saved, captured source and can start the workspace index on demand. Returning
-   from another view in the same tab restores the displayed capture, directory, page,
-   order, grid scroll position, coverage panel, selected cell and open evidence preview.
-   When source changes while the reader is away, **Refresh to latest** offers the new
-   capture.
+   It first shows evidence from saved, captured source and can start the workspace index
+   on demand. Language-server analysis starts automatically when this page has an
+   available provider. The grid stays usable during analysis. Progress names the
+   provider and shows the percentage of selected positions checked.
+   **Stop language-server analysis** keeps the current results and pauses automatic
+   analysis for that page. **Resolve with language servers** resumes it. Completed
+   pages and their reading positions are retained when the reader changes directories
+   or pagination. Returning to a retained page restores the grid and its evidence.
+   The same tab also restores recently visited pages after a view change. **Refresh
+   to latest** opens the new capture and starts analysis for the displayed page.
 2. Workspace items appear on both axes. Rows reference columns. Each populated cell
-   counts written references to its destination. The diagonal shows references
+   counts written references to its destination. Declared local Cargo path dependencies
+   have their own evidence kind and link to the declaring manifest. The diagonal shows references
    within an item, such as two files in the same directory. Opening a directory
    breaks its total down into its immediate children. The reader can go up a level
    or step through pages of siblings. An icon beside each file row opens that file
@@ -37,9 +43,8 @@ spot cycles in those observations and find the source behind an unexpected conne
    dependencies.
 6. The matrix uses one immutable workspace observation. A new observation is offered
    through Refresh so spatial context remains stable while the reader is inspecting it.
-   Browsing a scope that uses language-server evidence after a new capture prompts
-   the reader to Refresh and keeps the displayed matrix. Lexical scopes can still
-   open while the old capture is retained. If indexing could not start, the reader
+   Source evidence can still open while the old capture is retained. Language-server
+   enrichment requires the latest capture and asks the reader to refresh if it changes. If indexing could not start, the reader
    can retry from the header.
 7. The table provides named axes, counts and keyboard controls for populated cells
    and directory navigation. Headers stay visible while scrolling. The evidence
@@ -50,8 +55,8 @@ spot cycles in those observations and find the source behind an unexpected conne
 
 ## Java and C# evidence
 
-9. When a Java or C# language server is configured, the matrix automatically asks it
-   about written type references and calls in the displayed scope. Ordinary Java
+9. Enriching a page with a configured Java or C# language server asks it about written
+   type references and calls in the displayed scope. Ordinary Java
    type imports and C# aliases or static imports can also contribute evidence. The
    matrix identifies each resolved occurrence by language and relationship kind.
 10. Managed Java analysis follows the configured source roots. Other Java files

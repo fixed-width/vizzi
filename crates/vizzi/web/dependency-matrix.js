@@ -19,6 +19,11 @@ installAppearance(element('theme'));
 const status = element('matrix-status');
 const failure = element('matrix-error');
 const refresh = element('matrix-refresh');
+const resolve = element('matrix-resolve');
+const analysis = element('matrix-analysis');
+const analysisStatus = element('matrix-analysis-status');
+const analysisTime = element('matrix-analysis-time');
+const analysisCounts = element('matrix-analysis-counts');
 const directory = element('directory');
 const order = element('matrix-order');
 const up = element('matrix-up');
@@ -38,29 +43,68 @@ const sessionLimit = 2 * 1024 * 1024;
 directory.value = initialScope;
 let shown, latest, stream, request, retry, selection, expandedEvidence, previewRequest, startupState;
 let saved = readMatrixSession();
+const pages = new Map();
+let cachedSize = 0;
+let phaseTimer, enriching = false, requestKey;
+const lookupNumber = new Intl.NumberFormat();
+const lookupPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
 
 function readMatrixSession() {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(sessionKey));
-    if (typeof saved?.scope !== 'string' || !Number.isSafeInteger(saved.offset)) return;
-    const hasLocation = history.state?.matrixLocation || query.has('scope') || query.has('offset');
-    if (hasLocation &&
-        (saved.scope !== initialScope || saved.offset !== initialOffset)) return;
-    return saved;
+    const value = JSON.parse(sessionStorage.getItem(sessionKey));
+    if (typeof value?.scope === 'string' && Number.isSafeInteger(value.offset)) return value;
   } catch {}
 }
 
-window.addEventListener('pagehide', () => {
+function pageKey(capture, scope, offset, workspace = stream) {
+  return JSON.stringify([workspace, capture, scope, offset]);
+}
+
+function remember(matrix, view, blocked = false) {
+  const key = pageKey(matrix.data.snapshot, matrix.scope, matrix.data.offset, matrix.stream);
+  const size = JSON.stringify(matrix.data).length;
+  forget(key);
+  if (size > sessionLimit) return;
+  pages.set(key, { ...matrix, view, blocked, size });
+  cachedSize += size;
+  while (pages.size > 24 || cachedSize > sessionLimit) forget(pages.keys().next().value);
+}
+
+function forget(key) {
+  cachedSize -= pages.get(key)?.size ?? 0;
+  pages.delete(key);
+}
+
+function rememberShown(blocked) {
   if (!shown) return;
+  const view = {
+    cell: shown.data.cells.indexOf(selection),
+    preview: selection?.evidence.indexOf(expandedEvidence),
+    scroll: [region.scrollLeft, region.scrollTop],
+  };
+  remember(shown, view, blocked ?? shown.blocked);
+  return view;
+}
+
+window.addEventListener('pagehide', () => {
+  request?.abort();
+  if (!shown) return;
+  rememberShown();
   const { scope, data, stream } = shown;
   const position = { stream, scope, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open };
+  const stored = { ...position, snapshot: data.snapshot, pages: [] };
+  let size = JSON.stringify(stored).length;
+  for (const page of [...pages.values()].reverse()) {
+    if (page.stream !== stream) continue;
+    const { size: _, ...entry } = page;
+    const bytes = JSON.stringify(entry).length + 1;
+    if (size + bytes <= sessionLimit) {
+      stored.pages.push(entry);
+      size += bytes;
+    }
+  }
   try {
-    const full = JSON.stringify({
-      ...position, data, cell: data.cells.indexOf(selection),
-      preview: selection?.evidence.indexOf(expandedEvidence),
-      scroll: [region.scrollLeft, region.scrollTop],
-    });
-    sessionStorage.setItem(sessionKey, full.length <= sessionLimit ? full : JSON.stringify(position));
+    sessionStorage.setItem(sessionKey, JSON.stringify(stored));
   } catch {
     try { sessionStorage.setItem(sessionKey, JSON.stringify(position)); } catch {}
   }
@@ -86,6 +130,7 @@ const kindLabels = {
   ruby_relative: 'Written Ruby require_relative',
   rust_module: 'Rust module-file candidate',
   rust_include: 'Literal Rust include!',
+  cargo_path: 'Declared Cargo path dependency',
   java_type: 'Java type or import, language-server definition',
   java_call: 'Java call, language-server definition',
   c_sharp_type: 'C# type or import, language-server definition',
@@ -163,6 +208,10 @@ function controls() {
     refresh.disabled = !startupState?.action || startupState.busy;
     refresh.textContent = startupState?.action ?? 'Start indexing';
   }
+  analysis.hidden = !data?.semantic_available;
+  resolve.hidden = !enriching && Boolean(data?.lookup_counts) && !Object.keys(data.semantic_errors ?? {}).length;
+  resolve.disabled = !enriching && (Boolean(request) || latest?.snapshot !== data?.snapshot);
+  resolve.textContent = enriching ? 'Stop language-server analysis' : 'Resolve with language servers';
   up.disabled = !shown || shown.scope === '.';
   previous.disabled = !data || !data.offset;
   next.disabled = !data || data.offset + data.page_size >= data.total;
@@ -190,22 +239,31 @@ followChanges({
       stream = change.stream;
       startup.receive(latest, stream);
       if (!shown && !request && !retry && latest.snapshot) {
-        const resume = saved?.stream === stream ? saved : undefined;
+        const stored = saved?.stream === stream ? saved : undefined;
         saved = undefined;
+        if (Array.isArray(stored?.pages)) {
+          for (const page of [...stored.pages].reverse()) {
+            if (page?.stream === stream && page.data?.snapshot) remember(page, page.view, page.blocked);
+          }
+        }
+        const hasLocation = history.state?.matrixLocation || query.has('scope') || query.has('offset');
+        const resume = stored && (!hasLocation ||
+          (stored.scope === initialScope && stored.offset === initialOffset)) ? stored : undefined;
         if (resume) {
           order.value = resume.order;
           coverageDetails.open = resume.coverageOpen;
+          if (resume.data) remember({ scope: resume.scope, data: resume.data, stream }, resume);
         }
-        if (resume?.data) {
-          showMatrix({ scope: resume.scope, data: resume.data, stream }, resume);
-          controls();
-        } else {
-          void load(latest.snapshot, resume?.scope ?? initialScope, resume?.offset ?? initialOffset);
-        }
+        const capture = resume?.snapshot ?? resume?.data?.snapshot;
+        const offset = resume?.offset ?? initialOffset;
+        const scope = resume?.scope ?? initialScope;
+        const cached = pages.get(pageKey(capture, scope, offset));
+        void load(cached?.data.snapshot ?? latest.snapshot, scope, offset);
       } else if (!request && !retry && shown && latest.snapshot) {
         showCaptureStatus();
       }
       updateSourceLinks();
+      controls();
       return true;
     },
     close(error) {
@@ -214,33 +272,188 @@ followChanges({
   }),
 });
 
-async function load(snapshot, scope, offset = 0) {
+async function streamedMatrix(params, controller) {
+  const response = await fetchRead('/api/dependency-matrix?' + params, { signal: controller.signal });
+  if (!response.ok) {
+    const error = new Error(await response.text());
+    error.status = response.status;
+    throw error;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '', matrix;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        if (matrix) return matrix;
+        throw new Error('The language-server scan ended before returning a matrix.');
+      }
+      pending += value;
+      let end;
+      while ((end = pending.indexOf('\n')) >= 0) {
+        const update = JSON.parse(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+        if (update.matrix) {
+          matrix = update.matrix;
+          continue;
+        }
+        if (update.error) {
+          const error = new Error(update.error);
+          error.status = update.status;
+          throw error;
+        }
+        if (request === controller) showAnalysisProgress(update);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function stopPhaseTimer() {
+  clearInterval(phaseTimer);
+  phaseTimer = undefined;
+  analysisTime.textContent = '';
+}
+
+function lookupSummary({ checked, selected }) {
+  const fraction = Math.floor(checked * 10000 / selected) / 10000;
+  return lookupNumber.format(checked) + ' of ' + lookupNumber.format(selected) +
+    ' selected positions checked (' + lookupPercent.format(fraction) + ')';
+}
+
+function showAnalysisProgress(update) {
+  const language = mapFileTypes[update.language] ?? update.language;
+  const provider = update.language === 'rust' ? 'rust-analyzer'
+    : ['javascript', 'typescript', 'tsx'].includes(update.language) ? 'TypeScript language server'
+    : language + ' language server';
+  const label = {
+    queued: 'Waiting for a language-server scan slot',
+    scanning: 'Scanning source for lookup positions',
+    starting: 'Starting ' + provider,
+    waiting: update.first ? 'Waiting for the first definition from ' + provider : 'Resolving definitions with ' + provider,
+    resolving: 'Resolving definitions',
+  }[update.stage];
+  analysisCounts.textContent = update.selected ? lookupSummary(update) : '';
+  if (!label || (phaseTimer && analysisStatus.textContent === label)) return;
+  stopPhaseTimer();
+  analysisStatus.textContent = label;
+  const started = performance.now();
+  phaseTimer = setInterval(() => {
+    analysisTime.textContent = Math.floor((performance.now() - started) / 1000) + ' s';
+  }, 1000);
+}
+
+function showAnalysisSummary(data) {
+  stopPhaseTimer();
+  analysisCounts.textContent = '';
+  const counts = data.lookup_counts;
+  if (!counts) {
+    analysisStatus.textContent = 'Source evidence ready';
+    return;
+  }
+  if (counts.selected === 0) {
+    analysisStatus.textContent = 'No language-server positions found on this page';
+    return;
+  }
+  analysisStatus.textContent = lookupSummary(counts) +
+    (counts.reused ? ' · ' + lookupNumber.format(counts.reused) + ' reused' : '');
+}
+
+function selectionFor(data) {
+  const previous = shown.data;
+  const external = previous.external_columns[selection?.column - previous.axes.length];
+  const column = external ? data.axes.length + data.external_columns.findIndex(item => item.id === external.id)
+    : selection?.column;
+  const cell = external && column < data.axes.length ? -1
+    : data.cells.findIndex(cell => cell.row === selection?.row && cell.column === column);
+  const preview = data.cells[cell]?.evidence.findIndex(item =>
+    item.file === expandedEvidence?.file && item.line === expandedEvidence?.line &&
+    item.target === expandedEvidence?.target && item.written === expandedEvidence?.written);
+  return { cell, preview, scroll: [region.scrollLeft, region.scrollTop] };
+}
+
+function maybeEnrich(refresh = false) {
+  const { data, scope, blocked } = shown;
+  if (!blocked && !data.lookup_counts && data.semantic_available && latest?.snapshot === data.snapshot) {
+    void load(data.snapshot, scope, data.offset, { enrich: true, refresh });
+  }
+}
+
+async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false } = {}) {
+  const key = pageKey(snapshot, scope, offset);
+  if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
+      key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
+  if (!enrich) rememberShown();
   request?.abort();
+  stopPhaseTimer();
+  request = undefined;
+  requestKey = undefined;
+  enriching = false;
+  retry = undefined;
+  failure.hidden = true;
+  if (refresh && !enrich) {
+    for (const [id, page] of pages) {
+      if (page.data.snapshot === snapshot) forget(id);
+    }
+  }
+  const cached = !refresh && !enrich ? pages.get(key) : undefined;
+  if (cached) {
+    region.setAttribute('aria-busy', 'false');
+    showMatrix(cached, cached.view);
+    controls();
+    maybeEnrich();
+    return;
+  }
+
   const controller = new AbortController();
   const requestedStream = stream;
   request = controller;
-  retry = undefined;
-  region.setAttribute('aria-busy', 'true');
-  failure.hidden = true;
-  status.textContent = 'Preparing dependency matrix…';
+  requestKey = key;
+  enriching = enrich;
+  region.setAttribute('aria-busy', String(!enrich));
+  if (enrich) showAnalysisProgress({ stage: 'queued' });
+  else status.textContent = 'Scanning source…';
   controls();
+  let loaded = false;
   try {
     const params = new URLSearchParams({ snapshot, scope, offset });
-    const data = await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
-    if (request !== controller) return;
-    showMatrix({ scope, data, stream: requestedStream });
+    if (enrich) params.set('stream', 'true');
+    else params.set('source_only', 'true');
+    if (refresh) params.set('refresh', 'true');
+    const data = enrich ? await streamedMatrix(params, controller)
+      : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
+    if (request !== controller || stream !== requestedStream) return;
+    const view = enrich ? selectionFor(data) : undefined;
+    const matrix = { scope, data, stream: requestedStream };
+    remember(matrix, view);
+    showMatrix(matrix, view);
+    loaded = true;
   } catch (error) {
     if (request !== controller) return;
+    if (controller.signal.aborted) {
+      if (shown) showAnalysisSummary(shown.data);
+      return;
+    }
+    if (enrich && shown) {
+      shown.blocked = true;
+      rememberShown();
+    }
     retry = { scope, offset, error: error.status };
     report(error.status === 400
       ? new Error(error.message + '. Enter a captured directory or use . for the workspace root.')
       : error);
+    if (shown) showAnalysisSummary(shown.data);
     status.textContent = shown ? 'Showing the previous matrix' : 'Matrix unavailable';
   } finally {
     if (request === controller) {
+      stopPhaseTimer();
       request = undefined;
+      requestKey = undefined;
+      enriching = false;
       region.setAttribute('aria-busy', 'false');
       controls();
+      if (loaded && !enrich) maybeEnrich(refresh);
     }
   }
 }
@@ -259,6 +472,7 @@ function showMatrix(matrix, resume) {
   const restoreFocus = region.contains(document.activeElement);
   renderMatrix();
   renderCoverage(data.coverage, data.semantic_errors);
+  showAnalysisSummary(data);
   element('matrix-view').hidden = false;
   renderEvidence(selection?.evidence[resume?.preview]);
   region.scrollTo(...(resume?.scroll ?? [0, 0]));
@@ -581,6 +795,16 @@ next.addEventListener('click', () => browse(shown.scope, shown.data.offset + sho
 order.addEventListener('change', () => {
   if (shown) renderMatrix();
 });
+resolve.addEventListener('click', () => {
+  if (enriching) {
+    shown.blocked = true;
+    rememberShown();
+    request.abort();
+  } else if (shown) {
+    shown.blocked = false;
+    void load(shown.data.snapshot, shown.scope, shown.data.offset, { enrich: true });
+  }
+});
 refresh.addEventListener('click', () => {
   if (!latest?.snapshot) {
     failure.hidden = true;
@@ -589,5 +813,5 @@ refresh.addEventListener('click', () => {
   }
   const scope = retry?.error === 400 ? shown?.scope === retry.scope ? '.' : shown?.scope ?? '.' :
     retry?.scope ?? shown?.scope ?? '.';
-  void load(latest.snapshot, scope, scope === shown?.scope ? shown.data.offset : retry?.offset ?? 0);
+  void load(latest.snapshot, scope, scope === shown?.scope ? shown.data.offset : retry?.offset ?? 0, { refresh: true });
 });

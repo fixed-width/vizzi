@@ -26,6 +26,9 @@ async function answer(request) {
   const { id, method, params } = request;
   switch (method) {
     case 'initialize':
+      if (language === 'typescript' && existsSync(join(gates, 'hold-initialize'))) {
+        while (!existsSync(join(gates, 'release-initialize'))) await pause(10);
+      }
       send({ id, result: { capabilities: { definitionProvider: true } } });
       return;
     case 'initialized':
