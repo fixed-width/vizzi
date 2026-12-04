@@ -223,7 +223,12 @@ async fn matrix_bytes(
                 && is_current(&app, &snapshot)
                 && let Some(bytes) = cache.restored_page(
                     snapshot.id(),
-                    &PageKey::new(scope.clone(), offset, configuration.clone()),
+                    &PageKey::new(
+                        scope.clone(),
+                        offset,
+                        configuration.clone(),
+                        projector.limits(),
+                    ),
                 )
                 && is_current(&app, &snapshot)
                 && prepare
@@ -350,7 +355,7 @@ async fn matrix_bytes(
                 )
                 .ok()
                 .map(|matrix| SavedPage {
-                    key: PageKey::new(scope, offset, configuration.clone()),
+                    key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
                     matrix,
                 })
             } else {

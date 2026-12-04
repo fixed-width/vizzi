@@ -19,12 +19,31 @@ pub use scan::MatrixScans;
 use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
-const EXTERNAL_COLUMNS: usize = 16;
+const DEFAULT_SEMANTIC_POSITIONS: usize = 24;
 const MAX_PARSED_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const CELL_SAMPLES: usize = 12;
 const EXTRA_SAMPLES: usize = 1024;
+
+/// Coverage and display limits for a workspace's Dependency matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct MatrixLimits {
+    /// Maximum number of source positions selected for provider lookup in each file.
+    pub semantic_positions_per_file: usize,
+    /// Maximum number of external dependency columns displayed on each page.
+    pub external_columns: usize,
+}
+
+impl Default for MatrixLimits {
+    fn default() -> Self {
+        Self {
+            semantic_positions_per_file: DEFAULT_SEMANTIC_POSITIONS,
+            external_columns: 16,
+        }
+    }
+}
 
 /// Relationship admitted as a written reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -295,17 +314,33 @@ pub fn project_with_semantics<'a>(
 #[derive(Default)]
 pub struct MatrixProjector {
     scans: ScanCache,
+    limits: MatrixLimits,
 }
 
 impl MatrixProjector {
+    /// Creates a projector with the given workspace limits.
+    pub fn new(limits: MatrixLimits) -> Self {
+        Self {
+            scans: ScanCache::default(),
+            limits,
+        }
+    }
+
+    /// Returns the limits used for every page in this projector.
+    pub fn limits(&self) -> MatrixLimits {
+        self.limits
+    }
+
     /// Restores compatible scans before projecting pages on a newly opened workspace.
     pub fn restore_scans(&self, scans: MatrixScans) {
-        self.scans.restore(scans);
+        self.scans
+            .restore(scans, self.limits.semantic_positions_per_file);
     }
 
     /// Exports the bounded scan cache if it has changed since the last checkpoint.
     pub fn take_scan_checkpoint(&self) -> Option<MatrixScans> {
-        self.scans.checkpoint()
+        self.scans
+            .checkpoint(self.limits.semantic_positions_per_file)
     }
 
     /// Projects a page from an immutable observation.
@@ -361,20 +396,12 @@ impl MatrixProjector {
             stopped.set(stop);
             stop
         };
-        project_page(
-            &self.scans,
-            snapshot,
-            scope,
-            offset,
-            semantics,
-            prepare,
-            &check,
-        )
+        project_page(self, snapshot, scope, offset, semantics, prepare, &check)
     }
 }
 
 fn project_page<'a>(
-    cache: &ScanCache,
+    projector: &MatrixProjector,
     snapshot: &'a Snapshot,
     scope: &str,
     offset: usize,
@@ -422,7 +449,8 @@ fn project_page<'a>(
         positions.get(label).copied()
     };
     let mut coverage = BTreeMap::<&str, Coverage>::new();
-    let Some(mut scan) = PageScan::new(&groups, cache, cancelled) else {
+    let limits = projector.limits;
+    let Some(mut scan) = PageScan::new(&groups, &projector.scans, cancelled) else {
         return Ok(None);
     };
     if let Some(supports) = prepare
@@ -432,6 +460,7 @@ fn project_page<'a>(
             supports,
             &mut BTreeMap::new(),
             &mut scan,
+            limits.semantic_positions_per_file,
             cancelled,
         )
         .is_none()
@@ -446,6 +475,7 @@ fn project_page<'a>(
                 resolver,
                 &mut coverage,
                 &mut scan,
+                limits.semantic_positions_per_file,
                 cancelled,
             ) else {
                 return Ok(None);
@@ -613,8 +643,11 @@ fn project_page<'a>(
                         }
                         SemanticTarget::NamedExternal { target, context } => {
                             verified.insert((site.span.start, site.span.end));
-                            if let Some(slot) = external_slot(&mut external_columns, target.column)
-                            {
+                            if let Some(slot) = external_slot(
+                                &mut external_columns,
+                                target.column,
+                                limits.external_columns,
+                            ) {
                                 admit(
                                     coverage,
                                     Some(axes.len() + slot),
@@ -703,11 +736,15 @@ fn project_page<'a>(
     }))
 }
 
-fn external_slot(columns: &mut Vec<ExternalColumn>, column: ExternalColumn) -> Option<usize> {
+fn external_slot(
+    columns: &mut Vec<ExternalColumn>,
+    column: ExternalColumn,
+    limit: usize,
+) -> Option<usize> {
     if let Some(slot) = columns.iter().position(|known| known.id == column.id) {
         return Some(slot);
     }
-    if columns.len() >= EXTERNAL_COLUMNS {
+    if columns.len() >= limit {
         return None;
     }
     let slot = columns.len();

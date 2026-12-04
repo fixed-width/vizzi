@@ -10,6 +10,8 @@ remains in Git and the project documentation.
 
 - Reuse Dependency matrix scans across Vizzi restarts. Set `--matrix-cache-file`
   or the TOML key `matrix-cache-file` to override the workspace cache path.
+- Configure the Dependency matrix's per-file language-server position cap and
+  external column cap under `[limits.dependency-matrix]` in `vizzi.toml`.
 - Copy [the annotated `vizzi.example.toml`](vizzi.example.toml) to configure a project.
 - Discover `vizzi.toml` from the current directory up to the Git checkout root.
   Trust a local repository once to apply its whole config on future launches, including

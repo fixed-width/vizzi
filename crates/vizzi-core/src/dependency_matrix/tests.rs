@@ -718,6 +718,29 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
     assert_eq!(matrix.coverage["java"].semantic_position_limited, 1);
     assert_eq!(matrix.coverage["java"].partial, 1);
     assert!(matrix.cells.is_empty());
+
+    let projector = MatrixProjector::new(MatrixLimits {
+        semantic_positions_per_file: 1,
+        ..MatrixLimits::default()
+    });
+    projector
+        .project(&source, ".", 0, Some(&mut resolver))
+        .unwrap();
+    let checkpoint = projector.take_scan_checkpoint().unwrap();
+    for (limit, checked, capped) in [(35, 35, 0), (1, 1, 1), (0, 0, 1)] {
+        let projector = MatrixProjector::new(MatrixLimits {
+            semantic_positions_per_file: limit,
+            ..MatrixLimits::default()
+        });
+        projector.restore_scans(checkpoint.clone());
+        let mut resolver = Deferred(0);
+        let matrix = projector
+            .project(&source, ".", 0, Some(&mut resolver))
+            .unwrap();
+        assert_eq!(resolver.0, checked);
+        assert_eq!(matrix.coverage["java"].semantic_position_limited, capped);
+        assert_eq!(projector.take_scan_checkpoint().is_none(), limit == 1);
+    }
 }
 
 #[test]
@@ -1135,13 +1158,24 @@ fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
             }
         }
     }
-    let result = project_with_semantics(&source, ".", 0, Some(&mut SeparateInstalls)).unwrap();
-    assert_eq!(result.external_columns.len(), EXTERNAL_COLUMNS);
-    assert_eq!(result.cells.len(), EXTERNAL_COLUMNS);
-    assert_eq!(result.coverage["typescript"].external, 2);
-    assert_eq!(result.coverage["typescript"].external_column_limited, 2);
-    assert_eq!(result.order, [0]);
-    assert!(result.cells.iter().all(|cell| !cell.cycle));
+    for (limit, shown, omitted) in [(0, 0, 18), (16, 16, 2), (20, 18, 0)] {
+        let projector = MatrixProjector::new(MatrixLimits {
+            external_columns: limit,
+            ..MatrixLimits::default()
+        });
+        let result = projector
+            .project(&source, ".", 0, Some(&mut SeparateInstalls))
+            .unwrap();
+        assert_eq!(result.external_columns.len(), shown);
+        assert_eq!(result.cells.len(), shown);
+        assert_eq!(result.coverage["typescript"].external, omitted);
+        assert_eq!(
+            result.coverage["typescript"].external_column_limited,
+            omitted
+        );
+        assert_eq!(result.order, [0]);
+        assert!(result.cells.iter().all(|cell| !cell.cycle));
+    }
 }
 
 #[test]
@@ -1210,7 +1244,7 @@ fn semantic_sampling_keeps_type_evidence_in_import_heavy_files() {
         Some(&mut RepositoryTarget("target/lib.rs")),
     )
     .unwrap();
-    assert_eq!(matrix.cells[0].count, semantic::PER_FILE);
+    assert_eq!(matrix.cells[0].count, 24);
     assert_eq!(matrix.cells[0].kinds[&Kind::ResolvedType], 1);
 }
 
@@ -1522,4 +1556,29 @@ fn source_projection_prepares_the_semantic_positions_without_a_second_parse() {
         .project(&source, ".", 0, Some(&mut resolver))
         .unwrap();
     assert_eq!(projector.scans.parses.load(Ordering::Relaxed), parses);
+}
+
+#[test]
+fn enrichment_reuses_prepared_positions_when_a_page_exceeds_the_semantic_cache() {
+    let source = snapshot(&[
+        ("a/Main.java", "java", "class Main { Target value; }"),
+        ("b/library.ts", "typescript", "import 'package';"),
+    ]);
+    let projector = MatrixProjector {
+        scans: ScanCache::with_semantic_capacity(1),
+        ..MatrixProjector::default()
+    };
+    projector
+        .project_source_cancellable(&source, ".", 0, &|_| true, &|| false)
+        .unwrap()
+        .unwrap();
+    let parses = projector.scans.parses.load(Ordering::Relaxed);
+    assert_eq!(parses, 2);
+
+    let mut resolver = FixedLookupBudget(2);
+    let _ = projector
+        .project(&source, ".", 0, Some(&mut resolver))
+        .unwrap();
+    assert_eq!(resolver.0, 0);
+    assert_eq!(projector.scans.parses.load(Ordering::Relaxed) - parses, 1);
 }

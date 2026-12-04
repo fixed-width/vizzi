@@ -36,6 +36,20 @@ CLI source-selection rules append to file rules. Changes to the file take effect
 the next launch.
 See the [configuration reference](../reference/configuration.md) for all accepted keys.
 
+## Increase Dependency matrix coverage
+
+If Coverage reports that the language-server position or external column cap was
+reached, add these settings to `vizzi.toml` and relaunch Vizzi.
+
+```toml
+[limits.dependency-matrix]
+semantic-positions-per-file = 64
+external-columns = 32
+```
+
+Adjust either value independently. Checking more source positions can take longer.
+Allowing more external columns makes the matrix wider.
+
 ## Reuse VS Code's language providers
 
 For a first connection, follow [Use Vizzi with VS Code](../../editors/vscode/INSTALL.md).

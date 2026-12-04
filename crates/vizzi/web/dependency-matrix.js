@@ -358,7 +358,10 @@ function showAnalysisSummary(data) {
   }
   const prefix = data.saved_scan ? 'Saved scan · ' : '';
   if (counts.selected === 0) {
-    analysisStatus.textContent = prefix + 'No language-server positions found on this page';
+    const limited = Object.values(data.coverage).some(counts => counts.semantic_position_limited > 0);
+    analysisStatus.textContent = prefix + (limited
+      ? 'No positions selected because of the per-file language-server limit'
+      : 'No language-server positions found on this page');
     return;
   }
   analysisStatus.textContent = prefix + lookupSummary(counts) +
