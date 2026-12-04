@@ -1,7 +1,8 @@
 # Configuration files
 
-For users looking up persisted native launch settings. Setup examples are in
-[save launch settings](../how-to/configure-vizzi.md).
+For users looking up persisted native launch settings. See the
+[annotated TOML example](../../vizzi.example.toml) and the
+[launch settings guide](../how-to/configure-vizzi.md).
 
 `--config FILE` selects one TOML file for the current launch. Without it, Vizzi finds the nearest
 `vizzi.toml` from the current directory through the Git checkout root, including linked
@@ -65,7 +66,7 @@ have separate storage.
 
 ## Language-server keys
 
-These keys appear under `[language-servers]` and accept strings:
+These keys appear under `[language-servers]` and accept strings unless otherwise noted.
 
 | Key | Meaning |
 | --- | --- |
@@ -74,6 +75,9 @@ These keys appear under `[language-servers]` and accept strings:
 | `ruby-lsp` | Executable for Vizzi-managed Ruby definitions/references |
 | `clangd` | Executable for Vizzi-managed C/C++ definitions/references |
 | `typescript-server` | Installed TypeScript 7 or newer `tsc` executable for Vizzi-managed definitions/references |
+| `jdtls` | Eclipse JDT LS launcher for Vizzi-managed Java definitions/references |
+| `java-source-root` | Array of Java source directories relative to the workspace root. Defaults to `["."]`. Requires `jdtls`. |
+| `java-library` | Array of local binary JAR paths relative to the config file. Requires `jdtls`. |
 | `csharp-solution` | Optional captured `.sln` or `.slnx` relative to the workspace root. Requires the `--csharp-ls` CLI option. |
 | `python-path` | Python executable/environment; requires `pyright` |
 | `compile-commands` | Compilation database path; requires `clangd` |

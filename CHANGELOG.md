@@ -8,6 +8,7 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Copy [the annotated `vizzi.example.toml`](vizzi.example.toml) to configure a project.
 - Discover `vizzi.toml` from the current directory up to the Git checkout root.
   Trust a local repository once to apply its whole config on future launches, including
   from linked worktrees. Use `--config` to select a file for a single launch.

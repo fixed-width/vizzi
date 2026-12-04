@@ -1,0 +1,91 @@
+# Copy this file to vizzi.toml in your project and uncomment the settings you
+# need. On first interactive launch, Vizzi asks whether to trust the discovered
+# config. To try this file for one launch, run vizzi --config ./vizzi.example.toml.
+# Explicit CLI scalar values override file values. CLI source-selection rules
+# append to the file's rules.
+# See docs/reference/configuration.md for the full configuration reference.
+
+# Workspace and launch
+
+# Anchor the source root to this file's directory, even when launched from a
+# subdirectory. Omit root to use the process's current directory.
+root = "."
+
+# Relative file paths resolve from this config's directory, with workspace-relative
+# settings called out below. Use literal paths without shell or ~ expansion.
+# Omit cache to use the platform's per-workspace cache. An explicit cache must
+# be outside the source root.
+# cache = "../vizzi-cache"
+
+# Persist saved locations, notes and reader connections outside both the source
+# root and the cache. Omit state-file to keep them in session memory.
+# state-file = "../vizzi.state"
+
+# Shared analysis workers (1–32). The default is 4.
+# workers = 4
+
+# Local HTTP port. The default is 7474. Use 0 to request an available port.
+# port = 7474
+
+# VS Code launcher for standalone editor navigation. Use a name on PATH or an
+# executable path, with no shell arguments. The default is code.
+# editor-code = "code"
+
+# Source selection
+
+# Use workspace-relative file or directory scopes without parent traversal.
+# Exclude generated or vendored source across all languages. Default is empty.
+# exclude-source = [".venv", "vendor"]
+
+# Limit C/C++ capture to selected scopes. Omit the list or use [] for the whole
+# workspace.
+# c-family-root = ["src", "include"]
+
+# Assign C or C++ syntax to scopes such as directories with ambiguous headers.
+# Each assignment must overlap a selected C/C++ scope. More specific scopes win.
+# syntax-language = ["src/legacy=c", "include=cpp"]
+
+# Resource controls
+
+# Independent budgets in MiB. Each defaults to 0, which disables that mechanism.
+# Weighted budget for keeping parsed syntax trees available for reuse.
+# syntax-cache-mib = 64
+# Active analysis input bytes. Files may be deferred when the budget is exhausted.
+# analysis-input-mib = 128
+# Private session backing storage for captured source.
+# source-spool-mib = 256
+
+[language-servers]
+# Semantic providers are optional. Enable the managed servers you have installed
+# for the languages you use. Bare names use PATH. Paths such as ./tools/clangd
+# resolve from this config's directory.
+
+# rust-analyzer = "rust-analyzer"
+# ruby-lsp = "ruby-lsp"
+
+# Python interpreter is optional and requires pyright.
+# pyright = "pyright-langserver"
+# python-path = "./.venv/bin/python"
+
+# clangd needs existing compilation inputs. The optional compile-commands path
+# overrides the workspace root's compile_commands.json or compile_flags.txt.
+# clangd = "clangd"
+# compile-commands = "build/compile_commands.json"
+
+# Use the tsc executable from TypeScript 7 or newer for JavaScript and TypeScript.
+# typescript-server = "tsc"
+
+# Java source roots are relative to the workspace root and default to ["."].
+# Local JAR paths are relative to this config. A matching -sources.jar provides
+# attached library source. Both options require jdtls.
+# jdtls = "jdtls"
+# java-source-root = ["src/main/java", "src/test/java"]
+# java-library = ["lib/example.jar"]
+
+# Select a captured .sln or .slnx relative to the workspace root. Managed C#
+# requires launching Vizzi with --csharp-ls csharp-ls.
+# csharp-solution = "src/App.slnx"
+
+# To use VS Code's shared providers, copy the connection path from the Vizzi
+# Output channel. Leave all managed servers and their project options commented.
+# vscode-connection = "/path/to/vscode/connection.json"
