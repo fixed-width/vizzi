@@ -1,3 +1,0 @@
-[language-servers]
-rust-analyzer = "rust-analyzer"
-typescript-server = "tsc"
