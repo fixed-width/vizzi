@@ -8,10 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vizzi::language_servers::Configuration;
+use vizzi::trust::{Decision, Scope};
 use vizzi_core::policy::{Assignment, FamilyLanguage, PolicyConfig};
-
-mod trust;
-use trust::{Decision, Scope};
 
 const FILE_BYTES: u64 = 1024 * 1024;
 const GIT_PATH_BYTES: u64 = 1024 * 1024;
@@ -33,6 +31,8 @@ pub(super) struct Options {
     #[serde(skip)]
     pub editor_connection: Option<PathBuf>,
     pub language_servers: Configuration,
+    #[serde(skip)]
+    pub csharp_cli_opt_in: bool,
     c_family_root: Vec<String>,
     exclude_source: Vec<String>,
     syntax_language: Vec<String>,
@@ -56,6 +56,7 @@ impl Default for Options {
             editor_code: "code".into(),
             editor_connection: None,
             language_servers: Configuration::default(),
+            csharp_cli_opt_in: false,
             c_family_root: vec![],
             exclude_source: vec![],
             syntax_language: vec![],
@@ -261,6 +262,7 @@ impl Options {
             &mut options.language_servers.ruby_lsp,
             &mut options.language_servers.clangd,
             &mut options.language_servers.typescript_server,
+            &mut options.language_servers.csharp_ls,
             &mut options.language_servers.jdtls,
             &mut options.language_servers.python_path,
         ]
@@ -541,7 +543,10 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--typescript-server" => {
                 options.language_servers.typescript_server = Some(value.into())
             }
-            "--csharp-ls" => options.language_servers.csharp_ls = Some(value.into()),
+            "--csharp-ls" => {
+                options.language_servers.csharp_ls = Some(value.into());
+                options.csharp_cli_opt_in = true;
+            }
             "--csharp-solution" => options.language_servers.csharp_solution = Some(value),
             "--jdtls" => options.language_servers.jdtls = Some(value.into()),
             "--java-source-root" => options.language_servers.java_source_roots.push(value),
@@ -667,10 +672,19 @@ mod tests {
             options.language_servers.csharp_solution.as_deref(),
             Some("eng/App.slnx")
         );
-        assert!(toml::from_str::<Options>("[language-servers]\ncsharp-ls = 'csharp-ls'").is_err());
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("vizzi.toml");
-        std::fs::write(&config, "[language-servers]\ncsharp-solution = 'App.slnx'").unwrap();
+        std::fs::write(
+            &config,
+            "[language-servers]\ncsharp-ls = './tools/csharp-ls'\ncsharp-solution = 'App.slnx'",
+        )
+        .unwrap();
+        let options = load_args(&["--config", config.to_str().unwrap()]);
+        assert!(!options.csharp_cli_opt_in);
+        assert_eq!(
+            options.language_servers.csharp_ls,
+            Some(temp.path().join("tools/csharp-ls"))
+        );
         let options = load_args(&[
             "--config",
             config.to_str().unwrap(),
@@ -681,6 +695,8 @@ mod tests {
             options.language_servers.csharp_solution.as_deref(),
             Some("App.slnx")
         );
+        assert_eq!(options.language_servers.csharp_ls, Some("csharp-ls".into()));
+        assert!(options.csharp_cli_opt_in);
         for arguments in [
             vec!["--csharp-solution", "App.slnx"],
             vec![

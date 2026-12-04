@@ -1,6 +1,7 @@
 //! Load captured C# project inputs with an explicitly selected csharp-ls executable.
 
 use super::{
+    CSharpProjectLoading,
     inputs::{InputFiles, Inputs},
     project::{Profile, verify_mirror_source, write},
 };
@@ -16,6 +17,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 use url::Url;
@@ -29,9 +31,14 @@ const INPUT_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) struct CSharp {
     pub solution: Option<String>,
+    pub permission: Option<Arc<CSharpProjectLoading>>,
 }
 
 impl Profile for CSharp {
+    fn csharp_project_loading(&self) -> Option<&CSharpProjectLoading> {
+        self.permission.as_deref()
+    }
+
     fn languages(&self) -> &'static [&'static str] {
         &["csharp"]
     }

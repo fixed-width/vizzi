@@ -48,8 +48,7 @@ pub struct Symbol {
     pub name: String,
     /// Raw declaration kind.
     pub kind: String,
-    /// Captured analyzer language used for native name matching.
-    #[serde(skip)]
+    /// Captured analyzer language used for navigation and name matching.
     pub language: Arc<str>,
     /// Enclosing declaration names, outermost first, bounded to sixteen.
     pub parents: Vec<String>,

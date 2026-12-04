@@ -5,7 +5,7 @@ import {functionIndent} from './source-margin.js';
 
 const qualified = symbol => [...symbol.parents, symbol.name].join('::');
 
-export function installReferenceStacks(root, {read, post, transport, open, comparisonTitle, revealComparison, changed, failed}) {
+export function installReferenceStacks(root, {read, post, transport, open, comparisonTitle, revealComparison, changed, failed, beforeRefresh}) {
  const document = root.ownerDocument;
  const records = new Map();
  let queue = Promise.resolve();
@@ -119,7 +119,7 @@ export function installReferenceStacks(root, {read, post, transport, open, compa
   }
  }
 
- function request(record, offset = 0, cached = false) {
+ function request(record, offset = 0, cached = false, interactive = false) {
   record.controller?.abort();
   const controller = record.controller = new AbortController();
   record.status.textContent = 'Finding references…';
@@ -134,8 +134,11 @@ export function installReferenceStacks(root, {read, post, transport, open, compa
    }
    const item = model.view(record.id);
    const target = item.target;
+   const snapshot = model.snapshot;
    try {
-    const data = await post('/api/references', {snapshot: model.snapshot, symbol: target.id, tracking: target.tracking ?? null, file: target.source.file, context: target.source.context, capture: target.origin?.capture ?? null, kind: item.query, offset, query: cached ? record.data?.query : null}, controller.signal);
+    if (interactive) await beforeRefresh(target, controller.signal);
+    if (!current(record) || controller.signal.aborted || model !== read() || model.stale || model.snapshot !== snapshot) return;
+    const data = await post('/api/references', {snapshot, symbol: target.id, tracking: target.tracking ?? null, file: target.source.file, context: target.source.context, capture: target.origin?.capture ?? null, kind: item.query, offset, query: cached ? record.data?.query : null}, controller.signal);
     if (!current(record) || controller !== record.controller || model !== read() || data.snapshot !== read().snapshot) return;
     if (!Array.isArray(data.items) || data.items.length > 8 || !['semantic', 'name_candidates'].includes(data.precision) || !Number.isSafeInteger(data.matching) || data.matching > 256) throw new Error('Invalid reference results');
     item.target = data.target;
@@ -193,6 +196,10 @@ export function installReferenceStacks(root, {read, post, transport, open, compa
  }
  return {
   reset() { for (const record of records.values()) dispose(record); records.clear(); queue = Promise.resolve(); },
+  retryBasic(id) {
+   const record = records.get(id);
+   if (record && record.data?.precision !== 'semantic') request(record);
+  },
   setReflow(enabled) {
    smartReflow = enabled;
    for (const {previewPane} of records.values()) previewPane.setReflow(enabled);
@@ -210,7 +217,7 @@ export function installReferenceStacks(root, {read, post, transport, open, compa
      const header = element('div');
      header.className = 'fragment-header';
      const heading = element('strong');
-     const refresh = button('Refresh', () => request(record));
+     const refresh = button('Refresh', () => request(record, 0, false, true));
      const collapse = button('Collapse', () => { read().collapse(item.id); changed(); });
      const close = button('×', () => { read().close(item.id); changed(); });
      close.setAttribute('aria-label', 'Close reference stack');

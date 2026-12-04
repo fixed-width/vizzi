@@ -79,7 +79,8 @@ These keys appear under `[language-servers]` and accept strings unless otherwise
 | `jdtls` | Eclipse JDT LS launcher for Vizzi-managed Java definitions/references |
 | `java-source-root` | Array of Java source directories relative to the workspace root. Defaults to `["."]`. Requires `jdtls`. |
 | `java-library` | Array of local binary JAR paths relative to the config file. Requires `jdtls`. |
-| `csharp-solution` | Optional captured `.sln` or `.slnx` relative to the workspace root. Requires the `--csharp-ls` CLI option. |
+| `csharp-ls` | Executable for Vizzi-managed C# definitions/references. The Call workspace asks for permission to run MSBuild. |
+| `csharp-solution` | Optional captured `.sln` or `.slnx` relative to the workspace root. Requires `csharp-ls`. |
 | `python-path` | Python executable/environment; requires `pyright` |
 | `compile-commands` | Compilation database path; requires `clangd` |
 | `vscode-connection` | VS Code plugin connection file; equivalent to `--vscode-connection FILE` |

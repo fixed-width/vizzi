@@ -74,6 +74,14 @@ private mirror. It validates explicit imports transitively before launching csha
 The captured C# paths, contents, and project input digests identify a session.
 The configured executable can run a design-time build and restore on the mirror.
 The mirror is a source snapshot and the executable runs with the user's privileges.
+For a TOML-selected launcher, the native provider router waits for an independent
+project-loading decision. It admits managed C# to foreground and background lookups
+only after approval. A same-origin workspace action saves the decision in the user
+configuration directory, scoped to the workspace directory and resolved launcher
+path. Vizzi pins that path for the lifetime of the host. Hosts read the shared
+decision before admitting new work. Saving a decision and spawning the server use
+the same lock, so revocation takes effect even while a lookup prepares its mirror.
+The CLI launcher selection authorizes the current process without saving a decision.
 Use disk-backed requests so opening a loose C# buffer cannot change MSBuild project
 membership. Wait up to two minutes for project-load progress. Verify caller and returned
 source bytes against the capture before admitting results.

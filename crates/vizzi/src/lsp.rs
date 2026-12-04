@@ -173,6 +173,14 @@ impl Client {
         )
     }
     pub(crate) fn configured(executable: &Path, root: &Path, setup: Setup) -> Result<Self, String> {
+        Self::configured_with_permit(executable, root, setup, None::<fn() -> Result<(), String>>)
+    }
+    pub(crate) fn configured_with_permit<P>(
+        executable: &Path,
+        root: &Path,
+        setup: Setup,
+        acquire: Option<impl FnOnce() -> Result<P, String>>,
+    ) -> Result<Self, String> {
         let executable = if executable.is_relative() && executable.components().count() > 1 {
             std::env::current_dir()
                 .map_err(|e| e.to_string())?
@@ -180,7 +188,8 @@ impl Client {
         } else {
             executable.to_owned()
         };
-        let mut command = if cfg!(unix) {
+        // When spawning under a permit, start the executable directly while the permit is held.
+        let mut command = if cfg!(unix) && acquire.is_none() {
             let mut c = Command::new("nice");
             c.args(["-n", "10"]).arg(&executable);
             c
@@ -194,7 +203,7 @@ impl Client {
                 command.env_remove(name);
             }
         }
-        let mut child = command
+        command
             .args(&setup.arguments)
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -210,9 +219,13 @@ impl Client {
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
             .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-            .env("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "")
-            .spawn()
-            .map_err(|e| format!("Cannot start language server: {e}"))?;
+            .env("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "");
+        let mut child = {
+            let _permit = acquire.map(|acquire| acquire()).transpose()?;
+            command
+                .spawn()
+                .map_err(|e| format!("Cannot start language server: {e}"))?
+        };
         let input = child
             .stdin
             .take()

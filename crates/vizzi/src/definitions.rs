@@ -278,6 +278,10 @@ pub trait Provider: Send + Sync {
     fn dependencies(&self) -> Option<&crate::dependency_sources::Catalog> {
         None
     }
+    /// Workspace permission for a TOML-selected managed C# launcher, when applicable.
+    fn csharp_project_loading(&self) -> Option<&crate::language_servers::CSharpProjectLoading> {
+        None
+    }
     /// Whether this provider offers managed Java project import.
     fn supports_java_project_import(&self) -> bool {
         false

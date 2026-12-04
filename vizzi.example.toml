@@ -86,8 +86,8 @@ root = "."
 # java-source-root = ["src/main/java", "src/test/java"]
 # java-library = ["lib/example.jar"]
 
-# Select a captured .sln or .slnx relative to the workspace root. Managed C#
-# requires launching Vizzi with --csharp-ls csharp-ls.
+# Vizzi asks before loading C# projects with MSBuild. The solution is optional.
+# csharp-ls = "csharp-ls"
 # csharp-solution = "src/App.slnx"
 
 # To use VS Code's shared providers, copy the connection path from the Vizzi

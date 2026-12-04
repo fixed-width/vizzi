@@ -11,6 +11,7 @@ import {installTaskControls,installTaskGroups} from '/workspace-tasks.js';
 import {installReferenceStacks} from '/reference-stacks.js';
 import {LiveUpdates} from '/live-updates.js';
 import {DefinitionWarmup} from '/definition-warmup.js';
+import {installCSharpProjectLoading} from '/csharp-project-loading.js';
 import {SourcePane} from '/source-pane.js';
 import {functionIndent} from '/source-margin.js';
 import {renderCallText,createCallMenu,retargetCalls,requestSourceActions} from '/call-actions.js';
@@ -52,6 +53,9 @@ let smartReflow;
 const fail=e=>error.show(e?.message??String(e));
 async function transport(path,options){const response=await fetchRead(path,options);if(!response.ok){let text=await response.text();try{text=JSON.parse(text).message??text;}catch{}const error=new Error(text);error.status=response.status;throw error;}return response.json();}
 const post=(path,body,signal)=>transport(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+const approveProjectLoading=installCSharpProjectLoading(el('csharp-project-dialog'),el('csharp-project-settings'),{
+ read:signal=>transport('/api/csharp-project',{signal}),save:(allow,signal)=>post('/api/csharp-project',{allow},signal),failed:fail,
+});
 const javaImportButton=el('import-java-project');
 let javaProject;
 async function updateJavaProject(snapshot){
@@ -149,7 +153,11 @@ const live=new LiveUpdates({capture:refreshCapture,request:requestLiveRefresh,ap
 function refreshLive(){if(model&&currentSnapshot)live.changed(currentSnapshot,true);}
 const prepareCall=createCallPreparation({read:()=>model,
  bind:(action,signal)=>post('/api/editor/call',{snapshot:action.snapshot,query:{kind:'invocation',call:action.call,file:action.file}},signal),
- resolve:async(site,signal,snapshot,path)=>{await definitionCapabilities;return resolveCallChoice(site,{snapshot,provider:definitionProvider,warmup:()=>definitionWarmup.wait(),request:(snapshot,call,signal)=>post('/api/call-definition',{snapshot,call,path},signal),signal});},
+ resolve:async(site,signal,snapshot,caller)=>{
+  await definitionCapabilities;
+  const provider=definitionProvider&&(site.binding||(await approveProjectLoading(caller,signal))!==false);
+  return resolveCallChoice(site,{snapshot,provider,warmup:()=>definitionWarmup.wait(),request:(snapshot,call,signal)=>post('/api/call-definition',{snapshot,call,path:caller.source.path},signal),signal});
+ },
  source:prepareFragmentSource,
  apply:({caller,target,choice,sources})=>{
   geometry();mount(caller,sources.get(model.view(caller).symbol.id));
@@ -944,7 +952,11 @@ async function chooseCall(id,site,opener){
  await definitionCapabilities;
  let choice={site,attempted:definitionProvider&&!site.binding,note:'',semantic:false};
  record.popup.hidden=true;const pending=setTimeout(()=>{if(mounted.get(id)===record&&record.navigation===ticket){record.resolving=true;updateFragmentStatus(record);}},150);
- try {choice=await resolveCallChoice(site,{snapshot:expected,provider:definitionProvider,warmup:()=>definitionWarmup.wait(),request:(snapshot,call,signal)=>post('/api/call-definition',{snapshot,call,path:symbol.origin?undefined:symbol.source.path},signal),signal:record.controller.signal,verify});}
+ try {
+  const provider=definitionProvider&&(site.binding||(await approveProjectLoading(symbol,record.controller.signal))!==false);
+  verify();
+  choice=await resolveCallChoice(site,{snapshot:expected,provider,warmup:()=>definitionWarmup.wait(),request:(snapshot,call,signal)=>post('/api/call-definition',{snapshot,call,path:symbol.origin?undefined:symbol.source.path},signal),signal:record.controller.signal,verify});
+ }
  catch(error){if(error.name==='AbortError')return;if(error.status===409||site.lookup){fail(error);return;}choice.note=error.message;}
  finally{clearTimeout(pending);if(mounted.get(id)===record&&record.navigation===ticket){record.resolving=false;updateFragmentStatus(record);}}
  try{verify();}catch{return;}
@@ -978,7 +990,18 @@ async function keepLocation(id){
  }finally{busy=false;geometry();live.resume();}
 }
 async function openEditor(id){const r=mounted.get(id);if(!r||busy||!model.usable(id))return;const s=model.view(id).symbol.source;busy=true;geometry();try{await post(model.view(id).symbol.origin?'/api/dependency/editor':'/api/editor/open',{snapshot:model.view(id).symbol.origin?.capture??model.snapshot,file:s.file,version:s.version,line:s.line});}catch(e){fail(e);}finally{busy=false;geometry();live.resume();}}
-function openReferences(id,query){editorCalls.manual();try{if(!model.usable(id))throw new Error('Open a current function before finding references.');const stack=model.addReferences(model.view(id).symbol,query,id);geometry();focus([id,stack]);save();}catch(e){fail(e);}}
+async function openReferences(id,query){
+ editorCalls.manual();
+ try{
+  if(!model.usable(id))throw new Error('Open a current function before finding references.');
+  const workspace=model,symbol=model.view(id).symbol;
+  const enabled=await approveProjectLoading(symbol);
+  if(model!==workspace||!model.usable(id)||model.view(id).symbol.id!==symbol.id)return;
+  const stack=model.addReferences(symbol,query,id);
+  if(enabled)referenceStacks.retryBasic(stack);
+  geometry();focus([id,stack]);save();
+ }catch(e){fail(e);}
+}
 function replaceTask(next){
  editorCalls.manual();closeRevisionPicker();closeLineagePicker();closeCrossFilePicker();callMenu.hide();hideDestinations();clearTimeout(livePendingTimer);
  for(const r of mounted.values()){r.controller.abort();r.historyController?.abort();r.sourcePane.dispose();r.element.remove();}
@@ -1052,6 +1075,7 @@ const canvas=el('workspace-canvas');canvas.addEventListener('pointerdown',e=>{if
 canvas.addEventListener('wheel',e=>{callMenu.hide();if(!model||e.target.closest('.code-pane,.reference-body,.calls-popover,#destination-stack'))return;e.preventDefault();if(e.ctrlKey||e.metaKey){const rect=canvas.getBoundingClientRect();model.zoomAt(model.camera.scale*Math.exp(-e.deltaY/500),{x:e.clientX-rect.left,y:e.clientY-rect.top});}else model.pan(-e.deltaX,-e.deltaY);geometry();save();},{passive:false});canvas.addEventListener('keydown',e=>{if(e.target!==canvas||!model)return;const moves={ArrowLeft:[70,0],ArrowRight:[-70,0],ArrowUp:[0,70],ArrowDown:[0,-70]};if(moves[e.key]){e.preventDefault();model.pan(...moves[e.key]);geometry();save();}if(e.key==='Escape')hideDestinations();});new ResizeObserver(()=>{geometry();void editorCalls.resume();}).observe(canvas);
 const referenceStacks=installReferenceStacks(el('reference-layer'),{
  read:()=>model,post,transport,changed:()=>{geometry();save();},failed:fail,comparisonTitle,
+ beforeRefresh:approveProjectLoading,
  open:(id,row,data)=>{editorCalls.manual();try{if(data.snapshot!==model.snapshot||model.stale)throw new Error('Source changed. Refresh references.');const opened=model.openReference(id,row,data.target);for(const v of model.views)mount(v.id);focus([...(opened.destination?[opened.destination]:[]),opened.caller]);save();}catch(e){fail(e);}},
  revealComparison:ids=>{
   editorCalls.manual();

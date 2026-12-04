@@ -2,8 +2,8 @@
 
 Use a language server when you want type-aware definition and reference lookup rather
 than written-name candidates. Vizzi supports rust-analyzer for Rust, Pyright for Python,
-Ruby LSP for Ruby, clangd for C/C++, JDT LS for Java, and the native TypeScript
-server for JavaScript and TypeScript. Several can be configured in one
+Ruby LSP for Ruby, clangd for C/C++, JDT LS for Java, csharp-ls for C#, and the
+native TypeScript server for JavaScript and TypeScript. Several can be configured in one
 mixed-language workspace.
 Basic syntax browsing remains available without them.
 
@@ -136,18 +136,26 @@ VS Code** to return to the verified source line in the launching window.
 Install csharp-ls outside Vizzi. The 0.29 release requires the .NET 11 SDK.
 [csharp-ls installation](https://www.nuget.org/packages/csharp-ls/0.29.0)
 
-```sh
-vizzi --root /path/to/project --csharp-ls csharp-ls
+In the project's `vizzi.toml`, add the server under `[language-servers]`.
+
+```toml
+[language-servers]
+csharp-ls = "csharp-ls"
 ```
 
-Use this command-line option for trusted projects. On the first semantic lookup the server loads
-MSBuild projects from a private copy of captured source and may run design-time builds,
-restore NuGet packages, or execute project code. It uses your installed .NET SDK and
-package environment. The server runs with your account's filesystem and network
-permissions.
+On your first C# definition or reference lookup, choose **Allow project loading**
+to continue with MSBuild or **Use basic navigation** to continue with name-based
+matches. Vizzi remembers the choice for this workspace and configured launcher.
+To change it, open **Workspace** → **C# project loading…** in the Call workspace.
+
+MSBuild uses a private copy of captured source, your installed .NET SDK, and your
+package environment. It can run design-time builds, restore NuGet packages, and
+execute project code with your account's permissions. For scripted launches on
+trusted projects, `--csharp-ls csharp-ls` grants permission for that launch.
 
 Vizzi prefers a sole solution at the workspace root, then a sole solution anywhere
-in the capture. If there are multiple choices, pass `--csharp-solution src/App.slnx`.
+in the capture. If there are multiple choices, set `csharp-solution = "src/App.slnx"`
+in `[language-servers]`.
 Without a solution, csharp-ls discovers captured `.csproj` files. The mirror includes
 local `.props`, `.targets` and `.proj` files, `global.json`, NuGet configuration and
 lockfiles. A project import can use a captured relative path or start with

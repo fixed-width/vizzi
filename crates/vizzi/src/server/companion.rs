@@ -52,6 +52,8 @@ pub(super) fn router(
     let definitions = structure.clone();
     let java_project = structure.clone();
     let java_import = structure.clone();
+    let csharp_status = structure.clone();
+    let csharp_permission = structure.clone();
     let references = structure.clone();
     let capabilities = structure.clone();
     let dependency_windows = structure.clone();
@@ -89,6 +91,16 @@ pub(super) fn router(
                 }
                 work(move ||java_import.import_java_project(&request.snapshot)).await
             }}))
+        .route("/api/csharp-project", get(move || {let structure=csharp_status.clone();async move {
+            Json(structure.csharp_project_loading().and_then(|project|project.decision()))
+        }}).post(move |headers:HeaderMap,Json(request):Json<CSharpPermission>| {let structure=csharp_permission.clone();async move {
+            if !same_loopback_origin(&headers) {
+                return Err(Error(CompanionError::Invalid("C# project loading permission requires a same-origin workspace action".into())));
+            }
+            work(move || structure.csharp_project_loading()
+                .ok_or_else(|| CompanionError::Invalid("No C# project loading decision is needed".into()))?
+                .save(request.allow).map_err(CompanionError::Storage)).await
+        }}).layer(DefaultBodyLimit::max(1024)))
         .route("/api/visual/refresh", post({let structure=refresh.clone();move |Json(request):Json<crate::structural::live::Request>|{let structure=structure.clone();async move{work(move ||structure.refresh(&request)).await}}}).layer(DefaultBodyLimit::max(192*1024)))
         .route("/api/call-definition", post(move |Json(request):Json<crate::structural::DefinitionRequest>| {let definitions=definitions.clone();async move {work(move ||definitions.definition(&request)).await}}))
         .route("/api/references",post(move |Json(request):Json<crate::structural::references::ReferenceRequest>|{let references=references.clone();async move{work(move||references.references(&request)).await}}))
@@ -176,6 +188,11 @@ struct DependencyWindow {
     snapshot: String,
     file: String,
     version: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CSharpPermission {
+    allow: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
