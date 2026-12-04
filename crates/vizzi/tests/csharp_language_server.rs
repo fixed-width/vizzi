@@ -37,6 +37,30 @@ fn call_at(snapshot: &Snapshot, path: &str) -> CallLookup {
 }
 
 #[test]
+fn configured_csharp_waits_for_permission_in_foreground_and_background() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(root.path().join(CALLER_PATH), CALLER).unwrap();
+    fs::write(root.path().join("App.csproj"), "<Project />").unwrap();
+    let snapshot = capture(root.path(), &cache.path().join("raw"));
+    let servers = Servers::with_csharp_project_permission(
+        root.path().into(),
+        cache.path().join("semantic"),
+        Configuration {
+            csharp_ls: Some(std::env::current_exe().unwrap()),
+            ..Configuration::default()
+        },
+    )
+    .unwrap();
+    let lookup = call(&snapshot);
+    assert!(
+        matches!(servers.resolve(snapshot.clone(), &lookup), Err(message) if message.contains("project loading is disabled"))
+    );
+    let document = snapshot.file_by_path(CALLER_PATH).unwrap();
+    assert!(servers.repository_provider(document).is_none());
+}
+
+#[test]
 fn managed_csharp_requires_a_captured_solution_when_the_selection_is_ambiguous() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

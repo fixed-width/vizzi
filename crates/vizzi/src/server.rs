@@ -123,6 +123,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/call-actions.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/call-actions.css")) }))
         .route("/call-ranges.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/call-ranges.js")) }))
         .route("/definition-warmup.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/definition-warmup.js")) }))
+        .route("/csharp-project-loading.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/csharp-project-loading.js")) }))
         .route("/live-updates.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/live-updates.js")) }))
         .route("/read-retry.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/read-retry.js")) }))
         .route("/source-origin.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/source-origin.js")) }))

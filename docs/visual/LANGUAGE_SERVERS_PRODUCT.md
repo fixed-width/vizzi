@@ -73,11 +73,14 @@ local Gradle installation. A configured Gradle JVM may differ from the JDT LS JV
 
 ## C# with a managed server
 
-1. Pass `--csharp-ls` on the command line to enable managed definitions and references
-   for a trusted C# workspace. This selection authorizes the server to
-   load projects with MSBuild and restore packages when required. The server starts on
-   the first semantic lookup. Ordinary capture and browsing work without .NET tooling.
-2. Select a captured `.sln` or `.slnx` with `--csharp-solution`. Without a selector,
+1. Set `csharp-ls` in a trusted Vizzi configuration to select the managed server. The
+   first requested C# definition or reference lookup explains that MSBuild can restore
+   packages and run project code. Allow project loading to continue the lookup with the
+   server, or keep name-based navigation. Vizzi remembers either choice for this workspace.
+   The **Workspace** menu can reopen the decision. Browsing and automatic analysis use
+   captured source until project loading is allowed. `--csharp-ls` remains an explicit
+   opt-in for the current launch.
+2. Select a captured `.sln` or `.slnx` with `csharp-solution`. Without a selector,
    the only solution at the root takes precedence. Otherwise a sole captured solution
    is used. With multiple remaining choices the lookup asks for a selector. Without
    any solution, the server discovers captured `.csproj` files.

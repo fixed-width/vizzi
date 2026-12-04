@@ -42,6 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         editor_code,
         editor_connection,
         language_servers,
+        csharp_cli_opt_in,
         ..
     } = options;
     let mut directory = Directory::with_policy(
@@ -84,7 +85,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         None
     } else {
-        Some(Arc::new(vizzi::language_servers::Servers::new(
+        let servers = if csharp_cli_opt_in {
+            vizzi::language_servers::Servers::new
+        } else {
+            vizzi::language_servers::Servers::with_csharp_project_permission
+        };
+        Some(Arc::new(servers(
             directory.root().to_owned(),
             cache.join("semantic"),
             language_servers,

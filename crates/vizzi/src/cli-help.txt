@@ -65,9 +65,10 @@ Language servers (optional; disabled until configured):
       Enable JavaScript and TypeScript definitions and references using tsc 7 or newer.
   --csharp-ls EXECUTABLE
       Enable C# definitions and references with csharp-ls 0.29 or newer.
-      Use for trusted projects. The server may run MSBuild and restore packages.
+      Allow MSBuild project loading for this launch. Use for trusted projects.
+      To have Vizzi ask in the Call workspace, set csharp-ls in vizzi.toml.
   --csharp-solution PATH
-      Select a captured .sln or .slnx relative to --root. Requires --csharp-ls.
+      Select a captured .sln or .slnx relative to --root. Requires csharp-ls.
   --jdtls EXECUTABLE
       Enable Java definitions and references using the Eclipse JDT LS launcher.
   --java-source-root SCOPE

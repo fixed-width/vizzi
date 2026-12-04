@@ -82,7 +82,7 @@ export function createCallPreparation({
     const choice = await resolve({
       ...binding.invocation,
       lookup: true
-    }, signal, action.snapshot, binding.caller.source.path);
+    }, signal, action.snapshot, binding.caller);
     check(signal);
     if (read() !== model || model.stale || model.snapshot !== action.snapshot) throw new Error('Captured source changed while preparing call navigation');
     const caller = binding.caller,

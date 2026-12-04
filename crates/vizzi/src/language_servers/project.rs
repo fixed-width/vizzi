@@ -37,6 +37,10 @@ const DECOMPILED_USE_LIMIT: usize = 512;
 pub(super) trait Profile: Send + Sync {
     fn languages(&self) -> &'static [&'static str];
 
+    fn csharp_project_loading(&self) -> Option<&super::CSharpProjectLoading> {
+        None
+    }
+
     fn accepts(&self, language: &str) -> bool {
         self.languages().contains(&language)
     }
@@ -409,7 +413,16 @@ impl ProjectServer {
         } else {
             None
         };
-        let client = Client::configured(&self.executable, directory.path(), prepared.setup)?;
+        let client = if let Some(permission) = self.profile.csharp_project_loading() {
+            Client::configured_with_permit(
+                &self.executable,
+                directory.path(),
+                prepared.setup,
+                Some(|| permission.authorize_launch()),
+            )?
+        } else {
+            Client::configured(&self.executable, directory.path(), prepared.setup)?
+        };
         Ok(Workspace {
             directory,
             client,
@@ -697,6 +710,9 @@ impl ProjectServer {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(permission) = self.profile.csharp_project_loading() {
+            permission.require_allowed()?;
+        }
         let imported = state.imported;
         if imported
             && state

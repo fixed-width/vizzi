@@ -11,6 +11,8 @@ use vizzi_core::{
 };
 mod c_family;
 mod csharp;
+mod csharp_permission;
+pub use csharp_permission::CSharpProjectLoading;
 mod gradle;
 mod inputs;
 mod java;
@@ -36,7 +38,6 @@ pub struct Configuration {
     /// Optional TypeScript compiler executable with the native LSP.
     pub typescript_server: Option<PathBuf>,
     /// Optional csharp-ls executable for trusted C# projects.
-    #[serde(skip)]
     pub csharp_ls: Option<PathBuf>,
     /// Captured solution path relative to the source root.
     pub csharp_solution: Option<String>,
@@ -90,7 +91,7 @@ impl Configuration {
         }
         if let Some(solution) = &self.csharp_solution {
             if self.csharp_ls.is_none() {
-                return Err("--csharp-solution requires --csharp-ls".into());
+                return Err("csharp-solution requires a configured csharp-ls executable".into());
             }
             csharp::validate_solution(solution)?;
         }
@@ -113,18 +114,42 @@ impl Configuration {
 pub struct Servers {
     providers: BTreeMap<&'static str, Arc<dyn Provider>>,
     sources: Arc<Catalog>,
+    csharp_project_loading: Option<Arc<CSharpProjectLoading>>,
 }
 impl Servers {
-    /// Configures lazy server sessions over a captured workspace.
+    /// Configures lazy server sessions with an explicitly authorized C# launcher.
     pub fn new(
         root: PathBuf,
         cache: PathBuf,
         configuration: Configuration,
     ) -> Result<Self, String> {
+        Self::configure(root, cache, configuration, None)
+    }
+
+    /// Defers the configured C# launcher until workspace project loading is approved.
+    pub fn with_csharp_project_permission(
+        root: PathBuf,
+        cache: PathBuf,
+        mut configuration: Configuration,
+    ) -> Result<Self, String> {
+        let csharp_project_loading = configuration
+            .csharp_ls
+            .as_mut()
+            .map(|launcher| Arc::new(CSharpProjectLoading::new(&root, launcher)));
+        Self::configure(root, cache, configuration, csharp_project_loading)
+    }
+
+    fn configure(
+        root: PathBuf,
+        cache: PathBuf,
+        configuration: Configuration,
+        csharp_project_loading: Option<Arc<CSharpProjectLoading>>,
+    ) -> Result<Self, String> {
         configuration.validate()?;
         let mut servers = Self {
             sources: Arc::new(Catalog::new(cache.join("dependency-references.json"))),
             providers: BTreeMap::new(),
+            csharp_project_loading,
         };
         if let Some(connection) = configuration.vscode_connection {
             let provider: Arc<dyn Provider> = Arc::new(crate::editor_bridge::Bridge::new(
@@ -197,6 +222,7 @@ impl Servers {
                 executable,
                 csharp::CSharp {
                     solution: configuration.csharp_solution,
+                    permission: servers.csharp_project_loading.clone(),
                 },
             );
         }
@@ -230,6 +256,11 @@ impl Servers {
         }
     }
     fn provider(&self, language: &str) -> Result<&dyn Provider, String> {
+        if language == "csharp"
+            && let Some(permission) = &self.csharp_project_loading
+        {
+            permission.require_allowed()?;
+        }
         self.providers
             .get(language)
             .map(Arc::as_ref)
@@ -288,6 +319,9 @@ impl Provider for Servers {
     }
     fn dependencies(&self) -> Option<&Catalog> {
         Some(&self.sources)
+    }
+    fn csharp_project_loading(&self) -> Option<&CSharpProjectLoading> {
+        self.csharp_project_loading.as_deref()
     }
     fn supports_java_project_import(&self) -> bool {
         self.provider("java")

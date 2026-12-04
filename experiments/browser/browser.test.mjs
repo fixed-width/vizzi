@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildHost, browser, workspace, startHost, openWorkspace, paint } from "./support.mjs";
 
@@ -1153,6 +1153,117 @@ test("Java package cues group calls and track captured module descriptors withou
   } finally {
     await session?.close();
     await host?.close();
+    await fixture.close();
+  }
+});
+
+test("C# project loading asks on demand and remembers workspace permission", { skip: process.platform === "win32" }, async () => {
+  const fixture = await workspace({
+    files: {
+      "vizzi.toml": '[language-servers]\ncsharp-ls = "csharp-ls"\n',
+      "App.csproj": '<Project Sdk="Microsoft.NET.Sdk" />',
+      "Caller.cs": "class Caller { static int Run() => Service.Value(); }",
+      "Service.cs": "class Service { public static int Value() => 42; }",
+    },
+    sourceArguments: ["--config", "vizzi.toml"],
+  });
+  const marker = join(fixture.root, "..", "started"), settings = join(fixture.root, "..", "settings");
+  const primary = join(settings, "primary"), alternate = join(settings, "alternate");
+  for (const directory of [primary, alternate]) {
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "csharp-ls"), '#!/bin/sh\nprintf "%s\\n" started >> "$VIZZI_TEST_CSHARP_MARKER"\nexit 1\n', { mode: 0o700 });
+  }
+  fixture.env = { ...process.env, HOME: settings, XDG_CONFIG_HOME: settings, PATH: `${primary}:${process.env.PATH}`, VIZZI_TEST_CSHARP_MARKER: marker };
+  let live, session, peer, peerSession, differentLauncher;
+  try {
+    live = await startHost(fixture);
+    session = await openWorkspace(chromium, live);
+    const { page } = session;
+    await page.goto(live.url + "/workspace");
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    const status = async () => (await page.request.get(live.url + "/api/csharp-project")).json();
+    assert.equal(await status(), "undecided");
+    const withoutOrigin = await page.request.post(live.url + "/api/csharp-project", { data: { allow: true } });
+    assert.equal(withoutOrigin.status(), 400);
+
+    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByLabel("Find a function", { exact: true }).fill("Run");
+    await page.getByRole("button", { name: "Find functions", exact: true }).click();
+    await page.locator('[data-add-symbol][data-name="Run"]').click();
+    const caller = page.locator('[data-view][data-name="Run"]');
+    await caller.locator(".code-line").first().waitFor();
+    const { snapshot } = await (await page.request.get(live.url + "/api/status")).json();
+    const matrix = await page.request.get(live.url + "/api/dependency-matrix?snapshot=" + snapshot);
+    assert.equal((await matrix.json()).semantic_available, false);
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
+
+    const dialog = page.getByRole("dialog", { name: "Allow C# project loading?" });
+    assert.equal(await dialog.isVisible(), false);
+    const definition = caller.getByRole("button", { name: "Actions for Value", exact: true });
+    const target = page.locator('[data-view][data-name="Value"] .code-line').first();
+    await definition.click({ modifiers: ["Control"] });
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await target.waitFor();
+    assert.equal(await status(), "undecided");
+
+    await caller.getByRole("button", { name: "Actions for Run bubble", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Find references", exact: true }).click();
+    await dialog.waitFor();
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
+    await page.keyboard.press("Escape");
+    const stack = page.locator("[data-reference-stack]");
+    await stack.getByRole("status").filter({ hasText: "Name-based candidates" }).waitFor();
+    assert.equal(await status(), "undecided");
+
+    await page.getByRole("button", { name: "Fit workspace", exact: true }).click();
+    await caller.getByRole("button", { name: "Actions for Run bubble", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Find references", exact: true }).click();
+    const lookup = page.waitForResponse(response => new URL(response.url()).pathname === "/api/references");
+    await dialog.getByRole("button", { name: "Allow project loading", exact: true }).click();
+    await lookup;
+    await stack.getByRole("status").filter({ hasText: "Name-based candidates" }).waitFor();
+    assert.equal(await status(), "trusted");
+    assert.match(await readFile(marker, "utf8"), /started/);
+
+    differentLauncher = await startHost({ ...fixture, cache: join(fixture.cache, "alternate"), env: { ...fixture.env, PATH: `${alternate}:${process.env.PATH}` } });
+    assert.equal(await (await page.request.get(differentLauncher.url + "/api/csharp-project")).json(), "undecided");
+    await differentLauncher.close();
+
+    const port = Number(new URL(live.url).port);
+    await live.close();
+    live = await startHost(fixture, 4, port);
+    await page.reload();
+    assert.equal(await status(), "trusted");
+    peer = await startHost({ ...fixture, cache: join(fixture.cache, "peer") });
+    peerSession = await openWorkspace(chromium, peer);
+    assert.equal(await (await page.request.get(peer.url + "/api/csharp-project")).json(), "trusted");
+    await page.locator("#workspace-actions > summary").click();
+    await page.getByRole("button", { name: "C# project loading…", exact: true }).click();
+    await dialog.getByRole("button", { name: "Use basic navigation", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(async () => (await (await fetch("/api/csharp-project")).json()) === "defaults");
+    assert.equal(await (await page.request.get(peer.url + "/api/csharp-project")).json(), "defaults");
+    const peerSnapshot = (await (await page.request.get(peer.url + "/api/status")).json()).snapshot;
+    const peerMatrix = await page.request.get(peer.url + "/api/dependency-matrix?snapshot=" + peerSnapshot);
+    assert.equal((await peerMatrix.json()).semantic_available, false);
+
+    await live.close();
+    const starts = await readFile(marker, "utf8");
+    live = await startHost(fixture, 4, port);
+    await page.reload();
+    assert.equal(await status(), "defaults");
+    await definition.click({ modifiers: ["Control"] });
+    await target.waitFor();
+    assert.equal(await dialog.isVisible(), false);
+    assert.equal(await readFile(marker, "utf8"), starts);
+    assert.deepEqual(session.errors, []);
+  } finally {
+    await session?.close();
+    await peerSession?.close();
+    await peer?.close();
+    await differentLauncher?.close();
+    await live?.close();
     await fixture.close();
   }
 });

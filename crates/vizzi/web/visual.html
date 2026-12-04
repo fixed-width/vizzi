@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vizzi · Call workspace</title><script src="/theme-init.js"></script><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/visual.css"><link rel="stylesheet" href="/app-header.css"><link rel="stylesheet" href="/call-actions.css"></head>
 <body>
 <header data-app-view="calls"><div data-header-controls>
-<details id="workspace-actions" class="app-menu"><summary>Workspace</summary><div><button id="new-workspace" type="button">New task</button><button id="rename-task" type="button">Rename task</button><button id="show-task-shelf" type="button">Task shelf</button><button id="show-groups" type="button">Groups</button><button id="import-java-project" type="button" hidden>Import Java project</button></div></details>
+<details id="workspace-actions" class="app-menu"><summary>Workspace</summary><div><button id="new-workspace" type="button">New task</button><button id="rename-task" type="button">Rename task</button><button id="show-task-shelf" type="button">Task shelf</button><button id="show-groups" type="button">Groups</button><button id="import-java-project" type="button" hidden>Import Java project</button><button id="csharp-project-settings" type="button" hidden>C# project loading…</button></div></details>
 <span id="task-title">Untitled task</span>
 <button id="add-fragment" type="button">Add bubble</button><button id="fit-workspace" type="button">Fit workspace</button>
 <div class="zoom-controls"><button id="zoom-out" type="button" aria-label="Zoom out">−</button><span id="visual-zoom">100%</span><button id="zoom-in" type="button" aria-label="Zoom in">+</button></div>
@@ -15,6 +15,11 @@
 <label for="fragment-search">Find a function<input id="fragment-search" placeholder="Name or namespace, e.g. LufsMeter::process_sample" type="search" maxlength="256" autocomplete="off"></label>
 <label for="fragment-path">Source file path (optional)<input id="fragment-path" placeholder="Workspace-relative path, e.g. src/lib.rs" type="text" maxlength="4096" autocomplete="off" spellcheck="false"></label>
 <button type="submit">Find functions</button><p id="fragment-search-status" role="status"></p><div id="fragment-results"></div><button id="more-fragment-results" type="button" hidden>Next results</button>
+</form></dialog>
+<dialog id="csharp-project-dialog" aria-labelledby="csharp-project-title" aria-describedby="csharp-project-description"><form method="dialog">
+<h2 id="csharp-project-title">Allow C# project loading?</h2>
+<p id="csharp-project-description">For type-aware definitions and references, Vizzi uses MSBuild. It can restore NuGet packages and run project code with your permissions. Vizzi saves your choice for this workspace.</p>
+<div class="dialog-actions"><button value="basic" autofocus>Use basic navigation</button><button value="allow">Allow project loading</button></div>
 </form></dialog>
 <dialog id="revision-dialog" aria-labelledby="revision-title"><form id="revision-form">
 <h2 id="revision-title">Choose revision</h2>

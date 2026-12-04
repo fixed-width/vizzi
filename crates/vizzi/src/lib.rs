@@ -24,6 +24,8 @@ pub mod server;
 pub mod source;
 pub mod source_spool;
 pub mod syntax_cache;
+#[doc(hidden)]
+pub mod trust;
 
 #[cfg(feature = "qualification")]
 pub mod admission_probe;

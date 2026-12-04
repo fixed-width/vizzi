@@ -38,6 +38,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Configure `csharp-ls` in `vizzi.toml` and choose whether to allow MSBuild project
+  loading on your first C# lookup. Vizzi remembers the choice for your workspace.
 - Open the Dependency matrix with source evidence first and start available language
   servers automatically. Show progress and the percentage of selected positions checked.
 - Keep completed matrix pages and their reading positions when navigating. Reuse

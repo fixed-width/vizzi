@@ -705,6 +705,11 @@ impl StructureHost {
     pub fn definitions_available(&self) -> bool {
         self.definitions.is_some()
     }
+    pub(crate) fn csharp_project_loading(
+        &self,
+    ) -> Option<&crate::language_servers::CSharpProjectLoading> {
+        self.definitions.as_ref()?.csharp_project_loading()
+    }
     pub(crate) fn supports_java_project_import(&self) -> bool {
         self.definitions
             .as_ref()
