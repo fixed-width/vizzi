@@ -26,9 +26,11 @@ spot cycles in those observations and find the source behind an unexpected conne
    participate in cycles among the displayed items. A cycle between directory groups
    describes the grouped observations. It may involve different files in each group.
 4. Selecting a populated cell shows the direction, count, relationship kinds and a
-   bounded sample of source locations. Each entry names its source, target and written
-   reference. The reader can preview the source around the originating line while
-   its capture is retained, with syntax coloring and the shared **Code layout** setting.
+   bounded sample of source locations. The evidence panel is hidden until a cell is
+   selected. Closing it gives the matrix the full width and returns focus to the cell.
+   Each entry names its source, target and written reference. The reader can preview
+   the source around the originating line while its capture is retained, with syntax
+   coloring and the shared **Code layout** setting.
    The reader can open the location in Source browser when the matrix is current.
    Both actions bind the file, version and observation. Source browser
    opens inside the editor tab when embedded and in a separate tab otherwise.

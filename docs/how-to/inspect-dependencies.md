@@ -16,7 +16,8 @@ observed written references. A diagonal count shows matches within that file or 
 3. Select a count to see the relationship types and a sample of the source behind it.
    Use Left and Right to move between counts in reading order. Select a source
    location to preview the captured lines. **Open in Source browser** opens current
-   evidence in the editor tab when embedded or in a separate browser tab.
+   evidence in the editor tab when embedded or in a separate browser tab. Select
+   **Close** in the evidence panel to give the matrix the full width again.
 4. Check the **Incomplete coverage** notice above the grid for omissions and limits
    reached on this page. Open **Coverage details** for counts by language, including
    files captured for browsing such as READMEs and project manifests. Matches outside

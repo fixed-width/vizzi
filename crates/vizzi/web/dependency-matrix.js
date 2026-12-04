@@ -31,6 +31,10 @@ const previous = element('matrix-previous');
 const next = element('matrix-next');
 const region = element('matrix-scroll');
 const coverageDetails = element('matrix-coverage');
+const resultStatus = element('matrix-result-status');
+const noMatches = element('matrix-no-matches');
+const noFiles = 'This capture contains no files.';
+const evidencePanel = element('matrix-evidence');
 const evidenceHeading = element('evidence-heading');
 const evidenceStatus = element('evidence-status');
 const evidenceList = element('evidence-list');
@@ -545,11 +549,12 @@ function axisHeader(axis, direction, external = false) {
 
 function renderMatrix() {
   const { axes, external_columns: external = [], cells, total, offset } = shown.data;
+  noMatches.hidden = !axes.length || Boolean(cells.length);
   element('matrix-external').hidden = !external.length;
   const range = total ? (offset + 1) + '–' + (offset + axes.length) + ' of ' + total + ' items' : '0 items';
   element('matrix-range').textContent = shown.scope + ' · ' + range;
   if (!axes.length) {
-    region.replaceChildren(node('p', 'This capture contains no files.'));
+    region.replaceChildren(node('p', noFiles));
     return;
   }
   const rows = order.value === 'dependencies' ? shown.data.order : axes.map((_, index) => index);
@@ -601,6 +606,9 @@ function renderMatrix() {
         button.setAttribute('aria-pressed', 'true');
         selection = cell;
         renderEvidence();
+        const rightEdge = region.getBoundingClientRect().left + region.clientLeft + region.clientWidth;
+        const clipped = td.getBoundingClientRect().right - rightEdge;
+        if (clipped > 0) region.scrollLeft += Math.ceil(clipped);
       });
       button.addEventListener('keydown', event => {
         const move = {
@@ -646,15 +654,19 @@ function cellLabel(cell) {
     (cell.count === 1 ? ' reference' : ' references') + (cell.cycle ? ', observed cycle' : '');
 }
 
+function announceResult(message) {
+  if (resultStatus.textContent !== message) resultStatus.textContent = message;
+}
+
 function renderEvidence(expand) {
   previewRequest?.abort();
   previewRequest = undefined;
   expandedEvidence = undefined;
   evidenceList.replaceChildren();
-  evidenceHeading.textContent = 'Source evidence';
+  evidencePanel.hidden = !selection;
   if (!selection) {
-    evidenceStatus.textContent = shown.data.cells.length
-      ? 'Select a count to see the source behind it.' : 'No matches found between the displayed items.';
+    if (!shown.data.axes.length) announceResult(noFiles);
+    else announceResult(noMatches.hidden ? '' : noMatches.textContent);
     return;
   }
   evidenceHeading.textContent = shown.data.axes[selection.row].label + ' → ' +
@@ -663,6 +675,7 @@ function renderEvidence(expand) {
   evidenceStatus.textContent = 'Showing ' + selection.evidence.length + ' of ' + selection.count +
     (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +
     (selection.cycle ? '. Part of an observed cycle.' : '.');
+  announceResult(evidenceHeading.textContent + '. ' + evidenceStatus.textContent);
   for (const item of selection.evidence) {
     const entry = node('li');
     const open = node('button', item.source + ':' + item.line);
@@ -796,6 +809,17 @@ element('matrix-scope').addEventListener('submit', event => {
 up.addEventListener('click', () => browse(shown.scope.split('/').slice(0, -1).join('/') || '.'));
 previous.addEventListener('click', () => browse(shown.scope, shown.data.offset - shown.data.page_size));
 next.addEventListener('click', () => browse(shown.scope, shown.data.offset + shown.data.page_size));
+element('close-evidence').addEventListener('click', () => {
+  const button = region.querySelector('td button[aria-pressed="true"]');
+  selection = undefined;
+  button?.setAttribute('aria-pressed', 'false');
+  renderEvidence();
+  (button ?? region).focus();
+  if (request && !enriching) {
+    const { data, scope, stream } = shown;
+    if (pages.has(pageKey(data.snapshot, scope, data.offset, stream))) rememberShown();
+  }
+});
 order.addEventListener('change', () => {
   if (shown) renderMatrix();
 });
