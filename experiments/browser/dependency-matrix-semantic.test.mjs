@@ -46,6 +46,7 @@ try {
       'dense/A.cs': 'class A { ' + 'MissingType field; '.repeat(25) + '}',
       'dense/B.cs': 'class B { ' + 'MissingType field; '.repeat(24) + '}',
       'dense/C.cs': 'class C { MissingType field; }',
+      'empty/leaf.ts': 'export const leaf = 1;',
       'wide/Caller.cs': `class Caller { ${longType} field; }`,
       'wide/Target.cs': `class ${longType} {}`,
     },
@@ -193,7 +194,9 @@ try {
   await refresh.click();
   const updated = await replacement;
   assert.equal(updated.status(), 200);
-  assert.notEqual((await updated.json()).snapshot, currentSnapshot);
+  const updatedSnapshot = (await updated.json()).snapshot;
+  assert.notEqual(updatedSnapshot, currentSnapshot);
+  await page.getByText(`Captured source ${updatedSnapshot.slice(0, 8)}`, { exact: true }).waitFor();
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
@@ -211,6 +214,37 @@ try {
   assert.equal(wideCoverage.partial, 1);
   assert.equal(wideCoverage.semantic_position_limited, 0);
   assert.equal(wideCoverage.deferred, 0);
+
+  const completedRoot = matrixResponse('stream');
+  await go('.');
+  assert.equal((await completedRoot).status(), 200);
+  await originalCell.waitFor();
+  await go('empty');
+  await page.getByText('No language-server positions found on this page', { exact: true }).waitFor();
+  await host.close();
+  host = await startHost(input, 1);
+  const reopened = await chrome.newPage();
+  reopened.setDefaultTimeout(10000);
+  const scans = [];
+  reopened.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/dependency-matrix' && url.searchParams.has('stream')) scans.push(url);
+  });
+  await reopened.goto(host.url + '/dependency-matrix?offset=1');
+  await reopened.getByText(/^Saved scan · /).waitFor();
+  await reopened.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
+  assert.equal(scans.length, 0, 'restoring a completed page must not run a language server');
+  const fresh = reopened.waitForResponse(response => scans.some(url => url.href === response.url()));
+  await reopened.getByRole('button', { name: 'Refresh', exact: true }).click();
+  assert.equal((await fresh).status(), 200);
+  await reopened.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
+  assert.equal(await reopened.getByText(/^Saved scan · /).count(), 0);
+  const liveScans = scans.length;
+  await reopened.getByLabel('Directory', { exact: true }).fill('empty');
+  await reopened.getByRole('button', { name: 'Go', exact: true }).click();
+  await reopened.getByText('Saved scan · No language-server positions found on this page', { exact: true }).waitFor();
+  assert.equal(scans.length, liveScans);
+  await reopened.close();
 
   console.log('Semantic matrix: destination-only packages, configured roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
 } finally {

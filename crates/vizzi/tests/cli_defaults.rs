@@ -57,6 +57,36 @@ fn omitted_root_uses_the_process_current_directory() {
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_relative_launcher_under_a_non_utf8_config_directory_allows_startup() {
+    use std::{
+        ffi::OsStr,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+    let fixture = Fixture::new();
+    let directory = fixture
+        .directory
+        .path()
+        .join(OsStr::from_bytes(b"config-\xff"));
+    fs::create_dir_all(directory.join("bin")).unwrap();
+    symlink("/bin/sh", directory.join("bin/tsgo")).unwrap();
+    fs::write(
+        directory.join("vizzi.toml"),
+        "[language-servers]\ntypescript-server = './bin/tsgo'\n",
+    )
+    .unwrap();
+    fixture.status(
+        fixture
+            .command(&directory)
+            .args(["--config", "vizzi.toml", "--root"])
+            .arg(&fixture.source)
+            .arg("--cache")
+            .arg(fixture.directory.path().join("index")),
+        &fixture.source,
+    );
+}
+
 #[test]
 fn explicit_relative_root_and_cache_override_defaults() {
     let fixture = Fixture::new();

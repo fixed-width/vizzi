@@ -56,15 +56,6 @@ pub struct RepositoryAnswer {
     pub dependencies: Vec<RepositoryDependency>,
 }
 
-/// Stable project identity and the live context to attach to a restored answer.
-#[derive(PartialEq, Eq)]
-pub struct MatrixCacheContext {
-    /// Fingerprint of source, provider and all supported resolution inputs.
-    pub fingerprint: Arc<str>,
-    /// Verified identity of the current provider session.
-    pub session: String,
-}
-
 type PositionKey = (FileId, usize);
 const MATRIX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
 
@@ -254,15 +245,9 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// Verifies inputs for reuse across launches, stopping when cancelled.
-    /// A startup reporter permits a lazy start.
-    fn matrix_cache_context(
-        &self,
-        _snapshot: &Snapshot,
-        _cancelled: &dyn Fn() -> bool,
-        _start: Option<&dyn Fn(RepositoryPhase)>,
-    ) -> Option<MatrixCacheContext> {
-        None
+    /// Configured provider identity used to find a previously completed matrix scan.
+    fn matrix_configuration(&self) -> String {
+        std::any::type_name::<Self>().to_owned()
     }
 
     /// Finds semantic references to a captured declaration identifier.

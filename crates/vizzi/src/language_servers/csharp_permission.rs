@@ -73,7 +73,7 @@ fn lock(record: &Path) -> Result<File, String> {
     lock().map_err(|error| format!("Cannot lock C# project permission {path:?}: {error}"))
 }
 
-fn resolve_launcher(launcher: &Path) -> Result<PathBuf, String> {
+pub(super) fn resolve_launcher(launcher: &Path) -> Result<PathBuf, String> {
     let resolved = if matches!(
         launcher.components().next(),
         Some(std::path::Component::Normal(_))

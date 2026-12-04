@@ -20,9 +20,7 @@ use tower::ServiceExt;
 use vizzi::{
     application::Application,
     cache::Cache,
-    definitions::{
-        Answer, Location, MatrixCacheContext, Position, Provider, RepositoryAnswer, RepositoryPhase,
-    },
+    definitions::{Answer, Location, Position, Provider, RepositoryAnswer},
     engine::Engine,
     server::router,
     source::Directory,
@@ -306,7 +304,6 @@ struct AllDefinitions {
     context_checks: AtomicUsize,
     invalid_context_check: AtomicUsize,
     pause: Option<LookupPause>,
-    persistent: bool,
 }
 
 struct LookupPause {
@@ -315,6 +312,10 @@ struct LookupPause {
 }
 
 impl Provider for AllDefinitions {
+    fn matrix_configuration(&self) -> String {
+        self.context.load(Ordering::Relaxed).to_string()
+    }
+
     fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
         (document.path() != "target.ts").then_some(self)
     }
@@ -323,22 +324,6 @@ impl Provider for AllDefinitions {
         let check = self.context_checks.fetch_add(1, Ordering::Relaxed) + 1;
         (check != self.invalid_context_check.load(Ordering::Relaxed))
             .then(|| self.context.load(Ordering::Relaxed).to_string())
-    }
-
-    fn matrix_cache_context(
-        &self,
-        snapshot: &Snapshot,
-        cancelled: &dyn Fn() -> bool,
-        _: Option<&dyn Fn(RepositoryPhase)>,
-    ) -> Option<MatrixCacheContext> {
-        if !self.persistent || cancelled() {
-            return None;
-        }
-        let session = self.repository_context(snapshot)?;
-        Some(MatrixCacheContext {
-            fingerprint: session.as_str().into(),
-            session,
-        })
     }
 
     fn repository_definition(
@@ -386,55 +371,123 @@ impl Provider for AllDefinitions {
 }
 
 #[tokio::test]
-async fn a_reopened_matrix_reuses_only_answers_for_current_inputs() {
+async fn completed_pages_reopen_without_repeating_live_lookups() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let provider = Arc::new(AllDefinitions {
-        persistent: true,
-        ..Default::default()
-    });
-    let fetch =
-        |caller: &str, refresh: bool| {
-            let (app, snapshot) = matrix_application(
-                root.path(),
-                &cache.path().join("analysis"),
-                &[("app.ts", caller), ("target.ts", "export const value = 1;")],
-            );
-            app.set_matrix_cache_file(cache.path().join("matrix.json"))
+    let provider = Arc::new(AllDefinitions::default());
+    let fetch = |caller: &str, query: &str, enabled: bool| {
+        let (app, snapshot) = matrix_application(
+            root.path(),
+            &cache.path().join("analysis"),
+            &[
+                ("app.ts", caller),
+                ("app.js", "import './target.ts';"),
+                ("app.rs", "fn run() { value(); }"),
+                ("app.py", "from target import value\n"),
+                ("app.rb", "require_relative 'target'"),
+                ("app.c", "int run() { return value(); }"),
+                ("app.cpp", "int run() { return value(); }"),
+                ("App.java", "class App { Target field; }"),
+                ("App.cs", "class App { Target field; }"),
+                ("target.ts", "export const value = 1;"),
+                ("empty/leaf.ts", "export const leaf = 1;"),
+            ],
+        );
+        app.set_matrix_cache_file(cache.path().join("matrix.json"))
+            .unwrap();
+        let provider: Arc<dyn Provider> = provider.clone();
+        let query = query.to_owned();
+        async move {
+            let route = router(app);
+            let route = if enabled {
+                route.layer(Extension(provider))
+            } else {
+                route
+            };
+            let response = route
+                .oneshot(
+                    Request::get(format!(
+                        "/api/dependency-matrix?snapshot={snapshot}&{query}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+                )
+                .await
                 .unwrap();
-            let provider: Arc<dyn Provider> = provider.clone();
-            async move {
-                let response = router(app)
-                .layer(Extension(provider))
-                .oneshot(Request::get(format!(
-                    "/api/dependency-matrix?snapshot={snapshot}&stream=true&refresh={refresh}",
-                )).body(Body::empty()).unwrap())
-                .await.unwrap();
-                let body = response.into_body().collect().await.unwrap().to_bytes();
-                let event = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
-                let event: serde_json::Value = serde_json::from_str(event).unwrap();
-                assert!(event.get("matrix").is_some(), "{event}");
-                event["matrix"].clone()
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let text = std::str::from_utf8(&body).unwrap();
+            let data: serde_json::Value =
+                serde_json::from_str(text.lines().last().unwrap()).unwrap();
+            if query.contains("stream=true") {
+                data["matrix"].clone()
+            } else {
+                data
             }
-        };
+        }
+    };
     let caller = "import './target.ts';";
-    let cold = fetch(caller, false).await;
-    assert_eq!(cold["lookup_counts"]["checked"], 1);
-    assert_eq!(cold["lookup_counts"]["reused"], 0);
-    let reopened = fetch(caller, false).await;
-    assert_eq!(reopened["lookup_counts"]["reused"], 1);
+    let cold = fetch(caller, "stream=true", true).await;
+    let lookups = cold["lookup_counts"]["checked"].as_u64().unwrap() as usize;
+    let sources: std::collections::BTreeSet<_> = cold["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|cell| cell["evidence"].as_array().unwrap())
+        .filter(|evidence| evidence.get("semantic_context").is_some())
+        .filter_map(|evidence| evidence["source"].as_str())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            "App.cs", "App.java", "app.c", "app.cpp", "app.js", "app.py", "app.rb", "app.rs",
+            "app.ts"
+        ]
+        .into()
+    );
+    let reopened = fetch(caller, "source_only=true&resume=true", true).await;
+    assert_eq!(reopened["saved_scan"], true);
     assert_eq!(reopened["cells"], cold["cells"]);
     assert_eq!(reopened["coverage"], cold["coverage"]);
-    assert_eq!(fetch(caller, true).await["lookup_counts"]["reused"], 0);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), lookups);
+    for offset in [1, 5000] {
+        let reopened = fetch(
+            caller,
+            &format!("source_only=true&resume=true&offset={offset}"),
+            true,
+        )
+        .await;
+        assert_eq!(reopened["saved_scan"], true, "offset {offset}");
+        assert_eq!(reopened["offset"], 0);
+        assert_eq!(reopened["cells"], cold["cells"]);
+    }
 
+    for (text, query, enabled) in [
+        (caller, "source_only=true&resume=true", false),
+        (
+            "import './target.ts';\n// saved edit",
+            "source_only=true&resume=true",
+            true,
+        ),
+        (caller, "source_only=true&resume=true&refresh=true", true),
+    ] {
+        let source = fetch(text, query, enabled).await;
+        assert!(source.get("saved_scan").is_none());
+        assert!(source.get("lookup_counts").is_none());
+    }
+    let refreshed = fetch(caller, "stream=true&refresh=true", true).await;
+    assert_eq!(refreshed["lookup_counts"]["reused"], 0);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), lookups * 2);
     provider.context.fetch_add(1, Ordering::Relaxed);
-    assert_eq!(fetch(caller, false).await["lookup_counts"]["reused"], 0);
-    assert_eq!(fetch(caller, false).await["lookup_counts"]["reused"], 1);
-    assert_eq!(
-        fetch("import './target.ts';\n// saved edit", false).await["lookup_counts"]["reused"],
-        0
-    );
-    assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+    let reconfigured = fetch(caller, "source_only=true&resume=true", true).await;
+    assert!(reconfigured.get("saved_scan").is_none());
+
+    let completed = fetch(caller, "stream=true&scope=empty", true).await;
+    assert_eq!(completed["lookup_counts"]["checked"], 0);
+    assert_eq!(completed["lookup_counts"]["selected"], 0);
+    let reopened = fetch(caller, "source_only=true&resume=true&scope=empty", true).await;
+    assert_eq!(reopened["saved_scan"], true);
+    assert_eq!(reopened["coverage"], completed["coverage"]);
 }
 
 #[tokio::test]

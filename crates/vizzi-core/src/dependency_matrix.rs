@@ -14,7 +14,6 @@ mod cargo;
 mod references;
 mod scan;
 mod semantic;
-pub use references::ecmascript_paths_stay_in_capture;
 use references::{MAX_REFERENCES, Rules, TargetMatch};
 pub use scan::MatrixScans;
 use scan::{PageScan, ScanCache};
@@ -765,6 +764,16 @@ pub fn has_semantic_sources(
         .into_iter()
         .flatten()
         .any(|doc| semantic::LanguageRules::for_document(doc).is_some() && supports(doc)))
+}
+
+/// The build fingerprint of the matrix reference and projection rules.
+pub fn analysis_version() -> &'static str {
+    scan::scan_version()
+}
+
+/// The displayed offset after rounding to a whole page and clamping to the directory.
+pub fn page_offset(snapshot: &Snapshot, scope: &str, offset: usize) -> Result<usize, ModelError> {
+    Ok(page(snapshot, scope, offset)?.offset)
 }
 
 struct Page<'a> {

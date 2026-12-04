@@ -85,28 +85,28 @@ and a separate evidence inspector.
 ## Disk checkpoints
 
 The native host lazily loads a bounded, checksummed JSON file on the first matrix
-request. It checkpoints source scans and selected semantic positions when the
-cache changes. Each write atomically replaces the file. Written references use
-the grammar and source content key. Selected positions use the document version
-and local Cargo name set. Both also require the scanner and grammar build
-fingerprint. The portable projector retains the same cache bounds on restore.
+request. It checkpoints written references by grammar and source content key, and
+selected positions by document version and local Cargo name set. Both use the
+scanner and grammar build fingerprint. Each write atomically replaces the file.
 
-Semantic checkpoints store workspace positions and completed definition answers
-for one captured observation. Managed TypeScript is the first provider to supply
-a restart-stable fingerprint. It requires matching captured source, frozen
-project inputs, native executable contents, bundled declarations and server
-version. Vizzi verifies an explicitly configured TypeScript binary while leaving
-executable lookup to the normal launcher. Reuse requires source paths and compiler
-settings that keep resolution inside the capture. A restored answer attaches
-to the current provider session. The host rechecks that session and the current
-capture after writing the checkpoint and encoding the result.
-An explicit refresh clears the capture's saved answers and performs live lookups.
+Completed language-server scans use the same checkpoint for every provider. The
+host stores up to 24 completed pages and 8 MiB of page data for one source capture.
+The lookup uses the capture, directory, normalized page offset, provider
+configuration, and matrix analysis build. The provider configuration includes
+the active project mode. A page with zero eligible positions is a completed scan.
+A restored page shows the completed scan and its original evidence.
+It makes no requests to language servers. Source inspection still uses the exact
+captured file and version. An explicit refresh performs live lookups. Provider
+state outside the capture can change between scans, so the browser identifies restored
+results as saved. Position-level reuse within a host still checks the live provider
+session. The host stages the checkpoint and rechecks freshness before making a live
+result available on disk or to other requests.
 
 ## Validation
 
-Restart fixtures verify reuse for a verified provider, invalidation after source or
-provider changes, and fresh results when a launcher's backend changes. Fixtures
-also exercise cancellation during path admission and capture changes during a write.
+Restart fixtures verify that a mixed-language scan reopens without provider requests,
+source and configuration changes trigger new analysis, and explicit refresh runs
+live lookups. Fixtures also exercise cancellation and capture changes during a write.
 A separate release probe against the Vizzi checkout measured the root source
 projection after capture. The median of three requests with an empty matrix
 cache was 1.41 seconds, and the median across three restarts with that cache was

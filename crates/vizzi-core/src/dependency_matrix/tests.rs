@@ -64,42 +64,6 @@ fn a_scan_checkpoint_reuses_unchanged_files_and_resolves_them_against_the_new_ca
 }
 
 #[test]
-fn ecmascript_path_checks_admit_captured_parents_and_reject_external_inputs() {
-    for (text, expected) in [
-        ("import '../target.ts';", true),
-        ("import '../../target.ts';", false),
-        ("import '@alias/../target.ts';", false),
-        ("import '/target.ts';", false),
-        (r"import '\u002ftarget.ts';", false),
-        (r#"/// <reference path="../target.ts" />"#, false),
-    ] {
-        let source = snapshot(&[("app/entry.ts", "typescript", text)]);
-        let doc = source.file_by_path("app/entry.ts").unwrap();
-        assert_eq!(
-            ecmascript_paths_stay_in_capture(doc, text, &|| false),
-            expected,
-            "{text}"
-        );
-    }
-}
-
-#[test]
-fn ecmascript_path_check_stops_an_in_progress_parse() {
-    let text = "export const value = 1;\n".repeat(16_384);
-    let source = snapshot(&[("app.ts", "typescript", &text)]);
-    let doc = source.file_by_path("app.ts").unwrap();
-    let checks = Cell::new(0);
-    let cancelled = || {
-        let previous = checks.get();
-        checks.set(previous + 1);
-        previous == 1
-    };
-    assert!(!ecmascript_paths_stay_in_capture(doc, &text, &cancelled));
-    assert_eq!(checks.get(), 2);
-    assert!(ecmascript_paths_stay_in_capture(doc, &text, &|| false));
-}
-
-#[test]
 fn dependency_matrix_cancels_lexical_admission_before_parsing() {
     let source = snapshot(&[
         ("app.ts", "typescript", "import './target.ts';"),

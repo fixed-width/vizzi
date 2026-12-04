@@ -40,6 +40,54 @@ fn snapshot(files: &[(&str, &str, &str)]) -> Arc<Snapshot> {
 }
 
 #[test]
+fn a_shared_matrix_configuration_follows_the_connection_path_without_the_session_token() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let connection = cache.path().join("connection.json");
+    let configuration = |path| {
+        Servers::new(
+            root.path().into(),
+            cache.path().into(),
+            Configuration {
+                vscode_connection: Some(path),
+                ..Configuration::default()
+            },
+        )
+        .unwrap()
+        .matrix_configuration()
+    };
+    std::fs::write(&connection, "old port and token").unwrap();
+    let first = configuration(connection.clone());
+    std::fs::write(&connection, "new port and token").unwrap();
+    assert_eq!(configuration(connection), first);
+    assert_ne!(configuration(cache.path().join("different.json")), first);
+}
+
+#[cfg(unix)]
+#[test]
+fn distinct_native_launcher_paths_have_distinct_matrix_configurations() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let configuration = |native: &[u8]| {
+        Servers::new(
+            root.path().into(),
+            cache.path().into(),
+            Configuration {
+                typescript_server: Some(root.path().join(OsStr::from_bytes(native))),
+                ..Configuration::default()
+            },
+        )
+        .unwrap()
+        .matrix_configuration()
+    };
+    assert_ne!(
+        configuration(b"launcher-\xfe"),
+        configuration(b"launcher-\xff")
+    );
+}
+
+#[test]
 fn configuration_is_lazy_and_unconfigured_languages_do_not_use_another_server() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

@@ -3,7 +3,11 @@ use crate::{
     definitions::{Answer, Provider, RepositoryAnswer},
     dependency_sources::Catalog,
 };
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use vizzi_core::{
     analysis::ECMASCRIPT_LANGUAGES,
     model::{Document, Snapshot},
@@ -108,6 +112,70 @@ impl Configuration {
             && self.csharp_ls.is_none()
             && self.jdtls.is_none()
     }
+
+    fn matrix_configuration(&self) -> String {
+        let mut hash = blake3::Hasher::new();
+        let connection = self
+            .vscode_connection
+            .as_ref()
+            .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()));
+        hash_path(&mut hash, connection.as_deref());
+        for executable in [
+            &self.rust_analyzer,
+            &self.pyright,
+            &self.clangd,
+            &self.ruby_lsp,
+            &self.typescript_server,
+            &self.csharp_ls,
+            &self.jdtls,
+            &self.python_path,
+        ] {
+            let configured = executable.as_deref();
+            hash_path(&mut hash, configured);
+            let resolved =
+                configured.and_then(|path| csharp_permission::resolve_launcher(path).ok());
+            hash_path(&mut hash, resolved.as_deref());
+            if let Some(metadata) = resolved.and_then(|path| path.metadata().ok()) {
+                hash.update(&[1]);
+                hash.update(&metadata.len().to_le_bytes());
+                hash_bytes(
+                    &mut hash,
+                    format!("{:?}", metadata.modified().ok()).as_bytes(),
+                );
+            } else {
+                hash.update(&[0]);
+            }
+        }
+        hash_path(&mut hash, self.compilation_database.as_deref());
+        hash_bytes(
+            &mut hash,
+            self.csharp_solution
+                .as_deref()
+                .unwrap_or_default()
+                .as_bytes(),
+        );
+        hash.update(&(self.java_source_roots.len() as u64).to_le_bytes());
+        for root in &self.java_source_roots {
+            hash_bytes(&mut hash, root.as_bytes());
+        }
+        hash.update(&(self.java_libraries.len() as u64).to_le_bytes());
+        for library in &self.java_libraries {
+            hash_path(&mut hash, Some(library));
+        }
+        hash.finalize().to_hex().to_string()
+    }
+}
+
+fn hash_bytes(hash: &mut blake3::Hasher, bytes: &[u8]) {
+    hash.update(&(bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+fn hash_path(hash: &mut blake3::Hasher, path: Option<&Path>) {
+    hash.update(&[u8::from(path.is_some())]);
+    if let Some(path) = path {
+        hash_bytes(hash, path.as_os_str().as_encoded_bytes());
+    }
 }
 
 /// Providers selected by source language, including dependency captures.
@@ -115,6 +183,7 @@ pub struct Servers {
     providers: BTreeMap<&'static str, Arc<dyn Provider>>,
     sources: Arc<Catalog>,
     csharp_project_loading: Option<Arc<CSharpProjectLoading>>,
+    matrix_configuration: String,
 }
 impl Servers {
     /// Configures lazy server sessions with an explicitly authorized C# launcher.
@@ -146,10 +215,12 @@ impl Servers {
         csharp_project_loading: Option<Arc<CSharpProjectLoading>>,
     ) -> Result<Self, String> {
         configuration.validate()?;
+        let matrix_configuration = configuration.matrix_configuration();
         let mut servers = Self {
             sources: Arc::new(Catalog::new(cache.join("dependency-references.json"))),
             providers: BTreeMap::new(),
             csharp_project_loading,
+            matrix_configuration,
         };
         if let Some(connection) = configuration.vscode_connection {
             let provider: Arc<dyn Provider> = Arc::new(crate::editor_bridge::Bridge::new(
@@ -268,6 +339,21 @@ impl Servers {
     }
 }
 impl Provider for Servers {
+    fn matrix_configuration(&self) -> String {
+        let mut hash = blake3::Hasher::new();
+        hash_bytes(&mut hash, self.matrix_configuration.as_bytes());
+        for language in self.providers.keys() {
+            hash_bytes(&mut hash, language.as_bytes());
+            if let Ok(provider) = self.provider(language) {
+                hash.update(&[1]);
+                hash_bytes(&mut hash, provider.matrix_configuration().as_bytes());
+            } else {
+                hash.update(&[0]);
+            }
+        }
+        hash.finalize().to_hex().to_string()
+    }
+
     fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
         let language = document.classification().assigned_language()?;
         self.provider(language).ok()?.repository_provider(document)
