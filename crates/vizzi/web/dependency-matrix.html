@@ -31,6 +31,7 @@
     <label>Order <select id="matrix-order"><option value="path">By path</option><option value="dependencies">By dependency</option></select></label>
   </div>
   <p id="matrix-error" role="alert" hidden></p>
+  <div id="matrix-result-status" role="status"></div>
   <div class="matrix-layout" id="matrix-view" hidden>
     <section class="matrix-panel" aria-label="Matrix and coverage">
       <div class="matrix-analysis" id="matrix-analysis" hidden>
@@ -41,6 +42,7 @@
       </div>
       <div class="matrix-legend">
         <span id="matrix-range"></span>
+        <span id="matrix-no-matches" hidden>No matches found between the displayed items.</span>
         <span id="matrix-external" hidden>External dependencies appear at the right</span>
         <span><span class="legend-cycle" aria-hidden="true"></span> Observed cycle</span>
       </div>
@@ -64,9 +66,12 @@
         <button type="button" id="matrix-next" disabled>Next</button>
       </nav>
     </section>
-    <aside class="matrix-evidence" aria-labelledby="evidence-heading">
-      <h2 id="evidence-heading" tabindex="-1">Source evidence</h2>
-      <p id="evidence-status" role="status">Select a count to see the source behind it.</p>
+    <aside class="matrix-evidence" id="matrix-evidence" aria-labelledby="evidence-heading" hidden>
+      <div class="evidence-header">
+        <h2 id="evidence-heading" tabindex="-1">Source evidence</h2>
+        <button id="close-evidence" type="button" aria-label="Close source evidence">Close</button>
+      </div>
+      <p id="evidence-status"></p>
       <ol id="evidence-list"></ol>
     </aside>
   </div>

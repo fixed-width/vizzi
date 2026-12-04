@@ -51,6 +51,8 @@ remains in Git and the project documentation.
 - Use `--state-file` or the TOML key `state-file` to set where Vizzi saves native
   application state. The previous `investigation-file` spelling remains an alias.
 - Color and smart-wrap Dependency matrix source previews using the shared **Code layout** setting.
+- Give the Dependency matrix the full width until a count is selected. Close source
+  evidence to reclaim that space.
 - Flag incomplete Dependency matrix coverage above the grid and show which scan or lookup limits were reached.
 - Reuse written dependency references from unchanged files when drilling down or refreshing the matrix.
 - Stop dependency matrix scans sooner when the reader moves to another directory or page.

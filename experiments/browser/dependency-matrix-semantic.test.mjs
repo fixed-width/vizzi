@@ -86,7 +86,9 @@ try {
   assert.equal(source.lookup_counts, undefined);
   assert.deepEqual(source.external_columns, []);
   await page.getByText('Starting TypeScript language server', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'web → web, 1 reference', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'web → web, 1 reference', exact: true }).click();
+  const closeEvidence = page.getByRole('button', { name: 'Close source evidence' });
+  await closeEvidence.click();
   await writeFile(join(tools, 'release-initialize'), '');
   const data = await readStream((await initialEnrichment).url());
   assert.equal(data.snapshot, source.snapshot);
@@ -115,6 +117,7 @@ try {
   assert.equal(data.order.includes(packageColumn), false);
   const matrixTable = page.getByRole('table', { name: 'References from row to column' });
   await matrixTable.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).waitFor();
+  assert.equal(await closeEvidence.isVisible(), false);
   assert.equal(await matrixTable.getByRole('rowheader', { name: /widget/ }).count(), 0);
   await matrixTable.getByRole('button', { name: 'web → widget 1.2.3, 2 references' }).click();
   await page.locator('#evidence-list').getByText('Target file: index.d.ts', { exact: true }).first().waitFor();
@@ -134,6 +137,7 @@ try {
   await originalCell.waitFor();
   assert.equal(await originalCell.getAttribute('aria-pressed'), 'true');
   assert.equal(pageRequests.length, beforeReturning, 'returning to a resolved directory should issue no scan');
+  await closeEvidence.click();
 
   await go('lexical');
   await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
@@ -141,6 +145,7 @@ try {
   await page.getByRole('button', { name: 'entry.rb → target.rb, 1 reference', exact: true }).waitFor();
   await go('.');
   await originalCell.waitFor();
+  assert.equal(await closeEvidence.isVisible(), false);
   assert.equal(pageRequests.length, beforeReturning, 'reload should retain other resolved directories');
 
   await writeFile(join(tools, 'enable'), '');
@@ -204,7 +209,7 @@ try {
   await page.getByText('49 of 49 selected positions checked (100%)').waitFor();
   await coverageNotice.getByText(/language-server position cap per file \(1 file\)/i).waitFor();
   assert.equal(await coverageNotice.getByText(/deferred lookup|lookup cap per language/i).count(), 0);
-  await page.getByText('No matches found between the displayed items.', { exact: true }).waitFor();
+  await page.locator('#matrix-no-matches').waitFor();
 
   const wide = matrixResponse('stream');
   await go('wide');

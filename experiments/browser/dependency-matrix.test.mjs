@@ -17,6 +17,7 @@ const input = await workspace({ files: {
     'other/row-' + String(index).padStart(2, '0') + '.py', '',
   ])),
   'zeta/dep.js': "import '../bridge/client.ts';\n",
+  'samples00/edge.ts': "import '../samples20/empty.py';\n",
   'samples00/repeated.ts': "import './empty.py';\n".repeat(129),
   'samples00/oversized.ts': ' '.repeat(256 * 1024 + 1),
   'samples29/README.md': '# Browseable documentation\n',
@@ -52,6 +53,11 @@ try {
   const towardNative = grid.getByRole('button', { name: 'bridge → native, 1 reference, observed cycle' });
   const towardBridge = grid.getByRole('button', { name: 'native → bridge, 1 reference, observed cycle' });
   await towardNative.waitFor();
+  const scroll = page.getByRole('region', { name: 'Scrollable dependency matrix' });
+  const evidence = page.locator('.matrix-evidence');
+  const closeEvidence = page.getByRole('button', { name: 'Close source evidence' });
+  assert.equal(await evidence.isVisible(), false, 'the matrix should start with the evidence panel hidden');
+  const fullWidth = (await scroll.boundingBox()).width;
   assert.equal(startRequests, 2);
   const coverageStatus = page.locator('#matrix-coverage-status');
   const coverageNotice = coverageStatus.getByText('Incomplete coverage', { exact: true });
@@ -60,11 +66,34 @@ try {
   assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), null);
   const fileLinks = grid.getByRole('link', { name: / in Source browser$/ });
   assert.equal(await fileLinks.count(), 0);
+  const edgeCount = grid.getByRole('button', { name: 'samples00 → samples20, 1 reference', exact: true });
+  const focusedCountInView = () => edgeCount.evaluate(button => {
+    const region = button.closest('.matrix-scroll');
+    return document.activeElement === button &&
+      button.getBoundingClientRect().right <= region.getBoundingClientRect().left + region.clientWidth;
+  });
+  const resultStatus = page.getByRole('status').and(page.locator('#matrix-result-status'));
+  const liveRegionBeforeSelection = await resultStatus.count();
+  await edgeCount.focus();
+  assert.ok(await focusedCountInView(), 'the edge count should start in view');
+  await page.keyboard.press('Enter');
+  assert.ok(await focusedCountInView(), 'the focused count should stay in view when evidence opens');
+  assert.equal(liveRegionBeforeSelection, 1, 'the result live region should be mounted before evidence opens');
+  assert.match(await resultStatus.textContent(), /samples00 → samples20.*Showing 1 of 1 reference/);
+  await closeEvidence.click();
+  assert.equal(await resultStatus.textContent(), '');
   await towardNative.focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await towardBridge.evaluate(button => button === document.activeElement), true);
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'native → bridge' }).waitFor();
+  assert.ok((await scroll.boundingBox()).width < fullWidth, 'opening evidence should make room for the panel');
+  await closeEvidence.press('Enter');
+  assert.equal(await evidence.isVisible(), false, 'closing evidence should hide the panel');
+  assert.equal((await scroll.boundingBox()).width, fullWidth, 'closing evidence should restore the matrix width');
+  assert.equal(await towardBridge.getAttribute('aria-pressed'), 'false');
+  assert.ok(await towardBridge.evaluate(button => button === document.activeElement), 'closing evidence should return focus to the cell');
+  await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'native/plugin.c:1' }).click();
   const excerpt = page.getByLabel('Captured source excerpt');
   const reference = excerpt.locator('.reference-line');
@@ -140,7 +169,6 @@ try {
 
   await page.getByLabel('Order').selectOption('dependencies');
   assert.equal(await towardNative.getAttribute('aria-pressed'), 'true');
-  const scroll = page.getByRole('region', { name: 'Scrollable dependency matrix' });
   const position = await scroll.evaluate(region => {
     region.scrollTo(280, 90);
     return [region.scrollLeft, region.scrollTop];
@@ -163,7 +191,18 @@ try {
   assert.deepEqual(await scroll.evaluate(region => [region.scrollLeft, region.scrollTop]), position);
 
   const pages = page.getByRole('navigation', { name: 'Matrix pages' });
+  const nextPage = Promise.withResolvers();
+  await page.route('**/api/dependency-matrix?*', async route => {
+    await nextPage.promise;
+    await route.continue();
+  }, { times: 1 });
   await pages.getByRole('button', { name: 'Next' }).click();
+  try {
+    assert.equal(await scroll.getAttribute('aria-busy'), 'true');
+    await closeEvidence.click();
+  } finally {
+    nextPage.resolve();
+  }
   const secondPage = page.getByText('. · 33–34 of 34 items', { exact: true });
   await secondPage.waitFor();
   await leaveMatrix();
@@ -182,10 +221,15 @@ try {
   }
   await pages.getByRole('button', { name: 'Previous' }).click();
   await towardNative.waitFor();
+  assert.equal(await towardNative.getAttribute('aria-pressed'), 'false', 'dismissal during a load should be retained');
+  assert.equal(await evidence.isVisible(), false);
 
   await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge', exact: true }).click();
   await page.getByText('bridge · 1–2 of 2 items', { exact: true }).waitFor();
-  await page.getByText('No matches found between the displayed items.', { exact: true }).waitFor();
+  const noMatches = page.locator('#matrix-no-matches');
+  await noMatches.waitFor();
+  assert.equal(await resultStatus.textContent(), await noMatches.textContent());
+  assert.equal(await evidence.isVisible(), false);
   assert.equal(await grid.getByRole('columnheader').getByText('client.ts', { exact: true }).count(), 1);
   assert.equal(await grid.getByRole('rowheader').getByRole('link').count(), 2);
   assert.equal(await grid.getByRole('columnheader').getByRole('link').count(), 0);
@@ -257,7 +301,10 @@ try {
   if (process.env.VIZZI_MATRIX_SCREENSHOT) {
     await page.setViewportSize({ width: 1260, height: 850 });
     await page.screenshot({ path: process.env.VIZZI_MATRIX_SCREENSHOT });
+    await page.setViewportSize({ width: 375, height: 760 });
   }
+  await closeEvidence.click();
+  assert.equal(await evidence.isVisible(), false);
   const beforeDirectLink = matrixRequests;
   await page.goto(host.url + '/dependency-matrix?scope=bridge');
   await fileLink.waitFor();
