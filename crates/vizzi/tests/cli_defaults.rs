@@ -2,8 +2,9 @@
 use serde_json::Value;
 use std::{
     fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 struct Fixture {
@@ -120,6 +121,7 @@ fn help_describes_optional_paths_without_creating_cache_data() {
     assert!(text.contains("[--root DIR]"));
     assert!(text.contains("[--cache DIR]"));
     assert!(text.contains("--state-file FILE"));
+    assert!(text.contains("--matrix-cache-file FILE"));
     assert!(text.contains("--version"));
     assert!(text.contains("current directory"));
     let (_, language_options) = text.split_once("--ruby-lsp EXECUTABLE").unwrap();
@@ -130,6 +132,91 @@ fn help_describes_optional_paths_without_creating_cache_data() {
     assert!(ruby.contains("Uses local gems"));
     assert!(!typescript.contains("gems"));
     assert!(!fixture.directory.path().join("system-cache").exists());
+}
+
+#[test]
+fn a_matrix_request_writes_the_configured_cache_file() {
+    let fixture = Fixture::new();
+    let base = fixture.directory.path();
+    fs::write(
+        fixture.source.join("example.py"),
+        "from .target import value\n",
+    )
+    .unwrap();
+    fs::write(fixture.source.join("target.py"), "value = 1\n").unwrap();
+    let config = base.join("launch/settings.toml");
+    fs::create_dir(config.parent().unwrap()).unwrap();
+    fs::write(
+        &config,
+        "root = '../source'\ncache = '../index'\nmatrix-cache-file = 'matrix.json'\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+            .current_dir(base)
+            .args(["--stdio", "--workers", "1", "--config"])
+            .arg(&config)
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut request = |uri: &str| {
+            writeln!(input, "{}", serde_json::json!({"id": 1, "uri": uri})).unwrap();
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["status"], 200, "{reply}");
+            serde_json::from_str::<Value>(reply["body"].as_str().unwrap()).unwrap()
+        };
+        let status = request("/api/status");
+        let snapshot = status["snapshot"].as_str().unwrap();
+        request(&format!("/api/dependency-matrix?snapshot={snapshot}"));
+        drop(input);
+        assert!(child.wait().unwrap().success());
+    };
+    run(&[]);
+    assert!(base.join("launch/matrix.json").is_file());
+    run(&["--matrix-cache-file", "override.json"]);
+    assert!(base.join("override.json").is_file());
+    let override_path = base.join("override.json");
+    let valid = fs::read_to_string(&override_path).unwrap();
+    fs::write(&override_path, &valid[..valid.len() / 2]).unwrap();
+    run(&["--matrix-cache-file", "override.json"]);
+    assert_eq!(fs::read_to_string(&override_path).unwrap(), valid);
+
+    let other_path = base.join("other.json");
+    fs::write(&other_path, "{}").unwrap();
+    run(&["--matrix-cache-file", "other.json"]);
+    assert_eq!(fs::read_to_string(other_path).unwrap(), "{}");
+
+    fs::write(&config, "root = '../source'\ncache = '../index'\n").unwrap();
+    run(&[]);
+    assert!(base.join("index/dependency-matrix.json").is_file());
+}
+
+#[test]
+fn matrix_cache_rejects_source_and_state_paths() {
+    let fixture = Fixture::new();
+    let base = fixture.directory.path();
+    for (file, expected) in [
+        (fixture.source.join("matrix.json"), "must be outside"),
+        (base.join("state.json"), "must use separate paths"),
+    ] {
+        let output = fixture
+            .command(&fixture.source)
+            .arg("--matrix-cache-file")
+            .arg(file)
+            .arg("--state-file")
+            .arg(base.join("state.json"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[test]

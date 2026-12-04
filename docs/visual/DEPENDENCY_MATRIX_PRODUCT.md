@@ -89,3 +89,15 @@ spot cycles in those observations and find the source behind an unexpected conne
 16. A unique external destination takes precedence over lexical evidence at the same
     position. Unknown origins, competing destinations and destinations outside the
     external column allowance remain visible in Coverage.
+
+## Restarting Vizzi
+
+17. Vizzi saves completed written-reference scans in the workspace cache. On restart,
+    it reuses scans for unchanged files and builds the grid from the new capture.
+18. Vizzi also reuses completed language-server answers when it can verify the same
+    source, project inputs and provider across restarts. Missing, outdated and
+    unreadable entries are recomputed. **Refresh to latest** runs fresh language-server
+    lookups.
+19. The default file is `dependency-matrix.json` in the workspace cache. Use
+    `--matrix-cache-file FILE` or `matrix-cache-file` in TOML to select a path outside
+    the source root.

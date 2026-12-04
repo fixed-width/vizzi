@@ -20,6 +20,7 @@ and launch examples without starting the server or creating cache data.
 | `--config FILE` | Nearest eligible `vizzi.toml` through the Git checkout root | Select a TOML file for this launch. CLI values override file values. Source-rule lists append. See [configuration files](configuration.md). |
 | `--root DIR` | Current directory | Directory to inspect, without searching parent directories for a repository. Git review uses a repository root; Rust semantic navigation uses a Cargo project/workspace. |
 | `--cache DIR` | Platform user cache, scoped to the source root | Override the cache directory. Must be outside the inspected root, including through symlinks. See [cache locations](storage.md#cache-location). |
+| `--matrix-cache-file FILE` | `dependency-matrix.json` in the workspace cache | Override where Vizzi caches Dependency matrix scans across restarts. The file must be outside the source root. See [matrix cache](storage.md#dependency-matrix-cache). |
 | `--state-file FILE` | Session memory | Persist native application state, including saved locations, notes and reader connections. The file must be outside the source root and the analysis cache. See [storage and persistence](storage.md). |
 | `--workers N` | `4` | Shared analysis worker count, from 1 to 32. User guides use 1. |
 | `--port N` | `7474` | Local HTTP port. `0` requests an available port; its address can change between runs. |
@@ -39,7 +40,8 @@ and launch examples without starting the server or creating cache data.
 | `--help`, `-h` | — | Print usage and exit. |
 | `--version` | — | Print the build version and exit. |
 
-Relative root, cache and state file overrides resolve against the process's current directory.
+Relative root, cache, matrix cache file and state file overrides resolve against the
+process's current directory.
 Paths supplied by a config file resolve against its directory; source scopes still use
 the selected root. `--help` and `--version` exit before opening the config file.
 `--investigation-file` remains an alias for `--state-file`.

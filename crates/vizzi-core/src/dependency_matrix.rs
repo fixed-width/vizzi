@@ -4,7 +4,7 @@ use crate::{
     model::{Document, DocumentVersion, FileId, ModelError, Snapshot, SnapshotId},
     policy::{Classification, SourceOnlyReason},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +14,9 @@ mod cargo;
 mod references;
 mod scan;
 mod semantic;
+pub use references::ecmascript_paths_stay_in_capture;
 use references::{MAX_REFERENCES, Rules, TargetMatch};
+pub use scan::MatrixScans;
 use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
@@ -26,7 +28,7 @@ const CELL_SAMPLES: usize = 12;
 const EXTRA_SAMPLES: usize = 1024;
 
 /// Relationship admitted as a written reference.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Quoted C-family include.
@@ -297,6 +299,16 @@ pub struct MatrixProjector {
 }
 
 impl MatrixProjector {
+    /// Restores compatible scans before projecting pages on a newly opened workspace.
+    pub fn restore_scans(&self, scans: MatrixScans) {
+        self.scans.restore(scans);
+    }
+
+    /// Exports the bounded scan cache if it has changed since the last checkpoint.
+    pub fn take_scan_checkpoint(&self) -> Option<MatrixScans> {
+        self.scans.checkpoint()
+    }
+
     /// Projects a page from an immutable observation.
     pub fn project<'a>(
         &self,

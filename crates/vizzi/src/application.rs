@@ -5,8 +5,9 @@ use crate::{
     engine::Refresh,
 };
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex, MutexGuard,
+    Arc, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 use vizzi_core::{
@@ -47,6 +48,7 @@ pub struct Application {
     changes: Changes,
     search: SourceSearch,
     matrix: MatrixProjector,
+    matrix_cache: OnceLock<crate::matrix_cache::MatrixCache>,
     matrix_answers: crate::definitions::MatrixAnswers,
 }
 /// A small status response; polling never reads source or runs analysis.
@@ -105,6 +107,7 @@ impl Application {
             changes,
             search: SourceSearch::default(),
             matrix: MatrixProjector::default(),
+            matrix_cache: OnceLock::new(),
             matrix_answers: crate::definitions::MatrixAnswers::default(),
         })
     }
@@ -138,6 +141,17 @@ impl Application {
     }
     pub(crate) fn dependency_matrix(&self) -> &MatrixProjector {
         &self.matrix
+    }
+
+    /// Sets the optional native cache path before serving matrix requests.
+    pub fn set_matrix_cache_file(&self, path: PathBuf) -> Result<(), &'static str> {
+        self.matrix_cache
+            .set(crate::matrix_cache::MatrixCache::new(path))
+            .map_err(|_| "Matrix cache file is already configured")
+    }
+
+    pub(crate) fn matrix_cache(&self) -> Option<&crate::matrix_cache::MatrixCache> {
+        self.matrix_cache.get()
     }
 
     pub(crate) fn matrix_answers(&self) -> &crate::definitions::MatrixAnswers {

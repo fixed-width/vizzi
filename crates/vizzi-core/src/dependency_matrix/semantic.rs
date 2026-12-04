@@ -6,6 +6,7 @@ use crate::{
     model::{ContentId, Document, Snapshot},
     syntax::Checkpoints,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Range,
@@ -211,14 +212,15 @@ impl LanguageRules {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct FileSites {
-    sites: Vec<Site>,
+    pub(super) sites: Vec<Site>,
     partial: bool,
     position_limited: bool,
     span_limited: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Site {
     pub(super) byte: usize,
     pub(super) span: Range<usize>,

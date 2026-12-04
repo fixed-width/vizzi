@@ -4,10 +4,14 @@ use super::{
     semantic::FileSites,
 };
 use crate::model::{ContentId, Document, DocumentVersion, Snapshot};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
     ops::ControlFlow,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tree_sitter::{Language, ParseOptions, ParseState, Parser, Tree};
 
@@ -19,6 +23,7 @@ type Key = (Rules, ContentId);
 pub(super) struct ScanCache {
     state: Mutex<CacheState>,
     site_cache: Mutex<SiteCache>,
+    dirty: AtomicBool,
     #[cfg(test)]
     pub(super) parses: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -32,7 +37,81 @@ struct CacheState {
     bytes: usize,
 }
 
+type SiteKey = (DocumentVersion, ContentId);
+
+/// A portable checkpoint of the Dependency matrix's bounded source scans.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MatrixScans {
+    version: String,
+    references: Vec<(Key, Arc<WrittenReferences>)>,
+    sites: Vec<(SiteKey, Arc<FileSites>)>,
+}
+
+fn scan_version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| {
+        let mut hash = blake3::Hasher::new();
+        for input in [
+            include_bytes!("../../../../Cargo.lock").as_slice(),
+            include_bytes!("../dependency_matrix.rs").as_slice(),
+            include_bytes!("references.rs").as_slice(),
+            include_bytes!("semantic.rs").as_slice(),
+            include_bytes!("scan.rs").as_slice(),
+        ] {
+            hash.update(input);
+        }
+        hash.finalize().to_hex().to_string()
+    })
+}
+
 impl ScanCache {
+    pub(super) fn restore(&self, scans: MatrixScans) {
+        if scans.version != scan_version() {
+            return;
+        }
+        if let Ok(mut state) = self.state.lock()
+            && state.scans.is_empty()
+        {
+            for (key, written) in scans.references.into_iter().take(CACHE_FILES) {
+                if written.items.len() <= super::MAX_REFERENCES {
+                    state.insert(key, written);
+                }
+            }
+        }
+        if let Ok(mut cache) = self.site_cache.lock()
+            && cache.files.is_empty()
+        {
+            for (key, sites) in scans.sites.into_iter().take(CACHE_FILES) {
+                if sites.sites.len() <= super::semantic::PER_FILE && !cache.files.contains_key(&key)
+                {
+                    cache.oldest.push_back(key.clone());
+                    cache.files.insert(key, sites);
+                }
+            }
+        }
+    }
+
+    pub(super) fn checkpoint(&self) -> Option<MatrixScans> {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        let state = self.state.lock().ok()?;
+        let sites = self.site_cache.lock().ok()?;
+        Some(MatrixScans {
+            version: scan_version().to_owned(),
+            references: state
+                .oldest
+                .iter()
+                .filter_map(|key| Some((key.clone(), state.scans.get(key)?.clone())))
+                .collect(),
+            sites: sites
+                .oldest
+                .iter()
+                .filter_map(|key| Some((key.clone(), sites.files.get(key)?.clone())))
+                .collect(),
+        })
+    }
+
     fn references(
         &self,
         key: Key,
@@ -44,34 +123,41 @@ impl ScanCache {
             return Some(found.clone());
         }
         let written = Arc::new(scan()?);
-        let bytes = written.bytes();
-        if bytes > CACHE_BYTES {
-            return Some(written);
-        }
         let Ok(mut state) = self.state.lock() else {
             return Some(written);
         };
         if let Some(found) = state.scans.get(&key) {
             return Some(found.clone());
         }
-        while state.scans.len() >= CACHE_FILES || state.bytes + bytes > CACHE_BYTES {
-            let Some(evicted) = state
-                .oldest
-                .pop_front()
-                .and_then(|oldest| state.scans.remove(&oldest))
-            else {
-                return Some(written);
-            };
-            state.bytes -= evicted.bytes();
+        if state.insert(key, written.clone()) {
+            self.dirty.store(true, Ordering::Release);
         }
-        state.bytes += bytes;
-        state.oldest.push_back(key.clone());
-        state.scans.insert(key, written.clone());
         Some(written)
     }
 }
 
-type SiteKey = (DocumentVersion, ContentId);
+impl CacheState {
+    fn insert(&mut self, key: Key, written: Arc<WrittenReferences>) -> bool {
+        let bytes = written.bytes();
+        if bytes > CACHE_BYTES || self.scans.contains_key(&key) {
+            return false;
+        }
+        while self.scans.len() >= CACHE_FILES || self.bytes + bytes > CACHE_BYTES {
+            let Some(evicted) = self
+                .oldest
+                .pop_front()
+                .and_then(|oldest| self.scans.remove(&oldest))
+            else {
+                return false;
+            };
+            self.bytes -= evicted.bytes();
+        }
+        self.oldest.push_back(key.clone());
+        self.bytes += bytes;
+        self.scans.insert(key, written);
+        true
+    }
+}
 
 #[derive(Default)]
 struct SiteCache {
@@ -234,6 +320,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         }
         cache.oldest.push_back(key.clone());
         cache.files.insert(key, sites.clone());
+        self.cache.dirty.store(true, Ordering::Release);
         Some(sites)
     }
 

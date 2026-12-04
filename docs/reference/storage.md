@@ -12,6 +12,7 @@ For users checking what will remain after navigation, reload or a server restart
 | Function-history captures | Running server | Up to 24 sessions and 32 MiB of selected source; older sessions expire |
 | Function-comparison captures | Running server | Up to 12 pairs and a separate 32 MiB of captured source; older pairs expire |
 | Analysis cache and semantic working data | Platform workspace cache, or `--cache` override | Derived data, separate from saved-location state |
+| Dependency matrix scans | Workspace cache, or `--matrix-cache-file` override | Bounded and reusable across restarts when inputs still match |
 | VS Code bridge connection | VS Code extension global storage | Local session credential and endpoint; sharing republishes it and stopping closes the connection |
 
 An origin includes scheme, hostname and port. `127.0.0.1:7474`, `localhost:7474` and
@@ -41,6 +42,22 @@ source root, startup reports an error requesting an explicit `--cache DIR` overr
 This can happen when inspecting the whole home directory. No source-local cache is
 created as a fallback. Linux behaviour is checked locally; macOS and Windows path
 selection uses the platform library and has not yet been qualified on those systems.
+
+## Dependency matrix cache
+
+The native host saves written references and selected semantic positions to
+`dependency-matrix.json` in the workspace cache. It reuses scans for unchanged
+files and builds the grid from the current capture. Set `matrix-cache-file` in
+TOML or pass `--matrix-cache-file FILE` to place the file outside the source root.
+The file can be removed while Vizzi is stopped. Vizzi recomputes missing or
+unreadable results the next time it opens the matrix.
+
+Across restarts, Vizzi can also reuse managed TypeScript answers for projects
+whose resolution inputs it can verify locally. Configure `--typescript-server`
+with the path to the native TypeScript server binary to enable this reuse for
+eligible JavaScript, TypeScript and TSX projects. Vizzi performs live lookups
+with launchers, linked package installations, and compiler settings that can
+introduce external inputs. **Refresh to latest** forces fresh semantic lookups.
 
 ## Current task bounds
 

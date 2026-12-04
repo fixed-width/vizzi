@@ -1,7 +1,10 @@
 //! Captured-source mirror and semantic lookup shared by non-Cargo adapters.
-use super::inputs::Inputs;
+use super::{inputs::Inputs, typescript::matrix_executable_digest};
 use crate::{
-    definitions::{self, Answer, Location, Position, Provider, RepositoryAnswer, RepositoryPhase},
+    definitions::{
+        self, Answer, Location, MatrixCacheContext, Position, Provider, RepositoryAnswer,
+        RepositoryPhase,
+    },
     dependency_sources::{
         ARCHIVE_REPLAY_DEPTH, ArchiveCaller, ArchiveCallerSource, Capture, Catalog,
         DecompiledDocument, FILES as DEPENDENCY_FILES, Input,
@@ -13,13 +16,14 @@ use crate::{
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 use vizzi_core::{
     comparison::{EntryKind, ReviewPath},
+    dependency_matrix::ecmascript_paths_stay_in_capture,
     model::{ContentId, Document, Snapshot, SnapshotId},
     structure::{CallLookup, Symbol},
 };
@@ -188,12 +192,14 @@ pub(super) struct ProjectServer {
 struct Session {
     workspace: Option<Workspace>,
     imported: bool,
+    matrix_sources: Option<(SnapshotId, bool)>,
 }
 struct Workspace {
     client: Client,
     directory: tempfile::TempDir,
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
+    matrix_executable: Option<String>,
     mirrored_snapshot: SnapshotId,
     rejected_configs: BTreeMap<PathBuf, String>,
     files: BTreeMap<String, String>,
@@ -206,6 +212,22 @@ struct Workspace {
     next: i32,
     #[cfg(test)]
     reconciliations: usize,
+}
+
+fn mirror_is_isolated(path: &Path) -> bool {
+    path.ancestors().skip(1).all(|parent| {
+        [
+            "node_modules",
+            "package.json",
+            "tsconfig.json",
+            "jsconfig.json",
+        ]
+        .into_iter()
+        .all(|name| {
+            fs::symlink_metadata(parent.join(name))
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        })
+    })
 }
 
 #[derive(Clone)]
@@ -380,13 +402,20 @@ impl ProjectServer {
             files.insert(doc.path().into(), doc.version().as_str().into());
         }
         let configuration = inputs.digest().to_owned();
+        let cache_candidate = inputs.matrix_cache;
         let prepared = inputs.prepare(directory.path())?;
+        let matrix_executable = if cache_candidate && prepared.matrix_cache {
+            matrix_executable_digest(&self.executable)
+        } else {
+            None
+        };
         let client = Client::configured(&self.executable, directory.path(), prepared.setup)?;
         Ok(Workspace {
             directory,
             client,
             _private_state: prepared.private_state,
             configuration,
+            matrix_executable,
             mirrored_snapshot: snapshot.id().clone(),
             rejected_configs: prepared.rejected_configs,
             files,
@@ -1319,6 +1348,82 @@ impl Provider for ProjectServer {
         workspace.context(snapshot).ok()
     }
 
+    fn matrix_cache_context(
+        &self,
+        snapshot: &Snapshot,
+        cancelled: &dyn Fn() -> bool,
+        start: Option<&dyn Fn(RepositoryPhase)>,
+    ) -> Option<MatrixCacheContext> {
+        if cancelled() {
+            return None;
+        }
+        let mut state = self.state.lock().ok()?;
+        let inputs = self.inputs(snapshot, state.imported).ok()?;
+        if !inputs.matrix_cache || cancelled() {
+            return None;
+        }
+        let configuration = inputs.digest().to_owned();
+        if state.workspace.is_none() {
+            start?(RepositoryPhase::Starting);
+            state.workspace = Some(self.workspace(snapshot, inputs).ok()?);
+        }
+        state.workspace.as_ref()?.matrix_executable.as_ref()?;
+        if !state
+            .matrix_sources
+            .as_ref()
+            .is_some_and(|(id, _)| id == snapshot.id())
+        {
+            drop(state);
+            let mut bytes = 0;
+            let local = snapshot
+                .documents()
+                .iter()
+                .filter(|doc| self.profile.includes_document(doc))
+                .all(|doc| {
+                    bytes += doc.bytes();
+                    !cancelled()
+                        && bytes <= FILE_BYTES
+                        && doc.resident_source().is_some_and(|text| {
+                            ecmascript_paths_stay_in_capture(doc, text, cancelled)
+                        })
+                });
+            if cancelled() {
+                return None;
+            }
+            state = self.state.lock().ok()?;
+            state.matrix_sources = Some((snapshot.id().clone(), local));
+        }
+        if !state.matrix_sources.as_ref()?.1 {
+            return None;
+        }
+        let workspace = state.workspace.as_mut()?;
+        if workspace.mirrored_snapshot != *snapshot.id()
+            || workspace.configuration != configuration
+            || !workspace.client.is_open()
+            || workspace.client.version == "unknown"
+            || !workspace.external.is_empty()
+            || !workspace.rejected_configs.is_empty()
+            || !workspace.matrix_manifests.is_empty()
+            || !mirror_is_isolated(workspace.directory.path())
+        {
+            return None;
+        }
+        let fingerprint = ContentId::derive(&[
+            b"typescript-matrix-semantic-v1",
+            include_bytes!("project.rs"),
+            include_bytes!("typescript.rs"),
+            include_bytes!("../lsp.rs"),
+            snapshot.id().as_str().as_bytes(),
+            configuration.as_bytes(),
+            workspace.matrix_executable.as_deref()?.as_bytes(),
+            workspace.client.version.as_bytes(),
+        ]);
+        Some(MatrixCacheContext {
+            fingerprint: fingerprint.as_str().into(),
+            session: workspace.context(snapshot).ok()?,
+        })
+    }
+
     fn repository_definition(
         &self,
         snapshot: Arc<Snapshot>,
@@ -1727,7 +1832,10 @@ mod mirror_tests {
         source::Directory,
     };
 
-    struct TypeScriptFixture;
+    #[derive(Default)]
+    struct TypeScriptFixture {
+        server_path: Option<std::ffi::OsString>,
+    }
 
     impl Profile for TypeScriptFixture {
         fn languages(&self) -> &'static [&'static str] {
@@ -1735,17 +1843,157 @@ mod mirror_tests {
         }
 
         fn inputs<'a>(&'a self, _: &'a Path, _: &'a Snapshot) -> Result<Inputs<'a>, String> {
-            Ok(InputFiles::default().freeze("mirror-fixture", &[], |_| {
+            let mut inputs = InputFiles::default().freeze("mirror-fixture", &[], |_| {
                 Ok(Setup {
                     arguments: vec![],
                     initialization: json!({}),
                     configuration: json!({}),
                     readiness: Readiness::Immediate,
                     document_sync: DocumentSync::Ordered,
-                    environment: vec![],
+                    environment: self
+                        .server_path
+                        .iter()
+                        .map(|path| ("PATH".into(), Some(path.clone())))
+                        .collect(),
                 })
-            }))
+            });
+            inputs.matrix_cache = self.server_path.is_some();
+            Ok(inputs)
         }
+    }
+
+    #[test]
+    fn a_bare_server_name_uses_the_launch_environment_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("app.ts"), "import './helper';\n").unwrap();
+        fs::write(root.path().join("helper.ts"), "export const target = 1;\n").unwrap();
+        let executable = crate::lsp::mirror_test_peer(cache.path());
+        let first = cache.path().join("first");
+        let second = cache.path().join("second");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        for (directory, permissions) in [(&first, 0o010), (&second, 0o700)] {
+            let path = directory.join("sh");
+            fs::copy(&executable, &path).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(permissions)).unwrap();
+        }
+        let inherited = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(
+            [first, second]
+                .into_iter()
+                .chain(std::env::split_paths(&inherited)),
+        )
+        .unwrap();
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("analysis")),
+            1,
+        )
+        .unwrap();
+        let snapshot = engine.refresh(None, &|| false).unwrap().unwrap().snapshot;
+        let provider = ProjectServer::new(
+            root.path().into(),
+            cache.path().join("semantic"),
+            "sh".into(),
+            TypeScriptFixture {
+                server_path: Some(path),
+            },
+            Arc::new(Catalog::new(cache.path().join("dependencies.json"))),
+        );
+        let answer = provider
+            .repository_definition(snapshot, "app.ts", 9)
+            .unwrap();
+        assert_eq!(answer.definitions.locations[0].path, "helper.ts");
+    }
+
+    #[tokio::test]
+    async fn matrix_rechecks_definitions_when_a_launcher_backend_changes() {
+        use axum::{Extension, body::Body, http::Request};
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+
+        let backend = crate::lsp::mirror_test_peer(cache.path());
+        let executable = cache.path().join("tsc");
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+exec "$(dirname "$0")/mirror-peer" "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let app_path = root.path().join("app.ts");
+        fs::write(&app_path, "import './helper.ts';\n").unwrap();
+        fs::write(root.path().join("helper.ts"), "export const target = 1;\n").unwrap();
+        fs::write(root.path().join("other.ts"), "export const target = 2;\n").unwrap();
+
+        let fetch = || {
+            let root = root.path();
+            let cache = cache.path();
+            let executable = &executable;
+            async move {
+                let engine = Engine::new(
+                    Directory::open(root).unwrap(),
+                    Cache::new(cache.join("index")),
+                    1,
+                )
+                .unwrap();
+                let app = Arc::new(crate::application::Application::new("matrix".into()).unwrap());
+                app.set_matrix_cache_file(cache.join("matrix.json"))
+                    .unwrap();
+                app.publish(
+                    app.request(),
+                    engine.refresh(None, &|| false).unwrap().unwrap(),
+                );
+                let snapshot = app.snapshot().unwrap().id().clone();
+                let provider: Arc<dyn Provider> = Arc::new(
+                    crate::language_servers::Servers::new(
+                        root.into(),
+                        cache.join("semantic"),
+                        crate::language_servers::Configuration {
+                            typescript_server: Some(executable.clone()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap(),
+                );
+                let request = Request::get(format!(
+                    "/api/dependency-matrix?snapshot={}&stream=true",
+                    snapshot.as_str()
+                ))
+                .body(Body::empty())
+                .unwrap();
+                let response = crate::server::router(app)
+                    .layer(Extension(provider))
+                    .oneshot(request)
+                    .await
+                    .unwrap();
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                let last = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
+                let response: serde_json::Value = serde_json::from_str(last).unwrap();
+                assert!(response.get("matrix").is_some(), "{response}");
+                response["matrix"].clone()
+            }
+        };
+
+        let first = fetch().await;
+        assert_eq!(first["lookup_counts"]["reused"], 0);
+        assert_eq!(first["cells"][0]["evidence"][0]["target"], "helper.ts");
+
+        let source = fs::read_to_string(&backend)
+            .unwrap()
+            .replace("'helper'", "'other'");
+        fs::write(&backend, source).unwrap();
+        let reopened = fetch().await;
+        assert_eq!(reopened["lookup_counts"]["reused"], 0);
+        assert_eq!(reopened["cells"][0]["evidence"][0]["target"], "other.ts");
     }
 
     #[test]
@@ -1764,7 +2012,7 @@ mod mirror_tests {
             root.path().into(),
             cache.path().join("semantic"),
             crate::lsp::mirror_test_peer(cache.path()),
-            TypeScriptFixture,
+            TypeScriptFixture::default(),
             Arc::new(Catalog::new(cache.path().join("dependencies.json"))),
         );
         let capture = |previous| {

@@ -1,5 +1,8 @@
 use super::{ApiError, Application};
-use crate::definitions::{self, Provider};
+use crate::{
+    definitions::{self, MatrixCacheContext, Provider, RepositoryAnswer},
+    matrix_cache::{AnswerBatch, SavedAnswer},
+};
 use axum::{
     body::Body,
     extract::{Extension, Query, State},
@@ -198,8 +201,16 @@ async fn matrix_bytes(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let is_cancelled = || cancelled.load(Ordering::Acquire);
+        let projector = app.dependency_matrix();
+        let cache = app.matrix_cache();
+        if let Some(cache) = cache {
+            cache.prepare(projector);
+        }
         if query.refresh && provider.is_some() {
             app.matrix_answers().clear();
+            if let Some(cache) = cache {
+                cache.clear_answers(projector, snapshot.id());
+            }
         }
         report(&progress, Progress::Scanning);
         let mut resolver = provider.map(|provider| MatrixResolver {
@@ -210,6 +221,8 @@ async fn matrix_bytes(
             lookups: BTreeMap::new(),
             contexts: BTreeMap::new(),
             cached_contexts: BTreeMap::new(),
+            disk_contexts: BTreeMap::new(),
+            read_disk: !query.refresh && query.stream,
             origins: BTreeMap::new(),
             manifests: BTreeMap::new(),
             requests: 0,
@@ -220,7 +233,6 @@ async fn matrix_bytes(
             progress,
             context_changed: false,
         });
-        let projector = app.dependency_matrix();
         let projected = if let Some(provider) = prepare {
             projector.project_source_cancellable(
                 &snapshot,
@@ -243,21 +255,15 @@ async fn matrix_bytes(
         let Some(matrix) =
             projected.map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
         else {
+            if let Some(cache) = cache {
+                cache.checkpoint(projector, snapshot.id(), Vec::new());
+            }
             return Ok(None);
         };
-        let (detail, lookup_counts) = if let Some(resolver) = resolver {
-            if resolver.context_changed
-                || !resolver.manifests_match()
-                || !resolver.cached_contexts_match()
-            {
-                return Err((
-                    StatusCode::CONFLICT,
-                    "Semantic analysis changed during the matrix query. Refresh to retry.".into(),
-                ));
-            }
+        let (detail, lookup_counts, answers) = if let Some(resolver) = &mut resolver {
+            let answers = resolver.finish_disk_answers();
             require_current(&resolver.app, &snapshot)?;
-            let failures = resolver
-                .lookups
+            let failures = std::mem::take(&mut resolver.lookups)
                 .into_iter()
                 .filter_map(|(language, lookup)| lookup.failure.map(|failure| (language, failure)))
                 .collect();
@@ -268,12 +274,16 @@ async fn matrix_bytes(
                     selected: resolver.selected,
                     reused: resolver.reused,
                 }),
+                answers,
             )
         } else {
-            (BTreeMap::new(), None)
+            (BTreeMap::new(), None, Vec::new())
         };
         if is_cancelled() {
             return Ok(None);
+        }
+        if let Some(cache) = cache {
+            cache.checkpoint(projector, snapshot.id(), answers);
         }
         #[derive(serde::Serialize)]
         struct ResponseData<'a> {
@@ -284,19 +294,25 @@ async fn matrix_bytes(
             #[serde(skip_serializing_if = "Option::is_none")]
             lookup_counts: Option<LookupCounts>,
         }
-        serde_json::to_vec(&ResponseData {
+        let bytes = serde_json::to_vec(&ResponseData {
             matrix,
             semantic_errors: detail,
             semantic_available,
             lookup_counts,
         })
-        .map(Some)
         .map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not encode the dependency matrix".into(),
             )
-        })
+        })?;
+        if is_cancelled() {
+            return Ok(None);
+        }
+        if let Some(resolver) = resolver {
+            resolver.require_fresh()?;
+        }
+        Ok(Some(bytes))
     })
     .await
     .map_err(|_| {
@@ -352,6 +368,28 @@ struct CachedContext {
     after_lookup: bool,
 }
 
+struct DiskContext {
+    document: String,
+    context: Option<MatrixCacheContext>,
+    reused: bool,
+    pending: AnswerBatch,
+}
+
+impl DiskContext {
+    fn matches(
+        &self,
+        provider: &dyn Provider,
+        snapshot: &Snapshot,
+        cancelled: &dyn Fn() -> bool,
+    ) -> bool {
+        let current = snapshot
+            .file_by_path(&self.document)
+            .and_then(|doc| provider.repository_provider(doc))
+            .and_then(|provider| provider.matrix_cache_context(snapshot, cancelled, None));
+        current.is_some() && current == self.context
+    }
+}
+
 struct MatrixResolver {
     app: Arc<Application>,
     provider: Arc<dyn Provider>,
@@ -360,6 +398,8 @@ struct MatrixResolver {
     lookups: BTreeMap<String, LanguageLookups>,
     contexts: BTreeMap<usize, String>,
     cached_contexts: BTreeMap<usize, CachedContext>,
+    disk_contexts: BTreeMap<usize, DiskContext>,
+    read_disk: bool,
     origins: BTreeMap<String, ExternalColumn>,
     manifests: BTreeMap<PathBuf, ContentId>,
     requests: usize,
@@ -372,6 +412,136 @@ struct MatrixResolver {
 }
 
 impl MatrixResolver {
+    fn require_fresh(&self) -> Result<(), ApiError> {
+        if self.context_changed
+            || !self.manifests_match()
+            || !self.cached_contexts_match()
+            || self.disk_contexts.values().any(|entry| {
+                entry.reused
+                    && !entry.matches(self.provider.as_ref(), &self.snapshot, &|| {
+                        self.cancelled.load(Ordering::Acquire)
+                    })
+            })
+        {
+            return Err((
+                StatusCode::CONFLICT,
+                "Semantic analysis changed during the matrix query. Refresh to retry.".into(),
+            ));
+        }
+        require_current(&self.app, &self.snapshot)
+    }
+
+    fn finish_disk_answers(&mut self) -> AnswerBatch {
+        let mut answers = Vec::new();
+        for entry in self.disk_contexts.values_mut() {
+            if !entry.reused && entry.pending.is_empty() {
+                continue;
+            }
+            if entry.matches(self.provider.as_ref(), &self.snapshot, &|| {
+                self.cancelled.load(Ordering::Acquire)
+            }) {
+                answers.append(&mut entry.pending);
+            } else if entry.reused {
+                self.context_changed = true;
+            }
+        }
+        answers
+    }
+
+    fn restore_answer(
+        &mut self,
+        backend: usize,
+        provider: &dyn Provider,
+        document: &Document,
+        byte: usize,
+        language: &str,
+    ) -> Option<SemanticTarget> {
+        let saved = self
+            .app
+            .matrix_cache()?
+            .answer(self.snapshot.id(), document.id(), byte)?;
+        let entry = self
+            .disk_contexts
+            .entry(backend)
+            .or_insert_with(|| DiskContext {
+                document: document.path().to_owned(),
+                context: provider.matrix_cache_context(
+                    &self.snapshot,
+                    &|| self.cancelled.load(Ordering::Acquire),
+                    Some(&|_| {
+                        report(
+                            &self.progress,
+                            Progress::Starting {
+                                language: language.into(),
+                            },
+                        )
+                    }),
+                ),
+                reused: false,
+                pending: Vec::new(),
+            });
+        let context = entry.context.as_ref()?;
+        if context.fingerprint != saved.fingerprint {
+            return None;
+        }
+        let answer = definitions::Answer {
+            locations: saved.locations.clone(),
+            outside: 0,
+            context: context.session.clone(),
+        };
+        entry.reused = true;
+        self.requests += 1;
+        self.reused += 1;
+        Some(self.record_answer(backend, &answer.into()))
+    }
+
+    fn stage_answer(
+        &mut self,
+        backend: usize,
+        provider: &dyn Provider,
+        document: &Document,
+        byte: usize,
+        answer: &RepositoryAnswer,
+    ) {
+        if self.app.matrix_cache().is_none()
+            || answer.definitions.outside != 0
+            || !answer.dependencies.is_empty()
+            || answer.definitions.locations.len() > 8
+            || answer
+                .definitions
+                .locations
+                .iter()
+                .any(|location| location.capture.is_some())
+        {
+            return;
+        }
+        let entry = self
+            .disk_contexts
+            .entry(backend)
+            .or_insert_with(|| DiskContext {
+                document: document.path().to_owned(),
+                context: provider.matrix_cache_context(
+                    &self.snapshot,
+                    &|| self.cancelled.load(Ordering::Acquire),
+                    None,
+                ),
+                reused: false,
+                pending: Vec::new(),
+            });
+        if let Some(context) = &entry.context
+            && context.session == answer.definitions.context
+        {
+            entry.pending.push((
+                document.id().clone(),
+                byte,
+                SavedAnswer {
+                    fingerprint: context.fingerprint.clone(),
+                    locations: answer.definitions.locations.clone(),
+                },
+            ));
+        }
+    }
+
     fn manifests_match(&self) -> bool {
         self.manifests.iter().all(|(path, expected)| {
             crate::ecmascript_dependencies::manifest_id(path)
@@ -510,7 +680,8 @@ impl SemanticResolver for MatrixResolver {
         if !is_current(&self.app, &self.snapshot) {
             return SemanticTarget::Deferred(DeferredReason::Interrupted);
         }
-        let Some(provider) = self.provider.repository_provider(document) else {
+        let providers = self.provider.clone();
+        let Some(provider) = providers.repository_provider(document) else {
             return SemanticTarget::Unavailable;
         };
         let backend = std::ptr::from_ref(provider).cast::<()>().addr();
@@ -535,6 +706,14 @@ impl SemanticResolver for MatrixResolver {
                 self.reused += 1;
                 return self.record_answer(backend, &answer);
             }
+        }
+        if self.read_disk
+            && let Some(target) = self.restore_answer(backend, provider, document, byte, language)
+        {
+            return target;
+        }
+        if self.cancelled.load(Ordering::Acquire) {
+            return SemanticTarget::Deferred(DeferredReason::Interrupted);
         }
         let lookup = self.lookups.entry(language.into()).or_default();
         if lookup.failure.is_some() {
@@ -613,10 +792,98 @@ impl SemanticResolver for MatrixResolver {
         let answer = Arc::new(answer);
         let result = self.record_answer(backend, &answer);
         if retain && !self.context_changed && !matches!(result, SemanticTarget::Unavailable) {
+            self.stage_answer(backend, provider, document, byte, &answer);
             self.app
                 .matrix_answers()
                 .insert(&self.snapshot, document, byte, answer);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cache::Cache, engine::Engine, source::Directory};
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use std::fs;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn an_edit_published_during_a_checkpoint_rejects_the_old_enrichment() {
+        struct Definitions;
+
+        impl Provider for Definitions {
+            fn repository_provider(&self, _: &Document) -> Option<&dyn Provider> {
+                Some(self)
+            }
+
+            fn repository_definition(
+                &self,
+                _: Arc<Snapshot>,
+                _: &str,
+                _: usize,
+            ) -> Result<RepositoryAnswer, String> {
+                Ok(definitions::Answer {
+                    locations: Vec::new(),
+                    outside: 0,
+                    context: "test".into(),
+                }
+                .into())
+            }
+
+            fn resolve(
+                &self,
+                _: Arc<Snapshot>,
+                _: &vizzi_core::structure::CallLookup,
+            ) -> Result<definitions::Answer, String> {
+                Err("Expected a repository lookup".into())
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let caller = root.path().join("app.ts");
+        fs::write(&caller, "import './target.ts';").unwrap();
+        fs::write(root.path().join("target.ts"), "export const value = 1;").unwrap();
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("analysis")),
+            1,
+        )
+        .unwrap();
+        let app = Arc::new(Application::new("matrix".into()).unwrap());
+        app.set_matrix_cache_file(cache.path().join("matrix.json"))
+            .unwrap();
+        app.publish(
+            app.request(),
+            engine.refresh(None, &|| false).unwrap().unwrap(),
+        );
+        let first = app.snapshot().unwrap();
+        fs::write(&caller, "import './target.ts';\n// saved edit").unwrap();
+        let second = engine.refresh(Some(&first), &|| false).unwrap().unwrap();
+        let weak = Arc::downgrade(&app);
+        app.matrix_cache().unwrap().after_next_write(move || {
+            let app = weak.upgrade().unwrap();
+            app.publish(app.request(), second);
+        });
+        let provider: Arc<dyn Provider> = Arc::new(Definitions);
+        let response = super::super::router(app)
+            .layer(Extension(provider))
+            .oneshot(
+                Request::get(format!(
+                    "/api/dependency-matrix?snapshot={}&stream=true",
+                    first.id().as_str()
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let event = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+        let event: serde_json::Value = serde_json::from_str(event).unwrap();
+        assert_eq!(event["status"], 409, "{event}");
     }
 }

@@ -1,12 +1,105 @@
 use super::Kind;
-use crate::{model::Snapshot, modules, syntax::Checkpoints};
-use std::ops::Range;
-use tree_sitter::{Language, Node, Tree};
+use crate::{
+    model::{Document, Snapshot},
+    modules,
+    syntax::Checkpoints,
+};
+use serde::{Deserialize, Serialize};
+use std::ops::{ControlFlow, Range};
+use tree_sitter::{Language, Node, ParseOptions, ParseState, Parser, Tree};
 
 const MAX_REFERENCE_BYTES: usize = 512;
 pub(super) const MAX_REFERENCES: usize = 128;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Checks ECMAScript paths, returning false for external inputs or a cancelled check.
+pub fn ecmascript_paths_stay_in_capture(
+    doc: &Document,
+    text: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> bool {
+    if cancelled() {
+        return false;
+    }
+    let Some(rules @ (Rules::JavaScript | Rules::TypeScript | Rules::Tsx)) = doc
+        .classification()
+        .assigned_language()
+        .and_then(Rules::for_language)
+    else {
+        return false;
+    };
+    let mut parser = Parser::new();
+    if parser.set_language(&rules.grammar()).is_err() {
+        return false;
+    }
+    let mut progress = |_: &ParseState| {
+        if cancelled() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let Some(tree) = parser.parse_with_options(
+        &mut |offset, _| text.as_bytes().get(offset..).unwrap_or_default(),
+        None,
+        Some(ParseOptions::new().progress_callback(&mut progress)),
+    ) else {
+        return false;
+    };
+    if tree.root_node().has_error() {
+        return false;
+    }
+    let depth = doc.path().bytes().filter(|byte| *byte == b'/').count();
+    let mut cursor = tree.walk();
+    let mut checkpoints = Checkpoints::new(cancelled);
+    loop {
+        if checkpoints.poll() {
+            return false;
+        }
+        let node = cursor.node();
+        let valid = match node.kind() {
+            "string" | "template_string" => text
+                .get(node.start_byte() + 1..node.end_byte() - 1)
+                .is_some_and(|value| local_ecmascript_path(value, depth)),
+            "comment" => text.get(node.byte_range()).is_some_and(|value| {
+                !value.starts_with("///")
+                    && !value.contains("import")
+                    && !value.contains("sourceMappingURL")
+            }),
+            _ => true,
+        };
+        if !valid {
+            return false;
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return !cancelled();
+            }
+        }
+    }
+}
+
+fn local_ecmascript_path(value: &str, mut depth: usize) -> bool {
+    if value.contains(['\\', ':']) || value.starts_with('/') {
+        return false;
+    }
+    if !value.starts_with("./") && !value.starts_with("../") {
+        return !value.split('/').any(|part| part == "..");
+    }
+    for part in value.split('/') {
+        match part {
+            ".." if depth == 0 => return false,
+            ".." => depth -= 1,
+            "." | "" => {}
+            _ => depth += 1,
+        }
+    }
+    true
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) enum Rules {
     C,
     Cpp,
@@ -167,6 +260,7 @@ impl Rules {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct WrittenReferences {
     pub(super) items: Box<[Reference]>,
     pub(super) truncated: bool,
@@ -188,6 +282,7 @@ impl WrittenReferences {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct Reference {
     pub(super) kind: Kind,
     pub(super) span: Range<usize>,
@@ -195,6 +290,7 @@ pub(super) struct Reference {
     target: Option<Target>,
 }
 
+#[derive(Serialize, Deserialize)]
 enum Target {
     Quoted,
     Decoded(Box<str>),
