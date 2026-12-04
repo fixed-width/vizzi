@@ -1,7 +1,9 @@
 # Save Vizzi launch settings
 
 Use a TOML file to keep launch options for a project without repeating them in your
-shell. Save this as `vizzi.toml` in your project directory.
+shell. Copy [the annotated example](../../vizzi.example.toml) to `vizzi.toml` in
+your project directory and uncomment the settings you want. For a minimal Python
+setup, save the following as `vizzi.toml`.
 
 ```toml
 root = "."
