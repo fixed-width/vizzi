@@ -14,7 +14,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::{Arc, OnceLock};
-use vizzi_core::query::{MatchPage, SourceMatcher, SourceView, View, ViewQuery};
+use vizzi_core::query::{MatchPage, SourceView, View, ViewQuery};
 use vizzi_core::{
     model::SnapshotId,
     projection::{Window, WindowQuery},
@@ -110,7 +110,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/", get(source_browser))
         .route("/workspace", get(visual_workspace))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
-        .route("/api/dependency-matrix/filter-evidence", axum::routing::post(filter_evidence))
+        .route("/api/dependency-matrix/evidence", get(dependency_matrix::evidence))
         .route("/dependency-matrix", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/dependency-matrix.html")) }))
         .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
         .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))
@@ -304,84 +304,6 @@ async fn matches(
         })
         .await?,
     ))
-}
-
-const EVIDENCE_FILTER_ROWS: usize = 12;
-const EVIDENCE_FILTER_BYTES: usize = 4096;
-static EVIDENCE_FILTER_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-
-#[derive(Deserialize)]
-struct EvidenceFilter {
-    filter: String,
-    regex: bool,
-    rows: Vec<EvidenceFields>,
-}
-
-#[derive(Deserialize)]
-struct EvidenceFields {
-    source: String,
-    target: String,
-    written: String,
-    kind: String,
-    line: usize,
-}
-
-impl EvidenceFields {
-    fn matches(&self, matcher: &mut SourceMatcher) -> bool {
-        matcher.matches_path(&self.source)
-            || matcher.matches_path(&self.target)
-            || matcher.matches_text(&self.written)
-            || matcher.matches_text(&self.kind)
-            || matcher.matches_text(&format!("{}:{}", self.source, self.line))
-    }
-}
-
-async fn filter_evidence(Json(query): Json<EvidenceFilter>) -> Result<Json<Vec<usize>>, ApiError> {
-    if query.rows.len() > EVIDENCE_FILTER_ROWS || query.filter.len() > EVIDENCE_FILTER_BYTES {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            format!(
-                "Source evidence filtering accepts up to {EVIDENCE_FILTER_ROWS} samples per request and {EVIDENCE_FILTER_BYTES} bytes of search text."
-            ),
-        ));
-    }
-    let permit = EVIDENCE_FILTER_WORK.try_acquire().map_err(|_| {
-        (
-            StatusCode::TOO_MANY_REQUESTS,
-            "Source evidence filtering is busy".into(),
-        )
-    })?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        SourceMatcher::new(&query.filter, query.regex, false).map(|mut matcher| {
-            query
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| row.matches(&mut matcher))
-                .map(|(index, _)| index)
-                .collect()
-        })
-    })
-    .await
-    .map_err(|_| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Source evidence filter worker failed".into(),
-        )
-    })?
-    .map(Json)
-    .map_err(|error| {
-        let message = error.to_string();
-        let detail = message.lines().last().unwrap_or(&message);
-        (
-            StatusCode::BAD_REQUEST,
-            format!(
-                "Invalid regular expression. {}",
-                detail.trim_start_matches("error: ")
-            ),
-        )
-    })
 }
 
 #[derive(Deserialize)]
@@ -578,20 +500,6 @@ pub async fn diagnostic_request(
 mod tests {
     use super::*;
     use crate::{cache::Cache, engine::Engine, source::Directory};
-
-    #[tokio::test]
-    async fn busy_evidence_filtering_leaves_source_read_capacity_available() {
-        let _filter = EVIDENCE_FILTER_WORK.acquire().await.unwrap();
-        let error = filter_evidence(Json(EvidenceFilter {
-            filter: "name".into(),
-            regex: false,
-            rows: vec![],
-        }))
-        .await
-        .unwrap_err();
-        assert_eq!(error.0, StatusCode::TOO_MANY_REQUESTS);
-        assert!(source_work(|| Ok(())).await.is_ok());
-    }
 
     #[tokio::test]
     async fn pages_allow_editor_frames_and_exclude_web_page_ancestors() {

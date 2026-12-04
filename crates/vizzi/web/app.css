@@ -140,6 +140,8 @@ footer { min-height: 36px; padding: 10px 24px; border-top: 1px solid var(--borde
 .theme-control select { font:inherit;color:var(--text);background:var(--paper);border:1px solid var(--border);padding:5px;border-radius:4px; }
 .message-row { display:flex;align-items:start;gap:8px; }
 .message-row > [data-message-text] { flex:1;min-width:0; }
+.message-close { flex:none;align-self:start;padding:0 4px;line-height:18px;font-size:16px;border:0;background:transparent;color:inherit; }
+.message-close:hover { background:var(--hover); }
 .syntax-keyword,.syntax-attribute { font-weight:650; }
 .syntax-type { font-weight:700; }
 .syntax-function,.syntax-number,.syntax-constant { font-weight:550; }

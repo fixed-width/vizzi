@@ -58,6 +58,7 @@ pub(super) fn scan_version() -> &'static str {
         for input in [
             include_bytes!("../../../../Cargo.lock").as_slice(),
             include_bytes!("../dependency_matrix.rs").as_slice(),
+            include_bytes!("evidence.rs").as_slice(),
             include_bytes!("references.rs").as_slice(),
             include_bytes!("semantic.rs").as_slice(),
             include_bytes!("scan.rs").as_slice(),

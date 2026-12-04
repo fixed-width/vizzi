@@ -1,9 +1,11 @@
 use super::{ApiError, Application};
+use crate::matrix_evidence::{Matching, StoredEvidence};
 use crate::{
     definitions::{self, Provider},
-    matrix_cache::{PageKey, SavedPage},
+    matrix_cache::{PageKey, RestoredPage, SavedPage},
 };
 use axum::{
+    Json,
     body::Body,
     extract::{Extension, Query, State},
     http::{StatusCode, header},
@@ -22,8 +24,11 @@ use std::{
 };
 use tokio::sync::{Semaphore, watch};
 use vizzi_core::{
-    dependency_matrix::{DeferredReason, ExternalColumn, SemanticResolver, SemanticTarget},
+    dependency_matrix::{
+        DeferredReason, Evidence, ExternalColumn, Kind, SemanticResolver, SemanticTarget,
+    },
     model::{ContentId, Document, Snapshot},
+    query::SourceMatcher,
 };
 
 const REQUESTS_PER_LANGUAGE: usize = 48;
@@ -33,6 +38,175 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 static LEXICAL_WORK: Semaphore = Semaphore::const_new(1);
 static SEMANTIC_WORK: Semaphore = Semaphore::const_new(1);
+static EVIDENCE_WORK: Semaphore = Semaphore::const_new(1);
+const EVIDENCE_PAGE_SIZE: usize = 8;
+const EVIDENCE_FILTER_BYTES: usize = 4096;
+
+#[derive(Deserialize)]
+pub(super) struct EvidenceQuery {
+    snapshot: String,
+    key: String,
+    cell: usize,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    filter: String,
+    #[serde(default)]
+    regex: bool,
+    anchor: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct EvidencePage<'a> {
+    total: usize,
+    offset: usize,
+    anchor: Option<usize>,
+    items: Vec<EvidenceItem<'a>>,
+}
+
+#[derive(Serialize)]
+struct EvidenceItem<'a> {
+    index: usize,
+    #[serde(flatten)]
+    evidence: Evidence<'a>,
+}
+
+pub(super) async fn evidence(
+    State(app): State<Arc<Application>>,
+    Query(query): Query<EvidenceQuery>,
+) -> Result<Response, ApiError> {
+    if query.filter.len() > EVIDENCE_FILTER_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("Source evidence filters accept up to {EVIDENCE_FILTER_BYTES} bytes."),
+        ));
+    }
+    let snapshot = pinned(&app, &query.snapshot)?;
+    let evidence = app
+        .matrix_evidence()
+        .get(&query.key, snapshot.id())
+        .ok_or((
+            StatusCode::CONFLICT,
+            "This evidence page expired. Refresh the matrix to reload it.".into(),
+        ))?;
+    let permit = EVIDENCE_WORK.try_acquire().map_err(|_| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Source evidence is busy".into(),
+        )
+    })?;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _cancel = CancelOnDrop(Arc::clone(&cancelled));
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let count = evidence
+            .index
+            .cell_len(query.cell)
+            .ok_or((StatusCode::NOT_FOUND, "Unknown source evidence cell".into()))?;
+        let matching = if query.filter.is_empty() {
+            None
+        } else {
+            let Some(indexes) = match_evidence(&snapshot, &evidence, &query, count, &cancelled)?
+            else {
+                return Ok(StatusCode::NO_CONTENT.into_response());
+            };
+            Some(indexes)
+        };
+        let total = matching.as_ref().map_or(count, |indexes| indexes.len());
+        let offset = query.offset.min(total);
+        let end = offset.saturating_add(EVIDENCE_PAGE_SIZE).min(total);
+        let anchor = query.anchor.and_then(|index| match &matching {
+            Some(indexes) => indexes.binary_search(&index).ok(),
+            None => (index < count).then_some(index),
+        });
+        let mut items = Vec::with_capacity(end - offset);
+        for rank in offset..end {
+            let index = matching.as_ref().map_or(rank, |indexes| indexes[rank]);
+            let Some(item) = evidence.index.get(&snapshot, query.cell, index) else {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "Source evidence no longer matches this capture.".into(),
+                ));
+            };
+            items.push(EvidenceItem {
+                index,
+                evidence: item,
+            });
+        }
+        Ok(Json(EvidencePage {
+            total,
+            offset,
+            anchor,
+            items,
+        })
+        .into_response())
+    })
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not read source evidence".into(),
+        )
+    })?
+}
+
+fn match_evidence(
+    snapshot: &Snapshot,
+    evidence: &StoredEvidence,
+    query: &EvidenceQuery,
+    count: usize,
+    cancelled: &AtomicBool,
+) -> Result<Option<Arc<[usize]>>, ApiError> {
+    if let Ok(recent) = evidence.matching.lock()
+        && let Some(recent) = recent.as_ref()
+        && (recent.cell, recent.regex, recent.filter.as_str())
+            == (query.cell, query.regex, query.filter.as_str())
+    {
+        return Ok(Some(Arc::clone(&recent.indexes)));
+    }
+    let mut matcher = SourceMatcher::new(&query.filter, query.regex, false).map_err(|error| {
+        let message = error.to_string();
+        let detail = message
+            .lines()
+            .last()
+            .unwrap_or(&message)
+            .trim_start_matches("error: ");
+        (
+            StatusCode::BAD_REQUEST,
+            format!("Invalid regular expression ({detail})"),
+        )
+    })?;
+    let mut indexes = Vec::new();
+    for index in 0..count {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let Some(item) = evidence.index.get(snapshot, query.cell, index) else {
+            return Err((
+                StatusCode::CONFLICT,
+                "Source evidence no longer matches this capture.".into(),
+            ));
+        };
+        if matcher.matches_path(item.source)
+            || matcher.matches_path(&item.target)
+            || matcher.matches_text(item.written)
+            || matcher.matches_text(item.kind.label())
+            || matcher.matches_text(&format!("{}:{}", item.source, item.line))
+        {
+            indexes.push(index);
+        }
+    }
+    let indexes: Arc<[usize]> = indexes.into();
+    if let Ok(mut recent) = evidence.matching.lock() {
+        *recent = Some(Matching {
+            cell: query.cell,
+            filter: query.filter.clone(),
+            regex: query.regex,
+            indexes: Arc::clone(&indexes),
+        });
+    }
+    Ok(Some(indexes))
+}
 
 #[derive(Deserialize)]
 pub(super) struct MatrixQuery {
@@ -221,7 +395,10 @@ async fn matrix_bytes(
                 && !query.refresh
                 && let Some(configuration) = &configuration
                 && is_current(&app, &snapshot)
-                && let Some(bytes) = cache.restored_page(
+                && let Some(RestoredPage {
+                    matrix: bytes,
+                    evidence: Some((key, index)),
+                }) = cache.restored_page(
                     snapshot.id(),
                     &PageKey::new(
                         scope.clone(),
@@ -235,6 +412,8 @@ async fn matrix_bytes(
                     .as_ref()
                     .is_some_and(|provider| provider.matrix_configuration() == *configuration)
             {
+                app.matrix_evidence()
+                    .retain(key, snapshot.id().clone(), index);
                 return Ok(Some(bytes));
             }
         }
@@ -308,9 +487,11 @@ async fn matrix_bytes(
             return Ok(None);
         }
         #[derive(serde::Serialize)]
-        struct ResponseData<'a> {
+        struct ResponseData<'a, 'matrix> {
             #[serde(flatten)]
-            matrix: vizzi_core::dependency_matrix::Matrix<'a>,
+            matrix: &'matrix vizzi_core::dependency_matrix::Matrix<'a>,
+            evidence_key: &'matrix ContentId,
+            kind_labels: BTreeMap<Kind, &'static str>,
             semantic_errors: BTreeMap<String, String>,
             semantic_available: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,8 +503,23 @@ async fn matrix_bytes(
                 .as_ref()
                 .is_some_and(|counts| counts.checked == counts.selected);
         let offset = matrix.offset;
+        let evidence_json = serde_json::to_string(&matrix.evidence_index).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not encode source evidence".into(),
+            )
+        })?;
+        let evidence_key =
+            ContentId::derive(&[snapshot.id().as_str().as_bytes(), evidence_json.as_bytes()]);
+        let kind_labels = matrix
+            .cells
+            .iter()
+            .flat_map(|cell| cell.kinds.keys().map(|&kind| (kind, kind.label())))
+            .collect();
         let bytes = serde_json::to_vec(&ResponseData {
-            matrix,
+            matrix: &matrix,
+            evidence_key: &evidence_key,
+            kind_labels,
             semantic_errors: detail,
             semantic_available,
             lookup_counts,
@@ -357,6 +553,7 @@ async fn matrix_bytes(
                 .map(|matrix| SavedPage {
                     key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
                     matrix,
+                    evidence: serde_json::value::RawValue::from_string(evidence_json).ok(),
                 })
             } else {
                 None
@@ -365,6 +562,11 @@ async fn matrix_bytes(
         } else {
             validate()?;
         }
+        if is_cancelled() {
+            return Ok(None);
+        }
+        app.matrix_evidence()
+            .retain(evidence_key, snapshot.id().clone(), matrix.evidence_index);
         Ok(Some(bytes))
     })
     .await

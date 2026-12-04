@@ -50,8 +50,9 @@ be queried when parser recovery leaves their anchors intact. The file remains pa
 A page has at most 32 repository axes and defaults to 16 additional external columns. Lexical
 and semantic parsing each admit up to 1,024
 source files and 8 MiB per query, with a 256 KiB limit per code file. It considers at
-most 128 recognized references per file and retains at most 12 source samples per cell, with a first sample guaranteed
-for each populated cell and a shared allowance of 1,024 additional samples. Coverage
+most 128 recognized references per file. The grid includes at most 12 source samples
+per cell, with a first sample guaranteed for each populated cell and a shared allowance
+of 1,024 additional samples. Coverage
 reports parsing recovery, truncation, unavailable source, ambiguous targets and
 misses. It records which source, reference and lookup budgets excluded evidence.
 Per-file position truncation counts affected files. Semantic syntax anchors over
@@ -74,11 +75,14 @@ tab within 2,097,152 UTF-16 code units. Keys contain the workspace stream, snaps
 directory and page offset. An oversized current projection retains its reading
 location for rebuilding. Current evidence links to Source browser, and a restored
 preview uses the original pinned source-window route.
-The evidence filter uses the Source browser matcher over the retained samples.
-The browser splits requests at the JSON body limit and retries busy batches. The
-host admits one filter worker at a time, with up to 12 samples and 4 KiB of filter
-text per request. Source previews have their own worker capacity. The browser reapplies
-the saved evidence scroll offset after laying out a restored preview.
+The host indexes all counted evidence as captured document positions and byte spans.
+It retains up to 24 evidence indexes within 32 MiB and checkpoints them with completed
+semantic pages. The evidence endpoint is pinned to the projection and snapshot. It
+returns up to eight results per read using the Source browser matcher across the whole
+selected cell. The browser requests more results near the bottom of the list and retries
+busy reads. The host admits one evidence worker at a time and limits the filter text to
+4 KiB. Source previews have their own worker capacity. The browser reapplies the saved
+evidence scroll offset after laying out a restored preview.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
 actions route through the existing view transitions. Evidence links navigate in the
 embedded frame so the editor sandbox can keep its existing permissions.

@@ -39,14 +39,13 @@ test('transient source-read admission recovers, while writes retain their first 
  let busy=true;const fetcher=async()=>{if(busy){busy=false;return new Response('busy',{status:503});}return new Response('captured source');};assert.equal(await (await fetchRead('/api/dependency/window?file=x',{},fetcher,async()=>{})).text(),'captured source');
  assert.equal((await fetchRead('/api/editor/open',{method:'POST'},async()=>new Response('busy',{status:503}),()=>{throw Error('write was retried');})).status,503);
 });
-test('evidence filter retries busy batches with the same body and aborts superseded queries',async()=>{
- const path='/api/dependency-matrix/filter-evidence';
+test('evidence pages retry temporary contention and abort superseded queries',async()=>{
+ const path='/api/dependency-matrix/evidence?offset=8';
  const controller=new AbortController();
- const body=new Blob(['{"filter":"example","rows":[]}']);
- const options={method:'POST',body,signal:controller.signal};
+ const options={signal:controller.signal};
  let attempts=0;
  const fetcher=async(_path,request)=>{
-  assert.equal(request.body,body);
+  assert.equal(request.signal,controller.signal);
   return new Response(null,{status:++attempts===1?429:200});
  };
  assert.equal((await fetchRead(path,options,fetcher,async()=>{})).status,200);

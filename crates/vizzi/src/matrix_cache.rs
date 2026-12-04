@@ -10,8 +10,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use vizzi_core::{
-    dependency_matrix::{MatrixLimits, MatrixProjector, MatrixScans},
-    model::SnapshotId,
+    dependency_matrix::{EvidenceIndex, MatrixLimits, MatrixProjector, MatrixScans},
+    model::{ContentId, SnapshotId},
 };
 
 const FORMAT: &str = "vizzi-dependency-matrix";
@@ -62,6 +62,23 @@ impl PageKey {
 pub(crate) struct SavedPage {
     pub(crate) key: PageKey,
     pub(crate) matrix: Box<RawValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) evidence: Option<Box<RawValue>>,
+}
+
+impl SavedPage {
+    fn bytes(&self) -> usize {
+        self.matrix.get().len()
+            + self
+                .evidence
+                .as_ref()
+                .map_or(0, |evidence| evidence.get().len())
+    }
+}
+
+pub(crate) struct RestoredPage {
+    pub(crate) matrix: Vec<u8>,
+    pub(crate) evidence: Option<(ContentId, EvidenceIndex)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -120,7 +137,11 @@ impl MatrixCache {
         }
     }
 
-    pub(crate) fn restored_page(&self, snapshot: &SnapshotId, key: &PageKey) -> Option<Vec<u8>> {
+    pub(crate) fn restored_page(
+        &self,
+        snapshot: &SnapshotId,
+        key: &PageKey,
+    ) -> Option<RestoredPage> {
         let state = self.state.lock().ok()?;
         let pages = state.data.pages.as_ref()?;
         if &pages.snapshot != snapshot {
@@ -129,8 +150,17 @@ impl MatrixCache {
         let page = pages.entries.iter().find(|page| &page.key == key)?;
         let mut data: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(page.matrix.get()).ok()?;
+        let evidence = if let Some(index) = &page.evidence {
+            let key = serde_json::from_value(data.get("evidence_key")?.clone()).ok()?;
+            Some((key, serde_json::from_str(index.get()).ok()?))
+        } else {
+            None
+        };
         data.insert("saved_scan".into(), true.into());
-        serde_json::to_vec(&data).ok()
+        Some(RestoredPage {
+            matrix: serde_json::to_vec(&data).ok()?,
+            evidence,
+        })
     }
 
     pub(crate) fn checkpoint<E>(
@@ -147,7 +177,7 @@ impl MatrixCache {
             state.data.scans = Some(Arc::new(scans));
             state.dirty = true;
         }
-        let page = page.filter(|page| page.matrix.get().len() <= PAGE_BYTES);
+        let page = page.filter(|page| page.bytes() <= PAGE_BYTES);
         if !state.dirty && page.is_none() {
             return validate();
         }
@@ -162,17 +192,17 @@ impl MatrixCache {
                 pages.entries.clear();
             }
             pages.entries.retain(|previous| page.key != previous.key);
-            let mut bytes = page.matrix.get().len()
+            let mut bytes = page.bytes()
                 + pages
                     .entries
                     .iter()
-                    .map(|entry| entry.matrix.get().len())
+                    .map(|entry| entry.bytes())
                     .sum::<usize>();
             while pages.entries.len() >= PAGE_LIMIT || bytes > PAGE_BYTES {
                 let Some(oldest) = pages.entries.pop_front() else {
                     break;
                 };
-                bytes -= oldest.matrix.get().len();
+                bytes -= oldest.bytes();
             }
             pages.entries.push_back(Arc::new(page));
         }
@@ -287,6 +317,7 @@ mod tests {
                 Some(SavedPage {
                     key: old,
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
+                    evidence: None,
                 }),
                 || Ok::<_, ()>(()),
             )
@@ -316,6 +347,7 @@ mod tests {
                 Some(SavedPage {
                     key: key(limits),
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
+                    evidence: None,
                 }),
                 || Ok::<_, ()>(()),
             )

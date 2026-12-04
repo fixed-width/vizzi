@@ -87,7 +87,7 @@ try {
   assert.equal(await resultStatus.textContent(), '');
   const filter = page.getByRole('searchbox', { name: 'Filter source evidence' });
   const regex = evidence.getByRole('checkbox', { name: 'Regex' });
-  const evidenceRows = page.getByRole('list', { name: 'Source evidence samples' });
+  const evidenceRows = page.getByRole('list', { name: 'Source evidence results' });
   const repeated = grid.getByRole('button', { name: 'samples00 → samples00, 128 references', exact: true });
   const laterSample = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:12', exact: true });
   await repeated.click();
@@ -97,6 +97,10 @@ try {
   await filter.pressSequentially('LEvTa');
   await laterSample.waitFor();
   assert.equal(await evidenceRows.getByRole('listitem').count(), 1, 'CamelHumps should match a target on a later page');
+  await regex.check();
+  await filter.fill('^samples00/repeated\\.ts:128$');
+  const lastResult = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:128', exact: true });
+  await lastResult.waitFor();
   await filter.fill('');
   await laterSample.waitFor({ state: 'detached' });
   await regex.check();
@@ -106,23 +110,37 @@ try {
   await evidenceRows.hover();
   await page.mouse.wheel(0, 1000);
   await laterSample.waitFor();
-  assert.equal(await evidenceRows.getByRole('listitem').count(), 12);
+  const pastSamples = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:17', exact: true });
+  await evidenceRows.hover();
+  await page.mouse.wheel(0, 1000);
+  await pastSamples.waitFor();
+  for (let line = 25; line <= 128; line += 8) {
+    await evidenceRows.evaluate(list => { list.scrollTop = list.scrollHeight; });
+    await evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:' + line, exact: true }).waitFor();
+  }
   assert.equal(await firstSample.getAttribute('aria-expanded'), 'true', 'scrolling should keep an open preview');
-  const filterRoute = '**/api/dependency-matrix/filter-evidence';
+  await lastResult.click();
+  const lastPreview = evidenceRows.locator('.reference-line .evidence-line-number').getByText('128', { exact: true });
+  await lastPreview.waitFor();
+  await page.reload();
+  await lastPreview.waitFor();
+  assert.equal(await lastResult.getAttribute('aria-expanded'), 'true');
+  const heldQuery = '^samples00/repeated\\.ts:12$';
+  const filterRoute = url => url.pathname === '/api/dependency-matrix/evidence' && url.searchParams.get('filter') === heldQuery;
   const heldFilter = Promise.withResolvers();
   await page.route(filterRoute, async route => {
     await heldFilter.promise;
     await route.continue();
   }, { times: 1 });
-  const filterStarted = page.waitForRequest(request => request.url().endsWith('/filter-evidence'));
-  await filter.fill('^samples00/repeated\\.ts:12$');
+  const filterStarted = page.waitForRequest(request => filterRoute(new URL(request.url())));
+  await filter.fill(heldQuery);
   await filterStarted;
   try {
     await laterSample.focus();
   } finally {
     heldFilter.resolve();
   }
-  await evidence.getByText('1 matching sample', { exact: true }).waitFor();
+  await evidence.getByText('1 matching result', { exact: true }).waitFor();
   assert.equal(await evidenceRows.getByRole('listitem').count(), 1);
   assert.ok(await laterSample.evaluate(button => button === document.activeElement),
     'a focused matching sample should stay focused after the filter response');
@@ -130,7 +148,7 @@ try {
   await evidence.getByText(/invalid regular expression/i).waitFor();
   assert.equal(await filter.getAttribute('aria-invalid'), 'true');
   await filter.fill('unmatched');
-  await evidence.getByText('No matching samples', { exact: true }).waitFor();
+  await evidence.getByText('No matching results', { exact: true }).waitFor();
   assert.equal(await filter.getAttribute('aria-invalid'), null);
   await closeEvidence.click();
 
@@ -148,7 +166,7 @@ try {
   await page.keyboard.press('Enter');
   assert.equal(await filter.inputValue(), '', 'a different cell should start unfiltered');
   await filter.fill('bridge.h');
-  await evidence.getByText('1 matching sample', { exact: true }).waitFor();
+  await evidence.getByText('1 matching result', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'native/plugin.c:1' }).click();
   const excerpt = page.getByLabel('Captured source excerpt');
   const reference = excerpt.locator('.reference-line');
@@ -223,7 +241,7 @@ try {
   await coverage.getByRole('rowheader', { name: 'Java', exact: true }).waitFor();
   await regex.check();
   await filter.fill('^bridge/client\\.ts:2$');
-  await evidence.getByText('1 matching sample', { exact: true }).waitFor();
+  await evidence.getByText('1 matching result', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'bridge/client.ts:2' }).click();
   await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
   const source = page.getByRole('link', { name: 'Open in Source browser' });
@@ -442,19 +460,21 @@ async function checkLargeEvidence(chrome) {
     host = await startHost(input, 1);
     page = await chrome.newPage();
     page.setDefaultTimeout(10000);
-    const batchBytes = [];
-    await page.route('**/api/dependency-matrix/filter-evidence', route => {
-      batchBytes.push(route.request().postDataBuffer().length);
+    const queries = [];
+    await page.route('**/api/dependency-matrix/evidence?*', route => {
+      const request = route.request();
+      assert.equal(request.method(), 'GET');
+      assert.equal(request.postDataBuffer(), null);
+      queries.push(new URL(request.url()).searchParams.get('filter'));
       return route.continue();
     });
     await page.goto(host.url + '/dependency-matrix');
     await page.getByRole('button', { name: 'clients → shared, 12 references', exact: true }).click();
     await page.getByRole('searchbox', { name: 'Filter source evidence' }).fill('/manifest-11/');
-    await page.getByText('1 matching sample', { exact: true }).waitFor();
-    const rows = page.getByRole('list', { name: 'Source evidence samples' });
+    await page.getByText('1 matching result', { exact: true }).waitFor();
+    const rows = page.getByRole('list', { name: 'Source evidence results' });
     assert.equal(await rows.getByRole('button').textContent(), 'clients/manifest-11/Cargo.toml:2');
-    assert.ok(batchBytes.length > 1);
-    assert.ok(batchBytes.every(bytes => bytes <= 2 * 1024 * 1024));
+    assert.ok(queries.includes('/manifest-11/'));
   } finally {
     await page?.close();
     await host?.close();

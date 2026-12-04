@@ -42,11 +42,11 @@ const evidenceList = element('evidence-list');
 const evidenceFilter = element('evidence-filter');
 const evidenceRegex = element('evidence-regex');
 const evidenceFilterStatus = element('evidence-filter-status');
+const retryEvidence = element('retry-evidence');
 const evidencePageSize = 8;
-const evidenceFilterBatchRows = 12;
-const evidenceFilterBodyLimit = 2 * 1024 * 1024;
 const evidenceEntries = new Map();
-let matchingEvidence = [], filterTimer, filterRequest;
+const evidenceItems = new Map();
+let evidenceResult, filterTimer, filterRequest, retryEvidenceRead;
 const query = new URLSearchParams(location.search);
 const initialScope = query.get('scope') || '.';
 const offsetParam = Number(query.get('offset'));
@@ -92,7 +92,7 @@ function rememberShown(blocked) {
   if (!shown) return;
   const view = {
     cell: shown.data.cells.indexOf(selection),
-    preview: selection?.evidence.indexOf(expandedEvidence),
+    preview: expandedEvidence?.index,
     evidence: evidenceReading(),
     scroll: [region.scrollLeft, region.scrollTop],
   };
@@ -137,24 +137,7 @@ installCodeLayout(element('code-layout'), enabled => {
 new ResizeObserver(renderPreviewCode).observe(previewCode);
 previewCode.addEventListener('copy', event => copySourceSelection(previewCode, previewRows, event));
 
-const kindLabels = {
-  quoted_include: 'Quoted include, relative path match',
-  ecma_import: 'Static import, explicit path match',
-  ecma_export: 'Static re-export, explicit path match',
-  python_relative: 'Relative Python import',
-  ruby_relative: 'Written Ruby require_relative',
-  rust_module: 'Rust module-file candidate',
-  rust_include: 'Literal Rust include!',
-  cargo_path: 'Declared Cargo path dependency',
-  java_type: 'Java type or import, language-server definition',
-  java_call: 'Java call, language-server definition',
-  c_sharp_type: 'C# type or import, language-server definition',
-  c_sharp_call: 'C# call, language-server definition',
-  resolved_call: 'Call, language-server definition',
-  resolved_import: 'Import or module, language-server definition',
-  resolved_include: 'Include, language-server definition',
-  resolved_type: 'Type or constant, language-server definition',
-};
+const kindLabel = kind => shown.data.kind_labels?.[kind] ?? kind;
 const coverageLabels = {
   scanned: 'Scanned',
   partial: 'Partial',
@@ -386,7 +369,8 @@ function selectionFor(data) {
     : selection?.column;
   const cell = external && column < data.axes.length ? -1
     : data.cells.findIndex(cell => cell.row === selection?.row && cell.column === column);
-  const preview = data.cells[cell]?.evidence.findIndex(item =>
+  const preview = data.evidence_key === previous.evidence_key && cell === previous.cells.indexOf(selection)
+    ? expandedEvidence?.index : data.cells[cell]?.evidence.findIndex(item =>
     item.file === expandedEvidence?.file && item.line === expandedEvidence?.line &&
     item.target === expandedEvidence?.target && item.written === expandedEvidence?.written);
   return { cell, preview, evidence: evidenceReading(), scroll: [region.scrollLeft, region.scrollTop] };
@@ -496,7 +480,7 @@ function showMatrix(matrix, resume) {
   renderCoverage(data.coverage, data.semantic_errors);
   showAnalysisSummary(data);
   element('matrix-view').hidden = false;
-  renderEvidence(selection?.evidence[resume?.preview], resume?.evidence);
+  renderEvidence(resume?.preview, resume?.evidence);
   region.scrollTo(...(resume?.scroll ?? [0, 0]));
   if (restoreFocus) region.focus({ preventScroll: true });
   showCaptureStatus();
@@ -679,11 +663,12 @@ function evidenceReading() {
   };
 }
 
-function renderEvidence(expand, reading) {
+function renderEvidence(preview, reading) {
   cancelEvidenceFilter();
   clearPreview();
   evidenceEntries.clear();
-  matchingEvidence = [];
+  evidenceItems.clear();
+  evidenceResult = undefined;
   evidenceList.replaceChildren();
   evidenceFilter.value = reading?.filter ?? '';
   evidenceRegex.checked = reading?.regex === true;
@@ -697,12 +682,16 @@ function renderEvidence(expand, reading) {
   }
   evidenceHeading.textContent = shown.data.axes[selection.row].label + ' → ' +
     columnLabel(selection.column);
-  const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabels[kind] + ' (' + count + ')');
-  evidenceStatus.textContent = 'Showing ' + selection.evidence.length + ' of ' + selection.count +
+  updateEvidenceStatus(Math.min(selection.evidence.length, evidencePageSize));
+  announceResult(evidenceHeading.textContent + '. ' + evidenceStatus.textContent);
+  void filterEvidence({ ...reading, preview });
+}
+
+function updateEvidenceStatus(extent) {
+  const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabel(kind) + ' (' + count + ')');
+  evidenceStatus.textContent = 'Showing ' + extent + ' of ' + selection.count +
     (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +
     (selection.cycle ? '. Part of an observed cycle.' : '.');
-  announceResult(evidenceHeading.textContent + '. ' + evidenceStatus.textContent);
-  void filterEvidence({ ...reading, expand });
 }
 
 function createEvidenceEntry(item) {
@@ -712,7 +701,7 @@ function createEvidenceEntry(item) {
   open.className = 'evidence-location';
   open.setAttribute('aria-expanded', 'false');
   open.addEventListener('click', () => void showPreview(entry, open, item));
-  entry.append(open, node('span', kindLabels[item.kind]), node('code', item.written), node('span', 'Target file: ' + item.target));
+  entry.append(open, node('span', kindLabel(item.kind)), node('code', item.written), node('span', 'Target file: ' + item.target));
   return entry;
 }
 
@@ -722,31 +711,36 @@ function evidenceEntry(item) {
   return entry;
 }
 
-function fillEvidenceViewport() {
-  const extent = evidenceList.childElementCount;
-  if (extent < matchingEvidence.length && evidenceList.clientHeight && nearScrollEnd(evidenceList)) {
-    evidenceList.append(...matchingEvidence.slice(extent, extent + evidencePageSize).map(evidenceEntry));
-  }
+function retainEvidence(item) {
+  if (!evidenceItems.has(item.index)) evidenceItems.set(item.index, item);
+  return evidenceItems.get(item.index);
 }
 
-function showEvidenceRows(items, { expand = expandedEvidence, extent = 0, scroll = 0 } = {}) {
+function fillEvidenceViewport() {
+  if (!evidenceResult || filterRequest || filterTimer !== undefined || retryEvidenceRead) return;
+  if (evidenceResult.items.length >= evidenceResult.total || !evidenceList.clientHeight || !nearScrollEnd(evidenceList)) return;
+  void appendEvidencePage();
+}
+
+function showEvidenceRows(items, { preview = expandedEvidence?.index, scroll = 0 } = {}) {
+  const expand = evidenceItems.get(preview);
   if (!items.includes(expandedEvidence)) clearPreview();
-  matchingEvidence = items;
   const active = document.activeElement;
-  const focused = items.findIndex(item => evidenceEntries.get(item)?.contains(active));
-  const expanded = items.indexOf(expand);
-  const end = Math.max(evidencePageSize, expanded + 1, focused + 1, extent);
-  const entries = new Set(items.slice(0, end).map(evidenceEntry));
-  for (const row of [...evidenceList.children]) {
-    if (!entries.has(row)) row.remove();
+  const focused = items.some(item => evidenceEntries.get(item)?.contains(active));
+  const entries = new Set(items.map(evidenceEntry));
+  for (const [item, row] of evidenceEntries) {
+    if (entries.has(row)) continue;
+    row.remove();
+    evidenceEntries.delete(item);
+    evidenceItems.delete(item.index);
   }
   let next = evidenceList.firstElementChild;
   for (const row of entries) {
     if (row === next) next = next.nextElementSibling;
     else evidenceList.insertBefore(row, next);
   }
-  if (focused < 0) evidenceList.scrollTop = scroll;
-  if (expanded >= 0 && expand !== expandedEvidence) {
+  if (!focused) evidenceList.scrollTop = scroll;
+  if (items.includes(expand) && expand !== expandedEvidence) {
     const row = evidenceEntries.get(expand);
     void showPreview(row, row.firstElementChild, expand, scroll);
   }
@@ -754,63 +748,130 @@ function showEvidenceRows(items, { expand = expandedEvidence, extent = 0, scroll
 
 function cancelEvidenceFilter() {
   clearTimeout(filterTimer);
+  filterTimer = undefined;
   filterRequest?.abort();
   filterRequest = undefined;
   evidenceList.removeAttribute('aria-busy');
+  retryEvidenceRead = undefined;
+  retryEvidence.hidden = true;
 }
 
-async function filterEvidenceBatch(items, query, signal) {
-  signal.throwIfAborted();
-  const rows = items.map(({ source, target, written, kind, line }) => ({
-    source, target, written, kind: kindLabels[kind] ?? kind, line,
-  }));
-  const body = new Blob([JSON.stringify({ ...query, rows })]);
-  if (items.length > 1 && (body.size > evidenceFilterBodyLimit || items.length > evidenceFilterBatchRows)) {
-    const middle = Math.ceil(items.length / 2);
-    const before = await filterEvidenceBatch(items.slice(0, middle), query, signal);
-    const after = await filterEvidenceBatch(items.slice(middle), query, signal);
-    return before.concat(after);
-  }
-  const indexes = await transport('/api/dependency-matrix/filter-evidence', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal,
+function evidencePage(result, offset, signal, anchor) {
+  const params = new URLSearchParams({
+    snapshot: result.snapshot, key: result.key, cell: result.cell, filter: result.filter,
+    regex: result.regex, offset,
   });
-  return indexes.map(index => items[index]);
+  if (anchor !== undefined) params.set('anchor', anchor);
+  return transport('/api/dependency-matrix/evidence?' + params, { signal });
 }
 
-async function filterEvidence(reading) {
-  const regex = evidenceRegex.checked;
-  const filter = regex ? evidenceFilter.value : evidenceFilter.value.trim();
-  const items = selection.evidence;
-  evidenceFilter.removeAttribute('aria-invalid');
-  if (!filter) {
-    evidenceFilterStatus.textContent = '';
-    showEvidenceRows(items, reading);
-    return;
-  }
-
+function evidenceRead() {
   const controller = new AbortController();
   filterRequest = controller;
   evidenceList.setAttribute('aria-busy', 'true');
+  return controller;
+}
+
+function finishEvidenceRead(controller) {
+  if (filterRequest !== controller) return;
+  filterRequest = undefined;
+  evidenceList.removeAttribute('aria-busy');
+  requestAnimationFrame(fillEvidenceViewport);
+}
+
+function reportEvidence(error, retry) {
+  evidenceFilterStatus.textContent = error.status === 400 || error.status === 409
+    ? error.message : 'Could not load source evidence.';
+  if (error.status === 400) evidenceFilter.setAttribute('aria-invalid', 'true');
+  else if (error.status !== 409) {
+    retryEvidenceRead = retry;
+    retryEvidence.hidden = false;
+  }
+}
+
+async function appendEvidencePage() {
+  const result = evidenceResult;
+  const controller = evidenceRead();
   try {
-    const matches = await filterEvidenceBatch(items, { filter, regex }, controller.signal);
+    const page = await evidencePage(result, result.items.length, controller.signal);
     if (filterRequest !== controller) return;
-    showEvidenceRows(matches, reading);
-    evidenceFilterStatus.textContent = matches.length ? quantity(matches.length, 'matching sample') : 'No matching samples';
+    const items = page.items.map(retainEvidence);
+    result.items.push(...items);
+    evidenceList.append(...items.map(evidenceEntry));
+    updateEvidenceStatus(result.items.length);
+    evidenceFilterStatus.textContent = result.filter ? quantity(result.total, 'matching result') : '';
+  } catch (error) {
+    if (filterRequest === controller) {
+      if (error.status === 409) evidenceResult = undefined;
+      reportEvidence(error, appendEvidencePage);
+    }
+  } finally {
+    finishEvidenceRead(controller);
+  }
+}
+
+async function filterEvidence(reading) {
+  filterTimer = undefined;
+  const regex = evidenceRegex.checked;
+  const filter = regex ? evidenceFilter.value : evidenceFilter.value.trim();
+  const { snapshot, evidence_key: key, cells } = shown.data;
+  const result = { snapshot, key, cell: cells.indexOf(selection), filter, regex,
+    items: filter ? [] : selection.evidence.slice(0, evidencePageSize).map((item, index) => retainEvidence({ ...item, index })),
+    total: selection.count };
+  const extent = Math.max(evidencePageSize, reading?.extent ?? 0);
+  const preview = reading ? (reading.preview >= 0 ? reading.preview : undefined) : expandedEvidence?.index;
+  evidenceFilter.removeAttribute('aria-invalid');
+  evidenceFilterStatus.textContent = '';
+  if (!filter && result.items.length >= Math.min(extent, result.total) &&
+      (preview === undefined || preview < result.items.length)) {
+    evidenceResult = result;
+    showEvidenceRows(result.items, reading);
+    updateEvidenceStatus(result.items.length);
+    requestAnimationFrame(fillEvidenceViewport);
+    return;
+  }
+
+  const controller = evidenceRead();
+  try {
+    const first = await evidencePage(result, result.items.length, controller.signal, preview);
+    if (filterRequest !== controller) return;
+    result.items.push(...first.items.map(retainEvidence));
+    result.total = first.total;
+    const active = document.activeElement;
+    const focus = [...evidenceEntries].find(([, row]) => row.contains(active))?.[0];
+    let until = Math.max(extent, (first.anchor ?? -1) + 1);
+    if (focus && !result.items.includes(focus)) {
+      const anchored = await evidencePage(result, 0, controller.signal, focus.index);
+      if (filterRequest !== controller) return;
+      until = Math.max(until, (anchored.anchor ?? -1) + 1);
+    }
+    while (result.items.length < Math.min(result.total, until)) {
+      const page = await evidencePage(result, result.items.length, controller.signal);
+      if (filterRequest !== controller) return;
+      result.items.push(...page.items.map(retainEvidence));
+    }
+    evidenceResult = result;
+    showEvidenceRows(result.items, reading);
+    updateEvidenceStatus(result.items.length);
+    if (filter) evidenceFilterStatus.textContent = result.total ? quantity(result.total, 'matching result') : 'No matching results';
   } catch (error) {
     if (filterRequest !== controller) return;
-    showEvidenceRows([]);
-    evidenceFilterStatus.textContent = error.status === 400 ? error.message : 'Could not filter source evidence.';
-    if (error.status === 400) evidenceFilter.setAttribute('aria-invalid', 'true');
+    evidenceResult = undefined;
+    if (error.status === 400) showEvidenceRows([]);
+    reportEvidence(error, () => filterEvidence(reading));
   } finally {
-    if (filterRequest === controller) {
-      filterRequest = undefined;
-      evidenceList.removeAttribute('aria-busy');
-    }
+    finishEvidenceRead(controller);
   }
 }
 
 evidenceList.addEventListener('scroll', fillEvidenceViewport, { passive: true });
 new ResizeObserver(fillEvidenceViewport).observe(evidenceList);
+retryEvidence.addEventListener('click', () => {
+  const read = retryEvidenceRead;
+  retryEvidenceRead = undefined;
+  retryEvidence.hidden = true;
+  void read?.();
+});
 evidenceFilter.addEventListener('input', () => {
   cancelEvidenceFilter();
   filterTimer = setTimeout(() => void filterEvidence(), 160);
@@ -845,7 +906,7 @@ async function showPreview(entry, button, item, savedScroll) {
   entry.append(preview);
   button.setAttribute('aria-expanded', 'true');
   const waitingScroll = evidenceList.scrollTop;
-  const waitingMatches = matchingEvidence;
+  const waitingResult = evidenceResult;
   const params = new URLSearchParams({
     snapshot, file: item.file, version: item.version,
     line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1, reflow: true,
@@ -867,7 +928,7 @@ async function showPreview(entry, button, item, savedScroll) {
       row.append(number, text);
       return { row, text, line };
     });
-    const restoreScroll = savedScroll !== undefined && waitingMatches === matchingEvidence &&
+    const restoreScroll = savedScroll !== undefined && waitingResult === evidenceResult &&
       waitingScroll === evidenceList.scrollTop;
     previewCode.replaceChildren(...previewRows.map(({ row }) => row));
     preview.replaceChildren(previewCode, sourceLink('Open in Source browser', snapshot, item));

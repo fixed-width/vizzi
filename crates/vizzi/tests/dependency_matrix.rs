@@ -117,74 +117,85 @@ async fn matrix(files: &[(&str, &str)], provider: Arc<dyn Provider>) -> axum::re
 }
 
 #[tokio::test]
-async fn evidence_filter_matches_sample_fields_in_cell_order() {
-    let app = router(Arc::new(Application::new("matrix".into()).unwrap()));
-    let rows = serde_json::json!([
-        {"source": "wire/NativeBridge.c", "target": "ApiClient.h", "line": 7,
-         "written": "client.h", "kind": "C include"},
-        {"source": "web/module.ts", "target": "ApiConfig.ts", "line": 17,
-         "written": "resolveRemoteConfig", "kind": "TypeScript import"},
-    ]);
-    for (filter, regex, expected) in [
-        ("NB", false, vec![0]),
-        ("ApiC", false, vec![0, 1]),
-        ("RRC", false, vec![1]),
-        ("TypeScript import", false, vec![1]),
-        (r"^wire/NativeBridge\.c$", true, vec![0]),
-        (r"^WIRE/NativeBridge\.c:7$", true, vec![0]),
-        ("RRC", true, vec![]),
-        ("^absent$", true, vec![]),
-    ] {
-        let response = app
-            .clone()
-            .oneshot(evidence_filter_request(filter, regex, &rows))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "{filter}");
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(
-            serde_json::from_slice::<Vec<usize>>(&bytes).unwrap(),
-            expected,
-            "{filter}"
-        );
-    }
-    let response = app
-        .oneshot(evidence_filter_request("[", true, &rows))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-}
-
-fn evidence_filter_request(filter: &str, regex: bool, rows: &serde_json::Value) -> Request<Body> {
-    Request::post("/api/dependency-matrix/filter-evidence")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            serde_json::json!({"filter": filter, "regex": regex, "rows": rows}).to_string(),
-        ))
-        .unwrap()
-}
-
-#[tokio::test]
-async fn evidence_filter_rejects_work_larger_than_a_cell_or_filter() {
-    let app = router(Arc::new(Application::new("matrix".into()).unwrap()));
-    let row = serde_json::json!({"source": "a.c", "target": "b.h", "line": 1,
-        "written": "b.h", "kind": "C include"});
-    let cell_rows = serde_json::json!(vec![row.clone(); 12]);
-    let too_many_rows = serde_json::json!(vec![row.clone(); 13]);
-    let one_row = serde_json::json!([row]);
-    let long_filter = "a".repeat(4097);
-    let within_limits = evidence_filter_request(&long_filter[..4096], false, &cell_rows);
-    assert_eq!(
-        app.clone().oneshot(within_limits).await.unwrap().status(),
-        StatusCode::OK
+async fn evidence_pages_cover_counted_occurrences_and_search_across_the_cell() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let imports = "import '../lib/ApiConfig.ts';\n".repeat(19);
+    let (app, snapshot) = matrix_application(
+        root.path(),
+        cache.path(),
+        &[
+            ("wire/NativeBridge.c", "#include \"../lib/ApiClient.h\"\n"),
+            ("wire/module.ts", &imports),
+            ("lib/ApiClient.h", ""),
+            ("lib/ApiConfig.ts", ""),
+        ],
     );
-    for request in [
-        evidence_filter_request("a", false, &too_many_rows),
-        evidence_filter_request(&long_filter, false, &one_row),
+    let app = router(app);
+    let matrix = json_response(
+        app.clone()
+            .oneshot(matrix_request(&snapshot, "."))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(matrix["cells"][0]["count"], 20);
+    assert_eq!(matrix["cells"][0]["evidence"].as_array().unwrap().len(), 12);
+    let endpoint = evidence_endpoint(&snapshot, &matrix, 0);
+    let read = |query: String| {
+        app.clone().oneshot(
+            Request::get(format!("{endpoint}{query}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let last_page = json_response(read("&offset=16&anchor=19".into()).await.unwrap()).await;
+    assert_eq!(last_page["total"], 20);
+    assert_eq!(last_page["offset"], 16);
+    assert_eq!(last_page["anchor"], 19);
+    assert_eq!(last_page["items"][0]["index"], 16);
+    assert_eq!(last_page["items"][3]["line"], 19);
+    let beyond = json_response(read("&offset=20&anchor=20".into()).await.unwrap()).await;
+    assert_eq!(beyond["anchor"], serde_json::Value::Null);
+    assert_eq!(beyond["items"], serde_json::json!([]));
+    for (filter, regex, total, first, anchor) in [
+        ("NB", false, 1, 0, None),
+        ("ApiC", false, 20, 0, Some(19)),
+        ("Static import", false, 19, 1, Some(18)),
+        (r"^wire/NativeBridge\.c$", true, 1, 0, None),
+        (r"^WIRE/module\.ts:19$", true, 1, 19, Some(0)),
+        ("^absent$", true, 0, 0, None),
     ] {
-        let response = app.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("filter", filter)
+            .append_pair("regex", if regex { "true" } else { "false" })
+            .append_pair("anchor", "19")
+            .finish();
+        let page = json_response(read(format!("&{query}")).await.unwrap()).await;
+        assert_eq!(page["total"], total, "{filter}");
+        assert_eq!(page["anchor"], serde_json::json!(anchor));
+        if total > 0 {
+            assert_eq!(page["items"][0]["index"], first, "{filter}");
+        }
     }
+    for query in [
+        "&filter=%5B&regex=true".into(),
+        format!("&filter={}", "a".repeat(4097)),
+    ] {
+        assert_eq!(read(query).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+fn evidence_endpoint(snapshot: &str, matrix: &serde_json::Value, cell: usize) -> String {
+    let key = matrix["evidence_key"].as_str().unwrap();
+    format!("/api/dependency-matrix/evidence?snapshot={snapshot}&key={key}&cell={cell}")
+}
+
+async fn json_response(response: axum::response::Response) -> serde_json::Value {
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    serde_json::from_slice(&body).unwrap()
 }
 
 struct PreparingProvider {
@@ -476,6 +487,7 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
                 route
             };
             let response = route
+                .clone()
                 .oneshot(
                     Request::get(format!(
                         "/api/dependency-matrix?snapshot={snapshot}&{query}"
@@ -490,11 +502,28 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
             let text = std::str::from_utf8(&body).unwrap();
             let data: serde_json::Value =
                 serde_json::from_str(text.lines().last().unwrap()).unwrap();
-            if query.contains("stream=true") {
+            let matrix = if query.contains("stream=true") {
                 data["matrix"].clone()
             } else {
                 data
+            };
+            if let Some(sample) = matrix["cells"][0]["evidence"][0].as_object() {
+                let page = json_response(
+                    route
+                        .oneshot(
+                            Request::get(evidence_endpoint(&snapshot, &matrix, 0))
+                                .body(Body::empty())
+                                .unwrap(),
+                        )
+                        .await
+                        .unwrap(),
+                )
+                .await;
+                for (field, value) in sample {
+                    assert_eq!(page["items"][0][field], *value, "{field}");
+                }
             }
+            matrix
         }
     };
     let caller = "import './target.ts';";

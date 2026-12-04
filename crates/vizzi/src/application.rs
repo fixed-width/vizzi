@@ -49,6 +49,7 @@ pub struct Application {
     search: SourceSearch,
     matrix: OnceLock<MatrixProjector>,
     matrix_cache: OnceLock<crate::matrix_cache::MatrixCache>,
+    matrix_evidence: crate::matrix_evidence::MatrixEvidence,
     matrix_answers: crate::definitions::MatrixAnswers,
 }
 /// A small status response; polling never reads source or runs analysis.
@@ -108,6 +109,7 @@ impl Application {
             search: SourceSearch::default(),
             matrix: OnceLock::new(),
             matrix_cache: OnceLock::new(),
+            matrix_evidence: crate::matrix_evidence::MatrixEvidence::default(),
             matrix_answers: crate::definitions::MatrixAnswers::default(),
         })
     }
@@ -159,6 +161,10 @@ impl Application {
 
     pub(crate) fn matrix_cache(&self) -> Option<&crate::matrix_cache::MatrixCache> {
         self.matrix_cache.get()
+    }
+
+    pub(crate) fn matrix_evidence(&self) -> &crate::matrix_evidence::MatrixEvidence {
+        &self.matrix_evidence
     }
 
     pub(crate) fn matrix_answers(&self) -> &crate::definitions::MatrixAnswers {

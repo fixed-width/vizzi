@@ -72,7 +72,7 @@ a { color:var(--link); }
 #coverage-table tr > :first-child { text-align:left; padding-left:0; }
 .matrix-evidence { padding:14px; }
 .evidence-header { display:flex; align-items:start; justify-content:space-between; gap:8px; }
-#close-evidence { min-width:28px; }
+#close-evidence { flex:none; min-width:28px; padding:0 4px; border:0; font-size:16px; }
 .evidence-filter { display:grid; gap:4px; color:var(--muted); font-size:11px; }
 #evidence-filter { min-width:0; font-size:13px; }
 .matrix-evidence .search-options input { min-height:0; }
