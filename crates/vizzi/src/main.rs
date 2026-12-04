@@ -38,6 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         analysis_input_mib,
         source_spool_mib,
         state_file,
+        matrix_cache_file,
         editor_code,
         editor_connection,
         language_servers,
@@ -55,6 +56,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state_file = state_file
         .map(|path| vizzi::cache::external_path(&path, directory.root()))
         .transpose()?;
+    let matrix_cache_file = vizzi::cache::external_path(
+        &matrix_cache_file.unwrap_or_else(|| cache.join("dependency-matrix.json")),
+        directory.root(),
+    )?;
+    if state_file.as_ref() == Some(&matrix_cache_file) {
+        return Err("Matrix cache file and state file must use separate paths".into());
+    }
     if state_file
         .as_ref()
         .is_some_and(|path| path.starts_with(&cache))
@@ -115,6 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Host::prepare(engine)?
     });
     let application = host.application();
+    application.set_matrix_cache_file(matrix_cache_file)?;
     let reviews = Arc::new(vizzi::review_application::ReviewApplication::start(
         host.clone(),
         vizzi::review_source::CaptureLimits::default(),

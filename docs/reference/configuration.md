@@ -45,6 +45,7 @@ current directory. No `~`, shell-command or environment-variable expansion is pe
 | --- | --- | --- |
 | `root` | String path | `--root`; current directory |
 | `cache` | String path | `--cache`; platform workspace cache |
+| `matrix-cache-file` | String path | `--matrix-cache-file`; `dependency-matrix.json` in the workspace cache |
 | `state-file` | String path | `--state-file`; session memory |
 | `workers` | Integer, 1–32 | `--workers`; 4 |
 | `port` | Integer, 0–65535 | `--port`; 7474 |

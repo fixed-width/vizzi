@@ -20,7 +20,7 @@ pub struct Position {
     pub character: u32,
 }
 /// A provider definition within the captured workspace.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Location {
     /// Independent dependency capture, absent for repository source.
     pub capture: Option<String>,
@@ -54,6 +54,15 @@ pub struct RepositoryAnswer {
     pub definitions: Answer,
     /// Named external destinations, without dependency-source captures.
     pub dependencies: Vec<RepositoryDependency>,
+}
+
+/// Stable project identity and the live context to attach to a restored answer.
+#[derive(PartialEq, Eq)]
+pub struct MatrixCacheContext {
+    /// Fingerprint of source, provider and all supported resolution inputs.
+    pub fingerprint: Arc<str>,
+    /// Verified identity of the current provider session.
+    pub session: String,
 }
 
 type PositionKey = (FileId, usize);
@@ -242,6 +251,17 @@ pub trait Provider: Send + Sync {
 
     /// Returns the current verified context of a managed repository session.
     fn repository_context(&self, _snapshot: &Snapshot) -> Option<String> {
+        None
+    }
+
+    /// Verifies inputs for reuse across launches, stopping when cancelled.
+    /// A startup reporter permits a lazy start.
+    fn matrix_cache_context(
+        &self,
+        _snapshot: &Snapshot,
+        _cancelled: &dyn Fn() -> bool,
+        _start: Option<&dyn Fn(RepositoryPhase)>,
+    ) -> Option<MatrixCacheContext> {
         None
     }
 

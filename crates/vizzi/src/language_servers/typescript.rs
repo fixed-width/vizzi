@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -25,8 +26,100 @@ use vizzi_core::{
 
 const METADATA_BYTES: usize = 8 * 1024 * 1024;
 const METADATA_FILES: usize = 64;
+const EXECUTABLE_BYTES: usize = 64 * 1024 * 1024;
+const LIBRARY_BYTES: usize = 16 * 1024 * 1024;
+const LIBRARY_FILES: usize = 256;
 
 pub(super) struct TypeScript;
+
+pub(super) struct MatrixExecutable {
+    lib_dir: PathBuf,
+    libraries: blake3::Hash,
+    fingerprint: blake3::Hash,
+}
+
+impl MatrixExecutable {
+    pub(super) fn from_path(path: &Path) -> Option<Self> {
+        if !path.is_absolute() && path.components().count() < 2 {
+            return None;
+        }
+        let path = path.canonicalize().ok()?;
+        let metadata = fs::metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.len() > EXECUTABLE_BYTES as u64 {
+            return None;
+        }
+        let mut file = fs::File::open(&path).ok()?;
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic).ok()?;
+        if !matches!(
+            &magic,
+            b"\x7fELF" | b"\xcf\xfa\xed\xfe" | b"\xfe\xed\xfa\xcf" | b"\xca\xfe\xba\xbe"
+        ) && !magic.starts_with(b"MZ")
+        {
+            return None;
+        }
+        let mut image = magic.to_vec();
+        file.take((EXECUTABLE_BYTES + 1 - magic.len()) as u64)
+            .read_to_end(&mut image)
+            .ok()?;
+        const BACKEND: &[u8] = b"path\tgithub.com/microsoft/typescript-go/cmd/tsgo\n";
+        if image.len() > EXECUTABLE_BYTES || !image.windows(BACKEND.len()).any(|w| w == BACKEND) {
+            return None;
+        }
+        let lib_dir = path.parent()?.to_owned();
+        let libraries = library_digest(&lib_dir, &|| false)?;
+        let fingerprint = blake3::Hasher::new()
+            .update(blake3::hash(&image).as_bytes())
+            .update(libraries.as_bytes())
+            .finalize();
+        Some(Self {
+            lib_dir,
+            libraries,
+            fingerprint,
+        })
+    }
+
+    pub(super) fn fingerprint(&self, cancelled: &dyn Fn() -> bool) -> Option<blake3::Hash> {
+        (library_digest(&self.lib_dir, cancelled)? == self.libraries).then_some(self.fingerprint)
+    }
+}
+
+fn library_digest(directory: &Path, cancelled: &dyn Fn() -> bool) -> Option<blake3::Hash> {
+    let mut libraries = BTreeSet::new();
+    for entry in fs::read_dir(directory).ok()? {
+        if cancelled() {
+            return None;
+        }
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if name.as_encoded_bytes().ends_with(b".d.ts") {
+            if libraries.len() == LIBRARY_FILES || !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            libraries.insert(name);
+        }
+    }
+    let mut hash = blake3::Hasher::new();
+    let mut remaining = LIBRARY_BYTES;
+    let mut bytes = Vec::new();
+    for name in libraries {
+        if cancelled() {
+            return None;
+        }
+        bytes.clear();
+        fs::File::open(directory.join(&name))
+            .ok()?
+            .take(remaining as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        remaining = remaining.checked_sub(bytes.len())?;
+        let name = name.as_encoded_bytes();
+        hash.update(&(name.len() as u64).to_le_bytes());
+        hash.update(name);
+        hash.update(blake3::hash(&bytes).as_bytes());
+    }
+    (!cancelled()).then(|| hash.finalize())
+}
 
 impl Profile for TypeScript {
     fn languages(&self) -> &'static [&'static str] {
@@ -71,7 +164,8 @@ impl Profile for TypeScript {
         }
         let installed = Installations::discover(root, search_paths)?;
         installed.fingerprint(&mut captured);
-        Ok(InputFiles::default().freeze(
+        let closed = installed.is_empty();
+        let mut inputs = InputFiles::default().freeze(
             &format!("typescript:{}", captured.finalize().to_hex()),
             &[
                 include_bytes!("typescript.rs"),
@@ -82,7 +176,9 @@ impl Profile for TypeScript {
                 installed.link(mirror)?;
                 Ok(prepared)
             },
-        ))
+        );
+        inputs.matrix_cache = closed;
+        Ok(inputs)
     }
 
     fn dependency_input(
@@ -134,6 +230,7 @@ fn prepare(mirror: &Path, metadata: &[&Document]) -> Result<PreparedInputs, Stri
         .collect::<BTreeSet<_>>();
     let mut projects = BTreeMap::new();
     let mut rejected_configs = BTreeMap::new();
+    let mut matrix_cache = true;
     for doc in metadata {
         let path = mirror.join(doc.path());
         let text = doc
@@ -148,6 +245,7 @@ fn prepare(mirror: &Path, metadata: &[&Document]) -> Result<PreparedInputs, Stri
                 .and_then(|text| prepare_config(text, &path, mirror, &configs))
             {
                 Ok(config) => {
+                    matrix_cache &= config.matrix_inputs_are_frozen();
                     projects.insert(path, config);
                 }
                 Err(error) => {
@@ -157,6 +255,7 @@ fn prepare(mirror: &Path, metadata: &[&Document]) -> Result<PreparedInputs, Stri
                 }
             }
         } else {
+            matrix_cache = false;
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
@@ -198,6 +297,7 @@ fn prepare(mirror: &Path, metadata: &[&Document]) -> Result<PreparedInputs, Stri
         setup,
         rejected_configs,
         private_state: None,
+        matrix_cache,
     })
 }
 
@@ -291,6 +391,46 @@ struct ProjectConfig {
     references: BTreeSet<PathBuf>,
 }
 
+impl ProjectConfig {
+    fn matrix_inputs_are_frozen(&self) -> bool {
+        self.config["compilerOptions"]
+            .as_object()
+            .is_none_or(|options| {
+                options.iter().all(|(name, value)| match name.as_str() {
+                    "types" => value.as_array().is_some_and(Vec::is_empty),
+                    "moduleSuffixes" => value.as_array().is_some_and(|values| {
+                        values.iter().all(|value| {
+                            value
+                                .as_str()
+                                .is_some_and(|suffix| !suffix.contains(['/', '\\', ':']))
+                        })
+                    }),
+                    "baseUrl"
+                    | "paths"
+                    | "rootDirs"
+                    | "typeRoots"
+                    | "module"
+                    | "moduleResolution"
+                    | "moduleDetection"
+                    | "target"
+                    | "lib"
+                    | "noLib"
+                    | "jsx"
+                    | "allowJs"
+                    | "checkJs"
+                    | "allowImportingTsExtensions"
+                    | "resolveJsonModule"
+                    | "strict"
+                    | "skipLibCheck"
+                    | "noEmit"
+                    | "esModuleInterop"
+                    | "isolatedModules"
+                    | "verbatimModuleSyntax" => true,
+                    _ => false,
+                })
+            })
+    }
+}
 fn parse_config(text: &str) -> Result<(CstRootNode, Value), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let tree = CstRootNode::parse(text, &jsonc_parser::ParseOptions::default())
@@ -513,6 +653,39 @@ fn check_projects(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bundle_change_invalidates_the_running_servers_matrix_fingerprint() {
+        let bundle = tempfile::tempdir().unwrap();
+        let executable = bundle.path().join("tsc");
+        fs::write(
+            &executable,
+            b"\x7fELF\npath\tgithub.com/microsoft/typescript-go/cmd/tsgo\n",
+        )
+        .unwrap();
+        let lib = bundle.path().join("lib.d.ts");
+        fs::write(&lib, "declare const value: 1;").unwrap();
+        let running = MatrixExecutable::from_path(&executable).unwrap();
+        let before = running.fingerprint(&|| false).unwrap();
+        fs::write(&lib, "declare const value: 2;").unwrap();
+        assert!(running.fingerprint(&|| false).is_none());
+        let restarted = MatrixExecutable::from_path(&executable).unwrap();
+        assert_ne!(restarted.fingerprint(&|| false), Some(before));
+        assert!(restarted.fingerprint(&|| true).is_none());
+    }
+
+    #[test]
+    fn external_type_directives_disable_disk_reuse_without_rejecting_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (types, expected) in [(json!([]), true), (json!(["/outside/ambient.d.ts"]), false)] {
+            let config = json!({"compilerOptions": {"types": types}}).to_string();
+            let project =
+                prepare_config(&config, &root.join("tsconfig.json"), root, &BTreeSet::new())
+                    .unwrap();
+            assert_eq!(project.matrix_inputs_are_frozen(), expected);
+        }
+    }
 
     #[test]
     fn prepares_captured_jsonc_projects_with_relative_inheritance_and_refs() {

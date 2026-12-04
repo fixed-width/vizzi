@@ -21,6 +21,7 @@ const GIT_PATH_BYTES: u64 = 1024 * 1024;
 pub(super) struct Options {
     pub root: Option<PathBuf>,
     pub cache: Option<PathBuf>,
+    pub matrix_cache_file: Option<PathBuf>,
     pub workers: usize,
     pub port: Option<u16>,
     pub syntax_cache_mib: usize,
@@ -45,6 +46,7 @@ impl Default for Options {
         Self {
             root: None,
             cache: None,
+            matrix_cache_file: None,
             workers: 4,
             port: None,
             syntax_cache_mib: 0,
@@ -240,6 +242,7 @@ impl Options {
         for value in [
             &mut options.root,
             &mut options.cache,
+            &mut options.matrix_cache_file,
             &mut options.state_file,
             &mut options.language_servers.compilation_database,
             &mut options.language_servers.vscode_connection,
@@ -458,6 +461,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
                 | "--trusted-workspace"
                 | "--root"
                 | "--cache"
+                | "--matrix-cache-file"
                 | "--workers"
                 | "--port"
                 | "--default-port"
@@ -516,6 +520,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
         match argument.as_str() {
             "--root" => options.root = Some(value.into()),
             "--cache" => options.cache = Some(value.into()),
+            "--matrix-cache-file" => options.matrix_cache_file = Some(value.into()),
             "--workers" => options.workers = value.parse().map_err(invalid)?,
             "--port" => options.port = Some(value.parse().map_err(invalid)?),
             "--default-port" => {

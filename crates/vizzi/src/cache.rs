@@ -32,21 +32,21 @@ pub fn default_path(root: &Path) -> std::io::Result<PathBuf> {
 /// Resolves existing symlinks and rejects caches inside the read-only source root.
 pub fn external_path(path: &Path, root: &Path) -> std::io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
-    let ancestor = absolute
-        .ancestors()
-        .find(|path| path.exists())
-        .ok_or_else(|| std::io::Error::other("cache has no existing ancestor"))?;
-    let mut resolved = ancestor.canonicalize()?;
-    for component in absolute
-        .strip_prefix(ancestor)
-        .map_err(std::io::Error::other)?
-        .components()
-    {
+    let mut resolved = PathBuf::new();
+    for component in absolute.components() {
         match component {
             std::path::Component::ParentDir => {
                 resolved.pop();
             }
             std::path::Component::CurDir => {}
+            std::path::Component::Normal(part) => {
+                resolved.push(part);
+                match std::fs::symlink_metadata(&resolved) {
+                    Ok(_) => resolved = resolved.canonicalize()?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
             other => resolved.push(other.as_os_str()),
         }
     }
@@ -146,6 +146,9 @@ mod tests {
         {
             std::os::unix::fs::symlink(&root, temp.path().join("alias")).unwrap();
             assert!(external_path(&temp.path().join("alias/cache"), &root).is_err());
+            assert!(
+                external_path(&temp.path().join("missing/../alias/matrix.json"), &root).is_err()
+            );
         }
         assert!(!root.join("nested").exists());
     }

@@ -12,6 +12,7 @@ pub(super) struct PreparedInputs {
     pub setup: Setup,
     pub rejected_configs: BTreeMap<PathBuf, String>,
     pub private_state: Option<tempfile::TempDir>,
+    pub matrix_cache: bool,
 }
 impl From<Setup> for PreparedInputs {
     fn from(setup: Setup) -> Self {
@@ -19,6 +20,7 @@ impl From<Setup> for PreparedInputs {
             setup,
             rejected_configs: BTreeMap::new(),
             private_state: None,
+            matrix_cache: false,
         }
     }
 }
@@ -28,6 +30,7 @@ type Prepare<'a> = Box<dyn FnOnce(&Path) -> Result<PreparedInputs, String> + 'a>
 pub(super) struct Inputs<'a> {
     digest: String,
     prepare: Prepare<'a>,
+    pub(super) matrix_cache: bool,
 }
 impl Inputs<'_> {
     pub(super) fn digest(&self) -> &str {
@@ -101,6 +104,7 @@ impl InputFiles {
         Inputs {
             digest: hash.finalize().to_hex().to_string(),
             prepare: Box::new(move |mirror| prepare(mirror).map(Into::into)),
+            matrix_cache: false,
         }
     }
 }

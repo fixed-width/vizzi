@@ -17,6 +17,10 @@ root = "."
 # be outside the source root.
 # cache = "../vizzi-cache"
 
+# Override the Dependency matrix cache file. The default is
+# dependency-matrix.json in the workspace cache.
+# matrix-cache-file = "../vizzi-matrix.json"
+
 # Persist saved locations, notes and reader connections outside both the source
 # root and the cache. Omit state-file to keep them in session memory.
 # state-file = "../vizzi.state"

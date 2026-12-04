@@ -82,7 +82,35 @@ order as the tie-breaker. Intra-component edges between distinct axes mark obser
 cycles. The browser uses a native table for the bounded projection, with sticky axes
 and a separate evidence inspector.
 
+## Disk checkpoints
+
+The native host lazily loads a bounded, checksummed JSON file on the first matrix
+request. It checkpoints source scans and selected semantic positions when the
+cache changes. Each write atomically replaces the file. Written references use
+the grammar and source content key. Selected positions use the document version
+and local Cargo name set. Both also require the scanner and grammar build
+fingerprint. The portable projector retains the same cache bounds on restore.
+
+Semantic checkpoints store workspace positions and completed definition answers
+for one captured observation. Managed TypeScript is the first provider to supply
+a restart-stable fingerprint. It requires matching captured source, frozen
+project inputs, native executable contents, bundled declarations and server
+version. Vizzi verifies an explicitly configured TypeScript binary while leaving
+executable lookup to the normal launcher. Reuse requires source paths and compiler
+settings that keep resolution inside the capture. A restored answer attaches
+to the current provider session. The host rechecks that session and the current
+capture after writing the checkpoint and encoding the result.
+An explicit refresh clears the capture's saved answers and performs live lookups.
+
 ## Validation
+
+Restart fixtures verify reuse for a verified provider, invalidation after source or
+provider changes, and fresh results when a launcher's backend changes. Fixtures
+also exercise cancellation during path admission and capture changes during a write.
+A separate release probe against the Vizzi checkout measured the root source
+projection after capture. The median of three requests with an empty matrix
+cache was 1.41 seconds, and the median across three restarts with that cache was
+5 milliseconds. Each cold and warm response matched byte for byte.
 
 - Exercise mixed-language fixtures through the portable projection. Check direction,
   grouping, exact anchors, ambiguity, syntax recovery and coverage limits (2–5).

@@ -599,7 +599,8 @@ while True:
     message = read()
     method = message['method']
     if method == 'initialize':
-        send({'id': message['id'], 'result': {'capabilities': {'definitionProvider': True}}})
+        send({'id': message['id'], 'result': {'capabilities': {'definitionProvider': True},
+              'serverInfo': {'version': 'mirror-test-peer'}}})
     elif method == 'initialized':
         send({'method': 'experimental/serverStatus', 'params': {'quiescent': True}})
     elif method == 'textDocument/didOpen':

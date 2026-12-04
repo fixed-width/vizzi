@@ -15,6 +15,7 @@ pub mod host;
 mod invalidation;
 mod java_archive;
 mod maintenance;
+mod matrix_cache;
 pub mod question_search;
 pub mod review;
 pub mod review_application;
