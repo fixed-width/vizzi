@@ -11,9 +11,12 @@ use std::{
     sync::Arc,
 };
 mod cargo;
+mod evidence;
 mod references;
 mod scan;
 mod semantic;
+pub use evidence::EvidenceIndex;
+use evidence::{EvidenceBuilder, Occurrence};
 use references::{MAX_REFERENCES, Rules, TargetMatch};
 pub use scan::MatrixScans;
 use scan::{PageScan, ScanCache};
@@ -83,6 +86,30 @@ pub enum Kind {
     ResolvedType,
 }
 
+impl Kind {
+    /// Label shown and matched by the source evidence inspector.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::QuotedInclude => "Quoted include, relative path match",
+            Self::EcmaImport => "Static import, explicit path match",
+            Self::EcmaExport => "Static re-export, explicit path match",
+            Self::PythonRelative => "Relative Python import",
+            Self::RubyRelative => "Written Ruby require_relative",
+            Self::RustModule => "Rust module-file candidate",
+            Self::RustInclude => "Literal Rust include!",
+            Self::CargoPath => "Declared Cargo path dependency",
+            Self::JavaType => "Java type or import, language-server definition",
+            Self::JavaCall => "Java call, language-server definition",
+            Self::CSharpType => "C# type or import, language-server definition",
+            Self::CSharpCall => "C# call, language-server definition",
+            Self::ResolvedCall => "Call, language-server definition",
+            Self::ResolvedImport => "Import or module, language-server definition",
+            Self::ResolvedInclude => "Include, language-server definition",
+            Self::ResolvedType => "Type or constant, language-server definition",
+        }
+    }
+}
+
 /// A physical file or directory on both axes of the matrix.
 #[derive(Debug, Serialize)]
 pub struct Axis<'a> {
@@ -147,7 +174,7 @@ pub struct Evidence<'a> {
     pub written: &'a str,
     /// Provider context for verified semantic evidence.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub semantic_context: Option<String>,
+    pub semantic_context: Option<Cow<'a, str>>,
 }
 
 /// One populated cell in path-order coordinates.
@@ -165,6 +192,8 @@ pub struct Cell<'a> {
     pub cycle: bool,
     /// Bounded source samples in deterministic path and source order.
     pub evidence: Vec<Evidence<'a>>,
+    #[serde(skip)]
+    occurrences: Vec<Occurrence>,
 }
 
 /// Evidence coverage for a source language on the displayed axes.
@@ -237,6 +266,9 @@ pub struct Matrix<'a> {
     pub offset: usize,
     /// Maximum axes per page.
     pub page_size: usize,
+    /// Paged evidence for counted occurrences, kept outside the grid response.
+    #[serde(skip)]
+    pub evidence_index: EvidenceIndex,
 }
 
 /// Outcome of resolving one captured semantic position.
@@ -485,6 +517,7 @@ fn project_page<'a>(
         None => BTreeMap::new(),
     };
     let mut extra_samples = EXTRA_SAMPLES;
+    let mut evidence = EvidenceBuilder::default();
     for (row, group) in groups.into_iter().enumerate() {
         for doc in group {
             if cancelled() {
@@ -555,13 +588,16 @@ fn project_page<'a>(
             let mut partial = lexical_limited || (semantic.is_some() && prepared.is_none());
             let mut scanned = false;
             let mut verified = BTreeSet::new();
+            let document_index = snapshot
+                .documents()
+                .partition_point(|file| file.path() < doc.path());
             let mut admit = |coverage: &mut Coverage,
                              column: Option<usize>,
                              target: Cow<'a, str>,
                              kind,
-                             span,
+                             span: std::ops::Range<usize>,
                              written,
-                             semantic_context| {
+                             semantic_context: Option<String>| {
                 let Some(column) = column else {
                     coverage.outside += 1;
                     return;
@@ -573,9 +609,18 @@ fn project_page<'a>(
                     kinds: BTreeMap::new(),
                     cycle: false,
                     evidence: vec![],
+                    occurrences: vec![],
                 });
                 cell.count += 1;
                 *cell.kinds.entry(kind).or_default() += 1;
+                cell.occurrences.push(evidence.occurrence(
+                    document_index,
+                    span.clone(),
+                    kind,
+                    written,
+                    &target,
+                    semantic_context.as_deref(),
+                ));
                 if cell.evidence.is_empty()
                     || (extra_samples > 0 && cell.evidence.len() < CELL_SAMPLES)
                 {
@@ -588,7 +633,7 @@ fn project_page<'a>(
                         line: doc.lines(&span).start,
                         kind,
                         written,
-                        semantic_context,
+                        semantic_context: semantic_context.map(Cow::Owned),
                     });
                 }
             };
@@ -723,6 +768,12 @@ fn project_page<'a>(
     let mut cells: Vec<_> = cells.into_values().collect();
     let order = dependencies_first(axes.len(), &mut cells);
     let external_columns = sort_external_columns(axes.len(), external_columns, &mut cells);
+    let evidence_index = evidence.finish(
+        cells
+            .iter_mut()
+            .map(|cell| std::mem::take(&mut cell.occurrences))
+            .collect(),
+    );
     Ok((!cancelled()).then_some(Matrix {
         snapshot: snapshot.id(),
         axes,
@@ -733,6 +784,7 @@ fn project_page<'a>(
         total,
         offset,
         page_size: PAGE_SIZE,
+        evidence_index,
     }))
 }
 

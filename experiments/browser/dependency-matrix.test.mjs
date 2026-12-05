@@ -7,7 +7,8 @@ if (!process.argv.includes('--no-build')) buildHost();
 
 const longFilename = 'LongFilenameToCheckCompactSourceLinks.java';
 const pluginInclude = '#include "../bridge/bridge.h"\t\t\t\t// Provides the bridge API for the native plugin and reports errors to the caller.';
-const pluginSource = pluginInclude + '\n#include <stdlib.h>\n';
+const previewContext = ('// ' + 'Provides context for the loader and its native dependency. '.repeat(15) + '\n').repeat(3);
+const pluginSource = pluginInclude + '\n#include <stdlib.h>\n' + previewContext;
 const input = await workspace({ files: {
   'bridge/client.ts': "// Loader for the native plugin\nimport '../native/plugin.c';\n",
   'bridge/bridge.h': 'void connect(void);\n',
@@ -18,7 +19,9 @@ const input = await workspace({ files: {
   ])),
   'zeta/dep.js': "import '../bridge/client.ts';\n",
   'samples00/edge.ts': "import '../samples20/empty.py';\n",
-  'samples00/repeated.ts': "import './empty.py';\n".repeat(129),
+  'samples00/repeated.ts': "import './empty.py';\n".repeat(11) +
+    "import './LastEvidenceTarget.py';\n" + "import './empty.py';\n".repeat(117),
+  'samples00/LastEvidenceTarget.py': '',
   'samples00/oversized.ts': ' '.repeat(256 * 1024 + 1),
   'samples29/README.md': '# Browseable documentation\n',
   'samples29/Cargo.toml': '[package]\nname = "fixture"\nversion = "0.1.0"\n',
@@ -82,6 +85,73 @@ try {
   assert.match(await resultStatus.textContent(), /samples00 → samples20.*Showing 1 of 1 reference/);
   await closeEvidence.click();
   assert.equal(await resultStatus.textContent(), '');
+  const filter = page.getByRole('searchbox', { name: 'Filter source evidence' });
+  const regex = evidence.getByRole('checkbox', { name: 'Regex' });
+  const evidenceRows = page.getByRole('list', { name: 'Source evidence results' });
+  const repeated = grid.getByRole('button', { name: 'samples00 → samples00, 128 references', exact: true });
+  const laterSample = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:12', exact: true });
+  await repeated.click();
+  assert.equal(await closeEvidence.textContent(), '', 'the close button should be icon-only');
+  assert.equal(await closeEvidence.evaluate(button => getComputedStyle(button, '::before').content), '"×"');
+  assert.equal(await laterSample.count(), 0, 'the last sample should be on a later page');
+  await filter.pressSequentially('LEvTa');
+  await laterSample.waitFor();
+  assert.equal(await evidenceRows.getByRole('listitem').count(), 1, 'CamelHumps should match a target on a later page');
+  await regex.check();
+  await filter.fill('^samples00/repeated\\.ts:128$');
+  const lastResult = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:128', exact: true });
+  await lastResult.waitFor();
+  await filter.fill('');
+  await laterSample.waitFor({ state: 'detached' });
+  await regex.check();
+  const firstSample = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:1', exact: true });
+  await firstSample.click();
+  await page.getByLabel('Captured source excerpt').waitFor();
+  await evidenceRows.hover();
+  await page.mouse.wheel(0, 1000);
+  await laterSample.waitFor();
+  const pastSamples = evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:17', exact: true });
+  await evidenceRows.hover();
+  await page.mouse.wheel(0, 1000);
+  await pastSamples.waitFor();
+  for (let line = 25; line <= 128; line += 8) {
+    await evidenceRows.evaluate(list => { list.scrollTop = list.scrollHeight; });
+    await evidenceRows.getByRole('button', { name: 'samples00/repeated.ts:' + line, exact: true }).waitFor();
+  }
+  assert.equal(await firstSample.getAttribute('aria-expanded'), 'true', 'scrolling should keep an open preview');
+  await lastResult.click();
+  const lastPreview = evidenceRows.locator('.reference-line .evidence-line-number').getByText('128', { exact: true });
+  await lastPreview.waitFor();
+  await page.reload();
+  await lastPreview.waitFor();
+  assert.equal(await lastResult.getAttribute('aria-expanded'), 'true');
+  const heldQuery = '^samples00/repeated\\.ts:12$';
+  const filterRoute = url => url.pathname === '/api/dependency-matrix/evidence' && url.searchParams.get('filter') === heldQuery;
+  const heldFilter = Promise.withResolvers();
+  await page.route(filterRoute, async route => {
+    await heldFilter.promise;
+    await route.continue();
+  }, { times: 1 });
+  const filterStarted = page.waitForRequest(request => filterRoute(new URL(request.url())));
+  await filter.fill(heldQuery);
+  await filterStarted;
+  try {
+    await laterSample.focus();
+  } finally {
+    heldFilter.resolve();
+  }
+  await evidence.getByText('1 matching result', { exact: true }).waitFor();
+  assert.equal(await evidenceRows.getByRole('listitem').count(), 1);
+  assert.ok(await laterSample.evaluate(button => button === document.activeElement),
+    'a focused matching sample should stay focused after the filter response');
+  await filter.fill('[');
+  await evidence.getByText(/invalid regular expression/i).waitFor();
+  assert.equal(await filter.getAttribute('aria-invalid'), 'true');
+  await filter.fill('unmatched');
+  await evidence.getByText('No matching results', { exact: true }).waitFor();
+  assert.equal(await filter.getAttribute('aria-invalid'), null);
+  await closeEvidence.click();
+
   await towardNative.focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await towardBridge.evaluate(button => button === document.activeElement), true);
@@ -94,6 +164,9 @@ try {
   assert.equal(await towardBridge.getAttribute('aria-pressed'), 'false');
   assert.ok(await towardBridge.evaluate(button => button === document.activeElement), 'closing evidence should return focus to the cell');
   await page.keyboard.press('Enter');
+  assert.equal(await filter.inputValue(), '', 'a different cell should start unfiltered');
+  await filter.fill('bridge.h');
+  await evidence.getByText('1 matching result', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'native/plugin.c:1' }).click();
   const excerpt = page.getByLabel('Captured source excerpt');
   const reference = excerpt.locator('.reference-line');
@@ -151,12 +224,24 @@ try {
   }
   await theme.selectOption('light');
   await page.keyboard.press('Escape');
+  const evidencePosition = await evidenceRows.evaluate(list => {
+    list.scrollTop = 120;
+    return list.scrollTop;
+  });
+  assert.equal(evidencePosition, 120, 'the initial preview should allow scrolling');
+  await page.reload();
+  await literal.waitFor();
+  assert.equal(await evidenceRows.evaluate(list => list.scrollTop), evidencePosition,
+    'returning to the matrix should restore scrolling after rendering the preview');
 
   await towardNative.click();
   const capture = await page.locator('#matrix-status').textContent();
   await page.locator('#matrix-coverage summary').click();
   const coverage = page.getByRole('table', { name: 'Evidence coverage by language' });
   await coverage.getByRole('rowheader', { name: 'Java', exact: true }).waitFor();
+  await regex.check();
+  await filter.fill('^bridge/client\\.ts:2$');
+  await evidence.getByText('1 matching result', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'bridge/client.ts:2' }).click();
   await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
   const source = page.getByRole('link', { name: 'Open in Source browser' });
@@ -186,6 +271,8 @@ try {
   await coverageNotice.waitFor();
   assert.equal(await page.getByLabel('Order').inputValue(), 'dependencies');
   assert.equal(await towardNative.getAttribute('aria-pressed'), 'true');
+  assert.equal(await filter.inputValue(), '^bridge/client\\.ts:2$');
+  assert.ok(await regex.isChecked());
   await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
   assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), '');
   assert.deepEqual(await scroll.evaluate(region => [region.scrollLeft, region.scrollTop]), position);
@@ -351,9 +438,46 @@ try {
   await historyPage.getByRole('table', { name: 'References from row to column' }).waitFor();
   assert.equal(await historyRange.textContent(), '. · 1–32 of 34 items', 'Back should revisit the original root entry');
   await historyPage.close();
+  await checkLargeEvidence(chrome);
   console.log('Dependency matrix: startup, mixed-language cycle, source links, syntax colors, reflow, copying, paging, drill-down, view restoration, Back navigation, storage fallback, refresh, keyboard and mobile layout');
 } finally {
   await chrome?.close();
   await host?.close();
   await input.close();
+}
+
+async function checkLargeEvidence(chrome) {
+  const longPath = '[dependencies]\nshared = { path = """\\\n' +
+    '\t'.repeat(112 * 1024) + '../../shared""" }\n';
+  const input = await workspace({ files: {
+    'shared/Cargo.toml': '[package]\nname = "shared"\nversion = "0.1.0"\n',
+    ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [
+      `clients/manifest-${String(index).padStart(2, '0')}/Cargo.toml`, longPath,
+    ])),
+  } });
+  let host, page;
+  try {
+    host = await startHost(input, 1);
+    page = await chrome.newPage();
+    page.setDefaultTimeout(10000);
+    const queries = [];
+    await page.route('**/api/dependency-matrix/evidence?*', route => {
+      const request = route.request();
+      assert.equal(request.method(), 'GET');
+      assert.equal(request.postDataBuffer(), null);
+      queries.push(new URL(request.url()).searchParams.get('filter'));
+      return route.continue();
+    });
+    await page.goto(host.url + '/dependency-matrix');
+    await page.getByRole('button', { name: 'clients → shared, 12 references', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Filter source evidence' }).fill('/manifest-11/');
+    await page.getByText('1 matching result', { exact: true }).waitFor();
+    const rows = page.getByRole('list', { name: 'Source evidence results' });
+    assert.equal(await rows.getByRole('button').textContent(), 'clients/manifest-11/Cargo.toml:2');
+    assert.ok(queries.includes('/manifest-11/'));
+  } finally {
+    await page?.close();
+    await host?.close();
+    await input.close();
+  }
 }

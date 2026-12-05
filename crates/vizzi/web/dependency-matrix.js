@@ -6,6 +6,7 @@ import { followChanges } from '/updates.js';
 import { createStartup } from '/startup.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
+import { nearScrollEnd } from '/matches.js';
 
 installAppHeader(document.querySelector('header'));
 const editorDelivery = installWorkspaceDelivery({
@@ -38,6 +39,14 @@ const evidencePanel = element('matrix-evidence');
 const evidenceHeading = element('evidence-heading');
 const evidenceStatus = element('evidence-status');
 const evidenceList = element('evidence-list');
+const evidenceFilter = element('evidence-filter');
+const evidenceRegex = element('evidence-regex');
+const evidenceFilterStatus = element('evidence-filter-status');
+const retryEvidence = element('retry-evidence');
+const evidencePageSize = 8;
+const evidenceEntries = new Map();
+const evidenceItems = new Map();
+let evidenceResult, filterTimer, filterRequest, retryEvidenceRead;
 const query = new URLSearchParams(location.search);
 const initialScope = query.get('scope') || '.';
 const offsetParam = Number(query.get('offset'));
@@ -83,7 +92,8 @@ function rememberShown(blocked) {
   if (!shown) return;
   const view = {
     cell: shown.data.cells.indexOf(selection),
-    preview: selection?.evidence.indexOf(expandedEvidence),
+    preview: expandedEvidence?.index,
+    evidence: evidenceReading(),
     scroll: [region.scrollLeft, region.scrollTop],
   };
   remember(shown, view, blocked ?? shown.blocked);
@@ -92,6 +102,7 @@ function rememberShown(blocked) {
 
 window.addEventListener('pagehide', () => {
   request?.abort();
+  cancelEvidenceFilter();
   if (!shown) return;
   rememberShown();
   const { scope, data, stream } = shown;
@@ -126,24 +137,7 @@ installCodeLayout(element('code-layout'), enabled => {
 new ResizeObserver(renderPreviewCode).observe(previewCode);
 previewCode.addEventListener('copy', event => copySourceSelection(previewCode, previewRows, event));
 
-const kindLabels = {
-  quoted_include: 'Quoted include, relative path match',
-  ecma_import: 'Static import, explicit path match',
-  ecma_export: 'Static re-export, explicit path match',
-  python_relative: 'Relative Python import',
-  ruby_relative: 'Written Ruby require_relative',
-  rust_module: 'Rust module-file candidate',
-  rust_include: 'Literal Rust include!',
-  cargo_path: 'Declared Cargo path dependency',
-  java_type: 'Java type or import, language-server definition',
-  java_call: 'Java call, language-server definition',
-  c_sharp_type: 'C# type or import, language-server definition',
-  c_sharp_call: 'C# call, language-server definition',
-  resolved_call: 'Call, language-server definition',
-  resolved_import: 'Import or module, language-server definition',
-  resolved_include: 'Include, language-server definition',
-  resolved_type: 'Type or constant, language-server definition',
-};
+const kindLabel = kind => shown.data.kind_labels?.[kind] ?? kind;
 const coverageLabels = {
   scanned: 'Scanned',
   partial: 'Partial',
@@ -375,10 +369,11 @@ function selectionFor(data) {
     : selection?.column;
   const cell = external && column < data.axes.length ? -1
     : data.cells.findIndex(cell => cell.row === selection?.row && cell.column === column);
-  const preview = data.cells[cell]?.evidence.findIndex(item =>
+  const preview = data.evidence_key === previous.evidence_key && cell === previous.cells.indexOf(selection)
+    ? expandedEvidence?.index : data.cells[cell]?.evidence.findIndex(item =>
     item.file === expandedEvidence?.file && item.line === expandedEvidence?.line &&
     item.target === expandedEvidence?.target && item.written === expandedEvidence?.written);
-  return { cell, preview, scroll: [region.scrollLeft, region.scrollTop] };
+  return { cell, preview, evidence: evidenceReading(), scroll: [region.scrollLeft, region.scrollTop] };
 }
 
 function maybeEnrich(refresh = false) {
@@ -485,7 +480,7 @@ function showMatrix(matrix, resume) {
   renderCoverage(data.coverage, data.semantic_errors);
   showAnalysisSummary(data);
   element('matrix-view').hidden = false;
-  renderEvidence(selection?.evidence[resume?.preview]);
+  renderEvidence(resume?.preview, resume?.evidence);
   region.scrollTo(...(resume?.scroll ?? [0, 0]));
   if (restoreFocus) region.focus({ preventScroll: true });
   showCaptureStatus();
@@ -661,11 +656,24 @@ function announceResult(message) {
   if (resultStatus.textContent !== message) resultStatus.textContent = message;
 }
 
-function renderEvidence(expand) {
-  previewRequest?.abort();
-  previewRequest = undefined;
-  expandedEvidence = undefined;
+function evidenceReading() {
+  if (selection) return {
+    filter: evidenceFilter.value, regex: evidenceRegex.checked,
+    extent: evidenceList.childElementCount, scroll: evidenceList.scrollTop,
+  };
+}
+
+function renderEvidence(preview, reading) {
+  cancelEvidenceFilter();
+  clearPreview();
+  evidenceEntries.clear();
+  evidenceItems.clear();
+  evidenceResult = undefined;
   evidenceList.replaceChildren();
+  evidenceFilter.value = reading?.filter ?? '';
+  evidenceRegex.checked = reading?.regex === true;
+  evidenceFilter.removeAttribute('aria-invalid');
+  evidenceFilterStatus.textContent = '';
   evidencePanel.hidden = !selection;
   if (!selection) {
     if (!shown.data.axes.length) announceResult(noFiles);
@@ -674,30 +682,216 @@ function renderEvidence(expand) {
   }
   evidenceHeading.textContent = shown.data.axes[selection.row].label + ' → ' +
     columnLabel(selection.column);
-  const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabels[kind] + ' (' + count + ')');
-  evidenceStatus.textContent = 'Showing ' + selection.evidence.length + ' of ' + selection.count +
+  updateEvidenceStatus(Math.min(selection.evidence.length, evidencePageSize));
+  announceResult(evidenceHeading.textContent + '. ' + evidenceStatus.textContent);
+  void filterEvidence({ ...reading, preview });
+}
+
+function updateEvidenceStatus(extent) {
+  const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabel(kind) + ' (' + count + ')');
+  evidenceStatus.textContent = 'Showing ' + extent + ' of ' + selection.count +
     (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +
     (selection.cycle ? '. Part of an observed cycle.' : '.');
-  announceResult(evidenceHeading.textContent + '. ' + evidenceStatus.textContent);
-  for (const item of selection.evidence) {
-    const entry = node('li');
-    const open = node('button', item.source + ':' + item.line);
-    open.type = 'button';
-    open.className = 'evidence-location';
-    open.setAttribute('aria-expanded', 'false');
-    open.addEventListener('click', () => void showPreview(entry, open, item));
-    entry.append(open, node('span', kindLabels[item.kind]), node('code', item.written), node('span', 'Target file: ' + item.target));
-    evidenceList.append(entry);
-    if (item === expand) void showPreview(entry, open, item);
+}
+
+function createEvidenceEntry(item) {
+  const entry = node('li');
+  const open = node('button', item.source + ':' + item.line);
+  open.type = 'button';
+  open.className = 'evidence-location';
+  open.setAttribute('aria-expanded', 'false');
+  open.addEventListener('click', () => void showPreview(entry, open, item));
+  entry.append(open, node('span', kindLabel(item.kind)), node('code', item.written), node('span', 'Target file: ' + item.target));
+  return entry;
+}
+
+function evidenceEntry(item) {
+  const entry = evidenceEntries.get(item) ?? createEvidenceEntry(item);
+  evidenceEntries.set(item, entry);
+  return entry;
+}
+
+function retainEvidence(item) {
+  if (!evidenceItems.has(item.index)) evidenceItems.set(item.index, item);
+  return evidenceItems.get(item.index);
+}
+
+function fillEvidenceViewport() {
+  if (!evidenceResult || filterRequest || filterTimer !== undefined || retryEvidenceRead) return;
+  if (evidenceResult.items.length >= evidenceResult.total || !evidenceList.clientHeight || !nearScrollEnd(evidenceList)) return;
+  void appendEvidencePage();
+}
+
+function showEvidenceRows(items, { preview = expandedEvidence?.index, scroll = 0 } = {}) {
+  const expand = evidenceItems.get(preview);
+  if (!items.includes(expandedEvidence)) clearPreview();
+  const active = document.activeElement;
+  const focused = items.some(item => evidenceEntries.get(item)?.contains(active));
+  const entries = new Set(items.map(evidenceEntry));
+  for (const [item, row] of evidenceEntries) {
+    if (entries.has(row)) continue;
+    row.remove();
+    evidenceEntries.delete(item);
+    evidenceItems.delete(item.index);
+  }
+  let next = evidenceList.firstElementChild;
+  for (const row of entries) {
+    if (row === next) next = next.nextElementSibling;
+    else evidenceList.insertBefore(row, next);
+  }
+  if (!focused) evidenceList.scrollTop = scroll;
+  if (items.includes(expand) && expand !== expandedEvidence) {
+    const row = evidenceEntries.get(expand);
+    void showPreview(row, row.firstElementChild, expand, scroll);
   }
 }
 
-async function showPreview(entry, button, item) {
+function cancelEvidenceFilter() {
+  clearTimeout(filterTimer);
+  filterTimer = undefined;
+  filterRequest?.abort();
+  filterRequest = undefined;
+  evidenceList.removeAttribute('aria-busy');
+  retryEvidenceRead = undefined;
+  retryEvidence.hidden = true;
+}
+
+function evidencePage(result, offset, signal, anchor) {
+  const params = new URLSearchParams({
+    snapshot: result.snapshot, key: result.key, cell: result.cell, filter: result.filter,
+    regex: result.regex, offset,
+  });
+  if (anchor !== undefined) params.set('anchor', anchor);
+  return transport('/api/dependency-matrix/evidence?' + params, { signal });
+}
+
+function evidenceRead() {
+  const controller = new AbortController();
+  filterRequest = controller;
+  evidenceList.setAttribute('aria-busy', 'true');
+  return controller;
+}
+
+function finishEvidenceRead(controller) {
+  if (filterRequest !== controller) return;
+  filterRequest = undefined;
+  evidenceList.removeAttribute('aria-busy');
+  requestAnimationFrame(fillEvidenceViewport);
+}
+
+function reportEvidence(error, retry) {
+  evidenceFilterStatus.textContent = error.status === 400 || error.status === 409
+    ? error.message : 'Could not load source evidence.';
+  if (error.status === 400) evidenceFilter.setAttribute('aria-invalid', 'true');
+  else if (error.status !== 409) {
+    retryEvidenceRead = retry;
+    retryEvidence.hidden = false;
+  }
+}
+
+async function appendEvidencePage() {
+  const result = evidenceResult;
+  const controller = evidenceRead();
+  try {
+    const page = await evidencePage(result, result.items.length, controller.signal);
+    if (filterRequest !== controller) return;
+    const items = page.items.map(retainEvidence);
+    result.items.push(...items);
+    evidenceList.append(...items.map(evidenceEntry));
+    updateEvidenceStatus(result.items.length);
+    evidenceFilterStatus.textContent = result.filter ? quantity(result.total, 'matching result') : '';
+  } catch (error) {
+    if (filterRequest === controller) {
+      if (error.status === 409) evidenceResult = undefined;
+      reportEvidence(error, appendEvidencePage);
+    }
+  } finally {
+    finishEvidenceRead(controller);
+  }
+}
+
+async function filterEvidence(reading) {
+  filterTimer = undefined;
+  const regex = evidenceRegex.checked;
+  const filter = regex ? evidenceFilter.value : evidenceFilter.value.trim();
+  const { snapshot, evidence_key: key, cells } = shown.data;
+  const result = { snapshot, key, cell: cells.indexOf(selection), filter, regex,
+    items: filter ? [] : selection.evidence.slice(0, evidencePageSize).map((item, index) => retainEvidence({ ...item, index })),
+    total: selection.count };
+  const extent = Math.max(evidencePageSize, reading?.extent ?? 0);
+  const preview = reading ? (reading.preview >= 0 ? reading.preview : undefined) : expandedEvidence?.index;
+  evidenceFilter.removeAttribute('aria-invalid');
+  evidenceFilterStatus.textContent = '';
+  if (!filter && result.items.length >= Math.min(extent, result.total) &&
+      (preview === undefined || preview < result.items.length)) {
+    evidenceResult = result;
+    showEvidenceRows(result.items, reading);
+    updateEvidenceStatus(result.items.length);
+    requestAnimationFrame(fillEvidenceViewport);
+    return;
+  }
+
+  const controller = evidenceRead();
+  try {
+    const first = await evidencePage(result, result.items.length, controller.signal, preview);
+    if (filterRequest !== controller) return;
+    result.items.push(...first.items.map(retainEvidence));
+    result.total = first.total;
+    const active = document.activeElement;
+    const focus = [...evidenceEntries].find(([, row]) => row.contains(active))?.[0];
+    let until = Math.max(extent, (first.anchor ?? -1) + 1);
+    if (focus && !result.items.includes(focus)) {
+      const anchored = await evidencePage(result, 0, controller.signal, focus.index);
+      if (filterRequest !== controller) return;
+      until = Math.max(until, (anchored.anchor ?? -1) + 1);
+    }
+    while (result.items.length < Math.min(result.total, until)) {
+      const page = await evidencePage(result, result.items.length, controller.signal);
+      if (filterRequest !== controller) return;
+      result.items.push(...page.items.map(retainEvidence));
+    }
+    evidenceResult = result;
+    showEvidenceRows(result.items, reading);
+    updateEvidenceStatus(result.items.length);
+    if (filter) evidenceFilterStatus.textContent = result.total ? quantity(result.total, 'matching result') : 'No matching results';
+  } catch (error) {
+    if (filterRequest !== controller) return;
+    evidenceResult = undefined;
+    if (error.status === 400) showEvidenceRows([]);
+    reportEvidence(error, () => filterEvidence(reading));
+  } finally {
+    finishEvidenceRead(controller);
+  }
+}
+
+evidenceList.addEventListener('scroll', fillEvidenceViewport, { passive: true });
+new ResizeObserver(fillEvidenceViewport).observe(evidenceList);
+retryEvidence.addEventListener('click', () => {
+  const read = retryEvidenceRead;
+  retryEvidenceRead = undefined;
+  retryEvidence.hidden = true;
+  void read?.();
+});
+evidenceFilter.addEventListener('input', () => {
+  cancelEvidenceFilter();
+  filterTimer = setTimeout(() => void filterEvidence(), 160);
+});
+evidenceRegex.addEventListener('change', () => {
+  cancelEvidenceFilter();
+  void filterEvidence();
+});
+
+function clearPreview() {
   previewRequest?.abort();
-  const same = button.getAttribute('aria-expanded') === 'true';
+  previewRequest = undefined;
   evidenceList.querySelector('.evidence-preview')?.remove();
   evidenceList.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
   expandedEvidence = undefined;
+}
+
+async function showPreview(entry, button, item, savedScroll) {
+  const same = button.getAttribute('aria-expanded') === 'true';
+  clearPreview();
   if (same) return;
 
   expandedEvidence = item;
@@ -711,6 +905,8 @@ async function showPreview(entry, button, item) {
   preview.append(message);
   entry.append(preview);
   button.setAttribute('aria-expanded', 'true');
+  const waitingScroll = evidenceList.scrollTop;
+  const waitingResult = evidenceResult;
   const params = new URLSearchParams({
     snapshot, file: item.file, version: item.version,
     line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1, reflow: true,
@@ -732,9 +928,12 @@ async function showPreview(entry, button, item) {
       row.append(number, text);
       return { row, text, line };
     });
+    const restoreScroll = savedScroll !== undefined && waitingResult === evidenceResult &&
+      waitingScroll === evidenceList.scrollTop;
     previewCode.replaceChildren(...previewRows.map(({ row }) => row));
     preview.replaceChildren(previewCode, sourceLink('Open in Source browser', snapshot, item));
     renderPreviewCode();
+    if (restoreScroll) evidenceList.scrollTop = savedScroll;
   } catch (error) {
     if (!controller.signal.aborted) {
       message.textContent = error.status === 409

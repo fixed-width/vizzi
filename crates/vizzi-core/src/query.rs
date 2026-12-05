@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod browse;
 mod search;
 pub use browse::{BrowsePage, DirectorySummary, Landmark, LandmarkKind};
-pub use search::{Match, MatchPage, SourceSearch};
+pub use search::{Match, MatchPage, SourceMatcher, SourceSearch};
 
 const MAX_MAP_FILES: usize = 2000;
 

@@ -19,6 +19,7 @@ remains in Git and the project documentation.
 - Inspect captured dependencies in a matrix with directory drill-down, cycle highlighting,
   language coverage and links to the source behind each populated cell.
 - Open an individual file in the Source browser from the icon beside its matrix row label.
+- Filter Dependency matrix source evidence with CamelHumps or Regex, and scroll through every counted occurrence in a cell.
 - Resolve Java and C# type and call dependencies in the matrix through a configured
   language server or an editor-shared provider.
 - Show verified external packages and libraries as destination columns in the
@@ -40,6 +41,7 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Close the Dependency matrix source evidence pane with an × icon.
 - Configure `csharp-ls` in `vizzi.toml` and choose whether to allow MSBuild project
   loading on your first C# lookup. Vizzi remembers the choice for your workspace.
 - Open the Dependency matrix with source evidence first and start available language

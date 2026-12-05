@@ -13,11 +13,14 @@ observed written references. A diagonal count shows matches within that file or 
    marks links that participate in an observed cycle. Expand a directory to check
    its individual files. A cycle between directories can involve different files
    on each side.
-3. Select a count to see the relationship types and a sample of the source behind it.
-   Use Left and Right to move between counts in reading order. Select a source
-   location to preview the captured lines. **Open in Source browser** opens current
+3. Select a count to see the relationship types and the source behind it.
+   Use Left and Right to move between counts in reading order. Type in **Filter source
+   evidence** to narrow the results by path, written reference or relationship kind.
+   Use CamelHumps such as `HRC` for `HttpRequestClient`, or enable **Regex** for a
+   regular expression. Scroll the evidence list to load more results. Select a source location
+   to preview the captured lines. **Open in Source browser** opens current
    evidence in the editor tab when embedded or in a separate browser tab. Select
-   **Close** in the evidence panel to give the matrix the full width again.
+   **×** in the evidence panel to give the matrix the full width again.
 4. Check the **Incomplete coverage** notice above the grid for omissions and limits
    reached on this page. Open **Coverage details** for counts by language, including
    files captured for browsing such as READMEs and project manifests. Matches outside

@@ -1,5 +1,9 @@
 const DEFAULT_ROW = 40, PADDING = 3, OVERSCAN = 4, SCROLL_MARGIN = 96, MAX_PAGES = 6;
 
+export function nearScrollEnd(list) {
+  return list.scrollHeight - list.scrollTop - list.clientHeight <= SCROLL_MARGIN;
+}
+
 function rankAt(scrollTop, height = DEFAULT_ROW) {
   return Math.max(0, Math.floor((scrollTop - PADDING) / height));
 }
@@ -222,8 +226,7 @@ export function createMatches({list, panel, count, retry, focusSearch, isCurrent
         return;
       }
     }
-    if (state.extent < state.total && !state.failed.has(state.extent) &&
-        list.scrollHeight - list.scrollTop - list.clientHeight <= SCROLL_MARGIN) {
+    if (state.extent < state.total && !state.failed.has(state.extent) && nearScrollEnd(list)) {
       void load(state.extent);
     }
   }

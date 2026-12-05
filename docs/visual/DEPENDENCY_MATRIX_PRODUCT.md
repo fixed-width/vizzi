@@ -25,9 +25,12 @@ spot cycles in those observations and find the source behind an unexpected conne
    possible and keeps mutually reachable items together. An outline marks cells that
    participate in cycles among the displayed items. A cycle between directory groups
    describes the grouped observations. It may involve different files in each group.
-4. Selecting a populated cell shows the direction, count, relationship kinds and a
-   bounded sample of source locations. The evidence panel is hidden until a cell is
-   selected. Closing it gives the matrix the full width and returns focus to the cell.
+4. Selecting a populated cell shows the direction, count, relationship kinds and the
+   source locations for its counted occurrences. The evidence panel is hidden until a cell is
+   selected. The × button closes it, gives the matrix the full width and returns
+   focus to the cell. The filter covers all evidence in the selected cell and supports
+   the same CamelHumps and regex matching as the Source browser. Scrolling the evidence
+   list loads further result pages while keeping the filter available.
    Each entry names its source, target and written reference. The reader can preview
    the source around the originating line while its capture is retained, with syntax
    coloring and the shared **Code layout** setting.

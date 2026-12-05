@@ -39,6 +39,20 @@ test('transient source-read admission recovers, while writes retain their first 
  let busy=true;const fetcher=async()=>{if(busy){busy=false;return new Response('busy',{status:503});}return new Response('captured source');};assert.equal(await (await fetchRead('/api/dependency/window?file=x',{},fetcher,async()=>{})).text(),'captured source');
  assert.equal((await fetchRead('/api/editor/open',{method:'POST'},async()=>new Response('busy',{status:503}),()=>{throw Error('write was retried');})).status,503);
 });
+test('evidence pages retry temporary contention and abort superseded queries',async()=>{
+ const path='/api/dependency-matrix/evidence?offset=8';
+ const controller=new AbortController();
+ const options={signal:controller.signal};
+ let attempts=0;
+ const fetcher=async(_path,request)=>{
+  assert.equal(request.signal,controller.signal);
+  return new Response(null,{status:++attempts===1?429:200});
+ };
+ assert.equal((await fetchRead(path,options,fetcher,async()=>{})).status,200);
+ attempts=0;
+ await assert.rejects(fetchRead(path,options,fetcher,async()=>controller.abort()),e=>e.name==='AbortError');
+ assert.equal(attempts,1);
+});
 test('permanent admission failure terminates and cancellation prevents another read',async()=>{
  let count=0;assert.equal((await fetchRead('/api/structure',{method:'POST'},async()=>{if(++count>20)throw Error('Read retries did not terminate');return new Response('busy',{status:429});},async()=>{})).status,429);
  const abort=new AbortController();await assert.rejects(fetchRead('/api/window',{signal:abort.signal},async()=>new Response('busy',{status:503}),async()=>abort.abort()),e=>e.name==='AbortError');

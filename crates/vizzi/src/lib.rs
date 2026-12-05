@@ -16,6 +16,7 @@ mod invalidation;
 mod java_archive;
 mod maintenance;
 mod matrix_cache;
+mod matrix_evidence;
 pub mod question_search;
 pub mod review;
 pub mod review_application;
