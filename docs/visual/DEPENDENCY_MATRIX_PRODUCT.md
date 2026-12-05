@@ -125,3 +125,19 @@ spot cycles in those observations and find the source behind an unexpected conne
     without repeating analysis. Cache capacity does not change which evidence a
     projection counts. Check these behaviors with mixed-language restart and tab
     navigation fixtures.
+
+## Sharing analysis across directories
+
+23. Overlapping pages reuse verified outcomes for the same captured file and
+    lookup position. A completed scan can supply a new directory view after a
+    restart when it covers every position selected for that view. The matrix
+    labels these results as saved. Refresh runs live lookups.
+24. The requested page still determines grouping, source and lookup admission,
+    external columns, and the order of evidence and coverage details. A saved
+    position outcome never grants analysis coverage to a file that the page
+    excluded. Saved outcomes must agree on the context of each provider and on
+    any external origins and manifests they share.
+25. Completed pages share identical source-evidence and coverage records in the
+    checkpoint, including when different directory boundaries put an occurrence
+    in different cells. Page membership and order remain independent. Verify
+    paging, filtering, mixed-language reuse, eviction, and restart behavior.

@@ -11,15 +11,21 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use vizzi_core::{
-    dependency_matrix::{CoverageIndex, EvidenceIndex, MatrixLimits, MatrixProjector, MatrixScans},
+    dependency_matrix::{
+        CoverageIndex, EvidenceIndex, IndexPool, MatrixLimits, MatrixProjector, MatrixScans,
+        PageIndexes,
+    },
     model::{ContentId, SnapshotId},
 };
 
+mod lookups;
+pub(crate) use lookups::{LookupBatch, SavedLookups};
+
 const FORMAT: &str = "vizzi-dependency-matrix";
 const PREFIX: &[u8] = b"{\"format\":\"vizzi-dependency-matrix\",";
-const SCHEMA: u32 = 2;
+const SCHEMA: u32 = 3;
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PageKey {
     scope: String,
     offset: usize,
@@ -37,47 +43,43 @@ impl PageKey {
         configuration: String,
         limits: MatrixLimits,
     ) -> Self {
-        static ANALYSIS: OnceLock<String> = OnceLock::new();
-        let analysis = ANALYSIS.get_or_init(|| {
-            blake3::Hasher::new()
-                .update(vizzi_core::dependency_matrix::analysis_version().as_bytes())
-                .update(include_bytes!("server/dependency_matrix.rs"))
-                .finalize()
-                .to_hex()
-                .to_string()
-        });
         Self {
             scope,
             offset,
             configuration,
-            analysis: analysis.clone(),
+            analysis: page_analysis_version().to_owned(),
             limits,
         }
     }
 }
 
-#[derive(Serialize, Deserialize)]
-pub(crate) struct SavedPage {
-    pub(crate) key: PageKey,
-    pub(crate) matrix: Box<RawValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) evidence: Option<Box<RawValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) coverage: Option<Box<RawValue>>,
+fn page_analysis_version() -> &'static str {
+    static ANALYSIS: OnceLock<String> = OnceLock::new();
+    ANALYSIS.get_or_init(|| {
+        blake3::Hasher::new()
+            .update(vizzi_core::dependency_matrix::analysis_version().as_bytes())
+            .update(include_bytes!("server/dependency_matrix.rs"))
+            .update(include_bytes!("matrix_cache/lookups.rs"))
+            .finalize()
+            .to_hex()
+            .to_string()
+    })
 }
 
-impl SavedPage {
-    fn bytes(&self) -> usize {
-        self.matrix.get().len()
-            + self
-                .evidence
-                .as_ref()
-                .map_or(0, |evidence| evidence.get().len())
-            + self
-                .coverage
-                .as_ref()
-                .map_or(0, |coverage| coverage.get().len())
-    }
+pub(crate) struct SavedPage<'a> {
+    pub(crate) key: PageKey,
+    pub(crate) matrix: Box<RawValue>,
+    pub(crate) evidence: Option<&'a EvidenceIndex>,
+    pub(crate) coverage: Option<&'a CoverageIndex>,
+    pub(crate) lookups: Option<SavedLookups>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ArchivedPage {
+    key: PageKey,
+    matrix: Arc<RawValue>,
+    #[serde(default)]
+    indexes: PageIndexes,
 }
 
 pub(crate) struct RestoredPage {
@@ -89,19 +91,92 @@ pub(crate) struct RestoredPage {
 #[derive(Clone, Serialize, Deserialize)]
 struct Pages {
     snapshot: SnapshotId,
-    entries: VecDeque<Arc<SavedPage>>,
+    entries: VecDeque<Arc<ArchivedPage>>,
+    #[serde(default)]
+    pool: Arc<IndexPool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lookups: Option<Arc<SavedLookups>>,
 }
 
 impl Pages {
+    fn new(snapshot: &SnapshotId) -> Self {
+        Self {
+            snapshot: snapshot.clone(),
+            entries: VecDeque::new(),
+            pool: Arc::default(),
+            lookups: None,
+        }
+    }
+
+    fn add(&mut self, page: SavedPage<'_>, lookup_bytes: usize) {
+        let previous = self.entries.len();
+        self.entries.retain(|entry| entry.key != page.key);
+        if self.entries.len() != previous {
+            self.compact();
+        }
+        if let Some(updates) = page.lookups {
+            self.lookups = Some(Arc::new(match &self.lookups {
+                Some(existing) => existing.merge(updates, lookup_bytes),
+                _ => updates,
+            }));
+        }
+        let indexes = Arc::make_mut(&mut self.pool).archive(page.evidence, page.coverage);
+        self.entries.push_back(Arc::new(ArchivedPage {
+            key: page.key,
+            matrix: Arc::from(page.matrix),
+            indexes,
+        }));
+    }
+
+    fn compact(&mut self) {
+        let retained = self
+            .entries
+            .iter_mut()
+            .map(|entry| &mut Arc::make_mut(entry).indexes);
+        if Arc::make_mut(&mut self.pool).compact(retained).is_none() {
+            self.entries.clear();
+            self.pool = Arc::default();
+        }
+    }
+
+    fn remove_oldest(&mut self) -> Option<()> {
+        self.entries.pop_front()?;
+        self.compact();
+        Some(())
+    }
+
     fn trim(&mut self, limits: DiskLimits) {
-        let page_bytes = limits.pages_mib.0.min(limits.file_mib.0);
-        self.entries.retain(|page| page.bytes() <= page_bytes);
-        let mut bytes = self.entries.iter().map(|page| page.bytes()).sum::<usize>();
-        while self.entries.len() > limits.pages || bytes > page_bytes {
-            let Some(oldest) = self.entries.pop_front() else {
+        let overhead = checkpoint_size(&Data::default()).unwrap_or(usize::MAX) - b"null".len();
+        let page_bytes = limits
+            .pages_mib
+            .0
+            .min(limits.file_mib.0.saturating_sub(overhead));
+        if self.entries.len() > limits.pages {
+            self.entries.drain(..self.entries.len() - limits.pages);
+            self.compact();
+        }
+        if self.entries.is_empty() {
+            self.lookups = None;
+            return;
+        }
+        if encoded_size(self).is_ok_and(|size| size <= page_bytes) {
+            return;
+        }
+        let lookups = self.lookups.take();
+        while encoded_size(self).is_ok_and(|size| size > page_bytes) {
+            if self.remove_oldest().is_none() {
                 break;
-            };
-            bytes -= oldest.bytes();
+            }
+        }
+        if let Some(lookups) = lookups
+            && !self.entries.is_empty()
+        {
+            let overhead = encoded_size(self)
+                .unwrap_or(usize::MAX)
+                .saturating_add(b",\"lookups\":".len());
+            self.lookups = lookups
+                .fit(page_bytes.saturating_sub(overhead))
+                .map(Arc::new);
         }
     }
 }
@@ -117,10 +192,7 @@ impl Data {
         let scans = self.scans.take();
         let mut size = checkpoint_size(self)?;
         while size > file_bytes {
-            let removed = self
-                .pages
-                .as_mut()
-                .and_then(|pages| pages.entries.pop_front());
+            let removed = self.pages.as_mut().and_then(Pages::remove_oldest);
             if removed.is_none() {
                 return Err(file_too_large());
             }
@@ -188,7 +260,11 @@ impl MatrixCache {
     }
 
     pub(crate) fn saves_pages(&self) -> bool {
-        self.limits.pages != 0 && self.limits.pages_mib.0 != 0 && self.limits.file_mib.0 != 0
+        self.limits.pages != 0 && self.lookup_budget() != 0
+    }
+
+    pub(crate) fn lookup_budget(&self) -> usize {
+        self.limits.pages_mib.0.min(self.limits.file_mib.0)
     }
 
     pub(crate) fn restored_page(
@@ -204,15 +280,15 @@ impl MatrixCache {
         let page = pages.entries.iter().find(|page| &page.key == key)?;
         let mut data: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(page.matrix.get()).ok()?;
-        let evidence = if let Some(index) = &page.evidence {
+        let evidence = if let Some(index) = pages.pool.evidence(&page.indexes) {
             let key = serde_json::from_value(data.get("evidence_key")?.clone()).ok()?;
-            Some((key, serde_json::from_str(index.get()).ok()?))
+            Some((key, index))
         } else {
             None
         };
-        let coverage = if let Some(index) = &page.coverage {
+        let coverage = if let Some(index) = pages.pool.coverage(&page.indexes) {
             let key = serde_json::from_value(data.get("coverage_key")?.clone()).ok()?;
-            Some((key, serde_json::from_str(index.get()).ok()?))
+            Some((key, index))
         } else {
             None
         };
@@ -224,11 +300,29 @@ impl MatrixCache {
         })
     }
 
+    pub(crate) fn lookups(
+        &self,
+        snapshot: &SnapshotId,
+        configuration: &str,
+    ) -> Option<Arc<SavedLookups>> {
+        let state = self.state.lock().ok()?;
+        let pages = state
+            .data
+            .pages
+            .as_ref()
+            .filter(|pages| &pages.snapshot == snapshot)?;
+        pages
+            .lookups
+            .as_ref()
+            .filter(|lookups| lookups.matches(configuration))
+            .cloned()
+    }
+
     pub(crate) fn checkpoint<E>(
         &self,
         projector: &MatrixProjector,
         snapshot: &SnapshotId,
-        page: Option<SavedPage>,
+        page: Option<SavedPage<'_>>,
         validate: impl FnOnce() -> Result<(), E>,
     ) -> Result<(), E> {
         let file_bytes = self.limits.file_mib.0;
@@ -242,37 +336,26 @@ impl MatrixCache {
             state.data.scans = Some(Arc::new(scans));
             state.dirty = true;
         }
-        let page = page
-            .filter(|page| {
-                self.saves_pages() && page.bytes() <= self.limits.pages_mib.0.min(file_bytes)
-            })
-            .map(Arc::new)
-            .filter(|page| {
-                let individual = Data {
-                    scans: None,
-                    pages: Some(Pages {
-                        snapshot: snapshot.clone(),
-                        entries: VecDeque::from([Arc::clone(page)]),
-                    }),
-                };
-                checkpoint_size(&individual).is_ok_and(|size| size <= file_bytes)
-            });
-        if !state.dirty && page.is_none() {
-            return validate();
-        }
+        let page = page.filter(|_| self.saves_pages());
         let mut data = state.data.clone();
+        let mut added = false;
         if let Some(page) = page {
-            let pages = data.pages.get_or_insert_with(|| Pages {
-                snapshot: snapshot.clone(),
-                entries: VecDeque::new(),
-            });
-            if &pages.snapshot != snapshot {
-                pages.snapshot.clone_from(snapshot);
-                pages.entries.clear();
-            }
-            pages.entries.retain(|previous| page.key != previous.key);
-            pages.entries.push_back(page);
+            let mut pages = data
+                .pages
+                .take()
+                .filter(|pages| &pages.snapshot == snapshot)
+                .unwrap_or_else(|| Pages::new(snapshot));
+            pages.add(page, self.lookup_budget());
             pages.trim(self.limits);
+            if pages.entries.is_empty() {
+                data.pages = state.data.pages.clone();
+            } else {
+                data.pages = Some(pages);
+                added = true;
+            }
+        }
+        if !state.dirty && !added {
+            return validate();
         }
         let mut staged = stage(&self.path, &data, file_bytes);
         if staged
@@ -321,12 +404,16 @@ fn load(path: &Path, file_bytes: usize) -> Option<Data> {
     let record: Record<&RawValue> = serde_json::from_slice(&bytes).ok()?;
     let payload = record.data.get();
     if record.format != FORMAT
-        || !matches!(record.schema, 1 | SCHEMA)
+        || !matches!(record.schema, 1 | 2 | SCHEMA)
         || record.checksum != blake3::hash(payload.as_bytes()).to_hex().as_str()
     {
         return None;
     }
-    serde_json::from_str(payload).ok()
+    let mut data: Data = serde_json::from_str(payload).ok()?;
+    if record.schema != SCHEMA {
+        data.pages = None;
+    }
+    Some(data)
 }
 
 #[derive(Default)]
@@ -344,16 +431,17 @@ impl Write for EncodedSize {
 }
 
 fn checkpoint_size(data: &Data) -> io::Result<usize> {
+    encoded_size(&Record {
+        format: FORMAT.to_owned(),
+        schema: SCHEMA,
+        checksum: "0".repeat(blake3::OUT_LEN * 2),
+        data,
+    })
+}
+
+fn encoded_size(value: &impl Serialize) -> io::Result<usize> {
     let mut size = EncodedSize::default();
-    serde_json::to_writer(
-        &mut size,
-        &Record {
-            format: FORMAT.to_owned(),
-            schema: SCHEMA,
-            checksum: "0".repeat(blake3::OUT_LEN * 2),
-            data,
-        },
-    )?;
+    serde_json::to_writer(&mut size, value)?;
     Ok(size.0)
 }
 
@@ -442,12 +530,13 @@ mod tests {
         (snapshot.id().clone(), projector)
     }
 
-    fn page(scope: &str, matrix: Box<RawValue>) -> SavedPage {
+    fn page(scope: &str, matrix: Box<RawValue>) -> SavedPage<'static> {
         SavedPage {
             key: PageKey::new(scope.into(), 0, "provider".into(), MatrixLimits::default()),
             matrix,
             evidence: None,
             coverage: None,
+            lookups: None,
         }
     }
 
@@ -529,7 +618,7 @@ mod tests {
             ))
             .unwrap(),
         );
-        assert_eq!(oversized.bytes(), limits.file_mib.0);
+        assert_eq!(oversized.matrix.get().len(), limits.file_mib.0);
         for page in [previous(), oversized] {
             cache
                 .checkpoint(&projector, &snapshot, Some(page), || Ok::<_, ()>(()))
@@ -561,6 +650,7 @@ mod tests {
                         matrix: padded_matrix(5),
                         evidence: None,
                         coverage: None,
+                        lookups: None,
                     }),
                     || Ok::<_, ()>(()),
                 )
@@ -662,6 +752,7 @@ mod tests {
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
                     evidence: None,
                     coverage: None,
+                    lookups: None,
                 }),
                 || Ok::<_, ()>(()),
             )
@@ -693,6 +784,7 @@ mod tests {
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
                     evidence: None,
                     coverage: None,
+                    lookups: None,
                 }),
                 || Ok::<_, ()>(()),
             )

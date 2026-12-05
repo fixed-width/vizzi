@@ -2,7 +2,7 @@ use super::{ApiError, Application};
 use crate::matrix_evidence::{Matching, StoredEvidence};
 use crate::{
     definitions::{self, Provider},
-    matrix_cache::{PageKey, RestoredPage, SavedPage},
+    matrix_cache::{LookupBatch, PageKey, RestoredPage, SavedLookups, SavedPage},
 };
 use axum::{
     Json,
@@ -496,6 +496,13 @@ async fn matrix_bytes(
             app.matrix_answers().clear();
         }
         report(&progress, Progress::Scanning);
+        let saved_lookups = if query.stream && !query.refresh {
+            cache
+                .zip(configuration.as_deref())
+                .and_then(|(cache, configuration)| cache.lookups(snapshot.id(), configuration))
+        } else {
+            None
+        };
         let mut resolver = provider.map(|provider| MatrixResolver {
             app: app.clone(),
             provider,
@@ -504,8 +511,14 @@ async fn matrix_bytes(
             lookups: BTreeMap::new(),
             contexts: BTreeMap::new(),
             cached_contexts: BTreeMap::new(),
-            origins: BTreeMap::new(),
-            manifests: BTreeMap::new(),
+            retained_answers: BTreeMap::new(),
+            saved_lookups,
+            observed: cache
+                .filter(|cache| query.stream && cache.saves_pages())
+                .map(|cache| LookupBatch::new(cache.lookup_budget())),
+            resume: query.resume,
+            replay: false,
+            external: ExternalObservations::default(),
             requests: 0,
             reused: 0,
             selected: 0,
@@ -573,6 +586,8 @@ async fn matrix_bytes(
             semantic_available: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             lookup_counts: Option<LookupCounts>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            saved_scan: Option<bool>,
         }
         let save = query.stream
             && detail.is_empty()
@@ -580,14 +595,17 @@ async fn matrix_bytes(
                 .as_ref()
                 .is_some_and(|counts| counts.checked == counts.selected);
         let offset = matrix.offset;
-        let evidence_json = serde_json::to_string(&matrix.evidence_index).map_err(|_| {
+        let mut evidence_hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut evidence_hash, &matrix.evidence_index).map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not encode source evidence".into(),
             )
         })?;
-        let evidence_key =
-            ContentId::derive(&[snapshot.id().as_str().as_bytes(), evidence_json.as_bytes()]);
+        let evidence_key = ContentId::derive(&[
+            snapshot.id().as_str().as_bytes(),
+            evidence_hash.finalize().as_bytes(),
+        ]);
         let mut coverage_hash = blake3::Hasher::new();
         serde_json::to_writer(&mut coverage_hash, &matrix.coverage_index).map_err(|_| {
             (
@@ -621,6 +639,10 @@ async fn matrix_bytes(
             semantic_errors: detail,
             semantic_available,
             lookup_counts,
+            saved_scan: resolver
+                .as_ref()
+                .filter(|resolver| resolver.replay)
+                .map(|_| true),
         })
         .map_err(|_| {
             (
@@ -631,6 +653,9 @@ async fn matrix_bytes(
         if is_cancelled() {
             return Ok(None);
         }
+        let observed = resolver
+            .as_mut()
+            .and_then(|resolver| resolver.observed.take());
         let validate = || {
             if let Some(resolver) = &resolver {
                 if configuration.as_deref()
@@ -651,17 +676,14 @@ async fn matrix_bytes(
                     String::from_utf8_lossy(&bytes).into_owned(),
                 )
                 .ok()
-                .and_then(|data| {
-                    Some(SavedPage {
-                        key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
-                        matrix: data,
-                        evidence: Some(
-                            serde_json::value::RawValue::from_string(evidence_json).ok()?,
-                        ),
-                        coverage: Some(
-                            serde_json::value::to_raw_value(&matrix.coverage_index).ok()?,
-                        ),
-                    })
+                .map(|data| SavedPage {
+                    key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
+                    matrix: data,
+                    evidence: Some(&matrix.evidence_index),
+                    coverage: Some(&matrix.coverage_index),
+                    lookups: observed
+                        .filter(|batch| !batch.is_empty())
+                        .map(|batch| batch.finish(configuration.clone())),
                 })
             } else {
                 None
@@ -744,8 +766,12 @@ struct MatrixResolver {
     lookups: BTreeMap<String, LanguageLookups>,
     contexts: BTreeMap<usize, String>,
     cached_contexts: BTreeMap<usize, CachedContext>,
-    origins: BTreeMap<String, ExternalColumn>,
-    manifests: BTreeMap<PathBuf, ContentId>,
+    retained_answers: definitions::RetainedAnswers,
+    saved_lookups: Option<Arc<SavedLookups>>,
+    observed: Option<LookupBatch>,
+    resume: bool,
+    replay: bool,
+    external: ExternalObservations,
     requests: usize,
     reused: usize,
     selected: usize,
@@ -755,16 +781,42 @@ struct MatrixResolver {
     context_changed: bool,
 }
 
+#[derive(Default)]
+struct ExternalObservations {
+    origins: BTreeMap<String, ExternalColumn>,
+    manifests: BTreeMap<PathBuf, ContentId>,
+}
+
+impl ExternalObservations {
+    fn record(&mut self, dependency: &definitions::RepositoryDependency) -> bool {
+        let column = &dependency.target.column;
+        let expected = self
+            .origins
+            .entry(column.id.clone())
+            .or_insert_with(|| column.clone());
+        expected == column
+            && dependency.manifest.as_ref().is_none_or(|(root, manifest)| {
+                self.manifests
+                    .entry(root.clone())
+                    .or_insert_with(|| manifest.clone())
+                    == manifest
+            })
+    }
+}
+
 impl MatrixResolver {
     fn require_fresh(&self) -> Result<(), ApiError> {
-        if self.context_changed || !self.manifests_match() || !self.cached_contexts_match() {
+        if self.context_changed
+            || (!self.replay && !self.manifests_match())
+            || !self.cached_contexts_match()
+        {
             return Err(semantic_conflict());
         }
         require_current(&self.app, &self.snapshot)
     }
 
     fn manifests_match(&self) -> bool {
-        self.manifests.iter().all(|(path, expected)| {
+        self.external.manifests.iter().all(|(path, expected)| {
             crate::ecmascript_dependencies::manifest_id(path)
                 .is_ok_and(|actual| &actual == expected)
         })
@@ -799,6 +851,23 @@ impl MatrixResolver {
         self.interpret(answer)
     }
 
+    fn record_lookup(
+        &mut self,
+        backend: usize,
+        document: &Document,
+        byte: usize,
+        answer: &Arc<definitions::RepositoryAnswer>,
+    ) -> SemanticTarget {
+        let result = self.record_answer(backend, answer);
+        if let Some(observed) = &mut self.observed
+            && !self.context_changed
+            && !matches!(result, SemanticTarget::Unavailable)
+        {
+            observed.record(document.path(), byte, answer.clone());
+        }
+        result
+    }
+
     fn interpret(&mut self, answer: &definitions::RepositoryAnswer) -> SemanticTarget {
         let mut external = answer.definitions.outside > 0;
         let mut path = None;
@@ -830,23 +899,9 @@ impl MatrixResolver {
         let mut named = None;
         for dependency in &answer.dependencies {
             let target = &dependency.target;
-            let expected = self
-                .origins
-                .entry(target.column.id.clone())
-                .or_insert_with(|| target.column.clone());
-            if expected != &target.column {
+            if !self.external.record(dependency) {
                 self.context_changed = true;
                 return SemanticTarget::Unavailable;
-            }
-            if let Some((root, manifest)) = &dependency.manifest {
-                let expected = self
-                    .manifests
-                    .entry(root.clone())
-                    .or_insert_with(|| manifest.clone());
-                if expected != manifest {
-                    self.context_changed = true;
-                    return SemanticTarget::Unavailable;
-                }
             }
             if named.is_some_and(|known| known != target) {
                 return SemanticTarget::Ambiguous;
@@ -884,6 +939,51 @@ impl SemanticResolver for MatrixResolver {
         self.provider.repository_provider(document).is_some()
     }
 
+    fn prepare(&mut self, positions: &mut dyn Iterator<Item = (&Document, usize)>) {
+        if self.bounded_lookups {
+            return;
+        }
+        if self.resume
+            && let Some(saved) = &self.saved_lookups
+        {
+            let mut contexts = BTreeMap::new();
+            let mut external = ExternalObservations::default();
+            let selection: Vec<_> = positions.collect();
+            let mut complete = !selection.is_empty();
+            let conflicting = selection.iter().any(|(document, byte)| {
+                let (Some(provider), Some(answer)) = (
+                    self.provider.repository_provider(document),
+                    saved.get(document.path(), *byte),
+                ) else {
+                    complete = false;
+                    return false;
+                };
+                let backend = std::ptr::from_ref(provider).cast::<()>().addr();
+                let context = answer.definitions.context.as_str();
+                *contexts.entry(backend).or_insert(context) != context
+                    || answer
+                        .dependencies
+                        .iter()
+                        .any(|dependency| !external.record(dependency))
+            });
+            if conflicting {
+                self.saved_lookups = None;
+                return;
+            }
+            self.replay = complete;
+            if self.replay {
+                self.observed = None;
+            } else {
+                self.retained_answers = self
+                    .app
+                    .matrix_answers()
+                    .retain(&self.snapshot, &mut selection.into_iter());
+            }
+        } else {
+            self.retained_answers = self.app.matrix_answers().retain(&self.snapshot, positions);
+        }
+    }
+
     fn positions_selected(&mut self, count: usize) {
         self.selected = count;
         report(
@@ -913,12 +1013,26 @@ impl SemanticResolver for MatrixResolver {
             return SemanticTarget::Unavailable;
         };
         let backend = std::ptr::from_ref(provider).cast::<()>().addr();
-        if !self.bounded_lookups
-            && let Some(answer) = self
-                .app
-                .matrix_answers()
-                .get(&self.snapshot, document, byte)
-        {
+        if self.replay {
+            let Some(answer) = self
+                .saved_lookups
+                .as_ref()
+                .and_then(|saved| saved.get(document.path(), byte))
+                .cloned()
+            else {
+                self.context_changed = true;
+                return SemanticTarget::Unavailable;
+            };
+            self.requests += 1;
+            self.reused += 1;
+            return self.record_answer(backend, &answer);
+        }
+        let retained = self.retained_answers.get(&(document.id().clone(), byte));
+        let saved = self
+            .saved_lookups
+            .as_ref()
+            .and_then(|saved| saved.get(document.path(), byte));
+        if let Some(answer) = retained.or(saved).cloned() {
             let cached = self
                 .cached_contexts
                 .entry(backend)
@@ -932,7 +1046,7 @@ impl SemanticResolver for MatrixResolver {
                 cached.reused = true;
                 self.requests += 1;
                 self.reused += 1;
-                return self.record_answer(backend, &answer);
+                return self.record_lookup(backend, document, byte, &answer);
             }
         }
         if self.cancelled.load(Ordering::Acquire) {
@@ -1013,7 +1127,7 @@ impl SemanticResolver for MatrixResolver {
             cached.context.as_deref() == Some(&answer.definitions.context)
         };
         let answer = Arc::new(answer);
-        let result = self.record_answer(backend, &answer);
+        let result = self.record_lookup(backend, document, byte, &answer);
         if retain && !self.context_changed && !matches!(result, SemanticTarget::Unavailable) {
             self.app
                 .matrix_answers()
@@ -1062,7 +1176,7 @@ mod tests {
                     target: vizzi_core::dependency_matrix::ExternalTarget {
                         column: ExternalColumn {
                             id: "fixture".into(),
-                            label: "fixture".into(),
+                            label: package.file_name().unwrap().to_string_lossy().into(),
                             version: None,
                             language: "typescript".into(),
                         },
@@ -1195,6 +1309,83 @@ mod tests {
         let event = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
         let event: serde_json::Value = serde_json::from_str(event).unwrap();
         assert_eq!(event["status"], 409, "{event}");
+    }
+
+    #[tokio::test]
+    async fn incompatible_saved_external_observations_fall_back_to_live_lookups() {
+        for changed_manifest in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let storage = tempfile::tempdir().unwrap();
+            let package = storage.path().join("package");
+            let current = if changed_manifest {
+                package.clone()
+            } else {
+                storage.path().join("other-package")
+            };
+            for path in [&package, &current] {
+                fs::create_dir_all(path).unwrap();
+                fs::write(
+                    path.join("package.json"),
+                    r#"{"name":"fixture","version":"1.0.0"}"#,
+                )
+                .unwrap();
+            }
+            for file in ["a/app.ts", "b/app.js"] {
+                let path = root.path().join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "import 'fixture';").unwrap();
+            }
+            let engine = Engine::new(
+                Directory::open(root.path()).unwrap(),
+                Cache::new(storage.path().join("analysis")),
+                1,
+            )
+            .unwrap();
+            let fetch = |scope, package: &std::path::Path| {
+                let app = Arc::new(Application::new("matrix".into()).unwrap());
+                app.set_matrix_cache_file(storage.path().join("matrix.json"))
+                    .unwrap();
+                app.publish(
+                    app.request(),
+                    engine.refresh(None, &|| false).unwrap().unwrap(),
+                );
+                let snapshot = app.snapshot().unwrap();
+                let provider: Arc<dyn Provider> = Arc::new(Definitions(Some(package.to_owned())));
+                let route = crate::server::router(app).layer(Extension(provider));
+                let request = Request::get(format!(
+                    "/api/dependency-matrix?snapshot={}&scope={scope}&stream=true&resume=true",
+                    snapshot.id().as_str()
+                ))
+                .body(Body::empty())
+                .unwrap();
+                async move {
+                    let response = route.oneshot(request).await.unwrap();
+                    let body = response.into_body().collect().await.unwrap().to_bytes();
+                    let result: serde_json::Value = serde_json::from_str(
+                        std::str::from_utf8(&body).unwrap().lines().last().unwrap(),
+                    )
+                    .unwrap();
+                    assert!(result.get("matrix").is_some(), "{result}");
+                    result["matrix"].clone()
+                }
+            };
+            fetch("a", &package).await;
+            if changed_manifest {
+                fs::write(
+                    package.join("package.json"),
+                    r#"{"name":"fixture","version":"2.0.0"}"#,
+                )
+                .unwrap();
+            }
+            fetch("b", &current).await;
+            let matrix = fetch(".", &current).await;
+            assert_eq!(matrix["lookup_counts"]["checked"], 2);
+            assert_eq!(matrix["lookup_counts"]["reused"], 0);
+            assert_eq!(
+                matrix["external_columns"][0]["label"],
+                current.file_name().unwrap().to_string_lossy().as_ref()
+            );
+        }
     }
 
     #[tokio::test]

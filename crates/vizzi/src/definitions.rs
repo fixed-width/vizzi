@@ -12,7 +12,7 @@ use vizzi_core::{
 };
 
 /// LSP position measured in UTF-16 code units, with zero-based lines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Position {
     /// Zero-based line.
     pub line: u32,
@@ -20,7 +20,7 @@ pub struct Position {
     pub character: u32,
 }
 /// A provider definition within the captured workspace.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Location {
     /// Independent dependency capture, absent for repository source.
     pub capture: Option<String>,
@@ -30,7 +30,7 @@ pub struct Location {
     pub position: Position,
 }
 /// Semantic results, distinct from terminal-name matches.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Answer {
     /// Captured-workspace definitions.
     pub locations: Vec<Location>,
@@ -40,15 +40,59 @@ pub struct Answer {
     pub context: String,
 }
 /// A named external destination verified by the active provider.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RepositoryDependency {
     /// Public matrix evidence with an opaque dependency identity.
     pub target: ExternalTarget,
+    #[serde(with = "manifest_path")]
     pub(crate) manifest: Option<(PathBuf, ContentId)>,
 }
 
+mod manifest_path {
+    use super::{ContentId, PathBuf};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::{borrow::Cow, ffi::OsStr};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Path<'a> {
+        Text(Cow<'a, str>),
+        Native(Cow<'a, OsStr>),
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        manifest: &Option<(PathBuf, ContentId)>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        manifest
+            .as_ref()
+            .map(|(root, digest)| {
+                let path = match root.to_str() {
+                    Some(text) => Path::Text(Cow::Borrowed(text)),
+                    None => Path::Native(Cow::Borrowed(root.as_os_str())),
+                };
+                (path, digest)
+            })
+            .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<(PathBuf, ContentId)>, D::Error> {
+        Ok(
+            Option::<(Path<'_>, ContentId)>::deserialize(deserializer)?.map(|(path, digest)| {
+                let path = match path {
+                    Path::Text(text) => PathBuf::from(text.into_owned()),
+                    Path::Native(native) => PathBuf::from(native.into_owned()),
+                };
+                (path, digest)
+            }),
+        )
+    }
+}
+
 /// A repository lookup with optional verified external origin metadata.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RepositoryAnswer {
     /// Captured definitions, unresolved external destinations, and provider context.
     pub definitions: Answer,
@@ -56,7 +100,40 @@ pub struct RepositoryAnswer {
     pub dependencies: Vec<RepositoryDependency>,
 }
 
+impl RepositoryAnswer {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.definitions.context.capacity()
+            + self.definitions.locations.capacity() * size_of::<Location>()
+            + self
+                .definitions
+                .locations
+                .iter()
+                .map(|location| {
+                    location.path.capacity() + location.capture.as_ref().map_or(0, String::capacity)
+                })
+                .sum::<usize>()
+            + self.dependencies.capacity() * size_of::<RepositoryDependency>()
+            + self
+                .dependencies
+                .iter()
+                .map(|dependency| {
+                    let column = &dependency.target.column;
+                    dependency.target.path.capacity()
+                        + column.id.capacity()
+                        + column.label.capacity()
+                        + column.language.capacity()
+                        + column.version.as_ref().map_or(0, String::capacity)
+                        + dependency.manifest.as_ref().map_or(0, |(path, content)| {
+                            path.capacity() + content.as_str().len()
+                        })
+                })
+                .sum::<usize>()
+    }
+}
+
 type PositionKey = (FileId, usize);
+pub(crate) type RetainedAnswers = BTreeMap<PositionKey, Arc<RepositoryAnswer>>;
 pub(crate) struct MatrixAnswers {
     state: Mutex<MatrixAnswerState>,
     byte_limit: usize,
@@ -78,20 +155,24 @@ impl MatrixAnswers {
         }
     }
 
-    pub(crate) fn get(
+    pub(crate) fn retain(
         &self,
         snapshot: &Snapshot,
-        doc: &Document,
-        byte: usize,
-    ) -> Option<Arc<RepositoryAnswer>> {
-        let state = self.state.lock().ok()?;
+        positions: &mut dyn Iterator<Item = (&Document, usize)>,
+    ) -> RetainedAnswers {
+        let Ok(state) = self.state.lock() else {
+            return BTreeMap::new();
+        };
         if state.snapshot.as_ref() != Some(snapshot.id()) {
-            return None;
+            return BTreeMap::new();
         }
-        state
-            .answers
-            .get(&(doc.id().clone(), byte))
-            .map(|(answer, _)| answer.clone())
+        positions
+            .filter_map(|(doc, byte)| {
+                let key = (doc.id().clone(), byte);
+                let (answer, _) = state.answers.get(&key)?;
+                Some((key, answer.clone()))
+            })
+            .collect()
     }
 
     pub(crate) fn clear(&self) {
@@ -110,35 +191,8 @@ impl MatrixAnswers {
         if self.byte_limit == 0 {
             return;
         }
-        let bytes = size_of::<RepositoryAnswer>()
-            + 2 * (size_of::<PositionKey>() + doc.id().as_str().len())
-            + answer.definitions.context.len()
-            + answer
-                .definitions
-                .locations
-                .iter()
-                .map(|location| {
-                    size_of::<Location>()
-                        + location.path.len()
-                        + location.capture.as_ref().map_or(0, String::len)
-                })
-                .sum::<usize>()
-            + answer
-                .dependencies
-                .iter()
-                .map(|dependency| {
-                    let column = &dependency.target.column;
-                    size_of::<RepositoryDependency>()
-                        + dependency.target.path.len()
-                        + column.id.len()
-                        + column.label.len()
-                        + column.language.len()
-                        + column.version.as_ref().map_or(0, String::len)
-                        + dependency.manifest.as_ref().map_or(0, |(path, content)| {
-                            path.as_os_str().len() + content.as_str().len()
-                        })
-                })
-                .sum::<usize>();
+        let bytes =
+            answer.retained_bytes() + 2 * (size_of::<PositionKey>() + doc.id().as_str().len());
         if bytes > self.byte_limit {
             return;
         }

@@ -55,6 +55,8 @@ to control how many completed scans and other entries Vizzi retains.
 
 A completed page reopens as a saved scan when the capture and provider launch
 configuration match. This applies to all supported providers.
+An unvisited directory can also use a saved scan when the checkpoint covers every
+position its page selects. Saved pages share identical evidence and coverage records.
 **Refresh** runs fresh language-server lookups, including any changes the server
 can see outside the captured workspace.
 

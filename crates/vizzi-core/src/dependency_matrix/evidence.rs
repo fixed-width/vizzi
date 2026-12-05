@@ -3,6 +3,9 @@ use crate::model::{DocumentVersion, FileId, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, ops::Range};
 
+mod pool;
+pub use pool::{IndexPool, PageIndexes};
+
 /// Compact locations for every counted occurrence, indexed in matrix cell order.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct EvidenceIndex {

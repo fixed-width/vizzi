@@ -512,6 +512,14 @@ struct AllDefinitions {
     context_checks: AtomicUsize,
     invalid_context_check: AtomicUsize,
     pause: Option<LookupPause>,
+    target: Option<&'static str>,
+    stable_configuration: bool,
+}
+
+impl AllDefinitions {
+    fn target(&self) -> &str {
+        self.target.unwrap_or("target.ts")
+    }
 }
 
 struct LookupPause {
@@ -521,11 +529,15 @@ struct LookupPause {
 
 impl Provider for AllDefinitions {
     fn matrix_configuration(&self) -> String {
-        self.context.load(Ordering::Relaxed).to_string()
+        if self.stable_configuration {
+            "configured".into()
+        } else {
+            self.context.load(Ordering::Relaxed).to_string()
+        }
     }
 
     fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
-        (document.path() != "target.ts").then_some(self)
+        (document.path() != self.target()).then_some(self)
     }
 
     fn repository_context(&self, _: &Snapshot) -> Option<String> {
@@ -561,7 +573,7 @@ impl Provider for AllDefinitions {
         Ok(Answer {
             locations: vec![Location {
                 capture: None,
-                path: "target.ts".into(),
+                path: self.target().into(),
                 position: Position {
                     line: 0,
                     character: 0,
@@ -729,6 +741,138 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
 }
 
 #[tokio::test]
+async fn saved_root_lookups_supply_an_unvisited_mixed_language_directory_and_share_records() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let checkpoint = cache.path().join("matrix.json");
+    let provider = Arc::new(AllDefinitions {
+        target: Some("app/lib/target.ts"),
+        ..Default::default()
+    });
+    let files = [
+        ("app/src/main.ts", "import '../lib/target.ts';"),
+        ("app/src/main.rs", "fn run() { value(); }"),
+        ("app/src/Cargo.toml", "[invalid"),
+        ("app/lib/target.ts", "export const value = 1;"),
+    ];
+    let request = |scope, query| {
+        let (app, snapshot) = matrix_application(root.path(), &cache.path().join("source"), &files);
+        app.set_matrix_cache_file(checkpoint.clone()).unwrap();
+        let route = router(app).layer(Extension(provider.clone() as Arc<dyn Provider>));
+        let request = Request::get(format!(
+            "/api/dependency-matrix?snapshot={snapshot}&scope={scope}&{query}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+        async move {
+            let response = route.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let end = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
+            let response: serde_json::Value = serde_json::from_str(end).unwrap();
+            (
+                response.get("matrix").unwrap_or(&response).clone(),
+                route,
+                snapshot,
+            )
+        }
+    };
+    let (root_matrix, _, _) = request(".", "stream=true").await;
+    assert_eq!(root_matrix["lookup_counts"]["selected"], 2);
+    let (child, _, _) = request("app", "stream=true&resume=true").await;
+    assert_eq!(child["saved_scan"], true);
+    assert_eq!(child["lookup_counts"]["reused"], 2);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+    assert_eq!(child["cells"][0]["count"], 2);
+    assert_ne!(child["axes"], root_matrix["axes"]);
+
+    let data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&checkpoint).unwrap()).unwrap();
+    let pages = &data["data"]["pages"];
+    assert_eq!(pages["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(pages["pool"]["evidence"].as_array().unwrap().len(), 2);
+    assert_eq!(pages["pool"]["coverage"].as_array().unwrap().len(), 1);
+
+    let (reopened, route, snapshot) = request("app", "source_only=true&resume=true").await;
+    assert_eq!(reopened, child);
+    let evidence = json_response(
+        route
+            .clone()
+            .oneshot(
+                Request::get(evidence_endpoint(&snapshot, &child, 0))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(evidence["total"], 2);
+    let key = child["coverage_key"].as_str().unwrap();
+    let reason = format!(
+        "/api/dependency-matrix/coverage?snapshot={snapshot}&key={key}&reason=malformed_manifest"
+    );
+    let coverage = json_response(
+        route
+            .oneshot(Request::get(reason).body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(coverage["items"][0]["source"], "app/src/Cargo.toml");
+
+    let (refreshed, _, _) = request("app", "stream=true&refresh=true").await;
+    assert!(refreshed.get("saved_scan").is_none());
+    assert_eq!(refreshed["lookup_counts"]["reused"], 0);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+}
+
+#[tokio::test]
+async fn a_page_uses_live_lookups_when_saved_answers_disagree_on_the_provider_context() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let provider = Arc::new(AllDefinitions {
+        stable_configuration: true,
+        ..Default::default()
+    });
+    let files = [
+        ("a/main.ts", "value();"),
+        ("b/main.js", "value();"),
+        ("target.ts", "export const value = 1;"),
+    ];
+    let scan = |scope, context| {
+        let (app, snapshot) = matrix_application(root.path(), &cache.path().join("source"), &files);
+        app.set_matrix_cache_file(cache.path().join("matrix.json"))
+            .unwrap();
+        provider.context.store(context, Ordering::Relaxed);
+        let route = router(app).layer(Extension(provider.clone() as Arc<dyn Provider>));
+        async move {
+            let response = route
+                .oneshot(
+                    Request::get(format!(
+                "/api/dependency-matrix?snapshot={snapshot}&scope={scope}&stream=true&resume=true"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let end = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
+            let result: serde_json::Value = serde_json::from_str(end).unwrap();
+            assert!(result.get("matrix").is_some(), "{result}");
+            result["matrix"].clone()
+        }
+    };
+    scan("a", 1).await;
+    scan("b", 2).await;
+    let whole = scan(".", 3).await;
+    assert!(whole.get("saved_scan").is_none());
+    assert_eq!(whole["lookup_counts"]["reused"], 0);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+}
+
+#[tokio::test]
 async fn disabled_matrix_caches_keep_mixed_language_results_available() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -842,6 +986,58 @@ async fn streamed_enrichment_visits_every_selected_position_beyond_the_preview_c
         .find(|cell| cell["row"] == 4 && cell["column"] == 5)
         .unwrap();
     assert_eq!(late["kinds"]["resolved_import"], 24);
+}
+
+#[tokio::test]
+async fn overlapping_scan_pins_hits_before_early_misses_can_evict_them() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let calls = "value();\n".repeat(1_500);
+    let rust = format!("fn run() {{\n{calls}}}");
+    let (app, snapshot) = matrix_application(
+        root.path(),
+        storage.path(),
+        &[
+            ("app/src/a.ts", &calls),
+            ("app/src/b.js", &calls),
+            ("app/src/c.ts", &calls),
+            ("app/src/d.rs", &rust),
+            ("target.ts", "export const value = 1;"),
+        ],
+    );
+    app.set_matrix_cache_limits(toml::from_str("[answers]\nmib = 1").unwrap())
+        .unwrap();
+    app.set_matrix_limits(vizzi_core::dependency_matrix::MatrixLimits {
+        semantic_positions_per_file: 2_048,
+        ..Default::default()
+    })
+    .unwrap();
+    let provider = Arc::new(AllDefinitions::default());
+    let route = router(app).layer(Extension(provider.clone() as Arc<dyn Provider>));
+    let scan = |scope| {
+        let route = route.clone();
+        let uri = format!("/api/dependency-matrix?snapshot={snapshot}&scope={scope}&stream=true");
+        async move {
+            let response = route
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+            serde_json::from_str::<serde_json::Value>(end).unwrap()["matrix"]["lookup_counts"]
+                .clone()
+        }
+    };
+    let first = scan(".").await;
+    let child = scan("app").await;
+    assert_eq!(first["selected"], 6_000);
+    assert_eq!(child["selected"], 6_000);
+    let reused = child["reused"].as_u64().unwrap();
+    assert!((1..6_000).contains(&reused), "{child}");
+    assert_eq!(
+        provider.requests.load(Ordering::Relaxed),
+        12_000 - reused as usize
+    );
 }
 
 #[tokio::test]

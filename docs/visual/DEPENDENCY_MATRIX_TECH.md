@@ -132,6 +132,30 @@ results as saved. Position-level reuse within a host still checks the live provi
 session. The host stages the checkpoint and rechecks freshness before making a live
 result available on disk or to other requests.
 
+### Shared observations and inspector records
+
+Resolved positions are keyed by captured document and byte position. A checkpoint
+keeps verified outcomes for the same capture and configured providers. A resume
+request can project a saved observation after selecting the current page's positions.
+Streams without `resume` use the live provider context. Missing positions can use
+live lookups and reuse retained answers that match the active provider session.
+Conflicting saved contexts, external origins, or manifest digests force fresh
+lookups for that selection.
+A saved projection uses a coherent set of saved outcomes. Refresh bypasses semantic reuse.
+A live projection pins its available answer cache entries while resolving the page,
+so storing later misses cannot evict a hit the projection has yet to use.
+
+The disk checkpoint interns inspector records across completed pages. Each page
+keeps ordered record references for its cells and coverage reasons. Canonical
+records include the captured location and target, with coverage-specific flags
+included when they affect inspection. The checkpoint counts shared records once
+and releases records that no retained page references. Keep checkpoint publication
+atomic and apply the existing file, page, and source-scan limits.
+Pending reply storage uses the smaller disk byte limit as its retained-memory
+budget during collection. Lookups continue when that budget is full. The disk
+checkpoint prioritizes completed pages and uses the available space for whole
+files of position answers. Manifest paths round-trip in their native encoding.
+
 ## Validation
 
 Restart fixtures verify that a mixed-language scan reopens without provider requests,
@@ -141,6 +165,12 @@ A separate release probe against the Vizzi checkout measured the root source
 projection after capture. The median of three requests with an empty matrix
 cache was 1.41 seconds, and the median across three restarts with that cache was
 5 milliseconds. Each cold and warm response matched byte for byte.
+
+In two release probes on the archived Vizzi checkout with Rust and TypeScript providers,
+an unvisited `crates` page reused all 80,632 selected positions after restarting
+from a saved root scan. It returned in 0.72 and 0.73 seconds. The completed pages and shared
+lookups occupied 7.29 MiB, compared with 10.72 MiB for the same projections encoded
+with inline inspector records. That comparison excludes the common source scans.
 
 - Exercise mixed-language fixtures through the portable projection. Check direction,
   grouping, exact anchors, ambiguity, syntax recovery and coverage limits (2–5).
