@@ -268,8 +268,10 @@ try {
 
   await host.close();
   const config = join(tools, 'limits.toml');
-  await writeFile(config, '[limits.dependency-matrix]\nsemantic-positions-per-file = 26\nexternal-columns = 0\n');
-  host = await startHost({ ...input, sourceArguments: [...input.sourceArguments, '--config', config] }, 1);
+  const projectionLimits = '[limits.dependency-matrix]\nsemantic-positions-per-file = 26\nexternal-columns = 0\n';
+  const configuredInput = { ...input, sourceArguments: [...input.sourceArguments, '--config', config] };
+  await writeFile(config, projectionLimits + '[limits.dependency-matrix.cache.tab]\npages = 1\n');
+  host = await startHost(configuredInput, 1);
   const configured = await chrome.newPage();
   configured.setDefaultTimeout(10000);
   await configured.goto(host.url + '/dependency-matrix?scope=.');
@@ -281,11 +283,36 @@ try {
   await configured.getByRole('button', { name: 'Go', exact: true }).click();
   await configured.getByText('50 of 50 selected positions checked (100%)').waitFor();
   assert.equal(await configured.getByText(/language-server position cap per file/i).count(), 0);
+  const rootRead = configured.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/dependency-matrix' && url.searchParams.get('scope') === '.' &&
+      url.searchParams.has('source_only');
+  });
+  await configured.getByLabel('Directory', { exact: true }).fill('.');
+  await configured.getByRole('button', { name: 'Go', exact: true }).click();
+  assert.equal((await (await rootRead).json()).saved_scan, true);
   await configured.close();
 
   await host.close();
+  await writeFile(config, projectionLimits + '[limits.dependency-matrix.cache.disk]\npages = 1\n');
+  host = await startHost(configuredInput, 1);
+  const reduced = await chrome.newPage();
+  reduced.setDefaultTimeout(10000);
+  await reduced.goto(host.url + '/dependency-matrix?scope=dense');
+  await reduced.getByText('Saved scan · 50 of 50 selected positions checked (100%)').waitFor();
+  const evicted = reduced.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/dependency-matrix' && url.searchParams.get('scope') === '.' &&
+      url.searchParams.has('source_only');
+  });
+  await reduced.getByLabel('Directory', { exact: true }).fill('.');
+  await reduced.getByRole('button', { name: 'Go', exact: true }).click();
+  assert.equal((await (await evicted).json()).saved_scan, undefined);
+  await reduced.close();
+
+  await host.close();
   await writeFile(config, '[limits.dependency-matrix]\nsemantic-positions-per-file = 0\n');
-  host = await startHost({ ...input, sourceArguments: [...input.sourceArguments, '--config', config] }, 1);
+  host = await startHost(configuredInput, 1);
   const zero = await chrome.newPage();
   zero.setDefaultTimeout(10000);
   await zero.goto(host.url + '/dependency-matrix?scope=app');

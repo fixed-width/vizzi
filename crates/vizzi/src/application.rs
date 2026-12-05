@@ -1,5 +1,6 @@
 //! Short-lived publication locks, with queries running on immutable handles.
 
+pub use crate::matrix_settings::MatrixCacheLimits;
 use crate::{
     changes::{Changes, Subscription},
     engine::Refresh,
@@ -48,9 +49,10 @@ pub struct Application {
     changes: Changes,
     search: SourceSearch,
     matrix: OnceLock<MatrixProjector>,
+    matrix_cache_limits: OnceLock<MatrixCacheLimits>,
     matrix_cache: OnceLock<crate::matrix_cache::MatrixCache>,
-    matrix_evidence: crate::matrix_evidence::MatrixEvidence,
-    matrix_answers: crate::definitions::MatrixAnswers,
+    matrix_evidence: OnceLock<crate::matrix_evidence::MatrixEvidence>,
+    matrix_answers: OnceLock<crate::definitions::MatrixAnswers>,
 }
 /// A small status response; polling never reads source or runs analysis.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -108,9 +110,10 @@ impl Application {
             changes,
             search: SourceSearch::default(),
             matrix: OnceLock::new(),
+            matrix_cache_limits: OnceLock::new(),
             matrix_cache: OnceLock::new(),
-            matrix_evidence: crate::matrix_evidence::MatrixEvidence::default(),
-            matrix_answers: crate::definitions::MatrixAnswers::default(),
+            matrix_evidence: OnceLock::new(),
+            matrix_answers: OnceLock::new(),
         })
     }
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -142,20 +145,43 @@ impl Application {
         &self.search
     }
     pub(crate) fn dependency_matrix(&self) -> &MatrixProjector {
-        self.matrix.get_or_init(MatrixProjector::default)
+        self.matrix.get_or_init(|| {
+            MatrixProjector::with_cache_limits(
+                MatrixLimits::default(),
+                self.matrix_cache_limits().scans(),
+            )
+        })
+    }
+
+    /// Sets cache capacity before configuring or serving the Dependency matrix.
+    pub fn set_matrix_cache_limits(&self, limits: MatrixCacheLimits) -> Result<(), &'static str> {
+        self.matrix_cache_limits
+            .set(limits)
+            .map_err(|_| "Dependency matrix caches are already configured")
+    }
+
+    pub(crate) fn matrix_cache_limits(&self) -> &MatrixCacheLimits {
+        self.matrix_cache_limits
+            .get_or_init(MatrixCacheLimits::default)
     }
 
     /// Configures dependency matrix limits before the first matrix request.
     pub fn set_matrix_limits(&self, limits: MatrixLimits) -> Result<(), &'static str> {
         self.matrix
-            .set(MatrixProjector::new(limits))
+            .set(MatrixProjector::with_cache_limits(
+                limits,
+                self.matrix_cache_limits().scans(),
+            ))
             .map_err(|_| "Dependency matrix is already configured")
     }
 
     /// Sets the optional native cache path before serving matrix requests.
     pub fn set_matrix_cache_file(&self, path: PathBuf) -> Result<(), &'static str> {
         self.matrix_cache
-            .set(crate::matrix_cache::MatrixCache::new(path))
+            .set(crate::matrix_cache::MatrixCache::new(
+                path,
+                self.matrix_cache_limits().disk,
+            ))
             .map_err(|_| "Matrix cache file is already configured")
     }
 
@@ -164,11 +190,16 @@ impl Application {
     }
 
     pub(crate) fn matrix_evidence(&self) -> &crate::matrix_evidence::MatrixEvidence {
-        &self.matrix_evidence
+        self.matrix_evidence.get_or_init(|| {
+            let limits = self.matrix_cache_limits();
+            crate::matrix_evidence::MatrixEvidence::new(limits.evidence, limits.coverage)
+        })
     }
 
     pub(crate) fn matrix_answers(&self) -> &crate::definitions::MatrixAnswers {
-        &self.matrix_answers
+        self.matrix_answers.get_or_init(|| {
+            crate::definitions::MatrixAnswers::new(self.matrix_cache_limits().answer_bytes())
+        })
     }
 
     /// Publishes validated work only for the latest request.

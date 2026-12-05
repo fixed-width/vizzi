@@ -20,7 +20,7 @@ pub use evidence::{
 };
 use evidence::{EvidenceBuilder, Occurrence};
 use references::{MAX_REFERENCES, Rules, TargetMatch};
-pub use scan::MatrixScans;
+pub use scan::{MatrixScans, ScanCacheLimits};
 use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
@@ -357,8 +357,13 @@ pub struct MatrixProjector {
 impl MatrixProjector {
     /// Creates a projector with the given workspace limits.
     pub fn new(limits: MatrixLimits) -> Self {
+        Self::with_cache_limits(limits, ScanCacheLimits::default())
+    }
+
+    /// Creates a projector with independently configured scan retention.
+    pub fn with_cache_limits(limits: MatrixLimits, cache: ScanCacheLimits) -> Self {
         Self {
-            scans: ScanCache::default(),
+            scans: ScanCache::new(cache),
             limits,
         }
     }
@@ -372,6 +377,11 @@ impl MatrixProjector {
     pub fn restore_scans(&self, scans: MatrixScans) {
         self.scans
             .restore(scans, self.limits.semantic_positions_per_file);
+    }
+
+    /// Exports the scans admitted to the current projector, including restored scans.
+    pub fn retained_scans(&self) -> Option<MatrixScans> {
+        self.scans.retained(self.limits.semantic_positions_per_file)
     }
 
     /// Exports the bounded scan cache if it has changed since the last checkpoint.

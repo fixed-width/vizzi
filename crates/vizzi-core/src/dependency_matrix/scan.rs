@@ -21,8 +21,33 @@ const CACHE_BYTES: usize = 4 * 1024 * 1024;
 const CACHE_POSITIONS: usize = CACHE_FILES * DEFAULT_SEMANTIC_POSITIONS;
 type Key = (Rules, ContentId);
 
+/// Retention limits for written-reference scans and prepared semantic positions.
+#[derive(Clone, Copy)]
+pub struct ScanCacheLimits {
+    /// Maximum number of written-reference scans retained.
+    pub reference_scans: usize,
+    /// Maximum bytes of written-reference data retained.
+    pub reference_bytes: usize,
+    /// Maximum number of files with prepared semantic positions retained.
+    pub position_files: usize,
+    /// Maximum number of prepared positions and excluded spans retained.
+    pub positions: usize,
+}
+
+impl Default for ScanCacheLimits {
+    fn default() -> Self {
+        Self {
+            reference_scans: CACHE_FILES,
+            reference_bytes: CACHE_BYTES,
+            position_files: CACHE_FILES,
+            positions: CACHE_POSITIONS,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ScanCache {
+    limits: ScanCacheLimits,
     state: Mutex<CacheState>,
     site_cache: Mutex<SiteCache>,
     dirty: AtomicBool,
@@ -51,6 +76,42 @@ pub struct MatrixScans {
     sites: Vec<(SiteKey, Arc<FileSites>)>,
 }
 
+impl MatrixScans {
+    /// Retains recent entries from both caches that fit a serialized checkpoint budget.
+    pub fn retain_for_json(&mut self, byte_limit: usize) -> serde_json::Result<bool> {
+        let references = std::mem::take(&mut self.references);
+        let sites = std::mem::take(&mut self.sites);
+        let Some(mut remaining) = byte_limit.checked_sub(serde_json::to_vec(self)?.len()) else {
+            return Ok(false);
+        };
+        let count = references.len().max(sites.len());
+        let mut references = references.into_iter().rev();
+        let mut sites = sites.into_iter().rev();
+        for _ in 0..count {
+            retain_fitting(references.next(), &mut self.references, &mut remaining)?;
+            retain_fitting(sites.next(), &mut self.sites, &mut remaining)?;
+        }
+        self.references.reverse();
+        self.sites.reverse();
+        Ok(!self.references.is_empty() || !self.sites.is_empty())
+    }
+}
+
+fn retain_fitting<T: Serialize>(
+    entry: Option<T>,
+    retained: &mut Vec<T>,
+    remaining: &mut usize,
+) -> serde_json::Result<()> {
+    if let Some(entry) = entry {
+        let bytes = serde_json::to_vec(&entry)?.len() + usize::from(!retained.is_empty());
+        if bytes <= *remaining {
+            *remaining -= bytes;
+            retained.push(entry);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn scan_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
@@ -71,6 +132,13 @@ pub(super) fn scan_version() -> &'static str {
 }
 
 impl ScanCache {
+    pub(super) fn new(limits: ScanCacheLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn restore(&self, scans: MatrixScans, positions_per_file: usize) {
         if scans.version != scan_version() {
             return;
@@ -78,9 +146,9 @@ impl ScanCache {
         if let Ok(mut state) = self.state.lock()
             && state.scans.is_empty()
         {
-            for (key, written) in scans.references.into_iter().take(CACHE_FILES) {
+            for (key, written) in scans.references {
                 if written.items.len() <= super::MAX_REFERENCES {
-                    state.insert(key, written);
+                    state.insert(key, written, self.limits);
                 }
             }
         }
@@ -88,9 +156,9 @@ impl ScanCache {
             && let Ok(mut cache) = self.site_cache.lock()
             && cache.files.is_empty()
         {
-            for (key, sites) in scans.sites.into_iter().take(CACHE_FILES) {
+            for (key, sites) in scans.sites {
                 if sites.sites.len() <= positions_per_file {
-                    cache.insert(key, sites);
+                    cache.insert(key, sites, self.limits);
                 }
             }
         }
@@ -100,8 +168,15 @@ impl ScanCache {
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return None;
         }
+        self.retained(positions_per_file)
+    }
+
+    pub(super) fn retained(&self, positions_per_file: usize) -> Option<MatrixScans> {
         let state = self.state.lock().ok()?;
         let sites = self.site_cache.lock().ok()?;
+        if state.scans.is_empty() && sites.files.is_empty() {
+            return None;
+        }
         Some(MatrixScans {
             version: scan_version().to_owned(),
             semantic_positions_per_file: positions_per_file,
@@ -135,7 +210,7 @@ impl ScanCache {
         if let Some(found) = state.scans.get(&key) {
             return Some(found.clone());
         }
-        if state.insert(key, written.clone()) {
+        if state.insert(key, written.clone(), self.limits) {
             self.dirty.store(true, Ordering::Release);
         }
         Some(written)
@@ -143,12 +218,23 @@ impl ScanCache {
 }
 
 impl CacheState {
-    fn insert(&mut self, key: Key, written: Arc<WrittenReferences>) -> bool {
+    fn insert(
+        &mut self,
+        key: Key,
+        written: Arc<WrittenReferences>,
+        limits: ScanCacheLimits,
+    ) -> bool {
         let bytes = written.bytes();
-        if bytes > CACHE_BYTES || self.scans.contains_key(&key) {
+        if limits.reference_scans == 0
+            || limits.reference_bytes == 0
+            || bytes > limits.reference_bytes
+            || self.scans.contains_key(&key)
+        {
             return false;
         }
-        while self.scans.len() >= CACHE_FILES || self.bytes + bytes > CACHE_BYTES {
+        while self.scans.len() >= limits.reference_scans
+            || self.bytes > limits.reference_bytes - bytes
+        {
             let Some(evicted) = self
                 .oldest
                 .pop_front()
@@ -165,44 +251,25 @@ impl CacheState {
     }
 }
 
+#[derive(Default)]
 struct SiteCache {
     files: BTreeMap<SiteKey, Arc<FileSites>>,
     oldest: VecDeque<SiteKey>,
     positions: usize,
-    position_limit: usize,
-}
-
-impl Default for SiteCache {
-    fn default() -> Self {
-        Self {
-            files: BTreeMap::new(),
-            oldest: VecDeque::new(),
-            positions: 0,
-            position_limit: CACHE_POSITIONS,
-        }
-    }
-}
-
-#[cfg(test)]
-impl ScanCache {
-    pub(super) fn with_semantic_capacity(positions: usize) -> Self {
-        Self {
-            site_cache: Mutex::new(SiteCache {
-                position_limit: positions,
-                ..SiteCache::default()
-            }),
-            ..Self::default()
-        }
-    }
 }
 
 impl SiteCache {
-    fn insert(&mut self, key: SiteKey, sites: Arc<FileSites>) -> bool {
+    fn insert(&mut self, key: SiteKey, sites: Arc<FileSites>, limits: ScanCacheLimits) -> bool {
         let count = sites.retained_positions();
-        if count > self.position_limit || self.files.contains_key(&key) {
+        if limits.position_files == 0
+            || limits.positions == 0
+            || count > limits.positions
+            || self.files.contains_key(&key)
+        {
             return false;
         }
-        while self.files.len() >= CACHE_FILES || self.positions + count > self.position_limit {
+        while self.files.len() >= limits.position_files || self.positions > limits.positions - count
+        {
             let Some(evicted) = self
                 .oldest
                 .pop_front()
@@ -386,7 +453,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         if let Some(existing) = cache.files.get(&key) {
             return Some(existing.clone());
         }
-        if cache.insert(key, sites.clone()) {
+        if cache.insert(key, sites.clone(), self.cache.limits) {
             self.cache.dirty.store(true, Ordering::Release);
         }
         Some(sites)
@@ -454,8 +521,11 @@ mod tests {
 
     #[test]
     fn evicts_old_scans_at_the_entry_limit() {
-        let cache = ScanCache::default();
-        for index in 0..=CACHE_FILES {
+        let cache = ScanCache::new(ScanCacheLimits {
+            reference_scans: 2,
+            ..ScanCacheLimits::default()
+        });
+        for index in 0..=2 {
             assert!(
                 cache
                     .references(key(index), || {
@@ -469,20 +539,21 @@ mod tests {
             );
         }
         assert!(cache.references(key(0), || None).is_none());
-        assert!(cache.references(key(CACHE_FILES), || None).is_some());
+        assert!(cache.references(key(2), || None).is_some());
     }
 
     #[test]
     fn evicts_old_scans_at_the_reference_data_limit() {
-        let cache = ScanCache::default();
         let rules = Rules::Rust;
         let source = "mod dependency;\n".repeat(128);
         let mut parser = Parser::new();
         parser.set_language(&rules.grammar()).unwrap();
         let tree = parser.parse(&source, None).unwrap();
-        let scans_fit = CACHE_BYTES / rules.scan(&tree, &source, &|| false).unwrap().bytes();
-        assert!(scans_fit < CACHE_FILES);
-        for index in 0..=scans_fit {
+        let cache = ScanCache::new(ScanCacheLimits {
+            reference_bytes: 2 * rules.scan(&tree, &source, &|| false).unwrap().bytes(),
+            ..ScanCacheLimits::default()
+        });
+        for index in 0..=2 {
             assert!(
                 cache
                     .references(key(index), || rules.scan(&tree, &source, &|| false))
@@ -490,6 +561,6 @@ mod tests {
             );
         }
         assert!(cache.references(key(0), || None).is_none());
-        assert!(cache.references(key(scans_fit), || None).is_some());
+        assert!(cache.references(key(2), || None).is_some());
     }
 }

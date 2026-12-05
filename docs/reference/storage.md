@@ -50,6 +50,8 @@ matrix pages to `dependency-matrix.json` in the workspace cache. Set `matrix-cac
 in TOML or pass `--matrix-cache-file FILE` to place the file outside the source root.
 The file can be removed while Vizzi is stopped. Vizzi recomputes missing or
 unreadable results the next time it opens the matrix.
+Set [the matrix cache budgets](configuration.md#dependency-matrix-cache-capacity)
+to control how many completed scans and other entries Vizzi retains.
 
 A completed page reopens as a saved scan when the capture and provider launch
 configuration match. This applies to all supported providers.

@@ -57,10 +57,10 @@ pub struct RepositoryAnswer {
 }
 
 type PositionKey = (FileId, usize);
-const MATRIX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
-
-#[derive(Default)]
-pub(crate) struct MatrixAnswers(Mutex<MatrixAnswerState>);
+pub(crate) struct MatrixAnswers {
+    state: Mutex<MatrixAnswerState>,
+    byte_limit: usize,
+}
 
 #[derive(Default)]
 struct MatrixAnswerState {
@@ -71,13 +71,20 @@ struct MatrixAnswerState {
 }
 
 impl MatrixAnswers {
+    pub(crate) fn new(byte_limit: usize) -> Self {
+        Self {
+            state: Mutex::default(),
+            byte_limit,
+        }
+    }
+
     pub(crate) fn get(
         &self,
         snapshot: &Snapshot,
         doc: &Document,
         byte: usize,
     ) -> Option<Arc<RepositoryAnswer>> {
-        let state = self.0.lock().ok()?;
+        let state = self.state.lock().ok()?;
         if state.snapshot.as_ref() != Some(snapshot.id()) {
             return None;
         }
@@ -88,7 +95,7 @@ impl MatrixAnswers {
     }
 
     pub(crate) fn clear(&self) {
-        if let Ok(mut state) = self.0.lock() {
+        if let Ok(mut state) = self.state.lock() {
             *state = MatrixAnswerState::default();
         }
     }
@@ -100,6 +107,9 @@ impl MatrixAnswers {
         byte: usize,
         answer: Arc<RepositoryAnswer>,
     ) {
+        if self.byte_limit == 0 {
+            return;
+        }
         let bytes = size_of::<RepositoryAnswer>()
             + 2 * (size_of::<PositionKey>() + doc.id().as_str().len())
             + answer.definitions.context.len()
@@ -129,10 +139,10 @@ impl MatrixAnswers {
                         })
                 })
                 .sum::<usize>();
-        if bytes > MATRIX_ANSWER_BYTES {
+        if bytes > self.byte_limit {
             return;
         }
-        let Ok(mut state) = self.0.lock() else {
+        let Ok(mut state) = self.state.lock() else {
             return;
         };
         if state.snapshot.as_ref() != Some(snapshot.id()) {
@@ -163,7 +173,7 @@ impl MatrixAnswers {
             });
             oldest.retain(|key| answers.contains_key(key));
         }
-        while state.bytes + bytes > MATRIX_ANSWER_BYTES {
+        while state.bytes > self.byte_limit - bytes {
             let Some(oldest) = state.oldest.pop_front() else {
                 return;
             };

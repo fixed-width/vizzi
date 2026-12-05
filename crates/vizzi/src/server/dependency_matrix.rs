@@ -2,7 +2,7 @@ use super::{ApiError, Application};
 use crate::matrix_evidence::{Matching, StoredEvidence};
 use crate::{
     definitions::{self, Provider},
-    matrix_cache::{PAGE_BYTES, PageKey, RestoredPage, SavedPage},
+    matrix_cache::{PageKey, RestoredPage, SavedPage},
 };
 use axum::{
     Json,
@@ -482,14 +482,11 @@ async fn matrix_bytes(
                     .as_ref()
                     .is_some_and(|provider| provider.matrix_configuration() == *configuration)
             {
-                app.matrix_evidence()
-                    .retain_coverage(coverage_key, snapshot.id().clone(), coverage_index)
-                    .map_err(|_| {
-                        (
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Could not retain coverage details.".into(),
-                        )
-                    })?;
+                app.matrix_evidence().retain_coverage(
+                    coverage_key,
+                    snapshot.id().clone(),
+                    coverage_index,
+                );
                 app.matrix_evidence()
                     .retain(key, snapshot.id().clone(), index);
                 return Ok(Some(bytes));
@@ -647,7 +644,7 @@ async fn matrix_bytes(
         };
         if let Some(cache) = cache {
             let page = if save
-                && matrix.coverage_index.retained_bytes() <= PAGE_BYTES
+                && cache.saves_pages()
                 && let Some(configuration) = &configuration
             {
                 serde_json::value::RawValue::from_string(
@@ -676,14 +673,11 @@ async fn matrix_bytes(
         if is_cancelled() {
             return Ok(None);
         }
-        app.matrix_evidence()
-            .retain_coverage(coverage_key, snapshot.id().clone(), matrix.coverage_index)
-            .map_err(|_| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Could not retain coverage details.".into(),
-                )
-            })?;
+        app.matrix_evidence().retain_coverage(
+            coverage_key,
+            snapshot.id().clone(),
+            matrix.coverage_index,
+        );
         app.matrix_evidence()
             .retain(evidence_key, snapshot.id().clone(), matrix.evidence_index);
         Ok(Some(bytes))
@@ -1089,6 +1083,70 @@ mod tests {
             _: &vizzi_core::structure::CallLookup,
         ) -> Result<definitions::Answer, String> {
             Err("Expected a repository lookup".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn coverage_spill_failure_keeps_live_and_restored_grids_available() {
+        use crate::{application::MatrixCacheLimits, matrix_settings::CacheBytes};
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("app.ts"),
+            "import './missing.ts';\n".repeat(120),
+        )
+        .unwrap();
+        fs::write(root.path().join("lib.rs"), "mod missing;").unwrap();
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("analysis")),
+            1,
+        )
+        .unwrap();
+
+        for (query, restored) in [
+            ("stream=true", false),
+            ("source_only=true&resume=true", true),
+        ] {
+            let app = Arc::new(Application::new("matrix".into()).unwrap());
+            let mut limits = MatrixCacheLimits::default();
+            limits.coverage.mib = CacheBytes(256);
+            app.set_matrix_cache_limits(limits).unwrap();
+            app.set_matrix_cache_file(cache.path().join("matrix.json"))
+                .unwrap();
+            app.matrix_evidence()
+                .spill_directory
+                .set(cache.path().join("missing"))
+                .unwrap();
+            app.publish(
+                app.request(),
+                engine.refresh(None, &|| false).unwrap().unwrap(),
+            );
+            let snapshot = app.snapshot().unwrap();
+            let provider: Arc<dyn Provider> = Arc::new(Definitions::default());
+            let response = crate::server::router(app.clone())
+                .layer(Extension(provider))
+                .oneshot(
+                    Request::get(format!(
+                        "/api/dependency-matrix?snapshot={}&{query}",
+                        snapshot.id().as_str()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let result: serde_json::Value =
+                serde_json::from_str(std::str::from_utf8(&body).unwrap().lines().last().unwrap())
+                    .unwrap();
+            let grid = result.get("matrix").unwrap_or(&result);
+            assert_eq!(grid["coverage"]["typescript"]["unmatched"], 120, "{result}");
+            assert_eq!(grid["saved_scan"].as_bool().unwrap_or_default(), restored);
+            let key = grid["coverage_key"].as_str().unwrap();
+            assert!(app.matrix_evidence().coverage(key, snapshot.id()).is_none());
         }
     }
 

@@ -112,7 +112,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/dependency-matrix", get(dependency_matrix::load))
         .route("/api/dependency-matrix/evidence", get(dependency_matrix::evidence))
         .route("/api/dependency-matrix/coverage", get(dependency_matrix::coverage))
-        .route("/dependency-matrix", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/dependency-matrix.html")) }))
+        .route("/dependency-matrix", get(matrix_page))
         .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
         .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))
         .route("/visual.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/visual.css")) }))
@@ -425,6 +425,17 @@ async fn module_identity() -> Response {
         )
     });
     asset("text/javascript; charset=utf-8", script)
+}
+
+async fn matrix_page(State(app): State<Arc<Application>>) -> Response {
+    let limits = app.matrix_cache_limits().tab;
+    let html = include_str!("../web/dependency-matrix.html")
+        .replace("__MATRIX_CACHE_PAGES__", &limits.pages.to_string())
+        .replace(
+            "__MATRIX_CACHE_CODE_UNITS__",
+            &limits.code_units.to_string(),
+        );
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
 }
 
 fn asset(content_type: &'static str, text: &'static str) -> Response {
