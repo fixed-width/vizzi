@@ -8,6 +8,7 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Use `~` or `~/…` for home-directory paths in TOML launch settings.
 - Reuse Dependency matrix scans across Vizzi restarts. Set `--matrix-cache-file`
   or the TOML key `matrix-cache-file` to override the workspace cache path.
 - Configure the Dependency matrix's per-file language-server position cap and

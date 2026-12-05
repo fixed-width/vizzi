@@ -382,6 +382,62 @@ fn config_paths_and_cli_overrides_control_capture() {
 }
 
 #[test]
+fn configured_paths_can_start_in_the_home_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("test home");
+    let root = home.join("project");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.py"), "def main(): pass\n").unwrap();
+    let config = temp.path().join("vizzi.toml");
+    fs::write(&config, "root = '~/project'\ncache = '~/cache'\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(temp.path())
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .arg("--config")
+        .arg(config)
+        .arg("--once")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["measurements"]["files"], 1);
+    assert_eq!(
+        status["name"],
+        root.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert!(home.join("cache").is_dir());
+}
+
+#[test]
+fn config_tilde_requires_an_absolute_home_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("vizzi.toml");
+    fs::write(&config, "cache = '~/cache'\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(temp.path())
+        .env("HOME", "relative-home")
+        .env("USERPROFILE", "relative-home")
+        .arg("--config")
+        .arg(&config)
+        .arg("--once")
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("vizzi.toml"), "{stderr}");
+    assert!(
+        stderr.contains("Cannot determine home directory for"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("~/cache"), "{stderr}");
+}
+
+#[test]
 fn help_does_not_open_the_selected_config() {
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
         .args(["--config", "/missing/vizzi.toml", "--help"])

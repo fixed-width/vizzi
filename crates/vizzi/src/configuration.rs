@@ -239,15 +239,26 @@ fn discover_config() -> Result<Discovery, String> {
     })
 }
 
-fn path(base: &Path, value: &mut PathBuf) {
-    if value.is_relative() {
+fn resolve_path(base: Option<&Path>, value: &mut PathBuf) -> Result<(), String> {
+    if let Some(suffix) = value
+        .to_str()
+        .and_then(|path| path.strip_prefix('~'))
+        .filter(|suffix| suffix.is_empty() || suffix.starts_with(std::path::is_separator))
+    {
+        let mut home = std::env::home_dir()
+            .filter(|home| home.is_absolute())
+            .ok_or_else(|| format!("Cannot determine home directory for {value:?}"))?;
+        // Preserve trailing separators, which affect how the OS opens paths.
+        home.as_mut_os_string().push(suffix);
+        *value = home;
+    } else if let Some(base) = base.filter(|_| value.is_relative()) {
         *value = base.join(&*value);
     }
+    Ok(())
 }
-fn executable(base: &Path, value: &mut PathBuf) {
-    if value.components().count() > 1 {
-        path(base, value);
-    }
+
+fn resolve_executable(base: &Path, value: &mut PathBuf) -> Result<(), String> {
+    resolve_path((value.components().count() > 1).then_some(base), value)
 }
 
 impl Options {
@@ -265,8 +276,7 @@ impl Options {
             }
             Ok(toml::from_str(&text)?)
         };
-        let mut options =
-            read().map_err(|e| format!("Cannot load config {}: {e}", file.display()))?;
+        let mut options = read().map_err(|e| e.to_string())?;
         let base = file.parent().ok_or("Config file has no parent directory")?;
         for value in [
             &mut options.root,
@@ -279,10 +289,10 @@ impl Options {
         .into_iter()
         .flatten()
         {
-            path(base, value);
+            resolve_path(Some(base), value)?;
         }
         for value in &mut options.language_servers.java_libraries {
-            path(base, value);
+            resolve_path(Some(base), value)?;
         }
         for value in [
             &mut options.language_servers.rust_analyzer,
@@ -297,9 +307,9 @@ impl Options {
         .into_iter()
         .flatten()
         {
-            executable(base, value);
+            resolve_executable(base, value)?;
         }
-        executable(base, &mut options.editor_code);
+        resolve_executable(base, &mut options.editor_code)?;
         Ok(options)
     }
 
@@ -455,7 +465,8 @@ fn select_config(
         }
         file.clone()
     };
-    let options = Options::from_file(&file)?;
+    let options = Options::from_file(&file)
+        .map_err(|e| format!("Cannot load config {}: {e}", file.display()))?;
     eprintln!("Vizzi: loaded config {file:?}");
     Ok(options)
 }
@@ -869,6 +880,67 @@ typescript-server = './bin/tsc'
     }
 
     #[test]
+    fn file_paths_expand_only_a_leading_tilde_component() {
+        const FIXTURE_HOME: &str = "VIZZI_TEST_TILDE_HOME";
+        let temp = tempfile::tempdir().unwrap();
+        let Some(home) = std::env::var_os(FIXTURE_HOME).map(PathBuf::from) else {
+            let home = temp.path().join("test home");
+            fs::create_dir(&home).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "configuration::tests::file_paths_expand_only_a_leading_tilde_component",
+                ])
+                .env(FIXTURE_HOME, &home)
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            return;
+        };
+        let file = temp.path().join("vizzi.toml");
+        fs::write(
+            &file,
+            r#"
+root = '~'
+cache = '~someone/cache'
+state-file = 'local/~/state.json'
+editor-code = '~/bin/code/'
+[language-servers]
+rust-analyzer = '~/bin/rust-analyzer'
+pyright = '~/bin/pyright'
+jdtls = 'jdtls'
+java-library = ['~/lib/example.jar']
+"#,
+        )
+        .unwrap();
+
+        let options = load_args(&["--config", file.to_str().unwrap()]);
+        let base = std::path::absolute(temp.path()).unwrap();
+        assert_eq!(options.root.as_deref(), Some(home.as_path()));
+        assert_eq!(options.cache, Some(base.join("~someone/cache")));
+        assert_eq!(options.state_file, Some(base.join("local/~/state.json")));
+        let mut editor_code = home.as_os_str().to_owned();
+        editor_code.push("/bin/code/");
+        assert_eq!(options.editor_code.as_os_str(), editor_code);
+        assert_eq!(
+            options.language_servers.rust_analyzer,
+            Some(home.join("bin/rust-analyzer"))
+        );
+        assert_eq!(
+            options.language_servers.pyright,
+            Some(home.join("bin/pyright"))
+        );
+        assert_eq!(options.language_servers.jdtls, Some("jdtls".into()));
+        assert_eq!(
+            options.language_servers.java_libraries,
+            [home.join("lib/example.jar")]
+        );
+    }
+
+    #[test]
     fn cli_scalars_replace_file_values_and_paths_keep_cli_interpretation() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("vizzi.toml");
@@ -891,7 +963,7 @@ source-spool-mib = 10
             "--config",
             file.to_str().unwrap(),
             "--cache",
-            "cli-cache",
+            "~/cli-cache",
             "--port",
             "0",
             "--workers",
@@ -927,7 +999,7 @@ source-spool-mib = 10
             "--stdio",
         ]);
         assert_eq!(options.root, Some("cli-root".into()));
-        assert_eq!(options.cache, Some("cli-cache".into()));
+        assert_eq!(options.cache, Some("~/cli-cache".into()));
         assert_eq!(options.workers, 32);
         assert_eq!(options.port, Some(0));
         assert!(options.stdio);

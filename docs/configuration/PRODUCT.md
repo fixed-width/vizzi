@@ -24,12 +24,12 @@ providers so Vizzi does not need a second language-server process.
 3. Explicit command-line values override file values. Repeating a source-selection
    option appends command-line rules to the corresponding file rules. Existing policy
    specificity and conflicts still apply; ordering never changes language precedence.
-4. File paths resolve relative to the file's directory. Discovery uses the current
-   directory even when `--root` is supplied. With no root configured or passed, Vizzi
-   inspects the current directory. Source-selection scopes remain
-   relative to the selected source root. Bare executable names use PATH; executable
-   paths containing directory components resolve relative to the file. CLI paths retain
-   their current-directory interpretation. No shell or environment expansion is done.
+4. A leading `~` component in a TOML file or executable path resolves to the user's
+   home directory. Relative file and executable paths resolve from the config file's
+   directory. Bare executable names use PATH. Source-selection scopes use the selected
+   source root. Discovery uses the current directory even when `--root` is supplied.
+   With no root configured or passed, Vizzi inspects the current directory. Relative
+   CLI paths use the current directory.
 5. Help remains available without reading the configuration or creating storage.
 6. Selecting a file applies all its settings, including `[language-servers]` and
    `editor-code`. Trust controls selection of an automatically discovered file.
