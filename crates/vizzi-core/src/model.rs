@@ -137,6 +137,9 @@ pub struct Fact {
     pub key: String,
     /// Display name.
     pub name: String,
+    /// Byte offset of the unqualified name when the display name starts with a scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unqualified_name_start: Option<usize>,
     /// Declaration kind.
     pub kind: String,
     /// UTF-8 byte range with an exclusive end.
@@ -643,6 +646,7 @@ mod tests {
                 parent: None,
                 key: "fn::f".into(),
                 name: "f".into(),
+                unqualified_name_start: None,
                 kind: "function".into(),
                 span: 0..9,
                 unique: true,

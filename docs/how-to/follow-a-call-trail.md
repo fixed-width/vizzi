@@ -14,6 +14,10 @@ Choose the result using its name and source path. Qualified Rust names such as
 `Greeter::greet` are accepted; supported separator forms are in the
 [workspace reference](../reference/workspace.md).
 
+Use a CamelHumps abbreviation such as `rf` to find `read_file` or `ReadFile`.
+Enable **Regex** to use a pattern such as `^read_.*file$`. Regex ignores case by
+default and can match function names, displayed qualified names, and source paths.
+
 If repository search is limited, enter a workspace-relative path such as `src/lib.rs`
 in **Source file path (optional)**. Select **Find functions** with the name field empty
 to browse functions in that file.

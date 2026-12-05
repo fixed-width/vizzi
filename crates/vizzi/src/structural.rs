@@ -39,8 +39,11 @@ pub struct FileFunctionsRequest {
     pub snapshot: String,
     /// Normalized workspace-relative file path.
     pub path: String,
-    /// Function name, qualified name, or abbreviation.
+    /// Function name, qualified name, abbreviation or pattern.
     pub search: String,
+    /// Interpret the search text as a regular expression.
+    #[serde(default)]
+    pub regex: bool,
     /// Continuation offset in the file's ranked results.
     pub offset: usize,
 }
@@ -100,13 +103,16 @@ pub enum Operation {
     Inventory {
         /// Selected normalized source area.
         area: String,
-        /// Literal declaration name or path filter.
+        /// Declaration name, path filter, or function-search pattern.
         search: String,
         /// Continuation offset.
         offset: usize,
         /// Restrict results to functions and allow word abbreviations in the filter.
         #[serde(default)]
         functions_only: bool,
+        /// Interpret function search text as a regular expression.
+        #[serde(default)]
+        regex: bool,
     },
     /// Follow written invocations in one declaration.
     Calls {
@@ -463,7 +469,12 @@ impl StructureHost {
         }
         .ok_or_else(|| CompanionError::Invalid("No captured file at this path.".into()))?;
         let page = index
-            .functions(&request.path, &request.search, request.offset)
+            .search_functions(
+                &request.path,
+                &request.search,
+                request.offset,
+                request.regex,
+            )
             .map_err(|error| CompanionError::Invalid(error.to_string()))?;
         self.check_query_snapshot(&snapshot)?;
         Ok(page)
@@ -586,9 +597,10 @@ impl StructureHost {
                 search,
                 offset,
                 functions_only,
+                regex,
             } => {
                 let mut page = (if *functions_only {
-                    index.functions(area, search, *offset)
+                    index.search_functions(area, search, *offset, *regex)
                 } else {
                     index.inventory(area, search, *offset)
                 })
@@ -1001,6 +1013,7 @@ mod tests {
             snapshot: snapshot.id().as_str().into(),
             path: "a.rs".into(),
             search: "item".into(),
+            regex: false,
             offset: 0,
         };
         let first = structure.file_functions(&request).unwrap();

@@ -12,7 +12,8 @@
 <div id="call-action-menu" class="call-action-menu" hidden></div>
 <dialog id="fragment-dialog"><form id="fragment-form">
 <div class="dialog-heading"><h2>Add a bubble</h2><button id="close-fragment-dialog" type="button">Close</button></div>
-<label for="fragment-search">Find a function<input id="fragment-search" placeholder="Name or namespace, e.g. LufsMeter::process_sample" type="search" maxlength="256" autocomplete="off"></label>
+<label for="fragment-search">Find a function<input id="fragment-search" placeholder="Name or namespace, e.g. LufsMeter::process_sample" type="search" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="fragment-search-hint"></label>
+<div class="search-options"><label><input id="fragment-regex" type="checkbox">Regex</label><span id="fragment-search-hint">With Regex off, try CamelHumps such as <code>ps</code> for <code>process_sample</code>.</span></div>
 <label for="fragment-path">Source file path (optional)<input id="fragment-path" placeholder="Workspace-relative path, e.g. src/lib.rs" type="text" maxlength="4096" autocomplete="off" spellcheck="false"></label>
 <button type="submit">Find functions</button><p id="fragment-search-status" role="status"></p><div id="fragment-results"></div><button id="more-fragment-results" type="button" hidden>Next results</button>
 </form></dialog>

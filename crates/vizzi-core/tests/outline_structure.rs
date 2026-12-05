@@ -170,6 +170,7 @@ fn escaped_hierarchy_labels_and_styles_still_fit_the_document_window_budget() {
             key: i.to_string(),
             kind: "\u{1}".repeat(32),
             name: "\u{1}".repeat(128),
+            unqualified_name_start: None,
             span: i..text.len() - i,
             unique: true,
         })

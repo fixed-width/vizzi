@@ -7,20 +7,31 @@ const types=Array.from({length:30},(_,i)=>`struct process_${i};`).join('');
 const prefixes=Array.from({length:30},(_,i)=>`fn process_${String(i).padStart(2,'0')}() {}`).join('');
 const padding=Object.fromEntries(Array.from({length:4094},(_,i)=>[`za-padding/${i}.rs`,'// padding\n']));
 const scopedPath='zz/scoped.rs',scopedText='fn omitted_start() { omitted_finish(); process(); }\nfn omitted_finish() {}\n';
+const cppPath='zz/second.cpp';
 const input=await workspace({files:{
  ...padding,'a.rs':types+prefixes+' struct LufsMeter; impl LufsMeter { fn process_sample(&self) {} }',
- 'z.rs':'fn process() {}',[scopedPath]:scopedText,'zz/second.rs':'fn another_omitted() {}\n',
+ 'z.rs':'fn process() {}',[scopedPath]:scopedText,[cppPath]:'void another_omitted() {}\nvoid Reader::read_file() {}\n',
 }});let host,chromium;
 try{
  host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  const path=page.getByLabel('Source file path (optional)',{exact:true});
- const search=async query=>{
-  await page.getByLabel('Find a function',{exact:true}).fill(query);
+ const queryInput=page.getByLabel('Find a function',{exact:true});
+ const regex=page.getByRole('checkbox',{name:'Regex',exact:true});
+ const next=page.getByRole('button',{name:'Next results',exact:true});
+ const submit=page.getByRole('button',{name:'Find functions',exact:true});
+ const status=page.locator('#fragment-search-status');
+ const search=async (query,{button=submit,invalid=false}={})=>{
+  if(await queryInput.inputValue()!==query)await queryInput.fill(query);
   const file=await path.inputValue();
   const endpoint=file?'/api/file-functions':'/api/structure';
   const result=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST'&&(file||r.request().postDataJSON().query.kind==='inventory'));
-  await page.getByRole('button',{name:'Find functions',exact:true}).click();
+  await button.click();
   const response=await result;
+  if(invalid){
+   assert.equal(response.status(),400);
+   await status.filter({hasText:'Invalid regular expression'}).waitFor();
+   return;
+  }
   assert.equal(response.status(),200);
   await page.waitForFunction(()=>document.querySelector('#fragment-search-status').textContent.includes('matching functions'));
   return response.json();
@@ -35,16 +46,36 @@ try{
  await path.clear();
  const ranked=await search('process');assert.equal(ranked.matching,32);assert.equal(ranked.items[0].symbol.name,'process');await page.waitForFunction(()=>document.querySelector('[data-add-symbol]')?.dataset.name==='process');assert.equal(await page.locator('[data-add-symbol]').count(),24);assert.equal(await page.getByRole('button',{name:'Next results',exact:true}).isVisible(),true);
  const abbreviated=await search('ps');assert.deepEqual(abbreviated.items.map(item=>item.symbol.name),['process_sample']);await page.locator('[data-add-symbol][data-name="process_sample"]').waitFor();
+ assert.match(await queryInput.getAttribute('aria-describedby'),/\bfragment-search-hint\b/);
+ assert.equal(await page.getByText('Try CamelHumps', {exact:false}).isVisible(),true);
+ assert.equal(await regex.count(),1);
+ assert.equal(await regex.isChecked(),false);
+ await regex.check();
+ assert.equal(await page.locator('[data-add-symbol]').count(),0);
+ const pattern='^PROCESS_[0-9]{2}$';
+ const firstPage=await search(pattern);
+ assert.equal(firstPage.matching,30);
+ assert.equal(firstPage.items[0].symbol.name,'process_00');
+ const nextPage=await search(pattern,{button:next});
+ assert.equal(nextPage.items[0].symbol.name,'process_24');
+ assert.equal(await next.isVisible(),false);
+ await search('[',{invalid:true});
+ assert.equal(await page.locator('[data-add-symbol]').count(),0);
+ assert.equal(await next.isVisible(),false);
+ await regex.uncheck();
  const qualified=await search('LufsMeter::process_sample');assert.equal(qualified.matching,1);await page.waitForFunction(()=>document.querySelectorAll('[data-add-symbol]').length===1);assert.equal(await page.getByRole('button',{name:'Next results',exact:true}).isVisible(),false);await page.locator('[data-add-symbol][data-name="process_sample"]').click();await page.locator('[data-view][data-name="process_sample"] .code-line').first().waitFor();assert.match(await page.locator('.fragment-heading strong').textContent(),/LufsMeter::process_sample/);
 
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  const global=await search('omitted_start');
  assert.equal(global.matching,0);
  assert.equal(global.coverage.omitted_files,2);
- await path.fill('zz/second.rs');
+ await path.fill(cppPath);
  assert.equal((await search('another_omitted')).matching,1);
  await path.fill(scopedPath);
- const scoped=await search('omitted_start');
+ assert.equal((await search('os')).items[0].symbol.name,'omitted_start');
+ await regex.check();
+ await search('[',{invalid:true});
+ const scoped=await search('^omitted_(start|missing)$');
  assert.equal(scoped.matching,1);
  assert.deepEqual(scoped.coverage,first.coverage);
  assert.equal(scoped.items[0].symbol.source.path,scopedPath);
@@ -52,7 +83,12 @@ try{
  const start=page.locator('[data-view][data-name="omitted_start"]');
  await start.getByRole('button',{name:'Actions for omitted_finish',exact:true}).waitFor();
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
- await path.fill('zz/second.rs');
+ await path.fill(cppPath);
+ const cpp=await search('^read_file$');
+ assert.equal(cpp.matching,1);
+ assert.equal(cpp.items[0].symbol.name,'Reader::read_file');
+ await page.getByRole('button',{name:/^Reader::read_file /}).waitFor();
+ await regex.uncheck();
  await search('another_omitted');
  await page.getByRole('button',{name:'Close',exact:true}).click();
  await start.getByRole('button',{name:'Actions for omitted_finish',exact:true}).click({modifiers:['Control']});
@@ -71,5 +107,5 @@ try{
  await writeFile(join(input.root,scopedPath),scopedText.replace('omitted_finish();','let updated = 2; omitted_finish();'));
  await page.waitForFunction(()=>document.querySelector('[data-name="omitted_start"] .code-pane')?.textContent.includes('updated'));
  await page.waitForFunction(()=>document.querySelectorAll('#workspace-links path.link-stroke[data-state="current"]').length===2);
- console.log('fragment search: ranking, scoped lookup beyond the global file cap, call navigation and live refresh');
+ console.log('fragment search: CamelHumps, regex, ranking, paging, scoped lookup, call navigation and live refresh');
 }finally{await chromium?.close();await host?.close();await input.close();}

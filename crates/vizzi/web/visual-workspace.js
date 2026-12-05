@@ -1041,12 +1041,13 @@ function revealBubble(id,prepared){
 async function findFragments(offset=0){
  resetFragmentResults();
  const ticket=paletteTicket,snapshot=model?.snapshot;
- const status=el('fragment-search-status'),path=el('fragment-path').value,search=el('fragment-search').value.trim();
+ const status=el('fragment-search-status'),path=el('fragment-path').value,regex=el('fragment-regex').checked;
+ const input=el('fragment-search').value,search=regex?input:input.trim();
  try{
   if(!snapshot||model.stale)throw new Error('Wait for current source or start a new workspace.');
   const data=path
-   ? await post('/api/file-functions',{snapshot,path,search,offset})
-   : await post('/api/structure',{snapshot,query:{kind:'inventory',area:'',search,offset,functions_only:true}});
+   ? await post('/api/file-functions',{snapshot,path,search,regex,offset})
+   : await post('/api/structure',{snapshot,query:{kind:'inventory',area:'',search,regex,offset,functions_only:true}});
   if(ticket!==paletteTicket)return;
   if(model.stale||model.snapshot!==snapshot||data.snapshot!==snapshot)throw new Error('Source changed. Search again.');
   const coverage=data.coverage;

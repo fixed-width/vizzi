@@ -4,9 +4,8 @@ use crate::{
         Analysis, BULK_SOURCE_LIMIT, Document, DocumentVersion, EntityId, FileId, Snapshot,
         SnapshotId, SourceReadError,
     },
-    structure_search::{Query, Rank},
+    structure_search::{Pattern, Query, Rank},
 };
-use regex::{Regex, RegexBuilder};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -105,7 +104,7 @@ fn qualified_name(analysis: &Analysis, index: usize) -> String {
 
 enum Matcher {
     Plain(Query),
-    Pattern(Regex),
+    Pattern(Pattern),
 }
 
 /// Compiled source filter shared by source search and source location lists.
@@ -115,11 +114,7 @@ impl SourceMatcher {
     /// Builds a literal and CamelHumps matcher or a regular expression matcher.
     pub fn new(text: &str, regex: bool, case_sensitive: bool) -> Result<Self, regex::Error> {
         let matcher = if regex {
-            Matcher::Pattern(
-                RegexBuilder::new(text)
-                    .case_insensitive(!case_sensitive)
-                    .build()?,
-            )
+            Matcher::Pattern(Pattern::new(text, case_sensitive)?)
         } else {
             Matcher::Plain(Query::with_case(text, case_sensitive))
         };
@@ -135,19 +130,19 @@ impl SourceMatcher {
     pub fn matches_text(&mut self, text: &str) -> bool {
         match &mut self.0 {
             Matcher::Plain(query) => query.rank_declaration(text, None).is_some(),
-            Matcher::Pattern(regex) => regex.is_match(text),
+            Matcher::Pattern(pattern) => pattern.matches(text),
         }
     }
 
     fn rank_file(&mut self, path: &str) -> Option<Rank> {
         match &mut self.0 {
             Matcher::Plain(query) => query.rank_file(path),
-            Matcher::Pattern(regex) => {
+            Matcher::Pattern(pattern) => {
                 let filename = basename(path);
-                if regex.is_match(filename) {
+                if pattern.matches(filename) {
                     Some(Rank::Substring)
                 } else {
-                    regex.is_match(path).then_some(Rank::Path)
+                    pattern.matches(path).then_some(Rank::Path)
                 }
             }
         }
@@ -162,16 +157,11 @@ impl SourceMatcher {
                     .then(|| qualified_name(analysis, index));
                 query.rank_declaration(&fact.name, qualified.as_deref())
             }
-            Matcher::Pattern(regex) => {
-                if regex.is_match(&fact.name) {
-                    Some(Rank::Substring)
-                } else if fact.parent.is_some() && regex.is_match(&qualified_name(analysis, index))
-                {
-                    Some(Rank::ScopeSubstring)
-                } else {
-                    None
-                }
-            }
+            Matcher::Pattern(pattern) => pattern.rank_declaration(&fact.name, || {
+                fact.parent
+                    .is_some()
+                    .then(|| qualified_name(analysis, index))
+            }),
         }
     }
 }

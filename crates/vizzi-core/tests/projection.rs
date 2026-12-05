@@ -39,6 +39,7 @@ fn document(text: &str, names: &[String]) -> Arc<Document> {
                         key: format!("key {name}"),
                         kind: "function".into(),
                         name: name.clone(),
+                        unqualified_name_start: None,
                         span: 0..1,
                         unique: true,
                     })

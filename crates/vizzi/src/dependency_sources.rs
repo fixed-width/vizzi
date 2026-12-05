@@ -106,6 +106,7 @@ impl Declaration {
                 definition_anchor: None,
                 name_span: Some(self.identifier.clone()), parent: None,
                 key: format!("provider-function:{}:{}", self.identifier.start, self.name),
+                unqualified_name_start: None,
                 name: self.name.clone(), kind: "function".into(), span: self.span.clone(), unique: true,
             }],
             calls: None,

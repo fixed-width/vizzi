@@ -34,6 +34,7 @@ pub(crate) struct Declaration {
     pub definition_anchor: Option<usize>,
     pub kind: &'static str,
     pub name: String,
+    pub unqualified_name_start: Option<usize>,
     pub span: std::ops::Range<usize>,
     pub owns_calls: bool,
 }
@@ -48,6 +49,7 @@ impl Declaration {
                 .map(|name| name.byte_range()),
             kind,
             name,
+            unqualified_name_start: None,
             span: node.byte_range(),
             owns_calls: true,
         }
@@ -409,6 +411,7 @@ impl SyntaxAnalyzer {
                         key,
                         kind: declaration.kind.into(),
                         name: declaration.name,
+                        unqualified_name_start: declaration.unqualified_name_start,
                         span: declaration.span,
                         unique: true,
                     });

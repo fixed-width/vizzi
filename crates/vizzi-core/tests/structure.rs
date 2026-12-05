@@ -406,6 +406,7 @@ fn declaration_and_call_allowances_are_finite_and_expose_omissions() {
             parent: None,
             key: format!("k{n}"),
             name: format!("item_{n}"),
+            unqualified_name_start: None,
             kind: "variable".into(),
             span: 0..1,
             unique: true,
@@ -791,6 +792,107 @@ fn function_search_ranks_camel_humps_before_paging() {
             .collect::<Vec<_>>(),
         ["read_file_22", "read_file_23", "read_file_24", "surface"]
     );
+}
+
+#[test]
+fn function_regex_ranks_names_then_qualified_names_and_paths_across_languages() {
+    let index = Structure::new(&snapshot(&[
+        (
+            "src/lib.rs",
+            "struct Reader; impl Reader { fn read_file() {} } fn reader() {}",
+        ),
+        (
+            "scripts/reader.py",
+            "class Reader:\n    def process(self): pass\ndef fallback(): pass\n",
+        ),
+    ]));
+    let names = |area, pattern| {
+        index
+            .search_functions(area, pattern, 0, true)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|entry| entry.symbol.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("", "READER"),
+        ["reader", "process", "read_file", "fallback"]
+    );
+    assert_eq!(names("", "(?-i)^Reader::process$"), ["process"]);
+    assert!(names("", "(?-i)^reader::process$").is_empty());
+    assert_eq!(
+        names("scripts/reader.py", r"^scripts/reader\.py$"),
+        ["fallback", "process"]
+    );
+    assert!(names("src", "^Reader::process$").is_empty());
+    assert!(names("", "rf").is_empty());
+    assert!(names("", " ^reader$").is_empty());
+    assert_eq!(names("src/lib.rs", ""), ["read_file", "reader"]);
+}
+
+#[test]
+fn function_regex_matches_cpp_methods_by_unqualified_and_written_names() {
+    let index = Structure::new(&snapshot(&[
+        (
+            "src/reader.cpp",
+            "void Reader::read_file() {}\nvoid Outer::Reader::read_more() {}\n",
+        ),
+        ("src/reader.rs", "fn z_reader() {}"),
+    ]));
+    let names = |area, pattern| {
+        index
+            .search_functions(area, pattern, 0, true)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|entry| entry.symbol.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("src/reader.cpp", "^read_file$"),
+        ["Reader::read_file"]
+    );
+    assert_eq!(
+        names("", "^Outer::Reader::read_more$"),
+        ["Outer::Reader::read_more"]
+    );
+    assert_eq!(
+        names("", "reader"),
+        ["z_reader", "Outer::Reader::read_more", "Reader::read_file"]
+    );
+}
+
+#[test]
+fn cpp_function_regex_keeps_qualification_inside_the_unqualified_name() {
+    let index = Structure::new(&snapshot(&[(
+        "src/methods.cpp",
+        "Reader::operator std::string() const { return {}; }\n\
+         template <> void Reader::read_file<std::string>() {}\n",
+    )]));
+    for (pattern, written) in [
+        ("^operator std::string$", "Reader::operator std::string"),
+        ("^read_file<std::string>$", "Reader::read_file<std::string>"),
+    ] {
+        let page = index.search_functions("", pattern, 0, true).unwrap();
+        assert_eq!(page.matching, 1, "pattern {pattern}");
+        assert_eq!(page.items[0].symbol.name, written);
+    }
+    let page = index.search_functions("", "^string$", 0, true).unwrap();
+    assert_eq!(page.matching, 0);
+}
+
+#[test]
+fn function_regex_reports_invalid_patterns_without_any_indexed_functions() {
+    let index = Structure::new(&snapshot(&[("lib.rs", "struct Meter;")]));
+    let error = index.search_functions("", "[", 0, true).unwrap_err();
+    let message = error.to_string();
+    assert!(message.starts_with("Invalid regular expression"));
+    assert!(message.contains("unclosed character class"));
+    let error = index
+        .search_functions("", &"a".repeat(257), 0, true)
+        .unwrap_err();
+    assert!(error.to_string().contains("byte allowance"));
 }
 
 #[test]
