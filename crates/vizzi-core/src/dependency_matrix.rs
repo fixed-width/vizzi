@@ -15,7 +15,9 @@ mod evidence;
 mod references;
 mod scan;
 mod semantic;
-pub use evidence::EvidenceIndex;
+pub use evidence::{
+    CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex,
+};
 use evidence::{EvidenceBuilder, Occurrence};
 use references::{MAX_REFERENCES, Rules, TargetMatch};
 pub use scan::MatrixScans;
@@ -269,6 +271,9 @@ pub struct Matrix<'a> {
     /// Paged evidence for counted occurrences, kept outside the grid response.
     #[serde(skip)]
     pub evidence_index: EvidenceIndex,
+    /// Paged locations for coverage gaps, kept outside the grid response.
+    #[serde(skip)]
+    pub coverage_index: CoverageIndex,
 }
 
 /// Outcome of resolving one captured semantic position.
@@ -519,10 +524,16 @@ fn project_page<'a>(
     let mut extra_samples = EXTRA_SAMPLES;
     let mut evidence = EvidenceBuilder::default();
     for (row, group) in groups.into_iter().enumerate() {
-        for doc in group {
+        let first_document = group.first().map_or(0, |first| {
+            snapshot
+                .documents()
+                .partition_point(|file| file.path() < first.path())
+        });
+        for (index, doc) in group.iter().enumerate() {
             if cancelled() {
                 return Ok(None);
             }
+            let document_index = first_document + index;
             let coverage = coverage.entry(language(doc)).or_default();
             let assigned = doc.classification().assigned_language();
             let manifest = cargo::is_manifest(doc);
@@ -545,6 +556,7 @@ fn project_page<'a>(
                     coverage.browse_only += 1;
                 } else {
                     coverage.unsupported += 1;
+                    evidence.file_issue(document_index, CoverageReason::Unsupported);
                 }
                 continue;
             }
@@ -556,16 +568,28 @@ fn project_page<'a>(
             if doc.bytes() > size_limit {
                 coverage.file_size_limited += 1;
                 coverage.skipped += 1;
+                evidence.file_issue(document_index, CoverageReason::FileSize);
                 continue;
             }
             let Some(text) = doc.resident_source() else {
                 coverage.skipped += 1;
+                evidence.file_issue(document_index, CoverageReason::SourceUnavailable);
                 continue;
             };
             let lexical_ready = scan.admits(doc);
             let lexical_limited = (manifest || lexical.is_some()) && !lexical_ready;
             coverage.syntax_scan_limited += usize::from(lexical_limited);
-            let prepared = semantic_answers.remove(doc.path());
+            if lexical_limited {
+                evidence.file_issue(document_index, CoverageReason::SyntaxScanLimit);
+            }
+            let prepared = match semantic_answers.remove(doc.path()) {
+                Some(Ok(prepared)) => Some(prepared),
+                Some(Err(reason)) => {
+                    evidence.file_issue(document_index, reason);
+                    None
+                }
+                None => None,
+            };
             if !lexical_ready && prepared.is_none() {
                 coverage.skipped += 1;
                 continue;
@@ -579,6 +603,7 @@ fn project_page<'a>(
                     Some(Ok(paths)) => paths.as_slice(),
                     _ => {
                         coverage.skipped += 1;
+                        evidence.file_issue(document_index, CoverageReason::MalformedManifest);
                         continue;
                     }
                 }
@@ -588,10 +613,10 @@ fn project_page<'a>(
             let mut partial = lexical_limited || (semantic.is_some() && prepared.is_none());
             let mut scanned = false;
             let mut verified = BTreeSet::new();
-            let document_index = snapshot
-                .documents()
-                .partition_point(|file| file.path() < doc.path());
-            let mut admit = |coverage: &mut Coverage,
+            let mut provider_misses = Vec::new();
+            let mut syntax_fallbacks = BTreeSet::new();
+            let mut admit = |evidence: &mut EvidenceBuilder,
+                             coverage: &mut Coverage,
                              column: Option<usize>,
                              target: Cow<'a, str>,
                              kind,
@@ -640,15 +665,24 @@ fn project_page<'a>(
             if declared.len() > MAX_REFERENCES {
                 coverage.syntax_reference_limited += 1;
                 partial = true;
+                evidence.file_issue(document_index, CoverageReason::SyntaxReferenceLimit);
             }
             for path in declared.iter().take(MAX_REFERENCES) {
                 scanned = true;
                 let Some(target) = path.target else {
                     coverage.unmatched += 1;
+                    evidence.reference_issue(
+                        document_index,
+                        CoverageReason::Unmatched,
+                        path.span.clone(),
+                        None,
+                        false,
+                    );
                     continue;
                 };
                 if let Some(written) = text.get(path.span.clone()) {
                     admit(
+                        &mut evidence,
                         coverage,
                         column_of(target),
                         Cow::Borrowed(target),
@@ -661,18 +695,35 @@ fn project_page<'a>(
             }
             if let Some(prepared) = prepared {
                 scanned = true;
-                partial |= prepared.partial;
+                partial |=
+                    prepared.partial || prepared.position_limited || !prepared.oversized.is_empty();
+                let mut semantic_partial = prepared.partial;
+                if prepared.position_limited {
+                    evidence.file_issue(document_index, CoverageReason::SemanticPositionLimit);
+                }
+                for span in prepared.oversized {
+                    evidence.reference_issue(
+                        document_index,
+                        CoverageReason::SemanticSpanLimit,
+                        span,
+                        None,
+                        false,
+                    );
+                }
                 for (site, target) in prepared.sites {
                     let Some(written) = text.get(site.span.clone()) else {
                         partial = true;
+                        semantic_partial = true;
                         continue;
                     };
-                    match target {
+                    let mut destination = None;
+                    let reason = match target {
                         SemanticTarget::Captured { path, context } => {
                             if let Some(target) = snapshot.file_by_path(&path) {
                                 if target.path() != doc.path() {
                                     verified.insert((site.span.start, site.span.end));
                                     admit(
+                                        &mut evidence,
                                         coverage,
                                         column_of(target.path()),
                                         Cow::Borrowed(target.path()),
@@ -682,37 +733,60 @@ fn project_page<'a>(
                                         Some(context),
                                     );
                                 }
-                            } else {
-                                coverage.external += 1;
+                                continue;
                             }
+                            coverage.external += 1;
+                            CoverageReason::UnverifiedExternal
                         }
                         SemanticTarget::NamedExternal { target, context } => {
                             verified.insert((site.span.start, site.span.end));
-                            if let Some(slot) = external_slot(
+                            let column = match external_slot(
                                 &mut external_columns,
                                 target.column,
                                 limits.external_columns,
                             ) {
-                                admit(
-                                    coverage,
-                                    Some(axes.len() + slot),
-                                    Cow::Owned(target.path),
-                                    site.kind,
-                                    site.span,
-                                    written,
-                                    Some(context),
-                                );
-                            } else {
-                                coverage.external += 1;
-                                coverage.external_column_limited += 1;
+                                Ok(slot) => {
+                                    admit(
+                                        &mut evidence,
+                                        coverage,
+                                        Some(axes.len() + slot),
+                                        Cow::Owned(target.path),
+                                        site.kind,
+                                        site.span,
+                                        written,
+                                        Some(context),
+                                    );
+                                    continue;
+                                }
+                                Err(column) => column,
+                            };
+                            coverage.external += 1;
+                            coverage.external_column_limited += 1;
+                            let mut label = column.label;
+                            if let Some(version) = column.version {
+                                label.push(' ');
+                                label.push_str(&version);
                             }
+                            destination =
+                                Some(format!("{label} [{}] / {}", column.id, target.path));
+                            CoverageReason::ExternalColumnLimit
                         }
-                        SemanticTarget::External => coverage.external += 1,
-                        SemanticTarget::Ambiguous => coverage.ambiguous += 1,
-                        SemanticTarget::Unmatched => coverage.semantic_unmatched += 1,
+                        SemanticTarget::External => {
+                            coverage.external += 1;
+                            CoverageReason::UnverifiedExternal
+                        }
+                        SemanticTarget::Ambiguous => {
+                            coverage.ambiguous += 1;
+                            CoverageReason::Ambiguous
+                        }
+                        SemanticTarget::Unmatched => {
+                            coverage.semantic_unmatched += 1;
+                            CoverageReason::SemanticUnmatched
+                        }
                         SemanticTarget::Unavailable => {
                             coverage.unavailable += 1;
                             partial = true;
+                            CoverageReason::ProviderUnavailable
                         }
                         SemanticTarget::Deferred(reason) => {
                             coverage.deferred += 1;
@@ -720,13 +794,25 @@ fn project_page<'a>(
                             match reason {
                                 DeferredReason::LanguageRequests => {
                                     coverage.language_lookup_limited += 1;
+                                    CoverageReason::LanguageLookupLimit
                                 }
-                                DeferredReason::PageRequests => coverage.page_lookup_limited += 1,
-                                DeferredReason::LanguageTime => coverage.lookup_time_limited += 1,
-                                DeferredReason::ProviderFailure | DeferredReason::Interrupted => {}
+                                DeferredReason::PageRequests => {
+                                    coverage.page_lookup_limited += 1;
+                                    CoverageReason::PageLookupLimit
+                                }
+                                DeferredReason::LanguageTime => {
+                                    coverage.lookup_time_limited += 1;
+                                    CoverageReason::LookupTimeLimit
+                                }
+                                DeferredReason::ProviderFailure => CoverageReason::ProviderFailure,
+                                DeferredReason::Interrupted => CoverageReason::Interrupted,
                             }
                         }
-                    }
+                    };
+                    provider_misses.push((reason, site.span, destination));
+                }
+                if semantic_partial {
+                    evidence.file_issue(document_index, CoverageReason::PartialSemanticAnalysis);
                 }
             }
             if lexical_ready && !manifest {
@@ -737,24 +823,67 @@ fn project_page<'a>(
                             continue;
                         }
                         match reference.captured_target(snapshot, doc.path(), text) {
-                            TargetMatch::Matched(target) => admit(
-                                coverage,
-                                column_of(target),
-                                Cow::Borrowed(target),
-                                reference.kind,
-                                reference.span.clone(),
-                                reference.spelling(text),
-                                None,
-                            ),
-                            TargetMatch::Missing => coverage.unmatched += 1,
-                            TargetMatch::Ambiguous => coverage.ambiguous += 1,
+                            TargetMatch::Matched(target) => {
+                                let column = column_of(target);
+                                if column.is_some() && !provider_misses.is_empty() {
+                                    syntax_fallbacks
+                                        .insert((reference.span.start, reference.span.end));
+                                }
+                                admit(
+                                    &mut evidence,
+                                    coverage,
+                                    column,
+                                    Cow::Borrowed(target),
+                                    reference.kind,
+                                    reference.span.clone(),
+                                    reference.spelling(text),
+                                    None,
+                                );
+                            }
+                            TargetMatch::Missing => {
+                                coverage.unmatched += 1;
+                                evidence.reference_issue(
+                                    document_index,
+                                    CoverageReason::Unmatched,
+                                    reference.span.clone(),
+                                    None,
+                                    false,
+                                );
+                            }
+                            TargetMatch::Ambiguous => {
+                                coverage.ambiguous += 1;
+                                evidence.reference_issue(
+                                    document_index,
+                                    CoverageReason::Ambiguous,
+                                    reference.span.clone(),
+                                    None,
+                                    false,
+                                );
+                            }
                         }
                     }
                     coverage.syntax_reference_limited += usize::from(written.truncated);
                     partial |= written.truncated || written.recovered;
+                    if written.recovered {
+                        evidence.file_issue(document_index, CoverageReason::SyntaxRecovery);
+                    }
+                    if written.truncated {
+                        evidence.file_issue(document_index, CoverageReason::SyntaxReferenceLimit);
+                    }
                 } else {
                     partial = true;
+                    evidence.file_issue(document_index, CoverageReason::SyntaxScanUnavailable);
                 }
+            }
+            for (reason, span, target) in provider_misses {
+                let syntax_counted = syntax_fallbacks.contains(&(span.start, span.end));
+                evidence.reference_issue(
+                    document_index,
+                    reason,
+                    span,
+                    target.as_deref(),
+                    syntax_counted,
+                );
             }
             if !scanned {
                 coverage.skipped += 1;
@@ -768,7 +897,7 @@ fn project_page<'a>(
     let mut cells: Vec<_> = cells.into_values().collect();
     let order = dependencies_first(axes.len(), &mut cells);
     let external_columns = sort_external_columns(axes.len(), external_columns, &mut cells);
-    let evidence_index = evidence.finish(
+    let (evidence_index, coverage_index) = evidence.finish(
         cells
             .iter_mut()
             .map(|cell| std::mem::take(&mut cell.occurrences))
@@ -785,6 +914,7 @@ fn project_page<'a>(
         offset,
         page_size: PAGE_SIZE,
         evidence_index,
+        coverage_index,
     }))
 }
 
@@ -792,16 +922,16 @@ fn external_slot(
     columns: &mut Vec<ExternalColumn>,
     column: ExternalColumn,
     limit: usize,
-) -> Option<usize> {
+) -> Result<usize, ExternalColumn> {
     if let Some(slot) = columns.iter().position(|known| known.id == column.id) {
-        return Some(slot);
+        return Ok(slot);
     }
     if columns.len() >= limit {
-        return None;
+        return Err(column);
     }
     let slot = columns.len();
     columns.push(column);
-    Some(slot)
+    Ok(slot)
 }
 
 fn sort_external_columns(

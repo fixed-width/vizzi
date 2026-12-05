@@ -1,6 +1,6 @@
 use super::{
-    Coverage, Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, SemanticResolver,
-    SemanticTarget, admit_source, language, references::Rules, scan::PageScan,
+    Coverage, CoverageReason, Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES,
+    SemanticResolver, SemanticTarget, admit_source, language, references::Rules, scan::PageScan,
 };
 use crate::{
     model::{ContentId, Document, Snapshot},
@@ -115,7 +115,7 @@ impl LanguageRules {
         let mut cursor = tree.walk();
         let mut complete = false;
         let mut position_limited = false;
-        let mut span_limited = 0;
+        let mut oversized = Vec::new();
         loop {
             if checkpoints.poll() {
                 return None;
@@ -127,12 +127,14 @@ impl LanguageRules {
                         .binary_search_by_key(&site.position(), Site::position)
                         .is_err()
             });
-            if site
-                .as_ref()
-                .is_some_and(|site| site.span.len() > MAX_SPAN_BYTES)
-            {
-                span_limited += 1;
-            } else if let Some(site) = site {
+            if let Some(site) = site.filter(|site| {
+                if site.span.len() > MAX_SPAN_BYTES {
+                    oversized.push(site.span.clone());
+                    false
+                } else {
+                    true
+                }
+            }) {
                 if matches!(self, Self::Other(Rules::Ruby))
                     && site.kind == Kind::ResolvedImport
                     && let Some(method) = node.child_by_field_name("method")
@@ -211,9 +213,9 @@ impl LanguageRules {
         selected.truncate(positions_per_file);
         (!cancelled()).then_some(FileSites {
             sites: selected,
-            partial: partial || position_limited || span_limited > 0,
+            partial,
             position_limited,
-            span_limited,
+            oversized,
         })
     }
 }
@@ -223,7 +225,13 @@ pub(super) struct FileSites {
     pub(super) sites: Vec<Site>,
     partial: bool,
     position_limited: bool,
-    span_limited: usize,
+    oversized: Vec<Range<usize>>,
+}
+
+impl FileSites {
+    pub(super) fn retained_positions(&self) -> usize {
+        self.sites.len() + self.oversized.len()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -523,14 +531,17 @@ fn csharp_type(node: Node<'_>) -> Option<Node<'_>> {
 
 pub(super) struct FileAnswers {
     pub(super) partial: bool,
+    pub(super) position_limited: bool,
+    pub(super) oversized: Vec<Range<usize>>,
     pub(super) sites: Vec<(Site, SemanticTarget)>,
 }
 
 type Positions<'a> = Vec<(&'a Document, Site)>;
+type PageAnswers<'a> = BTreeMap<&'a str, Result<FileAnswers, CoverageReason>>;
 
 pub(super) struct PreparedPage<'a> {
     rows: Vec<(Positions<'a>, Positions<'a>)>,
-    answers: BTreeMap<&'a str, FileAnswers>,
+    answers: PageAnswers<'a>,
 }
 
 pub(super) fn prepare_page<'a>(
@@ -580,6 +591,7 @@ pub(super) fn prepare_page<'a>(
                 .entry(language(doc))
                 .or_default()
                 .semantic_scan_limited += 1;
+            answers.insert(doc.path(), Err(CoverageReason::SemanticScanLimit));
             continue;
         }
         let manifest = match rules {
@@ -623,19 +635,22 @@ pub(super) fn prepare_page<'a>(
             if cancelled() {
                 return None;
             }
+            answers.insert(doc.path(), Err(CoverageReason::PartialSemanticAnalysis));
             continue;
         };
-        if prepared.position_limited || prepared.span_limited > 0 {
+        if prepared.position_limited || !prepared.oversized.is_empty() {
             let coverage = coverage.entry(language(doc)).or_default();
             coverage.semantic_position_limited += usize::from(prepared.position_limited);
-            coverage.semantic_span_limited += prepared.span_limited;
+            coverage.semantic_span_limited += prepared.oversized.len();
         }
         answers.insert(
             doc.path(),
-            FileAnswers {
+            Ok(FileAnswers {
                 partial: prepared.partial,
+                position_limited: prepared.position_limited,
+                oversized: prepared.oversized.clone(),
                 sites: Vec::with_capacity(prepared.sites.len()),
-            },
+            }),
         );
         for site in prepared.sites.iter().cloned() {
             if site.directive.is_some() {
@@ -657,7 +672,7 @@ pub(super) fn resolve_page<'a>(
     scan: &mut PageScan<'a, '_>,
     positions_per_file: usize,
     cancelled: &dyn Fn() -> bool,
-) -> Option<BTreeMap<&'a str, FileAnswers>> {
+) -> Option<PageAnswers<'a>> {
     let PreparedPage { rows, mut answers } = prepare_page(
         snapshot,
         groups,
@@ -686,12 +701,15 @@ pub(super) fn resolve_page<'a>(
         if cancelled() {
             return None;
         }
-        if let Some(file) = answers.get_mut(doc.path()) {
+        if let Some(Ok(file)) = answers.get_mut(doc.path()) {
             let target = resolver.resolve(doc, site.byte);
             file.sites.push((site, target));
         }
     }
-    for file in answers.values_mut() {
+    for file in answers
+        .values_mut()
+        .filter_map(|answer| answer.as_mut().ok())
+    {
         if cancelled() {
             return None;
         }

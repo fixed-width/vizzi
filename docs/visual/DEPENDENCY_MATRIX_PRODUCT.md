@@ -38,10 +38,15 @@ spot cycles in those observations and find the source behind an unexpected conne
    Both actions bind the file, version and observation. Source browser
    opens inside the editor tab when embedded and in a separate tab otherwise.
 5. An **Incomplete coverage** notice above the grid identifies omissions and which
-   limits were reached. **Coverage details** lists scanned, partial, skipped and
-   unsupported source files by language, along with references that lack a verified
-   target. Documentation and project metadata remain visible as browse-only files.
-   The notice draws attention to gaps in outgoing source analysis and resolution.
+   limits were reached. **Coverage details** opens the side inspector on demand.
+   The reader can pick a reason and page through affected paths and known written
+   references. Entries show a source line when the scan identified one. Files skipped
+   before scanning and files whose scan stopped at a limit show the affected path.
+   Entries identify a counted syntax fallback and a verified external destination
+   when available. Source previews use the same capture as the grid. The language
+   breakdown and provider errors remain available in the inspector. Closing it restores
+   the selected cell's evidence and returns keyboard focus to **Coverage details**.
+   Documentation and project metadata remain visible as browse-only files.
    Matches outside the displayed rows and columns have a separate count above the
    grid. A visible note explains that blank cells mean zero matches were found in the
    view. Conditional code, compiler options and runtime behavior can change actual

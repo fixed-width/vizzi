@@ -116,6 +116,132 @@ async fn matrix(files: &[(&str, &str)], provider: Arc<dyn Provider>) -> axum::re
         .unwrap()
 }
 
+struct NoDefinitions;
+
+impl Provider for NoDefinitions {
+    fn repository_provider(&self, _: &Document) -> Option<&dyn Provider> {
+        Some(self)
+    }
+
+    fn repository_definition(
+        &self,
+        _: Arc<Snapshot>,
+        _: &str,
+        _: usize,
+    ) -> Result<RepositoryAnswer, String> {
+        Ok(Answer {
+            locations: vec![],
+            outside: 0,
+            context: "fixture".into(),
+        }
+        .into())
+    }
+
+    fn resolve(&self, _: Arc<Snapshot>, _: &CallLookup) -> Result<Answer, String> {
+        Err("Expected repository definition lookup".into())
+    }
+}
+
+#[tokio::test]
+async fn coverage_enrichment_preserves_paged_evidence_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let imports = "import './target.ts';\n".repeat(19);
+    let (route, snapshot) = matrix_router(
+        root.path(),
+        cache.path(),
+        &[("caller.ts", &imports), ("target.ts", "")],
+        Arc::new(NoDefinitions),
+    );
+    let source = json_response(
+        route
+            .clone()
+            .oneshot(
+                Request::get(format!(
+                    "/api/dependency-matrix?snapshot={snapshot}&source_only=true"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let enriched = json_response(
+        route
+            .clone()
+            .oneshot(matrix_request(&snapshot, "."))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(enriched["coverage"]["typescript"]["semantic_unmatched"], 19);
+    assert_eq!(source["evidence_key"], enriched["evidence_key"]);
+    assert_ne!(source["coverage_key"], enriched["coverage_key"]);
+    let anchor = format!(
+        "{}&anchor=18&offset=16",
+        evidence_endpoint(&snapshot, &source, 0)
+    );
+    let page = json_response(
+        route
+            .oneshot(Request::get(anchor).body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(page["anchor"], 18);
+    assert_eq!(page["items"][2]["line"], 19);
+}
+
+#[tokio::test]
+async fn coverage_pages_locate_unmatched_references_and_skipped_files() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let typescript = "import './missing.ts';\n".repeat(18);
+    let oversized = " ".repeat(256 * 1024 + 1);
+    let (app, snapshot) = matrix_application(
+        root.path(),
+        cache.path(),
+        &[
+            ("app/routes.ts", &typescript),
+            ("app/tasks.py", "from .missing import task\n"),
+            ("generated.ts", &oversized),
+        ],
+    );
+    let app = router(app);
+    let matrix = json_response(
+        app.clone()
+            .oneshot(matrix_request(&snapshot, "."))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let key = matrix["coverage_key"].as_str().unwrap();
+    let details = |reason, offset| {
+        Request::get(format!(
+            "/api/dependency-matrix/coverage?snapshot={snapshot}&key={key}&reason={reason}&offset={offset}"
+        ))
+        .body(Body::empty())
+        .unwrap()
+    };
+    let response = app.clone().oneshot(details("unmatched", 16)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = json_response(response).await;
+    assert_eq!(page["total"], 19);
+    assert_eq!(page["offset"], 16);
+    assert_eq!(page["items"][0]["source"], "app/routes.ts");
+    assert_eq!(page["items"][0]["line"], 17);
+    assert_eq!(page["items"][0]["written"], "'./missing.ts'");
+    assert_eq!(page["items"][2]["source"], "app/tasks.py");
+    assert_eq!(page["items"][2]["line"], 1);
+    assert_eq!(page["items"][2]["written"], ".missing");
+
+    let page = json_response(app.oneshot(details("file_size", 0)).await.unwrap()).await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["source"], "generated.ts");
+    assert!(page["items"][0].get("line").is_none());
+}
+
 #[tokio::test]
 async fn evidence_pages_cover_counted_occurrences_and_search_across_the_cell() {
     let root = tempfile::tempdir().unwrap();
@@ -471,6 +597,7 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
                 ("app.cpp", "int run() { return value(); }"),
                 ("App.java", "class App { Target field; }"),
                 ("App.cs", "class App { Target field; }"),
+                ("Cargo.toml", "[dependencies\n"),
                 ("target.ts", "export const value = 1;"),
                 ("empty/leaf.ts", "export const leaf = 1;"),
             ],
@@ -510,6 +637,7 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
             if let Some(sample) = matrix["cells"][0]["evidence"][0].as_object() {
                 let page = json_response(
                     route
+                        .clone()
                         .oneshot(
                             Request::get(evidence_endpoint(&snapshot, &matrix, 0))
                                 .body(Body::empty())
@@ -522,6 +650,15 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
                 for (field, value) in sample {
                     assert_eq!(page["items"][0][field], *value, "{field}");
                 }
+            }
+            if !query.contains("scope=empty") {
+                let key = matrix["coverage_key"].as_str().unwrap();
+                let response = route.oneshot(Request::get(format!(
+                    "/api/dependency-matrix/coverage?snapshot={snapshot}&key={key}&reason=malformed_manifest"
+                )).body(Body::empty()).unwrap()).await.unwrap();
+                let page = json_response(response).await;
+                assert_eq!(page["total"], 1);
+                assert_eq!(page["items"][0]["source"], "Cargo.toml");
             }
             matrix
         }
@@ -549,6 +686,7 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
     assert_eq!(reopened["saved_scan"], true);
     assert_eq!(reopened["cells"], cold["cells"]);
     assert_eq!(reopened["coverage"], cold["coverage"]);
+    assert_eq!(reopened["coverage_groups"], cold["coverage_groups"]);
     assert_eq!(provider.requests.load(Ordering::Relaxed), lookups);
     for offset in [1, 5000] {
         let reopened = fetch(

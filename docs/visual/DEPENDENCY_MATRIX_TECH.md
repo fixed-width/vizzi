@@ -83,6 +83,14 @@ selected cell. The browser requests more results near the bottom of the list and
 busy reads. The host admits one evidence worker at a time and limits the filter text to
 4 KiB. Source previews have their own worker capacity. The browser reapplies the saved
 evidence scroll offset after laying out a restored preview.
+Coverage locations and counted occurrences share a capture and use independent keys.
+Coverage-only enrichment preserves the identity of counted occurrences so the browser
+can restore a paged preview. The grid carries counts by reason. The inspector loads
+one page on demand from the recorded document indexes and source spans. Files rejected
+or truncated before a complete scan carry file-level reasons. Up to 24 coverage indexes
+use a separate 32 MiB memory budget. Oversized indexes use temporary files with indexed
+blocks so each read loads only the requested portion. Completed scan checkpoints that
+fit the disk cache retain both indexes.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
 actions route through the existing view transitions. Evidence links navigate in the
 embedded frame so the editor sandbox can keep its existing permissions.

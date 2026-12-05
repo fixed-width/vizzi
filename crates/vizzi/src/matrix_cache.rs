@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use vizzi_core::{
-    dependency_matrix::{EvidenceIndex, MatrixLimits, MatrixProjector, MatrixScans},
+    dependency_matrix::{CoverageIndex, EvidenceIndex, MatrixLimits, MatrixProjector, MatrixScans},
     model::{ContentId, SnapshotId},
 };
 
@@ -18,7 +18,7 @@ const FORMAT: &str = "vizzi-dependency-matrix";
 const PREFIX: &[u8] = b"{\"format\":\"vizzi-dependency-matrix\",";
 const SCHEMA: u32 = 2;
 const FILE_BYTES: usize = 32 * 1024 * 1024;
-const PAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const PAGE_BYTES: usize = 8 * 1024 * 1024;
 const PAGE_LIMIT: usize = 24;
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +64,8 @@ pub(crate) struct SavedPage {
     pub(crate) matrix: Box<RawValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) evidence: Option<Box<RawValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coverage: Option<Box<RawValue>>,
 }
 
 impl SavedPage {
@@ -73,12 +75,17 @@ impl SavedPage {
                 .evidence
                 .as_ref()
                 .map_or(0, |evidence| evidence.get().len())
+            + self
+                .coverage
+                .as_ref()
+                .map_or(0, |coverage| coverage.get().len())
     }
 }
 
 pub(crate) struct RestoredPage {
     pub(crate) matrix: Vec<u8>,
     pub(crate) evidence: Option<(ContentId, EvidenceIndex)>,
+    pub(crate) coverage: Option<(ContentId, CoverageIndex)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -156,10 +163,17 @@ impl MatrixCache {
         } else {
             None
         };
+        let coverage = if let Some(index) = &page.coverage {
+            let key = serde_json::from_value(data.get("coverage_key")?.clone()).ok()?;
+            Some((key, serde_json::from_str(index.get()).ok()?))
+        } else {
+            None
+        };
         data.insert("saved_scan".into(), true.into());
         Some(RestoredPage {
             matrix: serde_json::to_vec(&data).ok()?,
             evidence,
+            coverage,
         })
     }
 
@@ -318,6 +332,7 @@ mod tests {
                     key: old,
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
                     evidence: None,
+                    coverage: None,
                 }),
                 || Ok::<_, ()>(()),
             )
@@ -348,6 +363,7 @@ mod tests {
                     key: key(limits),
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
                     evidence: None,
+                    coverage: None,
                 }),
                 || Ok::<_, ()>(()),
             )

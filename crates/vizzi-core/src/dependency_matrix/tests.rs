@@ -747,7 +747,7 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
 fn dependency_matrix_counts_semantic_anchors_over_the_byte_limit() {
     let allowed = "é".repeat(256);
     let too_long = format!("{allowed}é");
-    let caller = format!("class Caller {{ {allowed} first; {too_long} second; }}");
+    let caller = format!("class Caller {{\n{allowed} first;\n{too_long} second;\n}}");
     let workspace = WorkspaceId::derive(&[b"matrix"]);
     let mut analyzer = CSharpAdapter.create().unwrap();
     let policy = SourcePolicy::new(PolicyConfig::default(), ["csharp".into()]).unwrap();
@@ -779,6 +779,12 @@ fn dependency_matrix_counts_semantic_anchors_over_the_byte_limit() {
     assert_eq!(coverage.deferred, 0);
     assert_eq!(view.cells[0].count, 1);
     assert_eq!(view.cells[0].evidence[0].written, allowed);
+    let oversized = view
+        .coverage_index
+        .coverage_location(&source, CoverageReason::SemanticSpanLimit, 0)
+        .unwrap();
+    assert_eq!((oversized.source, oversized.line), ("Caller.cs", Some(3)));
+    assert_eq!(oversized.written, None);
 }
 
 #[test]
@@ -935,6 +941,19 @@ fn configured_providers_add_cross_file_evidence_and_replace_matching_lexical_anc
         assert_eq!(matrix.coverage[language].outside, count, "{language}");
     }
     assert_eq!(matrix.coverage["javascript"].semantic_unmatched, 1);
+    assert!(
+        matrix
+            .coverage_index
+            .coverage_groups()
+            .any(|group| group == (CoverageReason::SemanticUnmatched, 1))
+    );
+    let miss = matrix
+        .coverage_index
+        .coverage_location(&source, CoverageReason::SemanticUnmatched, 0)
+        .unwrap();
+    assert_eq!((miss.source, miss.line), ("app/entry.js", Some(1)));
+    assert_eq!(miss.written, Some("'./local.js'"));
+    assert!(miss.syntax_counted);
 }
 
 struct RepositoryTarget(&'static str);
@@ -1149,7 +1168,14 @@ fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
                     column: ExternalColumn {
                         id: id.into(),
                         label: "same label".into(),
-                        version: Some("1.0".into()),
+                        version: Some(
+                            if id.ends_with(['1', '3', '5', '7', '9']) {
+                                "2.0"
+                            } else {
+                                "1.0"
+                            }
+                            .into(),
+                        ),
                         language: "javascript".into(),
                     },
                     path: "lib.js".into(),
@@ -1173,6 +1199,34 @@ fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
             result.coverage["typescript"].external_column_limited,
             omitted
         );
+        assert_eq!(
+            result
+                .coverage_index
+                .coverage_len(CoverageReason::ExternalColumnLimit),
+            omitted
+        );
+        if omitted > 0 {
+            let gap = result
+                .coverage_index
+                .coverage_location(&source, CoverageReason::ExternalColumnLimit, 0)
+                .unwrap();
+            assert_eq!(
+                (gap.line, gap.target.as_deref()),
+                (
+                    Some(shown + 1),
+                    Some(format!("same label 1.0 [package{shown}] / lib.js").as_str())
+                )
+            );
+            let second = result
+                .coverage_index
+                .coverage_location(&source, CoverageReason::ExternalColumnLimit, 1)
+                .unwrap();
+            assert_eq!(
+                second.target.as_deref(),
+                Some(format!("same label 2.0 [package{}] / lib.js", shown + 1).as_str())
+            );
+            assert!(!gap.syntax_counted);
+        }
         assert_eq!(result.order, [0]);
         assert!(result.cells.iter().all(|cell| !cell.cycle));
     }

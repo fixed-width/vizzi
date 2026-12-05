@@ -198,7 +198,7 @@ impl ScanCache {
 
 impl SiteCache {
     fn insert(&mut self, key: SiteKey, sites: Arc<FileSites>) -> bool {
-        let count = sites.sites.len();
+        let count = sites.retained_positions();
         if count > self.position_limit || self.files.contains_key(&key) {
             return false;
         }
@@ -210,7 +210,7 @@ impl SiteCache {
             else {
                 return false;
             };
-            self.positions -= evicted.sites.len();
+            self.positions -= evicted.retained_positions();
         }
         self.positions += count;
         self.oldest.push_back(key.clone());
