@@ -11,11 +11,11 @@
 # subdirectory. Omit root to use the process's current directory.
 root = "."
 
-# Relative file paths resolve from this config's directory, with workspace-relative
-# settings called out below. Use literal paths without shell or ~ expansion.
+# Use ~/ for paths under your home directory. Relative file paths resolve from
+# this config's directory, with workspace-relative settings called out below.
 # Omit cache to use the platform's per-workspace cache. An explicit cache must
 # be outside the source root.
-# cache = "../vizzi-cache"
+# cache = "~/.cache/vizzi/my-project"
 
 # Override the Dependency matrix cache file. The default is
 # dependency-matrix.json in the workspace cache.

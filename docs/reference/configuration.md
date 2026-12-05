@@ -33,11 +33,16 @@ append to their file arrays; normal scope specificity and conflict checks apply.
 Every selected file applies its `[language-servers]` and `editor-code` settings.
 Editor-supplied connections and native launch flags can override those settings.
 
-File paths are relative to the configuration file's directory, including a relative
-`root`. An omitted root still means the process's current directory. Bare executable
-names use PATH; executable paths with directory components use the file's directory.
-Source scopes always use the selected root. Explicit CLI paths use the process's
-current directory. No `~`, shell-command or environment-variable expansion is performed.
+In TOML file and executable paths, use `~` for your home directory or `~/path` for a
+path inside it. Config loading fails if Vizzi cannot determine an absolute home directory
+for such a path. Shell commands and environment-variable references are literal text.
+
+Relative file paths resolve from the configuration file's directory, including a relative
+`root`. An omitted root uses the process's current directory. Bare executable names use
+PATH. Workspace-relative settings such as source scopes, Java source roots, and C# solution
+paths use the selected root. Relative CLI paths use the process's current directory.
+Shells that support tilde expansion can expand unquoted arguments such as
+`vizzi --config ~/settings/vizzi.toml` before launching Vizzi.
 
 ## Top-level keys
 
