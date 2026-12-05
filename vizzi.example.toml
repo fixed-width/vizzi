@@ -66,6 +66,36 @@ root = "."
 # External dependency columns per page. Use 0 to hide those columns.
 # external-columns = 16
 
+[limits.dependency-matrix.cache.disk]
+# The checkpoint file has a total budget and completed pages have their own caps.
+# file-mib = 32
+# pages-mib = 24
+# pages = 24
+
+[limits.dependency-matrix.cache.references]
+# scans = 4096
+# mib = 4
+
+[limits.dependency-matrix.cache.positions]
+# Independent of the per-file analysis cap above.
+# files = 4096
+# positions = 98304
+
+[limits.dependency-matrix.cache.answers]
+# mib = 8
+
+[limits.dependency-matrix.cache.evidence]
+# pages = 24
+# mib = 32
+
+[limits.dependency-matrix.cache.coverage]
+# pages = 24
+# mib = 32
+
+[limits.dependency-matrix.cache.tab]
+# pages = 24
+# code-units = 2097152
+
 [language-servers]
 # Semantic providers are optional. Enable the managed servers you have installed
 # for the languages you use. Bare names use PATH. Paths such as ./tools/clangd

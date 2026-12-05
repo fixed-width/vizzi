@@ -12,6 +12,8 @@ remains in Git and the project documentation.
   or the TOML key `matrix-cache-file` to override the workspace cache path.
 - Configure the Dependency matrix's per-file language-server position cap and
   external column cap under `[limits.dependency-matrix]` in `vizzi.toml`.
+- Configure Dependency matrix cache capacity on disk, in memory, and in the
+  browser tab under `[limits.dependency-matrix.cache]`.
 - Copy [the annotated `vizzi.example.toml`](vizzi.example.toml) to configure a project.
 - Discover `vizzi.toml` from the current directory up to the Git checkout root.
   Trust a local repository once to apply its whole config on future launches, including
@@ -66,6 +68,10 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Keep Dependency matrix grids available when coverage details cannot be written
+  to temporary storage.
+- Keep more completed Dependency matrix pages on disk so opening a large directory
+  is less likely to evict the workspace root scan before a restart.
 - Reopen completed Dependency matrix scans across launches for every supported
   language-server provider when the capture and configuration match.
 - Return to the same directory, page and evidence in the Dependency matrix without

@@ -18,7 +18,7 @@ use std::{
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 use vizzi::{
-    application::Application,
+    application::{Application, MatrixCacheLimits},
     cache::Cache,
     definitions::{Answer, Location, Position, Provider, RepositoryAnswer},
     engine::Engine,
@@ -726,6 +726,70 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
     let reopened = fetch(caller, "source_only=true&resume=true&scope=empty", true).await;
     assert_eq!(reopened["saved_scan"], true);
     assert_eq!(reopened["coverage"], completed["coverage"]);
+}
+
+#[tokio::test]
+async fn disabled_matrix_caches_keep_mixed_language_results_available() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let path = cache.path().join("matrix.json");
+    let (app, snapshot) = matrix_application(
+        root.path(),
+        &cache.path().join("analysis"),
+        &[
+            ("app/main.ts", "import '../target.ts';"),
+            ("app/main.rs", "fn run() { value(); }"),
+            ("target.ts", "export const value = 1;"),
+            ("Cargo.toml", "[invalid"),
+        ],
+    );
+    let limits: MatrixCacheLimits = toml::from_str(
+        "[disk]\nfile-mib = 0\n[answers]\nmib = 0\n[evidence]\npages = 0\n[coverage]\nmib = 0",
+    )
+    .unwrap();
+    app.set_matrix_cache_limits(limits).unwrap();
+    app.set_matrix_cache_file(path.clone()).unwrap();
+    let provider = Arc::new(AllDefinitions::default());
+    let route = router(app).layer(Extension(provider.clone() as Arc<dyn Provider>));
+    let scan = || async {
+        let response = route
+            .clone()
+            .oneshot(
+                Request::get(format!(
+                    "/api/dependency-matrix?snapshot={snapshot}&stream=true"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+        serde_json::from_str::<serde_json::Value>(end).unwrap()["matrix"].clone()
+    };
+
+    let first = scan().await;
+    let count = provider.requests.load(Ordering::Relaxed);
+    assert_eq!(count, 2);
+    let second = scan().await;
+    assert_eq!(provider.requests.load(Ordering::Relaxed), count * 2);
+    assert_eq!(second, first);
+    assert!(!path.exists());
+
+    let coverage = first["coverage_key"].as_str().unwrap();
+    for uri in [
+        evidence_endpoint(&snapshot, &first, 0),
+        format!(
+            "/api/dependency-matrix/coverage?snapshot={snapshot}&key={coverage}&reason=malformed_manifest"
+        ),
+    ] {
+        let response = route
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
 }
 
 #[tokio::test]

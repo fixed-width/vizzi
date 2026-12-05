@@ -7,8 +7,8 @@ use std::{
     io::{self, ErrorKind, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
-use vizzi::language_servers::Configuration;
 use vizzi::trust::{Decision, Scope};
+use vizzi::{application::MatrixCacheLimits, language_servers::Configuration};
 use vizzi_core::dependency_matrix::MatrixLimits;
 use vizzi_core::policy::{Assignment, FamilyLanguage, PolicyConfig};
 
@@ -18,7 +18,26 @@ const GIT_PATH_BYTES: u64 = 1024 * 1024;
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(super) struct Limits {
-    pub dependency_matrix: MatrixLimits,
+    pub dependency_matrix: DependencyMatrixLimits,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub(super) struct DependencyMatrixLimits {
+    pub semantic_positions_per_file: usize,
+    pub external_columns: usize,
+    pub cache: MatrixCacheLimits,
+}
+
+impl Default for DependencyMatrixLimits {
+    fn default() -> Self {
+        let defaults = MatrixLimits::default();
+        Self {
+            semantic_positions_per_file: defaults.semantic_positions_per_file,
+            external_columns: defaults.external_columns,
+            cache: MatrixCacheLimits::default(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -740,6 +759,36 @@ mod tests {
         assert_eq!(options.editor_code, PathBuf::from("unusable"));
         assert!(load(["--editor-connection".to_owned()].into_iter()).is_err());
         assert!(toml::from_str::<Options>("editor-connection = '/private/origin.json'").is_err());
+    }
+
+    #[test]
+    fn matrix_cache_settings_accept_independent_limits_and_reject_invalid_values() {
+        for (settings, valid) in [
+            ("[limits.dependency-matrix.cache.disk]\npages = 1", true),
+            (
+                "[limits.dependency-matrix.cache.references]\nscans = 0\nmib = 8",
+                true,
+            ),
+            (
+                "[limits.dependency-matrix.cache.tab]\ncode-units = 500",
+                true,
+            ),
+            ("[limits.dependency-matrix.cache.disk]\npages = -1", false),
+            (
+                "[limits.dependency-matrix.cache.evidence]\nmib = 9223372036854775807",
+                false,
+            ),
+            (
+                "[limits.dependency-matrix.cache.positions]\nbytes = 8",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                toml::from_str::<Options>(settings).is_ok(),
+                valid,
+                "{settings}"
+            );
+        }
     }
 
     #[test]

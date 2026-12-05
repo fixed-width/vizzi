@@ -1,5 +1,6 @@
 //! Bounded retention for evidence behind displayed matrix projections.
 
+use crate::matrix_settings::InspectorLimits;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
@@ -15,8 +16,6 @@ use vizzi_core::{
     model::{ContentId, Snapshot, SnapshotId},
 };
 
-const RETAINED_BYTES: usize = 32 * 1024 * 1024;
-const RETAINED_PAGES: usize = 24;
 const COVERAGE_BLOCK_SIZE: usize = 128;
 
 pub(crate) struct StoredEvidence {
@@ -41,18 +40,27 @@ struct Entry<T> {
 pub(crate) struct MatrixEvidence {
     evidence: RecentPages<StoredEvidence>,
     coverage: RecentPages<StoredCoverage>,
+    #[cfg(test)]
+    pub(crate) spill_directory: std::sync::OnceLock<std::path::PathBuf>,
 }
 
+#[cfg(test)]
 impl Default for MatrixEvidence {
     fn default() -> Self {
-        Self {
-            evidence: RecentPages::new(RETAINED_BYTES),
-            coverage: RecentPages::new(RETAINED_BYTES),
-        }
+        Self::new(InspectorLimits::default(), InspectorLimits::default())
     }
 }
 
 impl MatrixEvidence {
+    pub(crate) fn new(evidence: InspectorLimits, coverage: InspectorLimits) -> Self {
+        Self {
+            evidence: RecentPages::new(evidence),
+            coverage: RecentPages::new(coverage),
+            #[cfg(test)]
+            spill_directory: std::sync::OnceLock::new(),
+        }
+    }
+
     pub(crate) fn retain(&self, key: ContentId, snapshot: SnapshotId, index: EvidenceIndex) {
         if self.evidence.get(key.as_str(), &snapshot).is_some() {
             return;
@@ -78,21 +86,33 @@ impl MatrixEvidence {
         key: ContentId,
         snapshot: SnapshotId,
         index: CoverageIndex,
-    ) -> io::Result<()> {
-        if self.coverage.get(key.as_str(), &snapshot).is_some() {
-            return Ok(());
+    ) {
+        if self.coverage.page_limit == 0
+            || self.coverage.byte_limit == 0
+            || self.coverage.get(key.as_str(), &snapshot).is_some()
+        {
+            return;
         }
         let bytes = index.retained_bytes();
         if bytes <= self.coverage.byte_limit {
             self.coverage
                 .retain(key, snapshot, StoredCoverage::Memory(index), bytes);
-        } else {
-            let file = CoverageFile::write(&index)?;
+        } else if let Ok(file) = self
+            .coverage_tempfile()
+            .and_then(|file| CoverageFile::write(file, &index))
+        {
             let bytes = file.retained_bytes();
             self.coverage
                 .retain(key, snapshot, StoredCoverage::File(file), bytes);
         }
-        Ok(())
+    }
+
+    fn coverage_tempfile(&self) -> io::Result<File> {
+        #[cfg(test)]
+        if let Some(path) = self.spill_directory.get() {
+            return tempfile::tempfile_in(path);
+        }
+        tempfile::tempfile()
     }
 
     pub(crate) fn coverage(&self, key: &str, snapshot: &SnapshotId) -> Option<Arc<StoredCoverage>> {
@@ -103,18 +123,20 @@ impl MatrixEvidence {
 struct RecentPages<T> {
     entries: Mutex<VecDeque<Entry<T>>>,
     byte_limit: usize,
+    page_limit: usize,
 }
 
 impl<T> RecentPages<T> {
-    fn new(byte_limit: usize) -> Self {
+    fn new(limits: InspectorLimits) -> Self {
         Self {
             entries: Mutex::default(),
-            byte_limit,
+            byte_limit: limits.mib.0,
+            page_limit: limits.pages,
         }
     }
 
     fn retain(&self, key: ContentId, snapshot: SnapshotId, value: T, bytes: usize) {
-        if bytes > self.byte_limit {
+        if self.page_limit == 0 || self.byte_limit == 0 || bytes > self.byte_limit {
             return;
         }
         let mut pages = self
@@ -122,8 +144,8 @@ impl<T> RecentPages<T> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pages.retain(|entry| entry.key != key);
-        let mut total = bytes + pages.iter().map(|entry| entry.bytes).sum::<usize>();
-        while pages.len() >= RETAINED_PAGES || total > self.byte_limit {
+        let mut total = pages.iter().map(|entry| entry.bytes).sum::<usize>();
+        while pages.len() >= self.page_limit || total > self.byte_limit - bytes {
             let Some(oldest) = pages.pop_front() else {
                 break;
             };
@@ -195,8 +217,8 @@ struct CoverageBlocks {
 }
 
 impl CoverageFile {
-    fn write(index: &CoverageIndex) -> io::Result<Self> {
-        let mut writer = BufWriter::new(tempfile::tempfile()?);
+    fn write(file: File, index: &CoverageIndex) -> io::Result<Self> {
+        let mut writer = BufWriter::new(file);
         let mut groups = BTreeMap::new();
         let mut position = 0;
         let mut bytes = Vec::new();
@@ -288,7 +310,10 @@ mod tests {
         let snapshot = engine.refresh(None, &|| false).unwrap().unwrap().snapshot;
         let matrix = project(&snapshot, ".", 0).unwrap();
         let recent = MatrixEvidence {
-            coverage: RecentPages::new(256),
+            coverage: RecentPages::new(InspectorLimits {
+                mib: crate::matrix_settings::CacheBytes(256),
+                ..InspectorLimits::default()
+            }),
             ..MatrixEvidence::default()
         };
         let evidence_key = ContentId::derive(&[b"evidence"]);
@@ -298,13 +323,11 @@ mod tests {
             snapshot.id().clone(),
             matrix.evidence_index,
         );
-        recent
-            .retain_coverage(
-                coverage_key.clone(),
-                snapshot.id().clone(),
-                matrix.coverage_index,
-            )
-            .unwrap();
+        recent.retain_coverage(
+            coverage_key.clone(),
+            snapshot.id().clone(),
+            matrix.coverage_index,
+        );
 
         let retained = recent
             .coverage(coverage_key.as_str(), snapshot.id())

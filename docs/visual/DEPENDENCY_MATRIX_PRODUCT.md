@@ -112,3 +112,16 @@ spot cycles in those observations and find the source behind an unexpected conne
 19. The default file is `dependency-matrix.json` in the workspace cache. Use
     `--matrix-cache-file FILE` or `matrix-cache-file` in TOML to select a path outside
     the source root.
+
+## Cache capacity
+
+20. Launch configuration can set capacity for each matrix cache independently.
+    For caches with a count and a size limit, each setting has its own key and
+    unchanged keys keep their defaults. Either limit can trigger eviction.
+21. A zero limit disables retention for that cache. The matrix can still compute
+    its grid. Inspector reads require a retained index. The browser still keeps
+    the current directory and page in the URL when tab caching is disabled.
+22. Changing cache capacity can evict an entry. Entries that still fit can be reused
+    without repeating analysis. Cache capacity does not change which evidence a
+    projection counts. Check these behaviors with mixed-language restart and tab
+    navigation fixtures.

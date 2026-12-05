@@ -1618,21 +1618,29 @@ fn enrichment_reuses_prepared_positions_when_a_page_exceeds_the_semantic_cache()
         ("a/Main.java", "java", "class Main { Target value; }"),
         ("b/library.ts", "typescript", "import 'package';"),
     ]);
-    let projector = MatrixProjector {
-        scans: ScanCache::with_semantic_capacity(1),
-        ..MatrixProjector::default()
-    };
-    projector
-        .project_source_cancellable(&source, ".", 0, &|_| true, &|| false)
-        .unwrap()
-        .unwrap();
-    let parses = projector.scans.parses.load(Ordering::Relaxed);
-    assert_eq!(parses, 2);
+    for limits in [
+        ScanCacheLimits {
+            position_files: 1,
+            ..ScanCacheLimits::default()
+        },
+        ScanCacheLimits {
+            positions: 1,
+            ..ScanCacheLimits::default()
+        },
+    ] {
+        let projector = MatrixProjector::with_cache_limits(MatrixLimits::default(), limits);
+        projector
+            .project_source_cancellable(&source, ".", 0, &|_| true, &|| false)
+            .unwrap()
+            .unwrap();
+        let parses = projector.scans.parses.load(Ordering::Relaxed);
+        assert_eq!(parses, 2);
 
-    let mut resolver = FixedLookupBudget(2);
-    let _ = projector
-        .project(&source, ".", 0, Some(&mut resolver))
-        .unwrap();
-    assert_eq!(resolver.0, 0);
-    assert_eq!(projector.scans.parses.load(Ordering::Relaxed) - parses, 1);
+        let mut resolver = FixedLookupBudget(2);
+        let _ = projector
+            .project(&source, ".", 0, Some(&mut resolver))
+            .unwrap();
+        assert_eq!(resolver.0, 0);
+        assert_eq!(projector.scans.parses.load(Ordering::Relaxed) - parses, 1);
+    }
 }

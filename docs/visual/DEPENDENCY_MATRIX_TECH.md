@@ -28,13 +28,13 @@ The query runs on demand over resident capture bytes with the registered Tree-si
 grammars and indexed call anchors. Lexical and semantic preparation share a parse
 when both admit a file. Per source workspace, a bounded in-memory cache reuses written
 lexical references by captured byte identity and grammar across pages and observations.
-The cache holds up to 4,096 scans and 4 MiB of reference data and evicts the oldest
+By default the cache holds up to 4,096 scans and 4 MiB of reference data and evicts the oldest
 insertions. A page holds its cached scans before parsing any misses, so it can use
 those scans even if its misses evict them. Each projection applies the file size cap
 before reading resident text and matches written references using the selected
 observation and source path. A second bounded cache reuses selected semantic positions by
 document version and the captured set of local Cargo dependency names that influences
-priority. It holds up to 4,096 files and evicts in insertion order. Cargo declarations
+priority. It defaults to 4,096 files and 98,304 positions, with eviction in insertion order. Cargo declarations
 come from normal, development, build and target-specific dependency sections, including
 legacy underscore spellings. Paths without a captured target count as unmatched. Cargo
 manifest parsing uses the lexical page allowance and a 128 KiB file limit. Malformed
@@ -67,16 +67,16 @@ current capture when a provider is available. Managed providers report startup a
 definition progress, then the stream ends with a validated matrix or error.
 Dropping a stream cancels its remaining work. Managed definition answers already
 verified during that scan can be reused for overlapping pages on the same capture.
-The workspace retains up to 8 MiB of answers, keyed by captured file and position.
+The workspace defaults to 8 MiB of retained answers, keyed by captured file and position.
 Reuse checks the managed provider's configuration and session context before and
 after the projection. Refresh deliberately starts a fresh semantic scan.
-The browser retains up to 24 page projections and their own reading positions per
+By default the browser retains up to 24 page projections and their own reading positions per
 tab within 2,097,152 UTF-16 code units. Keys contain the workspace stream, snapshot,
 directory and page offset. An oversized current projection retains its reading
 location for rebuilding. Current evidence links to Source browser, and a restored
 preview uses the original pinned source-window route.
 The host indexes all counted evidence as captured document positions and byte spans.
-It retains up to 24 evidence indexes within 32 MiB and checkpoints them with completed
+It defaults to 24 evidence indexes within 32 MiB and checkpoints them with completed
 semantic pages. The evidence endpoint is pinned to the projection and snapshot. It
 returns up to eight results per read using the Source browser matcher across the whole
 selected cell. The browser requests more results near the bottom of the list and retries
@@ -87,8 +87,8 @@ Coverage locations and counted occurrences share a capture and use independent k
 Coverage-only enrichment preserves the identity of counted occurrences so the browser
 can restore a paged preview. The grid carries counts by reason. The inspector loads
 one page on demand from the recorded document indexes and source spans. Files rejected
-or truncated before a complete scan carry file-level reasons. Up to 24 coverage indexes
-use a separate 32 MiB memory budget. Oversized indexes use temporary files with indexed
+or truncated before a complete scan carry file-level reasons. Coverage defaults to 24 indexes
+and a separate 32 MiB memory budget. Oversized indexes use temporary files with indexed
 blocks so each read loads only the requested portion. Completed scan checkpoints that
 fit the disk cache retain both indexes.
 The embedded matrix attaches through the shared delivery adapter. File, call and review
@@ -103,13 +103,24 @@ and a separate evidence inspector.
 
 ## Disk checkpoints
 
+Cache settings live under `[limits.dependency-matrix.cache]`, with a table per
+cache. File, entry count, and size bounds are independent. Keep these retention
+settings outside the page and source analysis identities. The projector receives
+the written-reference and position budgets. The native host owns the checkpoint and
+inspector budgets, and serves the tab budget with the matrix page.
+
 The native host lazily loads a bounded, checksummed JSON file on the first matrix
 request. It checkpoints written references by grammar and source content key, and
 selected positions by document version and local Cargo name set. Both use the
 scanner and grammar build fingerprint. Each write atomically replaces the file.
 
 Completed language-server scans use the same checkpoint for every provider. The
-host stores up to 24 completed pages and 8 MiB of page data for one source capture.
+host defaults to 24 completed pages and 24 MiB of page data for one source capture.
+If the completed pages and reusable source scans exceed the file limit (32 MiB by default),
+the checkpoint gives priority to completed pages and uses the remaining space for
+recent references and positions. A page must fit in a checkpoint on its own before
+it can evict earlier pages. Loaded source scans are readmitted under the current
+scan limits before they can be written again.
 The lookup uses the capture, directory, normalized page offset, provider
 configuration, and matrix analysis build. The provider configuration includes
 the active project mode. A page with zero eligible positions is a completed scan.

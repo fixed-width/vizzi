@@ -62,7 +62,9 @@ const initialScope = query.get('scope') || '.';
 const offsetParam = Number(query.get('offset'));
 const initialOffset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
 const sessionKey = 'vizzi.dependency-matrix.v1';
-const sessionLimit = 2 * 1024 * 1024;
+const matrixSettings = document.querySelector('main').dataset;
+const sessionPageLimit = Number(matrixSettings.cachePages);
+const sessionLimit = Number(matrixSettings.cacheCodeUnits);
 directory.value = initialScope;
 let shown, latest, stream, request, retry, selection, expandedEvidence, previewRequest, startupState;
 let saved = readMatrixSession();
@@ -87,10 +89,10 @@ function remember(matrix, view, blocked = false) {
   const key = pageKey(matrix.data.snapshot, matrix.scope, matrix.data.offset, matrix.stream);
   const size = JSON.stringify(matrix.data).length;
   forget(key);
-  if (size > sessionLimit) return;
+  if (sessionPageLimit === 0 || size > sessionLimit) return;
   pages.set(key, { ...matrix, view, blocked, size });
   cachedSize += size;
-  while (pages.size > 24 || cachedSize > sessionLimit) forget(pages.keys().next().value);
+  while (pages.size > sessionPageLimit || cachedSize > sessionLimit) forget(pages.keys().next().value);
 }
 
 function forget(key) {

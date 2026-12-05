@@ -79,6 +79,39 @@ analysis from Vizzi-managed servers and editor-shared providers.
 Changing either setting makes saved matrix pages produced with different limits
 ineligible for reuse. Coverage reports when either limit omits evidence.
 
+### Dependency matrix cache capacity
+
+Put each cache's settings in its own table. Omit any key to keep its default.
+When a cache has both a count cap and a size cap, tightening either can evict entries.
+For example, this raises all three disk limits while keeping the other defaults.
+
+```toml
+[limits.dependency-matrix.cache.disk]
+file-mib = 64
+pages-mib = 48
+pages = 40
+```
+
+| Table under `limits.dependency-matrix.cache` | Keys and defaults | What it retains |
+| --- | --- | --- |
+| `disk` | `file-mib = 32`, `pages-mib = 24`, `pages = 24` | The full checkpoint file, with a separate size and count cap for completed pages. |
+| `references` | `scans = 4096`, `mib = 4` | Written-reference scans and their reference data. |
+| `positions` | `files = 4096`, `positions = 98304` | Files with prepared language-server positions, including recorded oversized spans. |
+| `answers` | `mib = 8` | Verified language-server answers for the current capture. |
+| `evidence` | `pages = 24`, `mib = 32` | In-memory indexes for counted source evidence. |
+| `coverage` | `pages = 24`, `mib = 32` | Coverage indexes. Oversized indexes can use temporary storage. |
+| `tab` | `pages = 24`, `code-units = 2097152` | Pages retained in the browser tab, measured in UTF-16 code units of serialized data. Browser storage quotas also apply. |
+
+All keys accept nonnegative integers. Zero disables the corresponding cache.
+For `disk`, zero `file-mib` disables disk persistence. Zero `pages` or `pages-mib`
+disables completed-page storage while allowing source scans to be saved. An inspector
+can report an expired index if its cache is disabled or the index exceeds its budget.
+A coverage spill failure leaves the grid and coverage counts available.
+A checkpoint file larger than `file-mib` is skipped on launch. Cache capacity changes
+preserve the analysis identity for entries that still fit the new limits. Reusing a
+completed page still requires the same source capture. Editing a captured `vizzi.toml`
+changes that capture.
+
 ## Language-server keys
 
 These keys appear under `[language-servers]` and accept strings unless otherwise noted.

@@ -9,6 +9,7 @@ use vizzi::admission::Admission;
 use vizzi::syntax_cache::SyntaxCache;
 use vizzi::{cache::Cache, engine::Engine, host::Host, source::Directory};
 use vizzi_core::analysis::Languages;
+use vizzi_core::dependency_matrix::MatrixLimits;
 
 mod configuration;
 
@@ -130,7 +131,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Host::prepare(engine)?
     });
     let application = host.application();
-    application.set_matrix_limits(limits.dependency_matrix)?;
+    let matrix = limits.dependency_matrix;
+    application.set_matrix_cache_limits(matrix.cache)?;
+    application.set_matrix_limits(MatrixLimits {
+        semantic_positions_per_file: matrix.semantic_positions_per_file,
+        external_columns: matrix.external_columns,
+    })?;
     application.set_matrix_cache_file(matrix_cache_file)?;
     let reviews = Arc::new(vizzi::review_application::ReviewApplication::start(
         host.clone(),
