@@ -16,7 +16,8 @@ mod references;
 mod scan;
 mod semantic;
 pub use evidence::{
-    CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex,
+    CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex, IndexPool,
+    PageIndexes,
 };
 use evidence::{EvidenceBuilder, Occurrence};
 use references::{MAX_REFERENCES, Rules, TargetMatch};
@@ -51,7 +52,7 @@ impl Default for MatrixLimits {
 }
 
 /// Relationship admitted as a written reference.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Quoted C-family include.
@@ -136,7 +137,7 @@ pub struct AxisSource<'a> {
 }
 
 /// One verified external package, library or source origin on the destination axis.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct ExternalColumn {
     /// Opaque identity of the provider-admitted origin.
     pub id: String,
@@ -149,7 +150,7 @@ pub struct ExternalColumn {
 }
 
 /// A verified external location admitted for matrix evidence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub struct ExternalTarget {
     /// Dependency origin used to group destinations.
     pub column: ExternalColumn,
@@ -324,6 +325,8 @@ pub trait SemanticResolver {
     fn supports(&self, document: &Document) -> bool;
     /// Reports the number of selected positions before any provider lookups run.
     fn positions_selected(&mut self, _count: usize) {}
+    /// Prepares reuse for the entire selection before processing any cache misses.
+    fn prepare(&mut self, _positions: &mut dyn Iterator<Item = (&Document, usize)>) {}
     /// Resolves a position in the current source capture.
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget;
 }

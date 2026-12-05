@@ -44,6 +44,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Share completed Dependency matrix lookups and inspector records across directory
+  pages. Unvisited directories can open from saved lookups when their selection is covered.
 - Close the Dependency matrix source evidence pane with an × icon.
 - Configure `csharp-ls` in `vizzi.toml` and choose whether to allow MSBuild project
   loading on your first C# lookup. Vizzi remembers the choice for your workspace.
@@ -68,6 +70,7 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Run live Dependency matrix lookups when saved package observations disagree.
 - Keep Dependency matrix grids available when coverage details cannot be written
   to temporary storage.
 - Keep more completed Dependency matrix pages on disk so opening a large directory

@@ -690,6 +690,12 @@ pub(super) fn resolve_page<'a>(
             .map(|(directives, details)| directives.len() + details.len())
             .sum(),
     );
+    resolver.prepare(&mut rows.iter().flat_map(|(directives, details)| {
+        directives
+            .iter()
+            .chain(details)
+            .map(|(doc, site)| (*doc, site.byte))
+    }));
     let (directives, details): (Vec<_>, Vec<_>) = rows
         .into_iter()
         .map(|(mut directives, details)| {

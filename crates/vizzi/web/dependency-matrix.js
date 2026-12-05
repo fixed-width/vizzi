@@ -436,10 +436,8 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
   try {
     const params = new URLSearchParams({ snapshot, scope, offset });
     if (enrich) params.set('stream', 'true');
-    else {
-      params.set('source_only', 'true');
-      if (!refresh) params.set('resume', 'true');
-    }
+    else params.set('source_only', 'true');
+    if (!refresh) params.set('resume', 'true');
     if (refresh) params.set('refresh', 'true');
     const data = enrich ? await streamedMatrix(params, controller)
       : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
