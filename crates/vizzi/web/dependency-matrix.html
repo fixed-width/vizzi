@@ -45,6 +45,7 @@
         <span id="matrix-no-matches" hidden>No matches found between the displayed items.</span>
         <span id="matrix-external" hidden>External dependencies appear at the right</span>
         <span><span class="legend-cycle" aria-hidden="true"></span> Observed cycle</span>
+        <button id="show-coverage" type="button" aria-controls="coverage-inspector" aria-expanded="false">Coverage details</button>
       </div>
       <div id="matrix-coverage-status" role="status">
         <div id="coverage-warning" class="coverage-warning" hidden>
@@ -55,11 +56,6 @@
         </div>
         <p id="coverage-outside" class="coverage-outside" hidden></p>
       </div>
-      <details id="matrix-coverage">
-        <summary>Coverage details</summary>
-        <p>Scans cover supported written references in captured source. Project settings and runtime behavior can reveal additional dependencies.</p>
-        <div id="coverage-table"></div>
-      </details>
       <div class="matrix-scroll" id="matrix-scroll" tabindex="0" role="region" aria-label="Scrollable dependency matrix" aria-describedby="matrix-reading-note matrix-coverage-status"></div>
       <nav class="matrix-pages" aria-label="Matrix pages">
         <button type="button" id="matrix-previous" disabled>Previous</button>
@@ -79,6 +75,28 @@
       <p id="evidence-filter-status" role="status"></p>
       <button id="retry-evidence" type="button" hidden>Retry evidence</button>
       <ol id="evidence-list" role="list" aria-label="Source evidence results" tabindex="0"></ol>
+    </aside>
+    <aside class="coverage-inspector" id="coverage-inspector" aria-labelledby="coverage-heading" hidden>
+      <div class="evidence-header">
+        <h2 id="coverage-heading" tabindex="-1">Coverage details</h2>
+        <button id="close-coverage" class="message-close" type="button" aria-label="Close coverage details" title="Close coverage details"></button>
+      </div>
+      <div class="evidence-filter" id="coverage-reason-label">
+        <label for="coverage-reason">Reason</label>
+        <select id="coverage-reason"></select>
+      </div>
+      <p id="coverage-status" role="status"></p>
+      <button id="retry-coverage" type="button" hidden>Retry coverage details</button>
+      <ol id="coverage-list" role="list" aria-label="Affected files and references" tabindex="0"></ol>
+      <nav class="coverage-pages" id="coverage-pages" aria-label="Coverage pages" hidden>
+        <button id="coverage-previous" type="button">Previous</button>
+        <button id="coverage-next" type="button">Next</button>
+      </nav>
+      <details id="matrix-coverage">
+        <summary>Counts by language</summary>
+        <p>Scans cover supported written references in captured source. Project settings and runtime behavior can reveal additional dependencies.</p>
+        <div id="coverage-table"></div>
+      </details>
     </aside>
   </div>
 </main>

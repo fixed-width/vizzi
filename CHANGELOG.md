@@ -20,6 +20,7 @@ remains in Git and the project documentation.
   language coverage and links to the source behind each populated cell.
 - Open an individual file in the Source browser from the icon beside its matrix row label.
 - Filter Dependency matrix source evidence with CamelHumps or Regex, and scroll through every counted occurrence in a cell.
+- Inspect which files and written references were affected by Dependency matrix coverage gaps.
 - Resolve Java and C# type and call dependencies in the matrix through a configured
   language server or an editor-shared provider.
 - Show verified external packages and libraries as destination columns in the

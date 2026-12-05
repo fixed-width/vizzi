@@ -2,7 +2,7 @@ use super::{ApiError, Application};
 use crate::matrix_evidence::{Matching, StoredEvidence};
 use crate::{
     definitions::{self, Provider},
-    matrix_cache::{PageKey, RestoredPage, SavedPage},
+    matrix_cache::{PAGE_BYTES, PageKey, RestoredPage, SavedPage},
 };
 use axum::{
     Json,
@@ -25,7 +25,8 @@ use std::{
 use tokio::sync::{Semaphore, watch};
 use vizzi_core::{
     dependency_matrix::{
-        DeferredReason, Evidence, ExternalColumn, Kind, SemanticResolver, SemanticTarget,
+        CoverageLocation, CoverageReason, DeferredReason, Evidence, ExternalColumn, Kind,
+        SemanticResolver, SemanticTarget,
     },
     model::{ContentId, Document, Snapshot},
     query::SourceMatcher,
@@ -41,6 +42,74 @@ static SEMANTIC_WORK: Semaphore = Semaphore::const_new(1);
 static EVIDENCE_WORK: Semaphore = Semaphore::const_new(1);
 const EVIDENCE_PAGE_SIZE: usize = 8;
 const EVIDENCE_FILTER_BYTES: usize = 4096;
+const COVERAGE_PAGE_SIZE: usize = 16;
+
+#[derive(Deserialize)]
+pub(super) struct CoverageQuery {
+    snapshot: String,
+    key: String,
+    reason: CoverageReason,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Serialize)]
+struct CoveragePage<'a> {
+    total: usize,
+    offset: usize,
+    previous: Option<usize>,
+    next: Option<usize>,
+    items: Vec<CoverageLocation<'a>>,
+}
+
+#[derive(Serialize)]
+struct CoverageGroup {
+    reason: CoverageReason,
+    label: &'static str,
+    count: usize,
+}
+
+pub(super) async fn coverage(
+    State(app): State<Arc<Application>>,
+    Query(query): Query<CoverageQuery>,
+) -> Result<Response, ApiError> {
+    let snapshot = pinned(&app, &query.snapshot)?;
+    let coverage = app
+        .matrix_evidence()
+        .coverage(&query.key, snapshot.id())
+        .ok_or((
+            StatusCode::CONFLICT,
+            "This coverage page expired. Refresh the matrix to reload it.".into(),
+        ))?;
+    tokio::task::spawn_blocking(move || {
+        let total = coverage.len(query.reason);
+        let offset = query.offset.min(total);
+        let end = (offset + COVERAGE_PAGE_SIZE).min(total);
+        let items = coverage
+            .locations(&snapshot, query.reason, offset..end)
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not read coverage details.".into(),
+                )
+            })?;
+        Ok(Json(CoveragePage {
+            total,
+            offset,
+            previous: (offset > 0).then(|| offset.saturating_sub(COVERAGE_PAGE_SIZE)),
+            next: (end < total).then_some(end),
+            items,
+        })
+        .into_response())
+    })
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not read coverage details.".into(),
+        )
+    })?
+}
 
 #[derive(Deserialize)]
 pub(super) struct EvidenceQuery {
@@ -398,6 +467,7 @@ async fn matrix_bytes(
                 && let Some(RestoredPage {
                     matrix: bytes,
                     evidence: Some((key, index)),
+                    coverage: Some((coverage_key, coverage_index)),
                 }) = cache.restored_page(
                     snapshot.id(),
                     &PageKey::new(
@@ -412,6 +482,14 @@ async fn matrix_bytes(
                     .as_ref()
                     .is_some_and(|provider| provider.matrix_configuration() == *configuration)
             {
+                app.matrix_evidence()
+                    .retain_coverage(coverage_key, snapshot.id().clone(), coverage_index)
+                    .map_err(|_| {
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Could not retain coverage details.".into(),
+                        )
+                    })?;
                 app.matrix_evidence()
                     .retain(key, snapshot.id().clone(), index);
                 return Ok(Some(bytes));
@@ -491,6 +569,8 @@ async fn matrix_bytes(
             #[serde(flatten)]
             matrix: &'matrix vizzi_core::dependency_matrix::Matrix<'a>,
             evidence_key: &'matrix ContentId,
+            coverage_key: &'matrix ContentId,
+            coverage_groups: Vec<CoverageGroup>,
             kind_labels: BTreeMap<Kind, &'static str>,
             semantic_errors: BTreeMap<String, String>,
             semantic_available: bool,
@@ -511,6 +591,17 @@ async fn matrix_bytes(
         })?;
         let evidence_key =
             ContentId::derive(&[snapshot.id().as_str().as_bytes(), evidence_json.as_bytes()]);
+        let mut coverage_hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut coverage_hash, &matrix.coverage_index).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not encode coverage details".into(),
+            )
+        })?;
+        let coverage_key = ContentId::derive(&[
+            snapshot.id().as_str().as_bytes(),
+            coverage_hash.finalize().as_bytes(),
+        ]);
         let kind_labels = matrix
             .cells
             .iter()
@@ -519,6 +610,16 @@ async fn matrix_bytes(
         let bytes = serde_json::to_vec(&ResponseData {
             matrix: &matrix,
             evidence_key: &evidence_key,
+            coverage_key: &coverage_key,
+            coverage_groups: matrix
+                .coverage_index
+                .coverage_groups()
+                .map(|(reason, count)| CoverageGroup {
+                    reason,
+                    label: reason.label(),
+                    count,
+                })
+                .collect(),
             kind_labels,
             semantic_errors: detail,
             semantic_available,
@@ -545,15 +646,25 @@ async fn matrix_bytes(
             Ok(())
         };
         if let Some(cache) = cache {
-            let page = if save && let Some(configuration) = &configuration {
+            let page = if save
+                && matrix.coverage_index.retained_bytes() <= PAGE_BYTES
+                && let Some(configuration) = &configuration
+            {
                 serde_json::value::RawValue::from_string(
                     String::from_utf8_lossy(&bytes).into_owned(),
                 )
                 .ok()
-                .map(|matrix| SavedPage {
-                    key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
-                    matrix,
-                    evidence: serde_json::value::RawValue::from_string(evidence_json).ok(),
+                .and_then(|data| {
+                    Some(SavedPage {
+                        key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
+                        matrix: data,
+                        evidence: Some(
+                            serde_json::value::RawValue::from_string(evidence_json).ok()?,
+                        ),
+                        coverage: Some(
+                            serde_json::value::to_raw_value(&matrix.coverage_index).ok()?,
+                        ),
+                    })
                 })
             } else {
                 None
@@ -565,6 +676,14 @@ async fn matrix_bytes(
         if is_cancelled() {
             return Ok(None);
         }
+        app.matrix_evidence()
+            .retain_coverage(coverage_key, snapshot.id().clone(), matrix.coverage_index)
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not retain coverage details.".into(),
+                )
+            })?;
         app.matrix_evidence()
             .retain(evidence_key, snapshot.id().clone(), matrix.evidence_index);
         Ok(Some(bytes))

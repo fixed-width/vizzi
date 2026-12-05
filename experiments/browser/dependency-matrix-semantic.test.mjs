@@ -117,6 +117,16 @@ try {
   assert.equal(data.order.includes(packageColumn), false);
   const matrixTable = page.getByRole('table', { name: 'References from row to column' });
   await matrixTable.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).waitFor();
+  const coverageInspector = page.getByRole('complementary', { name: 'Coverage details' });
+  await page.getByRole('button', { name: 'Coverage details', exact: true }).click();
+  await coverageInspector.getByLabel('Reason', { exact: true }).selectOption('semantic_unmatched');
+  for (const first of [17, 33, 49]) {
+    await coverageInspector.getByRole('button', { name: 'Next', exact: true }).click();
+    await coverageInspector.getByRole('status').filter({ hasText: new RegExp(`^${first}–`) }).waitFor();
+  }
+  const fallback = coverageInspector.getByRole('listitem').filter({ hasText: 'web/entry.ts:1' });
+  await fallback.getByText('Syntax match counted in the grid.', { exact: true }).waitFor();
+  await coverageInspector.getByRole('button', { name: 'Close coverage details' }).click();
   assert.equal(await closeEvidence.isVisible(), false);
   assert.equal(await matrixTable.getByRole('rowheader', { name: /widget/ }).count(), 0);
   await matrixTable.getByRole('button', { name: 'web → widget 1.2.3, 2 references' }).click();
@@ -202,6 +212,7 @@ try {
   const updatedSnapshot = (await updated.json()).snapshot;
   assert.notEqual(updatedSnapshot, currentSnapshot);
   await page.getByText(`Captured source ${updatedSnapshot.slice(0, 8)}`, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Stop language-server analysis', exact: true }).waitFor({ state: 'hidden' });
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
@@ -216,6 +227,10 @@ try {
   await page.getByText('wide · 1–2 of 2 items', { exact: true }).waitFor();
   const wideCoverage = (await readStream((await wide).url())).coverage.csharp;
   await coverageNotice.getByText(/language-server position size cap \(1 position\)/i).waitFor();
+  await page.getByRole('button', { name: 'Coverage details', exact: true }).click();
+  await coverageInspector.getByLabel('Reason', { exact: true }).selectOption('semantic_span_limit');
+  await coverageInspector.getByRole('button', { name: 'wide/Caller.cs:1', exact: true }).waitFor();
+  await coverageInspector.getByRole('button', { name: 'Close coverage details' }).click();
   assert.equal(wideCoverage.partial, 1);
   assert.equal(wideCoverage.semantic_position_limited, 0);
   assert.equal(wideCoverage.deferred, 0);

@@ -22,8 +22,10 @@ observed written references. A diagonal count shows matches within that file or 
    evidence in the editor tab when embedded or in a separate browser tab. Select
    **×** in the evidence panel to give the matrix the full width again.
 4. Check the **Incomplete coverage** notice above the grid for omissions and limits
-   reached on this page. Open **Coverage details** for counts by language, including
-   files captured for browsing such as READMEs and project manifests. Matches outside
+   reached on this page. Open **Coverage details** in the side inspector and select a
+   reason to see affected files or written references. Select a path to preview its
+   captured source. Expand **Counts by language** for the scan totals, including files
+   captured for browsing such as READMEs and project manifests. Matches outside
    the current directory or page appear separately above the grid. Use **Refresh to
    latest** after saving changes to redraw from the new capture.
 

@@ -32,6 +32,16 @@ const previous = element('matrix-previous');
 const next = element('matrix-next');
 const region = element('matrix-scroll');
 const coverageDetails = element('matrix-coverage');
+const coverageAction = element('show-coverage');
+const coveragePanel = element('coverage-inspector');
+const coverageReason = element('coverage-reason');
+const coverageStatus = element('coverage-status');
+const coverageList = element('coverage-list');
+const coveragePages = element('coverage-pages');
+const coveragePrevious = element('coverage-previous');
+const coverageNext = element('coverage-next');
+const retryCoverage = element('retry-coverage');
+let coverageRead, coveragePreview, coveragePage, coverageOffset, coveredEvidenceScroll;
 const resultStatus = element('matrix-result-status');
 const noMatches = element('matrix-no-matches');
 const noFiles = 'This capture contains no files.';
@@ -94,6 +104,7 @@ function rememberShown(blocked) {
     cell: shown.data.cells.indexOf(selection),
     preview: expandedEvidence?.index,
     evidence: evidenceReading(),
+    coverage: coverageReading(),
     scroll: [region.scrollLeft, region.scrollTop],
   };
   remember(shown, view, blocked ?? shown.blocked);
@@ -104,9 +115,11 @@ window.addEventListener('pagehide', () => {
   request?.abort();
   cancelEvidenceFilter();
   if (!shown) return;
-  rememberShown();
+  const view = rememberShown();
+  cancelCoverageRead();
   const { scope, data, stream } = shown;
-  const position = { stream, scope, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open };
+  const position = { stream, scope, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open,
+    coverage: view.coverage };
   const stored = { ...position, snapshot: data.snapshot, pages: [] };
   let size = JSON.stringify(stored).length;
   for (const page of [...pages.values()].reverse()) {
@@ -125,17 +138,14 @@ window.addEventListener('pagehide', () => {
   }
 });
 
-const previewCode = node('pre');
-previewCode.setAttribute('aria-label', 'Captured source excerpt');
-previewCode.tabIndex = 0;
-const previewLayout = new SourceLayout(previewCode, renderPreviewCode);
-let previewRows = [], smartReflow = true;
+let smartReflow = true;
+const evidenceExcerpt = sourceExcerpt();
+const coverageExcerpt = sourceExcerpt();
 installCodeLayout(element('code-layout'), enabled => {
   smartReflow = enabled;
-  renderPreviewCode();
+  evidenceExcerpt.reflow();
+  coverageExcerpt.reflow();
 }, message => report(new Error(message)));
-new ResizeObserver(renderPreviewCode).observe(previewCode);
-previewCode.addEventListener('copy', event => copySourceSelection(previewCode, previewRows, event));
 
 const kindLabel = kind => shown.data.kind_labels?.[kind] ?? kind;
 const coverageLabels = {
@@ -256,7 +266,8 @@ followChanges({
         const offset = resume?.offset ?? initialOffset;
         const scope = resume?.scope ?? initialScope;
         const cached = pages.get(pageKey(capture, scope, offset));
-        void load(cached?.data.snapshot ?? latest.snapshot, scope, offset);
+        const reading = resume?.coverage ? { coverage: resume.coverage } : undefined;
+        void load(cached?.data.snapshot ?? latest.snapshot, scope, offset, { reading });
       } else if (!request && !retry && shown && latest.snapshot) {
         showCaptureStatus();
       }
@@ -373,7 +384,8 @@ function selectionFor(data) {
     ? expandedEvidence?.index : data.cells[cell]?.evidence.findIndex(item =>
     item.file === expandedEvidence?.file && item.line === expandedEvidence?.line &&
     item.target === expandedEvidence?.target && item.written === expandedEvidence?.written);
-  return { cell, preview, evidence: evidenceReading(), scroll: [region.scrollLeft, region.scrollTop] };
+  return { cell, preview, evidence: evidenceReading(), coverage: coverageReading(),
+    scroll: [region.scrollLeft, region.scrollTop] };
 }
 
 function maybeEnrich(refresh = false) {
@@ -383,7 +395,7 @@ function maybeEnrich(refresh = false) {
   }
 }
 
-async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false } = {}) {
+async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, reading } = {}) {
   const key = pageKey(snapshot, scope, offset);
   if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
       key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
@@ -430,7 +442,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
     const data = enrich ? await streamedMatrix(params, controller)
       : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
     if (request !== controller || stream !== requestedStream) return;
-    const view = enrich ? selectionFor(data) : undefined;
+    const view = enrich ? selectionFor(data) : reading;
     const matrix = { scope, data, stream: requestedStream };
     remember(matrix, view);
     showMatrix(matrix, view);
@@ -465,6 +477,8 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
 }
 
 function showMatrix(matrix, resume) {
+  const restoreCoverageFocus = coveragePanel.contains(document.activeElement);
+  dismissCoverage();
   shown = matrix;
   const { scope, data } = matrix;
   selection = data.cells[resume?.cell];
@@ -481,6 +495,8 @@ function showMatrix(matrix, resume) {
   showAnalysisSummary(data);
   element('matrix-view').hidden = false;
   renderEvidence(resume?.preview, resume?.evidence);
+  if (resume?.coverage) openCoverage(resume.coverage, restoreCoverageFocus, resume.evidence?.scroll);
+  else if (restoreCoverageFocus) coverageAction.focus({ preventScroll: true });
   region.scrollTo(...(resume?.scroll ?? [0, 0]));
   if (restoreFocus) region.focus({ preventScroll: true });
   showCaptureStatus();
@@ -600,6 +616,7 @@ function renderMatrix() {
         button.tabIndex = 0;
       });
       button.addEventListener('click', () => {
+        dismissCoverage();
         table.querySelector('td button[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
         button.setAttribute('aria-pressed', 'true');
         selection = cell;
@@ -659,7 +676,7 @@ function announceResult(message) {
 function evidenceReading() {
   if (selection) return {
     filter: evidenceFilter.value, regex: evidenceRegex.checked,
-    extent: evidenceList.childElementCount, scroll: evidenceList.scrollTop,
+    extent: evidenceList.childElementCount, scroll: coveredEvidenceScroll ?? evidenceList.scrollTop,
   };
 }
 
@@ -907,32 +924,12 @@ async function showPreview(entry, button, item, savedScroll) {
   button.setAttribute('aria-expanded', 'true');
   const waitingScroll = evidenceList.scrollTop;
   const waitingResult = evidenceResult;
-  const params = new URLSearchParams({
-    snapshot, file: item.file, version: item.version,
-    line_start: Math.max(1, item.line - 2), line_count: 5, outline_count: 1, reflow: true,
-  });
   try {
-    const source = await transport('/api/window?' + params, { signal: controller.signal });
+    const source = await readSourcePreview(item, snapshot, controller.signal);
     if (controller.signal.aborted) return;
-    if (source.snapshot !== snapshot || source.file !== item.file || source.version !== item.version) {
-      throw new Error('The source window differs from this evidence.');
-    }
-    previewCode.style.setProperty('--evidence-line-digits', String(source.lines.at(-1)?.number ?? 1).length);
-    previewRows = source.lines.map(line => {
-      const row = node('span');
-      row.className = 'evidence-line';
-      row.classList.toggle('reference-line', line.number === item.line);
-      const number = node('span', line.number);
-      number.className = 'evidence-line-number';
-      const text = node('span');
-      row.append(number, text);
-      return { row, text, line };
-    });
     const restoreScroll = savedScroll !== undefined && waitingResult === evidenceResult &&
       waitingScroll === evidenceList.scrollTop;
-    previewCode.replaceChildren(...previewRows.map(({ row }) => row));
-    preview.replaceChildren(previewCode, sourceLink('Open in Source browser', snapshot, item));
-    renderPreviewCode();
+    evidenceExcerpt.show(preview, source, snapshot, item);
     if (restoreScroll) evidenceList.scrollTop = savedScroll;
   } catch (error) {
     if (!controller.signal.aborted) {
@@ -945,17 +942,59 @@ async function showPreview(entry, button, item, savedScroll) {
   }
 }
 
-function renderPreviewCode() {
-  if (!previewRows.length || !previewCode.clientWidth || previewLayout.defer()) return;
-  const style = getComputedStyle(previewRows[0].row);
-  const width = previewCode.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const planFor = previewLayout.planRows(width, smartReflow, { style, endInsetFor: () => 0 });
-  for (const row of previewRows) {
-    const plan = planFor(row, row.line);
-    if (plan === row.plan) continue;
-    renderReflowText(row.text, row.line, plan, { collapseWrapSpace: true });
-    row.plan = plan;
+async function readSourcePreview(item, snapshot, signal) {
+  const params = new URLSearchParams({
+    snapshot, file: item.file, version: item.version,
+    line_start: Math.max(1, (item.line ?? 1) - 2), line_count: 5, outline_count: 1, reflow: true,
+  });
+  const source = await transport('/api/window?' + params, { signal });
+  if (source.snapshot !== snapshot || source.file !== item.file || source.version !== item.version) {
+    throw new Error('The source window differs from this capture.');
   }
+  return source;
+}
+
+function sourceExcerpt() {
+  const code = node('pre');
+  code.setAttribute('aria-label', 'Captured source excerpt');
+  code.tabIndex = 0;
+  const layout = new SourceLayout(code, reflow);
+  let rows = [];
+  new ResizeObserver(reflow).observe(code);
+  code.addEventListener('copy', event => copySourceSelection(code, rows, event));
+
+  function reflow() {
+    if (!rows.length || !code.clientWidth || layout.defer()) return;
+    const style = getComputedStyle(rows[0].row);
+    const width = code.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const planFor = layout.planRows(width, smartReflow, { style, endInsetFor: () => 0 });
+    for (const row of rows) {
+      const plan = planFor(row, row.line);
+      if (plan === row.plan) continue;
+      renderReflowText(row.text, row.line, plan, { collapseWrapSpace: true });
+      row.plan = plan;
+    }
+  }
+
+  return {
+    reflow,
+    show(preview, source, snapshot, item) {
+      code.style.setProperty('--evidence-line-digits', String(source.lines.at(-1)?.number ?? 1).length);
+      rows = source.lines.map(line => {
+        const row = node('span');
+        row.className = 'evidence-line';
+        row.classList.toggle('reference-line', line.number === item.line);
+        const number = node('span', line.number);
+        number.className = 'evidence-line-number';
+        const text = node('span');
+        row.append(number, text);
+        return { row, text, line };
+      });
+      code.replaceChildren(...rows.map(({ row }) => row));
+      preview.replaceChildren(code, sourceLink('Open in Source browser', snapshot, item));
+      reflow();
+    },
+  };
 }
 
 function updateSourceLinks() {
@@ -967,6 +1006,158 @@ function updateSourceLinks() {
 function quantity(count, singular) {
   return `${count} ${singular}${count === 1 ? '' : 's'}`;
 }
+
+function coverageReading() {
+  if (!coveragePanel.hidden) return { reason: coverageReason.value, offset: coverageOffset };
+}
+
+function openCoverage(reading, focus = true, evidenceScroll = evidenceList.scrollTop) {
+  coveredEvidenceScroll = evidenceScroll;
+  evidencePanel.hidden = true;
+  coveragePanel.hidden = false;
+  coverageAction.setAttribute('aria-expanded', 'true');
+  const groups = shown.data.coverage_groups ?? [];
+  coverageReason.replaceChildren(...groups.map(({ label, count, reason }) => {
+    const option = node('option', `${label} (${lookupNumber.format(count)})`);
+    option.value = reason;
+    return option;
+  }));
+  element('coverage-reason-label').hidden = !groups.length;
+  const restored = groups.find(group => group.reason === reading?.reason);
+  if (restored) coverageReason.value = restored.reason;
+  void loadCoverage(restored && reading.offset < restored.count ? reading.offset : 0);
+  if (focus) element('coverage-heading').focus();
+}
+
+function cancelCoverageRead() {
+  coverageRead?.abort();
+  coverageRead = undefined;
+  clearCoveragePreview();
+}
+
+function dismissCoverage() {
+  if (coveragePanel.hidden) return;
+  cancelCoverageRead();
+  coveragePanel.hidden = true;
+  coverageAction.setAttribute('aria-expanded', 'false');
+  coverageList.replaceChildren();
+  evidencePanel.hidden = !selection;
+  if (selection) evidenceList.scrollTop = coveredEvidenceScroll;
+  coveredEvidenceScroll = undefined;
+}
+
+async function loadCoverage(offset, paging = false) {
+  cancelCoverageRead();
+  coverageOffset = offset;
+  coverageList.replaceChildren();
+  coverageList.removeAttribute('aria-busy');
+  coveragePage = undefined;
+  coveragePages.hidden = true;
+  retryCoverage.hidden = true;
+  const reason = coverageReason.value;
+  if (!reason) {
+    coverageStatus.textContent = 'No coverage gaps reported for this page.';
+    return;
+  }
+  const { snapshot, coverage_key: key } = shown.data;
+  const controller = new AbortController();
+  coverageRead = controller;
+  coverageStatus.textContent = 'Loading affected locations…';
+  coverageList.setAttribute('aria-busy', 'true');
+  try {
+    const params = new URLSearchParams({ snapshot, key, reason, offset });
+    const page = await transport('/api/dependency-matrix/coverage?' + params, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    coveragePage = page;
+    coverageOffset = page.offset;
+    coverageList.replaceChildren(...page.items.map(coverageEntry));
+    coverageList.scrollTop = 0;
+    const end = page.offset + page.items.length;
+    if (!page.items.length) {
+      coverageStatus.textContent = 'No affected locations for this reason.';
+    } else if (page.items.length === page.total) {
+      coverageStatus.textContent = quantity(page.total, 'location');
+    } else {
+      coverageStatus.textContent = `${lookupNumber.format(page.offset + 1)}–${lookupNumber.format(end)} of ${lookupNumber.format(page.total)} locations`;
+    }
+    coveragePrevious.disabled = page.previous === null;
+    coverageNext.disabled = page.next === null;
+    coveragePages.hidden = coveragePrevious.disabled && coverageNext.disabled;
+    if (paging && document.activeElement === document.body) coverageList.focus();
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    coverageStatus.textContent = error.status === 409 ? error.message : 'Could not load coverage details.';
+    retryCoverage.hidden = error.status === 409;
+  } finally {
+    if (coverageRead === controller) {
+      coverageRead = undefined;
+      coverageList.removeAttribute('aria-busy');
+    }
+  }
+}
+
+function coverageEntry(item) {
+  const entry = node('li');
+  const path = item.line ? `${item.source}:${item.line}` : item.source;
+  const open = node('button', path);
+  open.type = 'button';
+  open.className = 'evidence-location';
+  open.setAttribute('aria-expanded', 'false');
+  open.addEventListener('click', () => void showCoveragePreview(entry, open, item));
+  entry.append(open);
+  if (item.written) entry.append(node('code', item.written));
+  if (item.target) entry.append(node('span', `Destination ${item.target}`));
+  if (item.syntax_counted) entry.append(node('span', 'Syntax match counted in the grid.'));
+  return entry;
+}
+
+function clearCoveragePreview() {
+  if (!coveragePreview) return;
+  const { controller, preview, button } = coveragePreview;
+  controller.abort();
+  preview.remove();
+  button.setAttribute('aria-expanded', 'false');
+  coveragePreview = undefined;
+}
+
+async function showCoveragePreview(entry, button, item) {
+  const same = coveragePreview?.button === button;
+  clearCoveragePreview();
+  if (same) return;
+  const controller = new AbortController();
+  const preview = node('div');
+  preview.className = 'evidence-preview';
+  const message = node('p', 'Loading captured source…');
+  message.setAttribute('role', 'status');
+  preview.append(message);
+  entry.append(preview);
+  button.setAttribute('aria-expanded', 'true');
+  coveragePreview = { controller, preview, button };
+  const { snapshot } = shown.data;
+  try {
+    const source = await readSourcePreview(item, snapshot, controller.signal);
+    if (!controller.signal.aborted) coverageExcerpt.show(preview, source, snapshot, item);
+  } catch (error) {
+    if (!controller.signal.aborted) message.textContent = error.status === 409
+      ? 'This capture expired. Refresh the matrix for current source.' : error.message;
+  }
+}
+
+function closeCoverage() {
+  dismissCoverage();
+  coverageAction.focus();
+  rememberDismissalDuringLoad();
+}
+
+coverageAction.addEventListener('click', () => {
+  if (coveragePanel.hidden) openCoverage();
+  else closeCoverage();
+});
+element('close-coverage').addEventListener('click', closeCoverage);
+coverageReason.addEventListener('change', () => void loadCoverage(0));
+coveragePrevious.addEventListener('click', () => void loadCoverage(coveragePage.previous, true));
+coverageNext.addEventListener('click', () => void loadCoverage(coveragePage.next, true));
+retryCoverage.addEventListener('click', () => void loadCoverage(coverageOffset));
 
 function renderCoverage(coverage, errors = {}) {
   const table = node('table');
@@ -1011,16 +1202,20 @@ element('matrix-scope').addEventListener('submit', event => {
 up.addEventListener('click', () => browse(shown.scope.split('/').slice(0, -1).join('/') || '.'));
 previous.addEventListener('click', () => browse(shown.scope, shown.data.offset - shown.data.page_size));
 next.addEventListener('click', () => browse(shown.scope, shown.data.offset + shown.data.page_size));
+function rememberDismissalDuringLoad() {
+  if (request && !enriching) {
+    const { data, scope, stream } = shown;
+    if (pages.has(pageKey(data.snapshot, scope, data.offset, stream))) rememberShown();
+  }
+}
+
 element('close-evidence').addEventListener('click', () => {
   const button = region.querySelector('td button[aria-pressed="true"]');
   selection = undefined;
   button?.setAttribute('aria-pressed', 'false');
   renderEvidence();
   (button ?? region).focus();
-  if (request && !enriching) {
-    const { data, scope, stream } = shown;
-    if (pages.has(pageKey(data.snapshot, scope, data.offset, stream))) rememberShown();
-  }
+  rememberDismissalDuringLoad();
 });
 order.addEventListener('change', () => {
   if (shown) renderMatrix();

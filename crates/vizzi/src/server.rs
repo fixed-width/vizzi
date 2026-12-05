@@ -111,6 +111,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/workspace", get(visual_workspace))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
         .route("/api/dependency-matrix/evidence", get(dependency_matrix::evidence))
+        .route("/api/dependency-matrix/coverage", get(dependency_matrix::coverage))
         .route("/dependency-matrix", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/dependency-matrix.html")) }))
         .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
         .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))

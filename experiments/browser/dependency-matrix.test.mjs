@@ -22,6 +22,7 @@ const input = await workspace({ files: {
   'samples00/repeated.ts': "import './empty.py';\n".repeat(11) +
     "import './LastEvidenceTarget.py';\n" + "import './empty.py';\n".repeat(117),
   'samples00/LastEvidenceTarget.py': '',
+  'samples00/gaps.ts': "import './missing.ts';\n".repeat(18),
   'samples00/oversized.ts': ' '.repeat(256 * 1024 + 1),
   'samples29/README.md': '# Browseable documentation\n',
   'samples29/Cargo.toml': '[package]\nname = "fixture"\nversion = "0.1.0"\n',
@@ -38,9 +39,10 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  let matrixRequests = 0;
+  let matrixRequests = 0, coverageRequests = 0;
   page.on('request', request => {
     if (new URL(request.url()).pathname === '/api/dependency-matrix') matrixRequests++;
+    if (new URL(request.url()).pathname === '/api/dependency-matrix/coverage') coverageRequests++;
   });
   let startRequests = 0;
   await page.route('**/api/workspace/start', route => {
@@ -67,6 +69,25 @@ try {
   await coverageStatus.getByText(/syntax reference cap per file \(1 file\)/i).waitFor();
   await coverageStatus.getByText(/file size cap \(1 file\)/i).waitFor();
   assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), null);
+  const coverageButton = page.getByRole('button', { name: 'Coverage details', exact: true });
+  const coverageInspector = page.getByRole('complementary', { name: 'Coverage details' });
+  const closeCoverage = page.getByRole('button', { name: 'Close coverage details' });
+  assert.equal(coverageRequests, 0);
+  assert.equal(await coverageInspector.isVisible(), false);
+  await coverageButton.click();
+  const reason = coverageInspector.getByLabel('Reason', { exact: true });
+  await reason.selectOption('file_size');
+  await coverageInspector.getByRole('button', { name: 'samples00/oversized.ts', exact: true }).waitFor();
+  await reason.selectOption('unmatched');
+  await coverageInspector.getByRole('button', { name: 'samples00/gaps.ts:1', exact: true }).waitFor();
+  await coverageInspector.getByRole('button', { name: 'Next', exact: true }).click();
+  const affected = coverageInspector.getByRole('button', { name: 'samples00/gaps.ts:18', exact: true });
+  await affected.click();
+  await coverageInspector.locator('.reference-line').getByText("'./missing.ts'", { exact: true }).waitFor();
+  await closeCoverage.click();
+  assert.equal(await coverageInspector.isVisible(), false);
+  assert.ok(await coverageButton.evaluate(button => button === document.activeElement));
+  assert.equal((await scroll.boundingBox()).width, fullWidth);
   const fileLinks = grid.getByRole('link', { name: / in Source browser$/ });
   assert.equal(await fileLinks.count(), 0);
   const edgeCount = grid.getByRole('button', { name: 'samples00 → samples20, 1 reference', exact: true });
@@ -236,13 +257,20 @@ try {
 
   await towardNative.click();
   const capture = await page.locator('#matrix-status').textContent();
+  await coverageButton.click();
   await page.locator('#matrix-coverage summary').click();
   const coverage = page.getByRole('table', { name: 'Evidence coverage by language' });
   await coverage.getByRole('rowheader', { name: 'Java', exact: true }).waitFor();
+  await closeCoverage.click();
+  assert.equal(await towardNative.getAttribute('aria-pressed'), 'true');
   await regex.check();
   await filter.fill('^bridge/client\\.ts:2$');
   await evidence.getByText('1 matching result', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'bridge/client.ts:2' }).click();
+  await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
+  await coverageButton.click();
+  await closeCoverage.click();
+  assert.equal(await filter.inputValue(), '^bridge/client\\.ts:2$');
   await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
   const source = page.getByRole('link', { name: 'Open in Source browser' });
   const anchor = new URL(await source.getAttribute('href'), host.url);
@@ -296,6 +324,7 @@ try {
   await returnToMatrix();
   await secondPage.waitFor();
   assert.equal(matrixRequests, 2);
+  await coverageButton.click();
   const outside = coverage.getByRole('row', { name: 'JavaScript' });
   assert.equal((await outside.getByRole('cell').allTextContents()).at(-1), '1');
   await page.getByText('1 match outside this view', { exact: true }).waitFor();
@@ -306,10 +335,29 @@ try {
     const row = coverage.getByRole('row').filter({ has: page.getByRole('rowheader', { name }) });
     assert.equal(await row.getByRole('cell').nth(browseOnly).textContent(), '1');
   }
+  await closeCoverage.click();
   await pages.getByRole('button', { name: 'Previous' }).click();
   await towardNative.waitFor();
   assert.equal(await towardNative.getAttribute('aria-pressed'), 'false', 'dismissal during a load should be retained');
   assert.equal(await evidence.isVisible(), false);
+
+  await coverageButton.click();
+  const nextDirectory = Promise.withResolvers();
+  await page.route(url => url.pathname === '/api/dependency-matrix' && url.searchParams.get('scope') === 'samples02', async route => {
+    await nextDirectory.promise;
+    await route.continue();
+  }, { times: 1 });
+  await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory samples02', exact: true }).click();
+  try {
+    assert.equal(await scroll.getAttribute('aria-busy'), 'true');
+    await closeCoverage.click();
+  } finally {
+    nextDirectory.resolve();
+  }
+  await page.getByText('samples02 · 1–1 of 1 items', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Up', exact: true }).click();
+  await towardNative.waitFor();
+  assert.equal(await coverageInspector.isVisible(), false, 'coverage dismissal during a load should be retained');
 
   await grid.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge', exact: true }).click();
   await page.getByText('bridge · 1–2 of 2 items', { exact: true }).waitFor();
@@ -361,6 +409,10 @@ try {
   assert.equal(await longFileLink.evaluate(link => link.closest('th').getBoundingClientRect().width), headerWidth);
   await coverageNotice.waitFor();
   await coverageStatus.getByText('1 unsupported source file.', { exact: true }).waitFor();
+  await coverageButton.click();
+  await coverageInspector.getByRole('button', { name: 'other/' + longFilename, exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await closeCoverage.click();
   const previousFileLink = rowHeaders.getByRole('link', { name: 'Open row-09.py in Source browser', exact: true });
   await rowHeaders.getByRole('link', { name: 'Open row-10.py in Source browser', exact: true }).focus();
   await previousFileLink.evaluate(link => {
@@ -405,6 +457,7 @@ try {
   await page.locator('#matrix-scroll[aria-busy="false"]').waitFor();
   const afterLargeProjection = matrixRequests;
   await page.getByLabel('Order').selectOption('dependencies');
+  await coverageButton.click();
   await page.locator('#matrix-coverage summary').click();
   await leaveMatrix();
   await page.locator('#snapshot').getByText(/^[0-9a-f]{8}$/).waitFor();
