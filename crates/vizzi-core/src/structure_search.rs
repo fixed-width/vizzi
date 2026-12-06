@@ -1,5 +1,6 @@
 //! Lexical declaration matching and ordering; no source reads or semantic resolution.
 use crate::structure::{NAME_BYTES, Symbol};
+use regex::{Regex, RegexBuilder};
 use std::{borrow::Cow, collections::BTreeMap};
 use tree_sitter::Node;
 
@@ -95,15 +96,20 @@ fn qualified<'a>(parents: impl Iterator<Item = &'a str>, name: &'a str) -> Strin
         .to_lowercase()
 }
 
-/// Cached case-folded search text for one admitted declaration.
+/// Search metadata for one admitted declaration.
 pub(crate) struct Name {
     pub(crate) simple: String,
     pub(crate) qualified: String,
+    unqualified_start: usize,
     impl_aliases: Box<[String]>,
     pub(crate) path: String,
 }
 impl Name {
-    pub(crate) fn new(symbol: &Symbol, impl_aliases: &[String]) -> Self {
+    pub(crate) fn new(
+        symbol: &Symbol,
+        impl_aliases: &[String],
+        unqualified_start: Option<usize>,
+    ) -> Self {
         let outer = symbol
             .parents
             .split_last()
@@ -111,6 +117,7 @@ impl Name {
         Self {
             simple: symbol.name.to_lowercase(),
             qualified: qualified(symbol.parents.iter().map(String::as_str), &symbol.name),
+            unqualified_start: unqualified_start.unwrap_or_default(),
             impl_aliases: impl_aliases
                 .iter()
                 .map(|alias| {
@@ -135,6 +142,56 @@ pub(crate) enum Rank {
     ScopeSubstring,
     Path,
 }
+
+pub(crate) struct Pattern(Regex);
+
+impl Pattern {
+    pub(crate) fn new(text: &str, case_sensitive: bool) -> Result<Self, regex::Error> {
+        RegexBuilder::new(text)
+            .case_insensitive(!case_sensitive)
+            .build()
+            .map(Self)
+    }
+
+    pub(crate) fn matches(&self, text: &str) -> bool {
+        self.0.is_match(text)
+    }
+
+    pub(crate) fn rank_declaration(
+        &self,
+        name: &str,
+        qualified_name: impl FnOnce() -> Option<String>,
+    ) -> Option<Rank> {
+        if self.matches(name) {
+            Some(Rank::Substring)
+        } else if qualified_name().is_some_and(|qualified| self.matches(&qualified)) {
+            Some(Rank::ScopeSubstring)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn rank_symbol(&self, symbol: &Symbol, name: &Name) -> Option<Rank> {
+        let unqualified = symbol
+            .name
+            .get(name.unqualified_start..)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&symbol.name);
+        self.rank_declaration(unqualified, || {
+            (!symbol.parents.is_empty() || unqualified != symbol.name).then(|| {
+                symbol
+                    .parents
+                    .iter()
+                    .chain([&symbol.name])
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("::")
+            })
+        })
+        .or_else(|| self.matches(&symbol.source.path).then_some(Rank::Path))
+    }
+}
+
 pub(crate) struct Query {
     literal: String,
     qualified: String,
@@ -161,9 +218,6 @@ impl Query {
             case_sensitive,
             humps: None,
         }
-    }
-    pub(crate) fn empty(&self) -> bool {
-        self.literal.is_empty()
     }
     pub(crate) fn rank(&mut self, name: &Name, original: &str) -> Option<Rank> {
         let qualified_names = std::iter::once(name.qualified.as_str())

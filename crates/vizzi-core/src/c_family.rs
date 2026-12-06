@@ -212,8 +212,9 @@ fn argv_parameter(node: Node<'_>, text: &str) -> bool {
 }
 
 fn collect(node: Node<'_>, text: &str, output: &mut Vec<Declaration>) {
-    if let Some((kind, name)) = scope(node, text) {
+    if let Some((kind, name, unqualified_name_start)) = scoped_name(node, text) {
         let mut declaration = Declaration::at(node, kind, name);
+        declaration.unqualified_name_start = unqualified_name_start;
         if kind == "function" {
             declaration.name_span = declarator_span(node, text, &declaration.name);
             if node.kind() == "function_declarator" {
@@ -231,7 +232,7 @@ fn collect(node: Node<'_>, text: &str, output: &mut Vec<Declaration>) {
     } else if node.kind() == "type_definition" {
         let mut cursor = node.walk();
         for declarator in node.children_by_field_name("declarator", &mut cursor) {
-            if let Some(name) = declarator_name(declarator, text) {
+            if let Some((name, _)) = declarator_name(declarator, text) {
                 output.push(Declaration::at(node, "typedef", name));
             }
         }
@@ -267,6 +268,10 @@ fn declarator_span(mut node: Node<'_>, text: &str, name: &str) -> Option<std::op
 }
 
 fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
+    scoped_name(node, text).map(|(kind, name, _)| (kind, name))
+}
+
+fn scoped_name(node: Node<'_>, text: &str) -> Option<(&'static str, String, Option<usize>)> {
     if node.kind() == "function_declarator" {
         let declarator = node.child_by_field_name("declarator")?;
         if !matches!(
@@ -283,7 +288,8 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
             return None;
         }
         prototype_container(node)?;
-        return Some(("function", declarator_name(node, text)?));
+        let (name, start) = declarator_name(node, text)?;
+        return Some(("function", name, start));
     }
     let kind = match node.kind() {
         "function_definition" => "function",
@@ -295,12 +301,12 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
         _ => return None,
     };
     node.child_by_field_name("body")?;
-    let name = if kind == "function" {
+    let (name, start) = if kind == "function" {
         declarator_name(node.child_by_field_name("declarator")?, text)?
     } else {
-        spelling(node.child_by_field_name("name")?, text)?
+        (spelling(node.child_by_field_name("name")?, text)?, None)
     };
-    Some((kind, name))
+    Some((kind, name, start))
 }
 
 fn prototype_container(mut node: Node<'_>) -> Option<Node<'_>> {
@@ -323,25 +329,28 @@ fn spelling(node: Node<'_>, text: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.into())
 }
 
-fn declarator_name(mut node: Node<'_>, text: &str) -> Option<String> {
+fn declarator_name(mut node: Node<'_>, text: &str) -> Option<(String, Option<usize>)> {
     loop {
         match node.kind() {
             "identifier" | "field_identifier" | "type_identifier" | "destructor_name"
             | "operator_name" | "template_function" | "template_method" => {
-                return spelling(node, text);
+                return Some((spelling(node, text)?, None));
             }
             "qualified_identifier" => {
                 let mut name = node;
                 while name.kind() == "qualified_identifier" {
                     name = name.child_by_field_name("name")?;
                 }
-                return if name.kind() == "operator_cast" {
+                let spelling = if name.kind() == "operator_cast" {
                     conversion_name(name, node.start_byte(), text)
                 } else {
                     spelling(node, text)
-                };
+                }?;
+                return Some((spelling, Some(name.start_byte() - node.start_byte())));
             }
-            "operator_cast" => return conversion_name(node, node.start_byte(), text),
+            "operator_cast" => {
+                return Some((conversion_name(node, node.start_byte(), text)?, None));
+            }
             _ => {
                 if let Some(child) = node.child_by_field_name("declarator") {
                     node = child;

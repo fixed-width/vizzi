@@ -91,6 +91,7 @@ pub(super) fn finish(
             key: "csharp:top-level-statements".into(),
             kind: "function".into(),
             name: "Top-level statements".into(),
+            unqualified_name_start: None,
             span,
             unique: true,
         });

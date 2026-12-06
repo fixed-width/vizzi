@@ -187,6 +187,7 @@ fn the_window_allowance_accepts_65536_and_rejects_one_more_atomically() {
             parent: None,
             key: format!("token:{n}"),
             name: "x".into(),
+            unqualified_name_start: None,
             kind: "variable".into(),
             span: n..n + 1,
             unique: true,

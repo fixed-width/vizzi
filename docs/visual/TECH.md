@@ -13,6 +13,13 @@ a sole target and its evidence kind, or the existing bounded candidates. The opt
 [definition provider](SEMANTIC_TECH.md) handles other calls on demand through standard LSP,
 without adding type heuristics to the browser or structure index.
 
+The function chooser passes its **Regex** setting to both `/api/structure` and
+`/api/file-functions`. Both use the native structure index to rank the complete admitted
+function set before paging. Regex uses the pattern matcher shared with the Source browser.
+For out-of-line C++ declarations, the syntax capture supplies the start of the unqualified
+name within the displayed spelling. Request changes clear the continuation and discard
+results for superseded queries.
+
 Fragment editor handoff posts a captured snapshot/file/version and original line to
 `/api/editor/open`. It validates the current observation and exact document version, then
 uses the same bounded, no-follow working-file/content verification as saved evidence.

@@ -64,9 +64,11 @@ Function lookup accepts names and supported qualified forms, including `Type::me
 `Type.method`, `Type#method`, `Type method` and `Type/method`. It ignores case.
 An unqualified abbreviation such as `rf` matches word prefixes in `read_file` or
 `ReadFile`. Exact names and function-name prefixes rank first, followed by CamelHumps
-and other partial matches. **Source file path (optional)** limits
-the lookup to one captured file, including files and declarations omitted by the bounded
-repository search. Use the exact workspace-relative path with forward slashes.
+and other partial matches. **Regex** searches unqualified function names, displayed
+qualified names such as `Type::method`, and workspace-relative paths. It ignores case by
+default. Use `(?-i)` to require matching case. **Source file path (optional)** limits
+either search to one captured file, including files and declarations omitted by the
+bounded repository search. Use the exact workspace-relative path with forward slashes.
 
 Function history freezes local HEAD when first opened and considers up to 64 file revisions.
 **Choose revision…** starts a timeline at an exact local commit, branch or tag.

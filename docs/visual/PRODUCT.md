@@ -38,7 +38,11 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   function result set before paging: exact names/qualified names, exact qualified suffixes,
   function-name prefixes, CamelHumps matches on unqualified names, function-name
   substrings, namespace prefixes/substrings, then path matches.
-  Break ties alphabetically and by source location. A guided Minitosis
+  The chooser shows a CamelHumps example. **Regex** searches unqualified names, displayed
+  qualified names, and captured paths with a case-insensitive pattern, in the repository
+  or in the selected file. Rank simple-name matches before qualified-name and path
+  matches. Invalid patterns show an error in the chooser. Break ties alphabetically
+  and by source location. A guided Minitosis
   URL remains available for reproducible demonstrations, outside the workspace header.
 - Selecting a written call opens its destination beside the caller. Earlier views
   retain position, dimensions and reading state. A language-supported unique destination opens directly;

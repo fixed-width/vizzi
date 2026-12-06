@@ -8,6 +8,8 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Enable **Regex** in the Call workspace's **Add bubble** chooser for repository-wide
+  and single-file function searches. The chooser also shows a CamelHumps example.
 - Use `~` or `~/…` for home-directory paths in TOML launch settings.
 - Reuse Dependency matrix scans across Vizzi restarts. Set `--matrix-cache-file`
   or the TOML key `matrix-cache-file` to override the workspace cache path.

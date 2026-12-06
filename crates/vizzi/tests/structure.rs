@@ -308,6 +308,7 @@ fn exact_file_function_search_survives_global_declaration_exhaustion() {
             snapshot: snapshot.id().as_str().into(),
             path: "z.rs".into(),
             search: "Meter::start".into(),
+            regex: false,
             offset: 0,
         })
         .unwrap();

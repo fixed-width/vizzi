@@ -3,6 +3,7 @@ use crate::{
     calls::TargetBasis,
     comparison::ReviewPath,
     model::{Analysis, Coverage, Document, Snapshot},
+    structure_search::{Name, Pattern, Query},
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -217,7 +218,7 @@ struct Site {
 /// Metadata index owning no source text or native snapshot Arc.
 pub struct Structure {
     tracking: BTreeMap<String, Option<usize>>,
-    search: Vec<crate::structure_search::Name>,
+    search: Vec<Name>,
     snapshot: String,
     coverage: CoverageInfo,
     areas: BTreeMap<String, Area>,
@@ -537,9 +538,11 @@ impl Structure {
                 } else {
                     &[]
                 };
-                index
-                    .search
-                    .push(crate::structure_search::Name::new(&symbol, impl_aliases));
+                index.search.push(Name::new(
+                    &symbol,
+                    impl_aliases,
+                    fact.unqualified_name_start,
+                ));
                 index
                     .tracking
                     .entry(symbol.tracking.clone())
@@ -671,7 +674,7 @@ impl Structure {
     pub fn areas(&self, search: &str, offset: usize) -> Result<Page<Area>, Error> {
         validate("", search)?;
         let search = search.trim().to_lowercase();
-        let mut query = crate::structure_search::Query::literal(&search, false);
+        let mut query = Query::literal(&search, false);
         let matching_files = self
             .symbols
             .iter()
@@ -690,24 +693,48 @@ impl Structure {
     }
     /// Searches declarations by literal names and paths.
     pub fn inventory(&self, area: &str, search: &str, offset: usize) -> Result<Page<Entry>, Error> {
-        self.search_inventory(area, search, offset, false)
+        self.search_inventory(area, search, offset, false, false)
     }
     /// Searches functions by literal names, word abbreviations, and paths.
     pub fn functions(&self, area: &str, search: &str, offset: usize) -> Result<Page<Entry>, Error> {
-        self.search_inventory(area, search, offset, true)
+        self.search_functions(area, search, offset, false)
     }
+
+    /// Searches functions using names and abbreviations or a case-insensitive regex.
+    pub fn search_functions(
+        &self,
+        area: &str,
+        search: &str,
+        offset: usize,
+        regex: bool,
+    ) -> Result<Page<Entry>, Error> {
+        self.search_inventory(area, search, offset, true, regex)
+    }
+
     fn search_inventory(
         &self,
         area: &str,
         search: &str,
         offset: usize,
         functions: bool,
+        regex: bool,
     ) -> Result<Page<Entry>, Error> {
         validate(area, search)?;
-        let mut query = if functions {
-            crate::structure_search::Query::with_case(search, false)
+        enum Filter {
+            Plain(Query),
+            Regex(Pattern),
+        }
+        let mut filter = if regex {
+            Filter::Regex(Pattern::new(search, false).map_err(|error| {
+                let message = error.to_string();
+                let detail = message.lines().last().unwrap_or(&message);
+                let detail = detail.strip_prefix("error: ").unwrap_or(detail);
+                Error(format!("Invalid regular expression ({detail})"))
+            })?)
+        } else if functions {
+            Filter::Plain(Query::with_case(search, false))
         } else {
-            crate::structure_search::Query::literal(search, false)
+            Filter::Plain(Query::literal(search, false))
         };
         let mut matches = self
             .symbols
@@ -715,12 +742,14 @@ impl Structure {
             .enumerate()
             .filter(|(_, s)| within(&s.source.path, area) && (!functions || s.kind == "function"))
             .filter_map(|(n, s)| {
-                query
-                    .rank(&self.search[n], &s.name)
-                    .map(|rank| (rank, n, s))
+                let rank = match &mut filter {
+                    Filter::Plain(query) => query.rank(&self.search[n], &s.name),
+                    Filter::Regex(pattern) => pattern.rank_symbol(s, &self.search[n]),
+                }?;
+                Some((rank, n, s))
             })
             .collect::<Vec<_>>();
-        if !query.empty() || functions {
+        if functions || !search.trim().is_empty() {
             matches.sort_by_key(|(rank, n, s)| {
                 (
                     *rank,
