@@ -2,13 +2,19 @@
 use super::{Cached, SEMANTIC_FILE_PROJECTIONS, StructureHost};
 use crate::{companion::CompanionError, definitions, dependency_sources::Capture};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 use vizzi_core::{
     calls::TargetBasis,
     model::Document,
     projection::WindowQuery,
     structure::{Invocation, Source, Structure, Symbol},
 };
+
+const MACRO_CONFIRMATIONS: usize = 16;
+const MACRO_CONFIRMATION_TIME: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -330,6 +336,12 @@ impl StructureHost {
             .map(|provider| provider.references(snapshot.clone(), &target, identifier));
         let (answer, detail) = match semantic {
             Some(Ok(answer)) => (Some(answer), None),
+            Some(Err(error)) if target.kind == "macro" => {
+                return Err(unavailable(crate::review_application::clip(&error, 384).0));
+            }
+            None if target.kind == "macro" => {
+                return Err(unavailable("Macro references require a language provider."));
+            }
             Some(Err(error)) => (None, Some(crate::review_application::clip(&error, 384).0)),
             None => (
                 None,
@@ -343,6 +355,8 @@ impl StructureHost {
         let mut outside = 0;
         let mut omitted = 0;
         let mut seen = BTreeSet::new();
+        let mut macro_calls = BTreeMap::new();
+        let mut remaining = SEMANTIC_FILE_PROJECTIONS;
         let mut projection = self
             .cache
             .lock()
@@ -358,7 +372,6 @@ impl StructureHost {
                 return Err(unavailable("Invalid reference provider response"));
             }
             outside = answer.outside;
-            let mut remaining = SEMANTIC_FILE_PROJECTIONS;
             for location in answer.locations {
                 let source = if let Some(capture) = &location.capture {
                     self.dependency(capture)?
@@ -396,7 +409,12 @@ impl StructureHost {
                         Some(&answer.context),
                         request.kind,
                     )
-                    .map(|result| (result, index.call_evidence_limited(doc)))
+                    .map(|result| {
+                        let call = (target.kind == "macro")
+                            .then(|| index.call(&result.as_ref()?.site.as_ref()?.id))
+                            .flatten();
+                        (result, index.call_evidence_limited(doc), call)
+                    })
                 };
                 let result = match &source {
                     Some(source) => Some(project(&source.index)?),
@@ -405,14 +423,17 @@ impl StructureHost {
                         .transpose()?,
                 };
                 match result {
-                    Some((Some(result), _)) if seen.insert(result.id.clone()) => {
+                    Some((Some(result), _, call)) if seen.insert(result.id.clone()) => {
                         if rows.len() < 256 {
+                            if let Some(call) = call {
+                                macro_calls.insert(result.id.clone(), call);
+                            }
                             rows.push(result);
                         } else {
                             omitted += 1;
                         }
                     }
-                    None | Some((None, true)) => omitted += 1,
+                    None | Some((None, true, _)) => omitted += 1,
                     _ => {}
                 }
             }
@@ -484,6 +505,58 @@ impl StructureHost {
             }
             "name_candidates"
         };
+        drop(projection);
+        if !macro_calls.is_empty() {
+            let provider = self
+                .definitions
+                .as_deref()
+                .ok_or_else(|| unavailable("Macro references require a language provider."))?;
+            let deadline = Instant::now() + MACRO_CONFIRMATION_TIME;
+            let mut attempts = 0;
+            let mut checked = Vec::with_capacity(rows.len());
+            for row in rows {
+                if let Some(call) = macro_calls.remove(&row.id) {
+                    if attempts == MACRO_CONFIRMATIONS || Instant::now() >= deadline {
+                        omitted += 1;
+                        continue;
+                    }
+                    attempts += 1;
+                    let Ok(answer) = provider.resolve(snapshot.clone(), &call) else {
+                        omitted += 1;
+                        continue;
+                    };
+                    if !opaque(&answer.context) || answer.locations.len() > 64 {
+                        omitted += 1;
+                        continue;
+                    }
+                    let mut projection = self
+                        .cache
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let cache = projection
+                        .as_mut()
+                        .filter(|c| c.snapshot == request.snapshot)
+                        .ok_or_else(|| {
+                            CompanionError::Conflict("Source changed during references".into())
+                        })?;
+                    let Ok((candidates, outside)) =
+                        self.definition_candidates(cache, &snapshot, &answer, &mut remaining)
+                    else {
+                        omitted += 1;
+                        continue;
+                    };
+                    let ([destination], 0) = (candidates.as_slice(), outside) else {
+                        omitted += 1;
+                        continue;
+                    };
+                    if destination.id != target.id {
+                        continue;
+                    }
+                }
+                checked.push(row);
+            }
+            rows = checked;
+        }
         rows.sort_by(|a, b| {
             (&a.source.path, a.source.line, &a.id).cmp(&(&b.source.path, b.source.line, &b.id))
         });
@@ -533,7 +606,6 @@ impl StructureHost {
             rows,
         };
         let result = page(&set, 0);
-        drop(projection);
         let mut sets = self
             .reference_sets
             .lock()

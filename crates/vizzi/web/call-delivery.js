@@ -32,7 +32,7 @@ export async function resolveCallChoice(site, {
   verify = () => {}
 }) {
   let attempted = false,
-    note = '',
+    note = site.semantic_only && !provider ? 'This invocation requires a configured language provider.' : '',
     semantic = false;
   if ((site.lookup || provider) && (!site.binding || site.lookup) && site.id) {
     attempted = provider && !site.binding;

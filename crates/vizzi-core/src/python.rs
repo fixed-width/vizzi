@@ -13,6 +13,7 @@ const CALLS: CallRules = CallRules {
     expressions: &[CallExpression {
         kind: "call",
         callee_field: "function",
+        callee_suffix: None,
         receiver_field: None,
         unwrap_callee: None,
         name_kinds: &["identifier"],

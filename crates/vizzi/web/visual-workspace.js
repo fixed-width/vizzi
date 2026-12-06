@@ -932,7 +932,7 @@ function renderCalls(id){
  const view=model.view(id);
  r.popup.replaceChildren(node('p',`${r.sites.length} of ${r.matching} written calls.`));
  for(const site of r.sites){
-  const action=button(`${site.name??'Dynamic call'} · line ${callLine(site)}`,null,()=>chooseCall(id,site));
+  const action=button(`${site.semantic_only?site.spelling:site.name??'Dynamic call'} · line ${callLine(site)}`,null,()=>chooseCall(id,site));
   if(!canLookInFile(view,site)){r.popup.append(action);continue;}
   const row=node('div');row.className='captured-call-row';
   row.append(action,button('Look in another file…',`Look for ${site.name} in another file`,()=>void chooseCapturedCall(id,site,{anotherFile:true})));

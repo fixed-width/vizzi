@@ -17,6 +17,7 @@ const CALLS: CallRules = CallRules {
         CallExpression {
             kind: "invocation_expression",
             callee_field: "function",
+            callee_suffix: None,
             receiver_field: None,
             unwrap_callee: Some(callee_name),
             name_kinds: &["identifier"],
@@ -25,6 +26,7 @@ const CALLS: CallRules = CallRules {
         CallExpression {
             kind: "object_creation_expression",
             callee_field: "type",
+            callee_suffix: None,
             receiver_field: None,
             unwrap_callee: Some(callee_name),
             name_kinds: &["identifier", "predefined_type"],

@@ -2167,6 +2167,115 @@ fn python_configuration_switches_import_roots() {
 
 #[test]
 #[ignore = "requires installed clangd; local source only"]
+fn clangd_resolves_active_function_like_macros_in_c_and_cpp_headers() {
+    for (language, path, compiler) in [("c", "app.c", "clang"), ("cpp", "app.cpp", "clang++")] {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let header = concat!(
+            "#ifdef USE_ACTIVE\n#define APPLY(x) ((x) + 1)\n#else\n#define APPLY(x) ((x) - 1)\n#endif\n",
+            "#define EACH\\\n(i) for (int i = 0; i < 1; ++i)\n",
+        );
+        let source = concat!(
+            "#include \"macro.h\"\nint run(void) { return APPLY(2); }\n",
+            "void walk(void) { EACH(i) { (void)i; } }\n",
+        );
+        let files = [(path, language, source), ("macro.h", language, header)];
+        for (file, _, text) in files {
+            std::fs::write(root.path().join(file), text).unwrap();
+        }
+        let database = serde_json::json!([{
+            "directory": root.path(),
+            "file": path,
+            "arguments": [compiler, "-DUSE_ACTIVE", "-c", path],
+        }]);
+        std::fs::write(
+            root.path().join("compile_commands.json"),
+            database.to_string(),
+        )
+        .unwrap();
+        let captured = snapshot(&files);
+        let index = Structure::new(&captured);
+        let run = index
+            .functions(path, "run", 0)
+            .unwrap()
+            .items
+            .remove(0)
+            .symbol;
+        let invocation = index.outgoing(&run.id, path, 0).unwrap().items.remove(0);
+        assert!(invocation.candidates.is_empty());
+        let service = Servers::new(
+            root.path().into(),
+            cache.path().into(),
+            Configuration {
+                clangd: Some(
+                    std::env::var_os("VIZZI_CLANGD")
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| "clangd".into()),
+                ),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let answer = service
+            .resolve(captured.clone(), &index.call(&invocation.id).unwrap())
+            .unwrap();
+        assert_eq!(answer.outside, 0);
+        let [location] = answer.locations.as_slice() else {
+            panic!(
+                "Expected one macro definition in {language}, got {:?}",
+                answer.locations
+            );
+        };
+        assert_eq!(location.path, "macro.h");
+        let byte = vizzi::definitions::byte_offset(header, location.position).unwrap();
+        assert_eq!(byte, header.find("APPLY").unwrap());
+        let target = index.definition(&location.path, byte).unwrap();
+        assert_eq!(target.kind, "macro");
+        let references = service.references(captured.clone(), &target, byte).unwrap();
+        assert!(references.locations.iter().any(|reference| {
+            reference.path == path
+                && vizzi::definitions::byte_offset(source, reference.position).unwrap()
+                    == source.find("APPLY").unwrap()
+        }));
+        let walk = index
+            .functions(path, "walk", 0)
+            .unwrap()
+            .items
+            .remove(0)
+            .symbol;
+        let loop_call = index.outgoing(&walk.id, path, 0).unwrap().items.remove(0);
+        assert!(loop_call.semantic_only);
+        let answer = service
+            .resolve(captured.clone(), &index.call(&loop_call.id).unwrap())
+            .unwrap();
+        let [location] = answer.locations.as_slice() else {
+            panic!(
+                "Expected the loop-style macro definition in {language}, got {:?}",
+                answer.locations
+            );
+        };
+        let position = vizzi::definitions::byte_offset(header, location.position).unwrap();
+        let target = index.definition(&location.path, position).unwrap();
+        assert_eq!(
+            (target.kind.as_str(), target.name.as_str()),
+            ("macro", "EACH")
+        );
+        let references = service.references(captured, &target, position).unwrap();
+        let reference = references
+            .locations
+            .iter()
+            .find(|reference| reference.path == path)
+            .unwrap();
+        let position = vizzi::definitions::byte_offset(source, reference.position).unwrap();
+        assert_eq!(
+            index.call_at(path, position).unwrap().invocation.id,
+            loop_call.id
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires installed clangd; local source only"]
 fn clangd_resolves_cpp_receiver_types_and_c_functions_with_compilation_context() {
     for (language, filename, text, owner_name, expected) in [
         (

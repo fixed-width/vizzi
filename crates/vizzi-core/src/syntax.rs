@@ -66,6 +66,7 @@ pub(crate) type ScopeFacts = BTreeMap<usize, ScopeFact>;
 
 type Collector = fn(tree_sitter::Node<'_>, &str, &mut Vec<Declaration>);
 type Scope = fn(tree_sitter::Node<'_>, &str) -> Option<(&'static str, String)>;
+type CollectCalls = fn(tree_sitter::Node<'_>, &str, &ScopeFacts, &mut CallFacts);
 type EntryPoint = fn(tree_sitter::Node<'_>, &str) -> bool;
 type FollowingScope = fn(tree_sitter::Node<'_>) -> Option<(tree_sitter::Node<'_>, usize)>;
 type FinishAnalysis =
@@ -118,6 +119,7 @@ pub(crate) struct SyntaxAnalyzer {
     declarations: Collector,
     scope: Scope,
     calls: CallRules,
+    additional_calls: Option<CollectCalls>,
     entry_point: Option<EntryPoint>,
     following_scope: Option<FollowingScope>,
     finish_analysis: Option<FinishAnalysis>,
@@ -143,6 +145,7 @@ impl SyntaxAnalyzer {
             declarations,
             scope,
             calls,
+            additional_calls: None,
             entry_point: None,
             following_scope: None,
             finish_analysis: None,
@@ -151,6 +154,11 @@ impl SyntaxAnalyzer {
 
     pub(crate) fn with_entry_point(mut self, entry_point: EntryPoint) -> Self {
         self.entry_point = Some(entry_point);
+        self
+    }
+
+    pub(crate) fn with_additional_calls(mut self, collect: CollectCalls) -> Self {
+        self.additional_calls = Some(collect);
         self
     }
 
@@ -326,7 +334,8 @@ impl SyntaxAnalyzer {
         }
         let mut cursor = tree.walk();
         let mut declarations = Vec::new();
-        let mut calls = (!self.calls.expressions.is_empty()).then(CallFacts::default);
+        let mut calls = (!self.calls.expressions.is_empty() || self.additional_calls.is_some())
+            .then(CallFacts::default);
         let mut scope_facts = ScopeFacts::new();
         let mut following_scopes = BTreeMap::new();
         let mut checkpoints = Checkpoints {
@@ -420,6 +429,9 @@ impl SyntaxAnalyzer {
             if let Some(facts) = &mut calls {
                 for expression in self.calls.expressions {
                     expression.collect(node, text, &scope_facts, facts);
+                }
+                if let Some(collect) = self.additional_calls {
+                    collect(node, text, &scope_facts, facts);
                 }
             }
             if cursor.goto_first_child() {
@@ -525,6 +537,7 @@ mod tests {
             expressions: &[CallExpression {
                 kind: "call",
                 callee_field: "function",
+                callee_suffix: None,
                 receiver_field: None,
                 unwrap_callee: None,
                 name_kinds: &["identifier"],
@@ -606,6 +619,7 @@ mod tests {
                 expressions: &[CallExpression {
                     kind: "call",
                     callee_field: "method",
+                    callee_suffix: None,
                     receiver_field: None,
                     unwrap_callee: None,
                     name_kinds: &["identifier"],

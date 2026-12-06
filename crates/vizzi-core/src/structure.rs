@@ -205,6 +205,7 @@ pub enum SourceAction {
     },
 }
 struct Site {
+    semantic_only: bool,
     position: Option<CallPosition>,
     id: String,
     identifier: Option<std::ops::Range<usize>>,
@@ -331,7 +332,7 @@ fn call_action(site: &Site, position: &CallPosition, name: &str) -> CallAction {
         name: name.into(),
         position: position.clone(),
         binding: site.target.as_ref().map(|(_, basis)| *basis),
-        semantic_only: crate::calls::semantic_only_callee(&site.language, site.name.as_deref()),
+        semantic_only: site.semantic_only,
     }
 }
 fn bounded(text: &str) -> String {
@@ -576,12 +577,14 @@ impl Structure {
                 if let Some(owner) = &owner {
                     index.owners.entry(owner.clone()).or_default().push(n);
                 }
+                let semantic_only = call.semantic_only(&analysis.context.language);
                 if let Some(name) = &call.name
-                    && !crate::calls::semantic_only_callee(&analysis.context.language, Some(name))
+                    && !semantic_only
                 {
                     uses.entry(name.clone()).or_default().push(n);
                 }
                 index.sites.push(Site {
+                    semantic_only,
                     position: call
                         .name_span
                         .as_ref()
@@ -814,8 +817,7 @@ impl Structure {
                 outside_area: !within(&site.source.path, area),
             };
         }
-        let semantic_only =
-            crate::calls::semantic_only_callee(&site.language, site.name.as_deref());
+        let semantic_only = site.semantic_only;
         let name = site.name.as_deref().filter(|_| !semantic_only);
         let mut candidates = name
             .into_iter()

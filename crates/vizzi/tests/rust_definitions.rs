@@ -68,6 +68,84 @@ fn call(snapshot: &Snapshot) -> vizzi_core::structure::CallLookup {
         .remove(0);
     index.call(&call.id).unwrap()
 }
+
+#[test]
+#[ignore = "requires installed rust-analyzer; local project only"]
+fn rust_analyzer_resolves_macro_aliases_and_returns_macro_references() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname=\"macro_navigation\"\nversion=\"0.1.0\"\nedition=\"2024\"\n[lib]\npath=\"lib.rs\"\n",
+    )
+    .unwrap();
+    let caller = "mod macros; use crate::apply as renamed; fn renamed() {} fn run() { renamed!(); renamed(); assert!(crate::apply!()); }";
+    let macros = "#[macro_export]\nmacro_rules! apply { () => { true } }\n";
+    let files = [("lib.rs", caller), ("macros.rs", macros)];
+    for (path, text) in files {
+        std::fs::write(root.path().join(path), text).unwrap();
+    }
+    let snapshot = capture(root.path(), &files);
+    let index = Structure::new(&snapshot);
+    let run = index
+        .functions("lib.rs", "run", 0)
+        .unwrap()
+        .items
+        .remove(0)
+        .symbol;
+    let sites = index.outgoing(&run.id, "lib.rs", 0).unwrap().items;
+    let [invocation, function, _, qualified] = sites.as_slice() else {
+        panic!("Expected a macro alias, an ordinary call and two nested macro invocations");
+    };
+    assert_eq!(invocation.spelling, "renamed!");
+    assert!(invocation.semantic_only);
+    assert!(invocation.candidates.is_empty());
+    assert_eq!(function.candidates[0].name, "renamed");
+    assert_eq!(
+        index
+            .uses(&function.candidates[0].id, "lib.rs", 0)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    let service = Service::new(
+        root.path().into(),
+        cache.path().into(),
+        "rust-analyzer".into(),
+    );
+    let answer = service
+        .resolve(snapshot.clone(), &index.call(&invocation.id).unwrap())
+        .unwrap();
+    assert_eq!(answer.outside, 0);
+    let [location] = answer.locations.as_slice() else {
+        panic!("Expected one macro definition, got {:?}", answer.locations);
+    };
+    assert_eq!(location.path, "macros.rs");
+    let target = index
+        .definition(
+            &location.path,
+            byte_offset(macros, location.position).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        (target.kind.as_str(), target.name.as_str()),
+        ("macro", "apply")
+    );
+    let references = service
+        .references(snapshot, &target, index.identifier(&target.id).unwrap())
+        .unwrap();
+    let qualified_identifier = index.call(&qualified.id).unwrap().identifier.unwrap();
+    assert!(
+        references.locations.iter().any(|reference| {
+            reference.path == "lib.rs"
+                && byte_offset(caller, reference.position).unwrap() == qualified_identifier.start
+        }),
+        "{:?}",
+        references.locations
+    );
+}
+
 #[test]
 #[ignore = "requires installed rust-analyzer; run explicitly during semantic-provider integration"]
 fn field_types_resolve_across_captured_files_and_reuse_the_session_after_changes() {

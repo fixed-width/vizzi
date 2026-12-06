@@ -28,6 +28,13 @@ Click a highlighted call name and choose **Open definition**. Ctrl-click or Cmd-
 follows directly. With the keyboard, Tab to a call and press Enter, Space or Down for
 its menu; Ctrl/Cmd+Enter follows directly. Escape closes the menu and returns focus.
 
+Use the same action on written Rust `name!(…)` and C/C++ function-like macro calls in
+live bubbles. Macro definitions and references use a
+[configured language provider](configure-language-servers.md). Reference coverage
+depends on the provider, including which calls through import aliases it reports.
+[Assign a language to ambiguous C/C++ headers](browse-source.md#show-cc-source) so
+Vizzi can open macro definitions in them.
+
 A proven unique destination opens directly. A sole complete name candidate can also
 open directly, retaining its weaker candidate status. If Vizzi offers choices, inspect
 names, containing declarations and file paths before choosing. A matching name alone

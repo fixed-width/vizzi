@@ -2,27 +2,39 @@
 
 use crate::{
     analysis::{AnalysisResult, Analyzer, LanguageAdapter, SyntaxState},
-    calls::CallExpression,
+    calls::{CallExpression, CallFacts, SPELLING_BYTES, record},
     model::{Analysis, Context, ContextId, ModelError},
-    syntax::{CallRules, Declaration, SyntaxAnalyzer},
+    syntax::{CallRules, Declaration, ScopeFacts, SyntaxAnalyzer},
 };
 
 use tree_sitter::Node;
 
 const CALLS: CallRules = CallRules {
-    expressions: &[CallExpression {
-        kind: "call_expression",
-        callee_field: "function",
-        receiver_field: None,
-        unwrap_callee: None,
-        name_kinds: &["identifier", "field_identifier", "type_identifier"],
-        name_fields: &[
-            ("scoped_identifier", "name"),
-            ("scoped_type_identifier", "name"),
-            ("generic_function", "function"),
-            ("field_expression", "field"),
-        ],
-    }],
+    expressions: &[
+        CallExpression {
+            kind: "call_expression",
+            callee_field: "function",
+            callee_suffix: None,
+            receiver_field: None,
+            unwrap_callee: None,
+            name_kinds: &["identifier", "field_identifier", "type_identifier"],
+            name_fields: &[
+                ("scoped_identifier", "name"),
+                ("scoped_type_identifier", "name"),
+                ("generic_function", "function"),
+                ("field_expression", "field"),
+            ],
+        },
+        CallExpression {
+            kind: "macro_invocation",
+            callee_field: "macro",
+            callee_suffix: Some("!"),
+            receiver_field: None,
+            unwrap_callee: None,
+            name_kinds: &["identifier"],
+            name_fields: &[("scoped_identifier", "name")],
+        },
+    ],
     finish: Some(crate::rust_calls::bind),
 };
 
@@ -56,7 +68,8 @@ impl RustAnalyzer {
                 declaration,
                 CALLS,
             )?
-            .with_entry_point(entry_point),
+            .with_entry_point(entry_point)
+            .with_additional_calls(collect_nested_macro),
         })
     }
     /// Identifies the current grammar, configuration, and source implementation.
@@ -105,6 +118,60 @@ impl Analyzer for RustAnalyzer {
         self.syntax
             .analyze_with_state(bytes, previous, retain_weight, cancelled)
     }
+}
+
+fn preceding_token(node: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(node.prev_sibling(), Node::prev_sibling).find(|token| !token.is_extra())
+}
+
+fn collect_nested_macro(bang: Node<'_>, text: &str, owners: &ScopeFacts, output: &mut CallFacts) {
+    if bang.kind() != "!" || bang.parent().is_none_or(|node| node.kind() != "token_tree") {
+        return;
+    }
+    let arguments = std::iter::successors(bang.next_sibling(), Node::next_sibling)
+        .find(|token| !token.is_extra());
+    let Some(name) = preceding_token(bang).filter(|name| name.kind() == "identifier") else {
+        return;
+    };
+    if arguments.is_none_or(|node| node.kind() != "token_tree")
+        || std::iter::successors(bang.parent(), Node::parent)
+            .take(256)
+            .find(|node| node.kind() != "token_tree")
+            .is_none_or(|node| node.kind() != "macro_invocation")
+    {
+        return;
+    }
+    let Some(spelling) = text
+        .get(name.byte_range())
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+    else {
+        return;
+    };
+    let mut segment = name;
+    let mut start = name.start_byte();
+    while let Some(separator) = preceding_token(segment).filter(|token| token.kind() == "::") {
+        start = separator.start_byte();
+        let Some(previous) = preceding_token(separator)
+            .filter(|token| matches!(token.kind(), "identifier" | "crate" | "self" | "super"))
+        else {
+            break;
+        };
+        segment = previous;
+        start = segment.start_byte();
+        if bang.end_byte() - start > SPELLING_BYTES {
+            output.omitted += 1;
+            return;
+        }
+    }
+    record(
+        bang,
+        start..bang.end_byte(),
+        Some((spelling.into(), name.byte_range())),
+        text,
+        owners,
+        true,
+        output,
+    );
 }
 
 fn entry_point(node: Node<'_>, text: &str) -> bool {
@@ -187,7 +254,7 @@ mod tests {
     use super::*;
     use crate::model::{Coverage, WorkspaceId};
     #[test]
-    fn macro_definitions_retain_raw_scope_without_expanding_tokens_or_invocations() {
+    fn macro_definitions_retain_raw_scope_without_expanding_tokens() {
         let definition = "macro_rules! codecs { () => { fn generated() {} }; }";
         let text = format!("mod registry {{ {definition} codecs!(); fn install() {{}} }}");
         let result = RustAnalyzer::new()
@@ -211,6 +278,20 @@ mod tests {
         assert_eq!(&text[found.span.clone()], definition);
         assert_eq!(found.parent, Some(0));
         assert!(found.key.contains("registry"));
+    }
+    #[test]
+    fn written_macro_site_retains_the_bang_and_exact_provider_identifier() {
+        let text = "fn run() { crate::tools::apply /* comment */ !{ 1 }; }";
+        let analysis = RustAnalyzer::new()
+            .unwrap()
+            .analyze(text.as_bytes())
+            .unwrap();
+        let calls = analysis.calls.unwrap();
+        assert_eq!(calls.sites.len(), 1);
+        let call = &calls.sites[0];
+        assert_eq!(call.owner, Some(0));
+        assert_eq!(call.spelling, "crate::tools::apply /* comment */ !");
+        assert_eq!(&text[call.name_span.clone().unwrap()], "apply");
     }
     #[test]
     fn extracts_qualified_declarations_and_marks_duplicates_ambiguous() {
