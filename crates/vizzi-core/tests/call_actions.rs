@@ -162,6 +162,67 @@ fn source_actions_require_the_captured_document_version() {
 }
 
 #[test]
+fn rust_macro_actions_use_provider_lookup_without_matching_same_named_functions() {
+    let text = "macro_rules! step { () => { () } }\nfn step() {}\nfn run() { step!(); step(); }";
+    let (index, doc) = fixture(text);
+    let page = index.source_actions(&doc, 3, 1, 0).unwrap();
+    let [
+        SourceAction::Call(invocation),
+        SourceAction::Call(function),
+        ..,
+    ] = page.items.as_slice()
+    else {
+        panic!("Expected an action for each written call");
+    };
+    assert!(invocation.semantic_only);
+    assert_eq!(invocation.name, "step");
+    let lookup = index.call(&invocation.id).unwrap();
+    assert_eq!(
+        lookup.identifier.unwrap().start,
+        text.find("step!").unwrap()
+    );
+    assert!(lookup.invocation.semantic_only);
+    assert!(lookup.invocation.candidates.is_empty());
+    assert!(!function.semantic_only);
+    let target = &index.call(&function.id).unwrap().invocation.candidates[0];
+    let uses = index.uses(&target.id, "lib.rs", 0).unwrap();
+    assert_eq!(uses.matching, 1);
+    assert_eq!(uses.items[0].id, function.id);
+}
+
+#[test]
+fn rust_nested_macro_calls_supply_exact_provider_actions() {
+    let text = concat!(
+        "macro_rules! local { () => { in_template!() } }\n",
+        "fn run() { outer!(crate::tools::inner /* comment */ !(), more![last!{}], \"fake!()\"); }",
+    );
+    let (index, doc) = fixture(text);
+    let page = index.source_actions(&doc, 1, 2, 0).unwrap();
+    let calls = page
+        .items
+        .iter()
+        .filter_map(|action| match action {
+            SourceAction::Call(action) => Some(action),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|call| call.name.as_str())
+            .collect::<Vec<_>>(),
+        ["outer", "inner", "more", "last"],
+    );
+    let inner = index.call(&calls[1].id).unwrap();
+    assert_eq!(
+        inner.invocation.spelling,
+        "crate::tools::inner /* comment */ !"
+    );
+    assert!(inner.invocation.semantic_only);
+    assert_eq!(inner.identifier.unwrap().start, text.find("inner").unwrap());
+}
+
+#[test]
 fn source_actions_skip_a_function_name_spanning_multiple_lines() {
     let text = "struct Worker { int run(); };\nint Worker::\nrun() { return 1; }";
     let analysis = Languages::builtin()

@@ -48,9 +48,6 @@ pub(crate) fn csharp_operator(token: &str) -> bool {
     )
 }
 
-pub(crate) fn semantic_only_callee(language: &str, name: Option<&str>) -> bool {
-    language == "csharp" && name.is_some_and(|name| name == "new" || csharp_operator(name))
-}
 /// Language-specific evidence for choosing a source destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +68,9 @@ pub struct CallTarget {
 /// A raw invocation expression, attributed to the closest enclosing declaration that owns calls.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallSite {
+    /// Recovered invocation that needs a provider to confirm a destination.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provider_only: bool,
     /// Optional language-supported destination; absent for legacy or ambiguous evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<CallTarget>,
@@ -86,6 +86,20 @@ pub struct CallSite {
     /// Nonempty UTF-8 source range of that spelling.
     pub span: Range<usize>,
 }
+
+impl CallSite {
+    pub(crate) fn semantic_only(&self, language: &str) -> bool {
+        self.provider_only
+            || match language {
+                "csharp" => self
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name == "new" || csharp_operator(name)),
+                "rust" => self.spelling.ends_with('!'),
+                _ => false,
+            }
+    }
+}
 /// Supported call extraction, with explicit allowance omissions.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallFacts {
@@ -97,6 +111,7 @@ pub struct CallFacts {
 pub(crate) struct CallExpression {
     pub kind: &'static str,
     pub callee_field: &'static str,
+    pub callee_suffix: Option<&'static str>,
     pub receiver_field: Option<&'static str>,
     pub unwrap_callee: Option<fn(Node<'_>) -> Option<Node<'_>>>,
     pub name_kinds: &'static [&'static str],
@@ -144,7 +159,21 @@ impl CallExpression {
             .receiver_field
             .and_then(|field| node.child_by_field_name(field))
             .map_or(callee.start_byte(), |receiver| receiver.start_byte());
-        record(node, start..callee.end_byte(), name, text, owners, output);
+        let end = match self.callee_suffix {
+            Some(suffix) => {
+                let mut cursor = node.walk();
+                let Some(token) = node
+                    .children(&mut cursor)
+                    .find(|child| child.kind() == suffix && !child.is_missing())
+                else {
+                    output.omitted += 1;
+                    return;
+                };
+                token.end_byte()
+            }
+            None => callee.end_byte(),
+        };
+        record(node, start..end, name, text, owners, false, output);
     }
 }
 pub(crate) fn record(
@@ -153,6 +182,7 @@ pub(crate) fn record(
     name: Option<(String, Range<usize>)>,
     text: &str,
     owners: &ScopeFacts,
+    provider_only: bool,
     output: &mut CallFacts,
 ) {
     let Some(spelling) = text
@@ -183,6 +213,7 @@ pub(crate) fn record(
         None => (None, None),
     };
     output.sites.push(CallSite {
+        provider_only,
         target: None,
         owner,
         name,
@@ -221,6 +252,7 @@ impl CallFacts {
             if let Some(target) = &call.target
                 && (target.basis != TargetBasis::RustSelfReceiver
                     || language != "rust"
+                    || call.semantic_only(language)
                     || *coverage != Coverage::Syntax
                     || call.owner.is_none()
                     || facts.get(target.declaration).is_none_or(|fact| {

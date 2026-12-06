@@ -759,6 +759,70 @@ impl StructureHost {
     pub(crate) fn call_languages(&self) -> &[String] {
         self.host.call_languages()
     }
+    fn definition_candidates(
+        &self,
+        cache: &mut Cached,
+        snapshot: &Snapshot,
+        answer: &crate::definitions::Answer,
+        remaining: &mut usize,
+    ) -> Result<(Vec<vizzi_core::structure::Symbol>, usize), CompanionError> {
+        let mut candidates = vec![];
+        let mut outside = answer.outside;
+        for location in &answer.locations {
+            let found = if let Some(capture) = &location.capture {
+                if let Some(source) = self.dependency(capture)? {
+                    if source.doc().path() != location.path {
+                        None
+                    } else {
+                        let text = source.doc().resident_source().ok_or_else(|| {
+                            CompanionError::Unavailable("Dependency text unavailable".into())
+                        })?;
+                        let byte = crate::definitions::byte_offset(text, location.position)
+                            .map_err(CompanionError::Unavailable)?;
+                        source
+                            .index
+                            .definition(&location.path, byte)
+                            .map(|symbol| source.symbol(symbol))
+                    }
+                } else {
+                    None
+                }
+            } else if let Some(doc) = snapshot.file_by_path(&location.path) {
+                let text = doc
+                    .captured()
+                    .read_text(8 * 1024 * 1024)
+                    .map_err(|e| {
+                        CompanionError::Unavailable(format!(
+                            "Cannot verify captured definition: {e}"
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        CompanionError::Unavailable("Definition source is not UTF-8".into())
+                    })?;
+                let byte = crate::definitions::byte_offset(&text, location.position)
+                    .map_err(CompanionError::Unavailable)?;
+                cache
+                    .at_location(snapshot, doc, remaining, |index| {
+                        index.definition(doc.path(), byte)
+                    })?
+                    .flatten()
+            } else {
+                None
+            };
+            if let Some(symbol) = found {
+                if !candidates
+                    .iter()
+                    .any(|s: &vizzi_core::structure::Symbol| s.id == symbol.id)
+                {
+                    candidates.push(symbol);
+                }
+            } else {
+                outside += 1;
+            }
+        }
+        Ok((candidates, outside))
+    }
+
     /// Resolves only the captured call, rejecting source changes before returning an action.
     pub fn definition(
         &self,
@@ -848,8 +912,6 @@ impl StructureHost {
                             "Invalid semantic context identity".into(),
                         ));
                     }
-                    let mut candidates = vec![];
-                    let mut outside = answer.outside;
                     let mut cache = self
                         .cache
                         .lock()
@@ -863,67 +925,16 @@ impl StructureHost {
                             )
                         })?;
                     let mut remaining = SEMANTIC_FILE_PROJECTIONS;
-                    for location in answer.locations {
-                        let found = if let Some(capture) = &location.capture {
-                            if let Some(source) = self.dependency(capture)? {
-                                if source.doc().path() != location.path {
-                                    None
-                                } else {
-                                    let text = source.doc().resident_source().ok_or_else(|| {
-                                        CompanionError::Unavailable(
-                                            "Dependency text unavailable".into(),
-                                        )
-                                    })?;
-                                    let byte =
-                                        crate::definitions::byte_offset(text, location.position)
-                                            .map_err(CompanionError::Unavailable)?;
-                                    source
-                                        .index
-                                        .definition(&location.path, byte)
-                                        .map(|symbol| source.symbol(symbol))
-                                }
-                            } else {
-                                None
-                            }
-                        } else if let Some(doc) = snapshot.file_by_path(&location.path) {
-                            let text = doc
-                                .captured()
-                                .read_text(8 * 1024 * 1024)
-                                .map_err(|e| {
-                                    CompanionError::Unavailable(format!(
-                                        "Cannot verify captured definition: {e}"
-                                    ))
-                                })?
-                                .ok_or_else(|| {
-                                    CompanionError::Unavailable(
-                                        "Definition source is not UTF-8".into(),
-                                    )
-                                })?;
-                            let byte = crate::definitions::byte_offset(&text, location.position)
-                                .map_err(CompanionError::Unavailable)?;
-                            cache
-                                .at_location(&snapshot, doc, &mut remaining, |index| {
-                                    index.definition(doc.path(), byte)
-                                })?
-                                .flatten()
-                        } else {
-                            None
-                        };
-                        if let Some(symbol) = found {
-                            if !candidates
-                                .iter()
-                                .any(|s: &vizzi_core::structure::Symbol| s.id == symbol.id)
-                            {
-                                candidates.push(symbol);
-                            }
-                        } else {
-                            outside += 1;
-                        }
-                    }
+                    let (candidates, outside) =
+                        self.definition_candidates(cache, &snapshot, &answer, &mut remaining)?;
                     let total = candidates.len() + outside;
                     if total == 0 {
                         state = DefinitionState::Unresolved;
-                        detail=Some("The language server could not establish a definition; these are name matches.".into());
+                        detail = Some(if invocation.semantic_only {
+                            "The language provider could not establish a definition.".into()
+                        } else {
+                            "The language server could not establish a definition; these are name matches.".into()
+                        });
                     } else {
                         state = if candidates.is_empty() {
                             DefinitionState::Outside
@@ -946,8 +957,11 @@ impl StructureHost {
                 }
             }
         } else {
-            detail =
-                Some("Type-aware navigation is not configured; these are name matches.".into());
+            detail = Some(if invocation.semantic_only {
+                "This invocation requires a configured language provider.".into()
+            } else {
+                "Type-aware navigation is not configured; these are name matches.".into()
+            });
         }
         if self
             .host

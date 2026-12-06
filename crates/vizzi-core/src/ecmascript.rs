@@ -20,6 +20,7 @@ const CALLS: CallRules = CallRules {
         CallExpression {
             kind: "call_expression",
             callee_field: "function",
+            callee_suffix: None,
             receiver_field: None,
             unwrap_callee: Some(unwrap_expression),
             name_kinds: CALLEE_NAMES,
@@ -28,6 +29,7 @@ const CALLS: CallRules = CallRules {
         CallExpression {
             kind: "new_expression",
             callee_field: "constructor",
+            callee_suffix: None,
             receiver_field: None,
             unwrap_callee: Some(unwrap_expression),
             name_kinds: CALLEE_NAMES,

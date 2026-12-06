@@ -222,6 +222,7 @@ fn call_capture_checks_empty_oversized_and_exact_literal_bounds_independently() 
             .analyze(text.as_bytes())
             .unwrap();
         analysis.calls.as_mut().unwrap().sites = vec![CallSite {
+            provider_only: false,
             name_span: None,
             target: None,
             owner: None,
@@ -240,6 +241,7 @@ fn call_capture_checks_empty_oversized_and_exact_literal_bounds_independently() 
     }
     let mut empty = RustAnalyzer::new().unwrap().analyze(b"x").unwrap();
     empty.calls.as_mut().unwrap().sites = vec![CallSite {
+        provider_only: false,
         name_span: None,
         target: None,
         owner: None,
@@ -284,6 +286,7 @@ fn call_capture_accepts_4096_sites_and_refuses_one_more() {
     );
     let last = text.rfind("send").unwrap();
     analysis.calls.as_mut().unwrap().sites.push(CallSite {
+        provider_only: false,
         name_span: None,
         target: None,
         owner: Some(0),

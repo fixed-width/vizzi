@@ -22,6 +22,10 @@ Semantic results can recover evidence from an incomplete repository projection b
 projecting the verified location's file. A request can build up to sixteen such file
 projections, with the most recent projection reused across requests. Callers that cannot
 be verified within the allowances are counted as omitted.
+Macro caller confirmation uses the provider's definition lookup and the same captured
+declaration mapping as **Open definition**. A query starts up to sixteen confirmations
+within a two-second window. An in-flight confirmation uses the provider's own timeout.
+Failed or unchecked confirmations count as omissions alongside the verified rows.
 The response distinguishes semantic results from name candidates and reports locations
 outside admitted source. Query results have a finite cache and observation-bound paging.
 Opening a semantic caller uses its native call witness and target. Source changes reject

@@ -2,9 +2,9 @@
 
 use crate::{
     analysis::{Analyzer, LanguageAdapter},
-    calls::CallExpression,
+    calls::{CallExpression, CallFacts, record},
     model::{Context, ContextId, ModelError},
-    syntax::{CallRules, Declaration, SyntaxAnalyzer, unparenthesized},
+    syntax::{CallRules, Declaration, ScopeFacts, SyntaxAnalyzer, unparenthesized},
 };
 use tree_sitter::Node;
 
@@ -12,6 +12,7 @@ const CALLS: CallRules = CallRules {
     expressions: &[CallExpression {
         kind: "call_expression",
         callee_field: "function",
+        callee_suffix: None,
         receiver_field: None,
         unwrap_callee: None,
         name_kinds: &["identifier", "field_identifier", "type_identifier"],
@@ -44,7 +45,8 @@ impl LanguageAdapter for CAdapter {
                 scope,
                 CALLS,
             )?
-            .with_entry_point(entry_point),
+            .with_entry_point(entry_point)
+            .with_additional_calls(collect_loop_macro),
         ))
     }
     fn supports_written_calls(&self) -> bool {
@@ -74,7 +76,8 @@ impl LanguageAdapter for CppAdapter {
                 scope,
                 CALLS,
             )?
-            .with_entry_point(entry_point),
+            .with_entry_point(entry_point)
+            .with_additional_calls(collect_loop_macro),
         ))
     }
     fn supports_written_calls(&self) -> bool {
@@ -272,6 +275,18 @@ fn scope(node: Node<'_>, text: &str) -> Option<(&'static str, String)> {
 }
 
 fn scoped_name(node: Node<'_>, text: &str) -> Option<(&'static str, String, Option<usize>)> {
+    if node.kind() == "preproc_function_def"
+        || node.kind() == "preproc_def" && has_spliced_parameters(node, text)
+    {
+        return Some((
+            "macro",
+            spelling(node.child_by_field_name("name")?, text)?,
+            None,
+        ));
+    }
+    if loop_macro_name(node).is_some() {
+        return None;
+    }
     if node.kind() == "function_declarator" {
         let declarator = node.child_by_field_name("declarator")?;
         if !matches!(
@@ -307,6 +322,76 @@ fn scoped_name(node: Node<'_>, text: &str) -> Option<(&'static str, String, Opti
         (spelling(node.child_by_field_name("name")?, text)?, None)
     };
     Some((kind, name, start))
+}
+
+fn has_spliced_parameters(node: Node<'_>, text: &str) -> bool {
+    let (Some(name), Some(value)) = (
+        node.child_by_field_name("name"),
+        node.child_by_field_name("value"),
+    ) else {
+        return false;
+    };
+    let Some(mut gap) = text.get(name.end_byte()..value.start_byte()) else {
+        return false;
+    };
+    if gap.is_empty() || text.as_bytes().get(value.start_byte()) != Some(&b'(') {
+        return false;
+    }
+    while let Some(rest) = gap
+        .strip_prefix("\\\n")
+        .or_else(|| gap.strip_prefix("\\\r\n"))
+    {
+        gap = rest;
+    }
+    gap.is_empty()
+}
+
+fn loop_macro_name(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() != "function_definition"
+        || std::iter::successors(node.parent(), Node::parent)
+            .take(256)
+            .find(|ancestor| {
+                !matches!(
+                    ancestor.kind(),
+                    "preproc_if"
+                        | "preproc_ifdef"
+                        | "preproc_elif"
+                        | "preproc_elifdef"
+                        | "preproc_else"
+                )
+            })
+            .is_none_or(|scope| scope.kind() != "compound_statement")
+    {
+        return None;
+    }
+    let declarator = node.child_by_field_name("declarator")?;
+    let ty = node.child_by_field_name("type");
+    match declarator.kind() {
+        // C parses ITER(i) { ... } as a definition with ITER as its return type.
+        "parenthesized_declarator" => ty.filter(|name| name.kind() == "type_identifier"),
+        "function_declarator" if ty.is_none() => declarator
+            .child_by_field_name("declarator")
+            .filter(|name| name.kind() == "identifier"),
+        _ => None,
+    }
+}
+
+fn collect_loop_macro(node: Node<'_>, text: &str, owners: &ScopeFacts, output: &mut CallFacts) {
+    if let Some(name) = loop_macro_name(node)
+        && let Some(spelling) = text
+            .get(name.byte_range())
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+    {
+        record(
+            node,
+            name.byte_range(),
+            Some((spelling.into(), name.byte_range())),
+            text,
+            owners,
+            true,
+            output,
+        );
+    }
 }
 
 fn prototype_container(mut node: Node<'_>) -> Option<Node<'_>> {

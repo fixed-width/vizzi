@@ -77,6 +77,156 @@ impl Provider for RawAnswer {
         Ok(self.0.clone())
     }
 }
+
+#[derive(Default)]
+struct CollidingMacroReferences {
+    busy_line: Option<usize>,
+    confirmations: std::sync::atomic::AtomicUsize,
+}
+impl Provider for CollidingMacroReferences {
+    fn resolve(&self, _: Arc<Snapshot>, call: &CallLookup) -> Result<Answer, String> {
+        self.confirmations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.busy_line == Some(call.invocation.source.line) {
+            return Err("Editor provider is busy".into());
+        }
+        Ok(Answer {
+            locations: vec![Location {
+                capture: None,
+                path: call.invocation.source.path.clone(),
+                position: Position {
+                    line: 0,
+                    character: 10,
+                },
+            }],
+            outside: 0,
+            context: "a".repeat(64),
+        })
+    }
+
+    fn references(&self, snapshot: Arc<Snapshot>, _: &Symbol, _: usize) -> Result<Answer, String> {
+        Ok(Answer {
+            locations: snapshot
+                .documents()
+                .iter()
+                .flat_map(|doc| {
+                    let text = doc.resident_source().unwrap();
+                    text.match_indices("APPLY")
+                        .skip(1)
+                        .map(move |(byte, _)| Location {
+                            capture: None,
+                            path: doc.path().into(),
+                            position: vizzi::definitions::position(text, byte).unwrap(),
+                        })
+                })
+                .collect(),
+            outside: 0,
+            context: "a".repeat(64),
+        })
+    }
+}
+
+#[test]
+fn same_named_macro_references_need_a_matching_provider_definition() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for path in ["first.c", "second.cpp"] {
+        std::fs::write(
+            root.path().join(path),
+            "#define APPLY(x) (x)\nint run(void) { return APPLY(1); }\n",
+        )
+        .unwrap();
+    }
+    let host = Arc::new(
+        Host::start_with_options(
+            Engine::new(
+                Directory::open(root.path()).unwrap(),
+                Cache::new(cache.path().into()),
+                1,
+            )
+            .unwrap(),
+            HostOptions {
+                watch: false,
+                idle_maintenance: false,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    let snapshot = host.application().snapshot().unwrap();
+    let structure = vizzi_core::structure::Structure::new(&snapshot);
+    let app = StructureHost::with_definitions(host, Arc::new(CollidingMacroReferences::default()));
+    for path in ["first.c", "second.cpp"] {
+        let symbol = structure.definition(path, 8).unwrap();
+        let request = serde_json::from_value(json!({
+            "snapshot": snapshot.id().as_str(),
+            "symbol": symbol.id,
+            "kind": "callers"
+        }))
+        .unwrap();
+        let page = app.references(&request).unwrap();
+        assert_eq!(page.matching, 1);
+        assert_eq!(page.items[0].source.path, path);
+    }
+}
+
+#[test]
+fn macro_reference_confirmation_keeps_verified_rows_and_counts_unchecked_sites() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("first.c"),
+        format!(
+            "#define APPLY(x) (x)\nvoid run(void) {{\n{}}}\n",
+            "APPLY(1);\n".repeat(24)
+        ),
+    )
+    .unwrap();
+    let host = Arc::new(
+        Host::start_with_options(
+            Engine::new(
+                Directory::open(root.path()).unwrap(),
+                Cache::new(cache.path().into()),
+                1,
+            )
+            .unwrap(),
+            HostOptions {
+                watch: false,
+                idle_maintenance: false,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    let snapshot = host.application().snapshot().unwrap();
+    let symbol = vizzi_core::structure::Structure::new(&snapshot)
+        .definition("first.c", 8)
+        .unwrap();
+    let provider = Arc::new(CollidingMacroReferences {
+        busy_line: Some(4),
+        ..Default::default()
+    });
+    let app = StructureHost::with_definitions(host, provider.clone());
+    let request = serde_json::from_value(json!({
+        "snapshot": snapshot.id().as_str(),
+        "symbol": symbol.id,
+        "kind": "callers",
+    }))
+    .unwrap();
+    let page = app.references(&request).unwrap();
+    assert_eq!(
+        provider
+            .confirmations
+            .load(std::sync::atomic::Ordering::Relaxed),
+        16
+    );
+    assert_eq!(page.matching, 15);
+    assert_eq!(page.omitted, 9);
+    assert_eq!(page.items[0].source.line, 3);
+    assert_eq!(page.items[1].source.line, 5);
+    assert_eq!(page.next, Some(8));
+}
+
 #[test]
 fn bounded_reference_queries_report_overflow_for_both_capabilities() {
     let root = tempfile::tempdir().unwrap();

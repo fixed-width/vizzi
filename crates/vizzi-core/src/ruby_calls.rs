@@ -225,6 +225,7 @@ pub(crate) fn collect(
                 name,
                 text,
                 owners,
+                false,
                 output,
             );
         } else if node.kind() == "identifier" && !binding(node) && !declaration_name(node) {
@@ -245,6 +246,7 @@ pub(crate) fn collect(
                 Some((name.into(), node.byte_range())),
                 text,
                 owners,
+                false,
                 output,
             );
         }
