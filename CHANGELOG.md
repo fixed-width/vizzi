@@ -6,6 +6,8 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-06
+
 ### Added
 
 - Follow written Rust, C, and C++ macro invocations to captured definitions in the
