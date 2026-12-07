@@ -14,6 +14,7 @@ remains in Git and the project documentation.
 - Rename the Source browser’s file list to **Files**.
 - Use **Ready** for source availability in Source browser, Call workspace, and Saved locations.
 - Start Source browser analysis and source-only labels with the proper language or format name.
+- Rename the Source browser search field to **Search**.
 
 ## 0.4.0 - 2026-12-06
 

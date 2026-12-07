@@ -461,7 +461,7 @@ try {
   await page.locator('#matrix-coverage summary').click();
   await leaveMatrix();
   await page.locator('#snapshot').getByText(/^[0-9a-f]{8}$/).waitFor();
-  const find = page.getByRole('searchbox', { name: 'Find source' });
+  const find = page.getByRole('searchbox', { name: 'Search', exact: true });
   const plugin = page.locator('#file-title').getByText('native/plugin.c', { exact: true });
   await find.fill('plugin.c');
   await page.getByRole('list', { name: 'Source matches' }).getByRole('button', { name: /plugin\.c/ }).first().click();

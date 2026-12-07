@@ -26,7 +26,7 @@ async function withSearch(run, options = {}) {
     page.setDefaultTimeout(10000);
     await page.goto(host.url);
     await page.locator('#file-title').getByText('engine/input.rs', {exact:true}).waitFor();
-    await run(page, page.getByRole('searchbox', {name:'Find source'}),
+    await run(page, page.getByRole('searchbox', {name:'Search',exact:true}),
       page.getByRole('list', {name:'Source matches'}));
   } finally {
     await page.close();
@@ -42,7 +42,7 @@ try {
   await page.goto(host.url);
   await page.locator('#file-title').getByText('engine/input.rs', {exact:true}).waitFor();
   await page.getByRole('button', {name:'Focus directory engine',exact:true}).click();
-  const search = page.getByRole('searchbox', {name:'Find source'});
+  const search = page.getByRole('searchbox', {name:'Search',exact:true});
   const matches = page.getByRole('list', {name:'Source matches'});
   await search.fill('read_file');
   await matches.getByText('reader::read_file', {exact:true}).waitFor();

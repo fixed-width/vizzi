@@ -66,7 +66,7 @@ test("collapsing the directory list gives its space to the map", async () => {
     assert.ok(await map.evaluate(canvas => canvas.clientHeight) > expandedHeight);
     await page.getByRole("button", { name: "Repository root", exact: true }).waitFor();
 
-    const search = page.getByRole("searchbox", { name: "Find source" });
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
     await search.fill("definitely_missing_source_file");
     await page.getByText("No source files match this filter.", { exact: true }).waitFor();
     assert.equal(await toggle.isVisible(), false);
@@ -239,10 +239,10 @@ test("map tiles retain their language fills through selection, recovery and them
     assert.equal(dark["src/b.rs"].fill, await swatch("Rust"));
     assert.notEqual(dark["src/b.rs"].fill, light["src/b.rs"].fill);
     for (const tile of Object.values(dark)) assert.equal(tile.overview, tile.fill);
-    await page.getByRole("searchbox", { name: "Find source" }).fill("src/z.py");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("src/z.py");
     await legend.getByText("Syntax recovery", { exact: true }).waitFor({ state: "hidden" });
     assert.equal(await legend.getByRole("button", { name: "Rust" }).isVisible(), true);
-    await page.getByRole("searchbox", { name: "Find source" }).fill("no-matching-path");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("no-matching-path");
     await page.locator("#empty").waitFor({ state: "visible" });
     assert.equal(await legend.isVisible(), true);
     assert.deepEqual(session.errors, []);
@@ -309,7 +309,7 @@ test("map legend toggles combine file types and Clear filters restores the full 
     const legend = page.locator("#map-legend");
     const rust = legend.getByRole("button", { name: "Rust", exact: true });
     const python = legend.getByRole("button", { name: "Python", exact: true });
-    const search = page.getByRole("searchbox", { name: "Find source" });
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
     const clear = page.getByRole("group", { name: "Map filters and legend" })
       .getByRole("button", { name: "Clear filters" });
     const mapTypes = () => [...new Set(vizziMetrics.scene.files.map(file => file.type))].sort().join(",");
@@ -545,10 +545,10 @@ test("a large repository exposes every directory, file page and local landmark",
     assert.equal(await page.locator("#map-page-range").textContent(), "1–100 of 2,002 matches");
     await page.unroute(modeQuery, holdModeChange);
     await matchCase.uncheck();
-    await page.getByRole("searchbox", { name: "Find source" }).fill("target.rs");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("target.rs");
     await page.getByRole("button", { name: "z-late/target.rs", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "z-late/target.rs");
-    await page.getByRole("searchbox", { name: "Find source" }).fill("");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("");
     await page.getByText("101–200 of 2,001 entries", { exact: true }).waitFor();
     await page.getByRole("button", { name: "bulk/file-0199.rs", exact: true }).waitFor();
     await page.getByRole("button", { name: "Previous page", exact: true }).click();

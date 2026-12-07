@@ -44,7 +44,7 @@ try {
  await checkHeader('Source browser');
  await page.locator('#status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await page.getByRole('button',{name:'Focus directory src',exact:true}).click();
- const search=page.getByRole('searchbox',{name:'Find source'}), matches=page.getByRole('list',{name:'Source matches'});
+ const search=page.getByRole('searchbox',{name:'Search',exact:true}), matches=page.getByRole('list',{name:'Source matches'});
  const matchCase=page.getByRole('checkbox',{name:'Match case',exact:true});
  const scope=page.getByRole('checkbox',{name:/In this directory/});
  const destination=matches.getByRole('button',{name:/function retained_match_29 /});
@@ -150,7 +150,7 @@ try {
   await page.locator('summary').filter({hasText:/^Files$/}).click();
   await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/reader.rs',exact:true}).click();
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).waitFor();
-  const search=page.getByRole('searchbox',{name:'Find source'});
+  const search=page.getByRole('searchbox',{name:'Search',exact:true});
   await search.fill('retained_match');
   await page.getByRole('list',{name:'Source matches'}).getByText('retained_match_00',{exact:true}).waitFor();
   await selectView('Review changes');
@@ -163,7 +163,7 @@ try {
 
  await test('a long search restores its rank and inset across views',()=>withSource(async (page,selectView,ready)=>{
   const matches=page.getByRole('list',{name:'Source matches'});
-  await page.getByRole('searchbox',{name:'Find source'}).fill('overflow_match');
+  await page.getByRole('searchbox',{name:'Search',exact:true}).fill('overflow_match');
   await matches.getByText(overflowName(0),{exact:true}).waitFor();
   for(let visited=48;visited<=264;visited+=24){
    await matches.evaluate(list=>list.scrollTop=list.scrollHeight);
@@ -221,7 +221,7 @@ try {
  await test('restoring into a taller viewport waits for the saved match anchor to fit',()=>withSource(async (page,selectView,ready)=>{
   await page.setViewportSize({width:1440,height:440});
   const matches=page.getByRole('list',{name:'Source matches'});
-  await page.getByRole('searchbox',{name:'Find source'}).fill('overflow_match');
+  await page.getByRole('searchbox',{name:'Search',exact:true}).fill('overflow_match');
   await matches.getByText(overflowName(0),{exact:true}).waitFor();
   const pending=Promise.withResolvers(), release=Promise.withResolvers();
   let first=true;

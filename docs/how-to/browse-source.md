@@ -2,7 +2,7 @@
 
 Open the address printed when you [start Vizzi](run-workspace.md), or choose
 **Source browser** in the header.
-Use the map to explore an area or **Find source** to jump to a file or declaration.
+Use the map to explore an area or **Search** to jump to a file or declaration.
 
 With the VS Code extension, right-click inside a saved project file or on its editor
 tab and choose **Vizzi: Open in Source Browser**. The command starts Vizzi if needed,
@@ -42,7 +42,7 @@ restores the default order and expansion.
 
 ## Find a file or declaration
 
-Enter a file path or a name such as `read_file` in **Find source**. You can also
+Enter a file path or a name such as `read_file` in **Search**. You can also
 enter a qualified name such as `Reader::read_file`. The map narrows to matching
 files. Expand **Matches** below the map to choose a file or jump to a declaration.
 Scroll down in the list to load more matches. You can also focus the list and use

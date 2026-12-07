@@ -20,7 +20,7 @@ describes which data each storage mechanism retains.
 
 ## Save and annotate a location
 
-Choose **Save** on a source bubble, or use **Find source** in the Source browser and
+Choose **Save** on a source bubble, or use **Search** in the Source browser and
 choose **Save location** at the file or declaration.
 Then choose **Saved locations** in the shared header. Choose **Add notes** on a saved
 card to open its inspector and start typing. Choose **Inspect location** to read the
