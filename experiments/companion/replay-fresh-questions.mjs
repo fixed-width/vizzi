@@ -28,7 +28,7 @@ try {
     page = await chromium.newPage({viewport: {width: 1440, height: 1000}, colorScheme: 'light'});
     const errors = [];page.on('pageerror', e => errors.push(e.message));
     await page.goto(host.url + '/investigate?trial=search');
-    await page.waitForFunction(() => document.querySelector('#source-state').textContent.includes('ready'));
+    await page.waitForFunction(() => document.querySelector('#source-state').textContent === 'Ready');
     for (const selector of question.selectorOrder) {
       if (selector === 'original' || await page.locator('#search-comparison').getAttribute('open') !== null) {
         if (await page.locator('#search-comparison').getAttribute('open') === null) await page.locator('#search-comparison > summary').click();

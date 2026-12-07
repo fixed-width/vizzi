@@ -21,7 +21,7 @@ async function shrink(view){
 }
 try{
  git('init','-q');const old=await commit(before),newer=await commit(after);
- host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1500,height:1100},hasTouch:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));
+ host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1500,height:1100},hasTouch:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill('target');await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator('[data-add-symbol][data-name="target"]').click();const root=page.locator('[data-view][data-name="target"]');await root.locator('.code-line').first().waitFor();
  assert.equal(await root.getByRole('button',{name:'Compare with previous version',exact:true}).count(),1);
  await root.getByRole('button',{name:'Actions for other',exact:true}).click({modifiers:['Control']});const other=page.locator('[data-view][data-name="other"]');await other.locator('.code-line').first().waitFor();const otherNode=await other.locator('.code-text').elementHandle();

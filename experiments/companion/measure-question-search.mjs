@@ -44,7 +44,7 @@ try {
  }
  chromium=await browser({desktopBus:false});
  const page=await chromium.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(host.url+'/investigate?trial=search');await page.waitForFunction(()=>document.querySelector('#source-state').textContent.includes('ready'));
+ await page.goto(host.url+'/investigate?trial=search');await page.waitForFunction(()=>document.querySelector('#source-state').textContent === 'Ready');
  const browserSamples=[];
  for(let i=0;i<35;i++){
   const question=questions[i%3].question;

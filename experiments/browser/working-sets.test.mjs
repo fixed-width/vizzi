@@ -16,7 +16,7 @@ try{
  git('init','-q');await commit(text.replace('working_version = 1','earlier_version = 0'));
  await writeFile(join(input.root,'lib.rs'),text);
  host=await startHost(input,1);chrome=await browser({desktopBus:false});page=await chrome.newPage({viewport:{width:1700,height:1100}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>{const NativeSource=EventSource;window.workspaceTestStreams=[];window.EventSource=class extends NativeSource{constructor(...args){super(...args);workspaceTestStreams.push(this);}};});await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));
+ await page.addInitScript(()=>{const NativeSource=EventSource;window.workspaceTestStreams=[];window.EventSource=class extends NativeSource{constructor(...args){super(...args);workspaceTestStreams.push(this);}};});await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  async function menu(name){await page.locator('#workspace-actions>summary').click();await page.getByRole('button',{name,exact:true}).click();}
  async function open(name){await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill(name);await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator(`[data-add-symbol][data-name="${name}"]`).click();const view=page.locator(`[data-view][data-name="${name}"]`);await view.locator('.code-line').first().waitFor();return view;}
  const settings=page.locator('#workspace-settings > summary');

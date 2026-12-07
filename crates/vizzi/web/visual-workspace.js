@@ -1,4 +1,5 @@
 import {installAppHeader} from '/app-header.js';
+import {SOURCE_READY_LABEL} from '/view-status.js';
 import {fetchRead} from '/read-retry.js';
 import {captureFor,dependencyEditorUnavailable,originLabel} from '/source-origin.js';
 import {modulePresentation} from '/module-identity.js';
@@ -1010,7 +1011,7 @@ function replaceTask(next){
  geometry();live.changed(currentSnapshot,true);save();
 }
 function receive(status){
- el('visual-source-status').textContent=status.snapshot?'Source ready':status.error?'Source unavailable':'Mapping source…';
+ el('visual-source-status').textContent=status.snapshot?SOURCE_READY_LABEL:status.error?'Source unavailable':'Mapping source…';
  if(!status.snapshot)return;
  const changed=currentSnapshot!==status.snapshot;
  currentSnapshot=status.snapshot;

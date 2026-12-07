@@ -10,7 +10,7 @@ let host,chromium;
 try {
  host=await startHost({root:resolve(root),cache:join(resolve(output),'analysis')},1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1600,height:1100}}),errors=[],windows=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(new URL(r.url()).pathname==='/api/window')windows.push(r.url());});
  const post=async(path,body)=>{const response=await fetch(host.url+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});assert.ok(response.ok);return response.json();};
- await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));const status=await(await fetch(host.url+'/api/status')).json();
+ await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');const status=await(await fetch(host.url+'/api/status')).json();
  await page.evaluate(async()=>{const {SourcePane}=await import('/source-pane.js'),original=SourcePane.prototype.update;window.reflowCosts=[];SourcePane.prototype.update=function(...args){const start=performance.now();try{return original.apply(this,args);}finally{window.reflowCosts.push({ms:performance.now()-start,width:this.element.closest('.fragment')?.style.width,physicalRows:this.rows.length});}};});
  const observations=[];
  async function open(area,name,parents){

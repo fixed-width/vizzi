@@ -15,7 +15,7 @@ try{
   try{
    page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
    if(scenario.ignoreAbort)await page.addInitScript(()=>{const request=globalThis.fetch.bind(globalThis);globalThis.fetch=(path,options)=>String(path).split('?')[0]==='/api/function-comparisons'?request(path,{...options,signal:undefined}):request(path,options);});
-   await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));
+   await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
    await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill('caller');await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator('[data-add-symbol][data-name="caller"]').click();const caller=page.locator('[data-view][data-name="caller"]');await caller.locator('.code-line').first().waitFor();
    const status=await page.request.get(host.url+'/api/status').then(response=>response.json());
    const inventory=await page.request.post(host.url+'/api/structure',{data:{snapshot:status.snapshot,query:{kind:'inventory',area:'lib.rs',search:'caller',offset:0,functions_only:true}}}).then(response=>response.json());const symbol=inventory.items.find(row=>row.symbol.name==='caller').symbol;

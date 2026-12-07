@@ -989,7 +989,7 @@ test("JavaScript and TypeScript outlines and written calls work in the captured 
     assert.match(await page.locator("#counts").textContent(), /5 files/);
 
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("start");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1051,7 +1051,7 @@ test("Java source outlines and call trails work without a language server", asyn
     assert.match(await page.locator("#source .syntax-keyword").first().textContent(), /class/);
 
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1100,7 +1100,7 @@ test("Java package cues group calls and track captured module descriptors withou
     session = await openWorkspace(chromium, host);
     const { page } = session;
     await page.goto(host.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const open = async name => {
       await page.getByRole("button", { name: "Add bubble", exact: true }).click();
       await page.getByLabel("Find a function", { exact: true }).fill(name);
@@ -1177,7 +1177,7 @@ test("C# project loading asks on demand and remembers workspace permission", { s
     session = await openWorkspace(chromium, live);
     const { page } = session;
     await page.goto(live.url + "/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const status = async () => (await page.request.get(live.url + "/api/csharp-project")).json();
     assert.equal(await status(), "undecided");
     const withoutOrigin = await page.request.post(live.url + "/api/csharp-project", { data: { allow: true } });
@@ -1381,7 +1381,7 @@ class Caller { int run() { return Engine.speak("hello") + "abc".length(); } }
     session = await openWorkspace(chromium, live);
     const { page } = session;
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1449,7 +1449,7 @@ test("managed TypeScript opens installed package source beside its caller", {
     const { page } = session;
     assert.match(await page.locator("#counts").textContent(), /1 files?/);
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1496,7 +1496,7 @@ test("managed TypeScript follows project aliases and exposes semantic references
     session = await openWorkspace(chromium, live);
     const { page } = session;
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();

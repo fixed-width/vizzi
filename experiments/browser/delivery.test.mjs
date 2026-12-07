@@ -122,7 +122,7 @@ try {
  assert.equal(new URL(direct.url()).hash,'');
  assert.deepEqual(directErrors,[]);
  await direct.close();
- async function page(){const value=await chrome.newPage();value.setDefaultTimeout(10000);value.errors=[];value.on('pageerror',error=>value.errors.push(error.message));await value.goto(host.url+'/workspace');await value.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));return value;}
+ async function page(){const value=await chrome.newPage();value.setDefaultTimeout(10000);value.errors=[];value.on('pageerror',error=>value.errors.push(error.message));await value.goto(host.url+'/workspace');await value.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');return value;}
  const newest=await page();let held,release;const blocked=new Promise(r=>{held=r;});
  await newest.route('**/api/editor/call',async route=>{if(route.request().postDataJSON().query.call===first){await new Promise(r=>{release=r;held();});await route.fulfill({status:500,body:'obsolete failure'}).catch(()=>{});}else await route.continue();});
  await newest.evaluate(hash=>{location.hash=hash;},link(first));await blocked;

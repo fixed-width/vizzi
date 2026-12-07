@@ -18,7 +18,7 @@ cp -R docs/tutorials/first-call-trail-python/. "$vizzi_demo/"
 ```
 
 Open the printed address in your browser, choose **Call workspace** in the header, and
-wait for **Source ready**.
+wait for **Ready**.
 Vizzi reads `greeting.py`; it does not run the program or install its dependencies.
 
 ## 2. Open the caller

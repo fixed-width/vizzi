@@ -42,6 +42,7 @@ try {
   assert.equal(await page.locator('#workspace-settings > summary').evaluate(n=>n===document.activeElement),true);
  }
  await checkHeader('Source browser');
+ await page.locator('#status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await page.getByRole('button',{name:'Focus directory src',exact:true}).click();
  const search=page.getByRole('searchbox',{name:'Find source'}), matches=page.getByRole('list',{name:'Source matches'});
  const matchCase=page.getByRole('checkbox',{name:'Match case',exact:true});
@@ -70,7 +71,7 @@ try {
  const reading=await sourcePosition();
  assert.ok(reading.source>0 && reading.outline>0 && reading.matches>0);
  await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Call workspace',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('#visual-source-status')?.textContent.includes('ready'));
+ await page.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await checkHeader('Call workspace');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('start');
@@ -99,7 +100,10 @@ try {
    for(const pane of ['source','outline','matches'])assert.equal(restored[pane],reading[pane]);
    for(const key of ['x','y','scale'])assert.ok(Math.abs(restored.camera[key]-reading.camera[key])<0.01,`restored camera ${key}`);
   }
-  if(mode==='locations')assert.equal(await page.getByRole('navigation',{name:'Location views'}).count(),0);
+  if(mode==='locations'){
+   await page.locator('#source-state').getByText('Ready',{exact:true}).waitFor({timeout:5000});
+   assert.equal(await page.getByRole('navigation',{name:'Location views'}).count(),0);
+  }
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   for(const width of [1440,360]){
    await page.setViewportSize({width,height:1000});await paint(page);

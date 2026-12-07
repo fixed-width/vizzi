@@ -30,7 +30,7 @@ try{
  const bubble=name=>page.locator(`[data-view][data-name="${name}"]`);
  const header=page.getByRole('navigation',{name:'View modes'});
  await page.goto(host.url+'/workspace');
- await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));
+ await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('retained');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();

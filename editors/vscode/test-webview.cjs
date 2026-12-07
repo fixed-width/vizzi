@@ -72,7 +72,7 @@ async function verifyWebview({port,report,editorCall=false}) {
     await frame.locator('header[data-app-view="source"]').waitFor();
     await frame.getByRole('link',{name:'Call workspace',exact:true}).click();
   }
-  await frame.waitForFunction(()=>document.querySelector('#visual-source-status')?.textContent.includes('ready'));
+  await frame.waitForFunction(()=>document.querySelector('#visual-source-status')?.textContent === 'Ready');
   if(!workspace.editorCall) {
     await frame.getByRole('button',{name:'Add bubble',exact:true}).click();
     await frame.getByLabel('Find a function',{exact:true}).fill(callerName);
