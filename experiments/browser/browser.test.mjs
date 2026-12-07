@@ -735,12 +735,11 @@ test("C/C++ definitions and explicitly assigned headers share source selection a
     await page.getByText("Accessible file list",{exact:true}).click();
     await page.getByRole("button", { name: "include/sample.c", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/sample.c");
-    assert.ok((await page.locator("#coverage").textContent()).includes("c: syntax parsed"));
+    assert.equal(await page.locator("#coverage").textContent(), "c: syntax parsed · by .c extension");
     assert.ok((await page.locator("#outline").textContent()).includes("sum"));
     await page.getByRole("button", { name: "include/assigned/defs.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/assigned/defs.h");
-    assert.ok((await page.locator("#coverage").textContent()).includes("assigned for include/assigned"));
-    assert.ok((await page.locator("#coverage").textContent()).includes("configuration unknown"));
+    assert.equal(await page.locator("#coverage").textContent(), "cpp: syntax parsed · assigned for include/assigned");
     await page.getByRole("button", { name: /^Reveal (?:function|method) read starting at Line/ }).click();
     const snapshot = await page.locator("#snapshot").getAttribute("title");
     await writeFile(join(input.root, "include/assigned/defs.h"), "// shifted\nclass Definition { public: int read() { return 1; } };");

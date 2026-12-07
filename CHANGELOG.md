@@ -6,6 +6,10 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Changed
+
+- Show just the parse status and language assignment for analyzed files in the Source browser.
+
 ## 0.4.0 - 2026-12-06
 
 ### Added

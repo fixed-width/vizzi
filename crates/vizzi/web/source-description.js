@@ -1,5 +1,5 @@
 export function describeSource(source) {
-  if (!source) return { coverage: "Read-only · no source selected", diagnostics: [] };
+  if (!source) return { coverage: "No source selected", diagnostics: [] };
   const { classification, outlines, encoding } = source;
   const diagnostics = outlines.flatMap(outline => outline.diagnostics);
   const provenance = classification.provenance;
@@ -16,7 +16,8 @@ export function describeSource(source) {
     const explanation = explanations[classification.reason];
     if (explanation) diagnostics.push(explanation);
   } else {
-    coverage = `Read-only · ${outlines.map(outline => `${outline.context.language}: ${outline.coverage === "syntax" ? "syntax parsed" : outline.coverage === "partial" ? "partial syntax" : outline.coverage === "deferred" ? "analysis deferred" : "analysis unavailable"}`).join(" · ")} · raw syntax · configuration unknown · ${evidence}`;
+    const statuses = outlines.map(outline => `${outline.context.language}: ${outline.coverage === "syntax" ? "syntax parsed" : outline.coverage === "partial" ? "partial syntax" : outline.coverage === "deferred" ? "analysis deferred" : "analysis unavailable"}`);
+    coverage = [...statuses, evidence].join(" · ");
   }
   if (encoding === "unsupported" && !diagnostics.some(text => text.includes("UTF-8"))) diagnostics.push("Source is not UTF-8; text preview is unavailable");
   return { coverage, diagnostics };
