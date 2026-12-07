@@ -40,6 +40,7 @@ test("opening a map tile keeps the cursor steady and fetches only the first sour
     assert.equal(pressedCursor, hoverCursor);
     await page.locator("#source .code-line").filter({ hasText: "fn beta() {}" }).waitFor();
     assert.equal(await page.locator("#file-title").textContent(), "src/b.rs");
+    assert.equal(await page.locator("#coverage").textContent(), "Rust: syntax parsed · by .rs extension");
     assert.match(await page.locator("#outline").textContent(), /beta/);
     assert.deepEqual(requests.slice(start).filter(path => path !== "/api/structure"), ["/api/inspection"]);
     assert.deepEqual(session.errors, []);
@@ -458,7 +459,7 @@ test("a large repository exposes every directory, file page and local landmark",
     assert.equal(await landmarks.getByRole("button", { name: "Cargo.toml", exact: true }).count(), 0);
     await page.locator("#map-landmarks").getByRole("button", { name: "README.md" }).click({ timeout: 5000 });
     await page.locator("#source .syntax-keyword").getByText("# Project orientation", { exact: true }).waitFor();
-    assert.match(await page.locator("#coverage").textContent(), /Source only · README/);
+    assert.equal(await page.locator("#coverage").textContent(), "Markdown: source only · README");
     const late = page.getByRole("button", { name: "Open directory z-late, 5 files", exact: true });
     await late.focus();
     await page.keyboard.press("Enter");
@@ -686,7 +687,7 @@ test("source-only headers expose reasons, encoding, and pinned metadata without 
     await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "include/shared.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/shared.h");
-    assert.ok((await page.locator("#coverage").textContent()).includes("Source only"));
+    assert.equal(await page.locator("#coverage").textContent(), "C/C++: source only · by .h extension");
     assert.ok((await page.locator("#diagnostics").textContent()).includes("language is unassigned"));
     assert.ok((await page.locator("#source").textContent()).includes("struct Header;"));
     assert.equal(await page.locator("#outline button[data-declaration]").count(), 0);
@@ -713,6 +714,7 @@ test("source-only headers expose reasons, encoding, and pinned metadata without 
     assert.deepEqual(old.classification, view.source.classification); assert.equal(old.policy, view.policy);
     await page.getByRole("button", { name: "include/device.cuh", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/device.cuh");
+    assert.equal(await page.locator("#coverage").textContent(), "CUDA: source only · by .cuh extension");
     assert.ok((await page.locator("#diagnostics").textContent()).includes("CUDA"));
     await page.getByRole("button", { name: "include/encoding.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/encoding.h");
@@ -720,7 +722,7 @@ test("source-only headers expose reasons, encoding, and pinned metadata without 
     assert.ok((await page.locator("#diagnostics").textContent()).includes("language is unassigned"));
     await page.getByRole("button", { name: "include/example.c++", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/example.c++");
-    assert.ok((await page.locator("#coverage").textContent()).includes("cpp"));
+    assert.equal(await page.locator("#coverage").textContent(), "C++: syntax parsed · by .c++ extension");
     assert.ok((await page.locator("#outline").textContent()).includes("Example"));
     assert.deepEqual(session.errors, []);
   } finally { await session.close(); }
@@ -733,11 +735,11 @@ test("C/C++ definitions and explicitly assigned headers share source selection a
     await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "include/sample.c", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/sample.c");
-    assert.equal(await page.locator("#coverage").textContent(), "c: syntax parsed · by .c extension");
+    assert.equal(await page.locator("#coverage").textContent(), "C: syntax parsed · by .c extension");
     assert.ok((await page.locator("#outline").textContent()).includes("sum"));
     await page.getByRole("button", { name: "include/assigned/defs.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/assigned/defs.h");
-    assert.equal(await page.locator("#coverage").textContent(), "cpp: syntax parsed · assigned for include/assigned");
+    assert.equal(await page.locator("#coverage").textContent(), "C++: syntax parsed · assigned for include/assigned");
     await page.getByRole("button", { name: /^Reveal (?:function|method) read starting at Line/ }).click();
     const snapshot = await page.locator("#snapshot").getAttribute("title");
     await writeFile(join(input.root, "include/assigned/defs.h"), "// shifted\nclass Definition { public: int read() { return 1; } };");
@@ -755,7 +757,7 @@ test("Python source and outline share selection and update through native notifi
     await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "src/z.py", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "src/z.py");
-    assert.ok((await page.locator("#coverage").textContent()).includes("python"));
+    assert.equal(await page.locator("#coverage").textContent(), "Python: syntax parsed · by .py extension");
     assert.ok((await page.locator("#counts").textContent()).includes("files"));
     await page.getByRole("button", { name: /^Reveal (?:function|method) read starting at Line/ }).click();
     const selected = await page.locator('#outline [aria-current="true"]').textContent();
@@ -984,7 +986,7 @@ test("JavaScript and TypeScript outlines and written calls work in the captured 
     await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "view.tsx", exact: true }).click();
     await page.locator("#outline button[data-declaration]").filter({ hasText: "renderCard" }).waitFor();
-    assert.match(await page.locator("#coverage").textContent(), /tsx: syntax parsed/);
+    assert.equal(await page.locator("#coverage").textContent(), "TSX: syntax parsed · by .tsx extension");
     assert.equal(await page.locator("#source .syntax-attribute").textContent(), "title");
     assert.match(await page.locator("#counts").textContent(), /5 files/);
 
@@ -1047,7 +1049,7 @@ test("Java source outlines and call trails work without a language server", asyn
     await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "Caller.java", exact: true }).click();
     await page.locator("#outline button[data-declaration]").filter({ hasText: "run" }).waitFor();
-    assert.match(await page.locator("#coverage").textContent(), /java: syntax parsed/);
+    assert.equal(await page.locator("#coverage").textContent(), "Java: syntax parsed · by .java extension");
     assert.match(await page.locator("#source .syntax-keyword").first().textContent(), /class/);
 
     await page.goto(live.url+"/workspace");

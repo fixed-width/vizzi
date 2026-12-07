@@ -13,6 +13,7 @@ remains in Git and the project documentation.
 - Clarify the Source browser’s count of files inside collapsed groups.
 - Rename the Source browser’s file list to **Files**.
 - Use **Ready** for source availability in Source browser, Call workspace, and Saved locations.
+- Start Source browser analysis and source-only labels with the proper language or format name.
 
 ## 0.4.0 - 2026-12-06
 
