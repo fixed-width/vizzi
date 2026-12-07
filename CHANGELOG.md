@@ -10,7 +10,7 @@ remains in Git and the project documentation.
 
 - Show just the parse status and language assignment for analyzed files in the Source browser.
 - Remove the empty-outline label and map selection hint from the Source browser.
-- Clarify the Source browser’s count of files inside collapsed groups.
+- Clarify Source browser file-count labels for focused directories and collapsed groups.
 - Rename the Source browser’s file list to **Files**.
 - Use **Ready** for source availability in Source browser, Call workspace, and Saved locations.
 - Start Source browser analysis and source-only labels with the proper language or format name.
