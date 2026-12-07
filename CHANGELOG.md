@@ -10,6 +10,7 @@ remains in Git and the project documentation.
 
 - Show just the parse status and language assignment for analyzed files in the Source browser.
 - Remove the empty-outline label and map selection hint from the Source browser.
+- Clarify the Source browser’s count of files inside collapsed groups.
 
 ## 0.4.0 - 2026-12-06
 

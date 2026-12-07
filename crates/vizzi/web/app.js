@@ -170,7 +170,7 @@ function renderCounts(){
   const page=view.browse;
   const count=page?fileCount(page.files,page.files,view.total):fileCount(view.files.length,view.matching,view.total);
   element("counts").textContent=count+(!page && scene?.focus!=="."?` · ${scene?.files.length ?? 0} drawn here`:"")+
-    (scene?.hiddenFiles?` · ${scene.hiddenFiles} inside groups`:"")+(view.deferred?` · ${view.deferred} awaiting analysis`:"");
+    (scene?.hiddenFiles?` · ${scene.hiddenFiles} inside collapsed groups`:"")+(view.deferred?` · ${view.deferred} awaiting analysis`:"");
 }
 function saveMap(){if(view?.matches)return;try{const value=JSON.stringify(mapModel.preferences());if(new TextEncoder().encode(value).length>65536)throw new Error("layout size");localStorage.setItem(`vizzi.map.v1.${mapWorkspace}`,value);messages["map-notice"].show(null);}catch{messages["map-notice"].show("Map preferences could not be saved. The current layout is kept until reload.");}}
 element("reset-map").addEventListener("click",()=>{if(!mapModel)return;if(view.browse){openDirectory(".");return;}mapModel.reset();refreshScene();saveMap();fit(true);});
