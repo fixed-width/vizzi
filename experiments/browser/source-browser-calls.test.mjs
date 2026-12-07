@@ -40,7 +40,7 @@ try{
 
  async function browseCode(file='lib.rs'){
   await header.getByRole('link',{name:'Source browser',exact:true}).click();
-  await page.getByText('Accessible file list',{exact:true}).click();
+  await page.locator('summary').filter({hasText:/^Files$/}).click();
   await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:file,exact:true}).click();
   await page.waitForFunction(file=>document.querySelector('#navigation').getAttribute('aria-busy')==='false'&&document.querySelector('#file-title').textContent===file,file);
   await page.locator('#source .source-text').first().waitFor();

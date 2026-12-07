@@ -143,7 +143,7 @@ try {
 
  await test('clearing a restored search keeps the browsing map revealed before search',()=>withSource(async (page,selectView,ready)=>{
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).click();
-  await page.getByText('Accessible file list',{exact:true}).click();
+  await page.locator('summary').filter({hasText:/^Files$/}).click();
   await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/reader.rs',exact:true}).click();
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).waitFor();
   const search=page.getByRole('searchbox',{name:'Find source'});

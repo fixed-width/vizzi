@@ -26,7 +26,7 @@ directory card on the map or a directory name in the list to see what's inside. 
 directory shows its total captured file count. Use the breadcrumbs to return to a parent directory.
 
 Use **Next page** and **Previous page** to see more entries in a large directory.
-The expandable **Accessible file list** shows the files on the same page as the map.
+Expand **Files** to see the files on the same page as the map.
 
 Select file types in the map legend to show files of any selected type. Select a type
 again to remove it from the filter. Directory counts reflect the matching files.
