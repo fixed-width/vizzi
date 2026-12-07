@@ -44,7 +44,6 @@ const outline = element("outline"), outlinePane = outline.closest(".outline");
 const sourceLayout = outlinePane.parentElement;
 installSplitter(sourceLayout,{key:"explore-outline",label:"Declarations and source widths",initial:.3,minBefore:100,minAfter:200});
 const outlineDivider = sourceLayout.querySelector(".splitter");
-const outlineStatus = element("outline-status");
 outlinePane.hidden = true;
 const source = element("source"), space = element("source-space");
 const callMenu = createCallMenu(element("call-action-menu"));
@@ -408,8 +407,6 @@ const controller = createController({
     messages.coverage.show(coverage,next.source?.id);
     messages.diagnostics.show(diagnostics.join(". "),next.source?.version);
     const hideOutline = !next.source?.summary.declarations;
-    const outlineMessage = next.source && hideOutline ? "No declarations extracted" : "";
-    if (outlineStatus.textContent !== outlineMessage) outlineStatus.textContent = outlineMessage;
     const focused = document.activeElement;
     if (hideOutline && (outlinePane.contains(focused) || focused === outlineDivider)) {
       source.focus({ preventScroll: true });

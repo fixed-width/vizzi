@@ -12,8 +12,8 @@ the Command Palette. Unsaved buffers are never saved automatically; save the fil
 ## Select a file and read its structure
 
 Select a file in the repository map to read its source. The **Declarations** pane
-appears when Vizzi finds declarations in that file. Otherwise, the inspector shows
-**No declarations extracted** and gives the source the full width.
+appears when Vizzi finds declarations in that file. When Vizzi extracts zero declarations,
+the source fills the inspector.
 The legend below the map identifies file colors. An outline marks the selected file,
 and corner marks show syntax recovery and deferred or unavailable analysis.
 Selecting a declaration reveals its lines; kind badges distinguish types, functions and

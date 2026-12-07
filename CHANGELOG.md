@@ -9,6 +9,7 @@ remains in Git and the project documentation.
 ### Changed
 
 - Show just the parse status and language assignment for analyzed files in the Source browser.
+- Remove the empty-outline label from the Source browser.
 
 ## 0.4.0 - 2026-12-06
 
