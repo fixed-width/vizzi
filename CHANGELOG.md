@@ -12,6 +12,7 @@ remains in Git and the project documentation.
 - Remove the empty-outline label and map selection hint from the Source browser.
 - Clarify the Source browser’s count of files inside collapsed groups.
 - Rename the Source browser’s file list to **Files**.
+- Shorten the Source browser’s ready status to **Ready**.
 
 ## 0.4.0 - 2026-12-06
 
