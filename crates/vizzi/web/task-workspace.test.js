@@ -3,6 +3,46 @@ import assert from 'node:assert/strict';
 import {TaskWorkspace} from './task-workspace.js';
 const token=n=>n.toString(16).padStart(64,'0');
 const symbol=n=>({id:token(n),name:'fn'+n,kind:'function',parents:[],source:{file:token(90),version:token(91),context:token(92),path:'lib.rs',line:n,end_line:n+1}});
+test('a fitted task keeps framing through layout edits and refits on a changed viewport',()=>{
+ const model=new TaskWorkspace(token(1));
+ const item=model.openRoot(symbol(2),'lib.rs');
+ model.fit(2000,2000);
+ const camera={...model.camera};
+ model.reveal([item],2000,2000);
+ model.move(item,1000,1000);
+ assert.deepEqual(model.camera,camera);
+ const restored=TaskWorkspace.restore(model.serialize(),token(1));
+ assert.equal(restored.refit(2000,2000),false);
+ assert.deepEqual(restored.camera,camera);
+ assert.equal(restored.refit(1000,2000),true);
+ assert.ok(restored.camera.scale<camera.scale);
+ assert.ok((restored.view(item).y-restored.camera.y)*restored.camera.scale>0);
+ assert.equal(restored.refit(1000,1200),true);
+ assert.equal(restored.refit(0,2000),false);
+ restored.move(item,1800,1000);
+ restored.reveal([item],1000,2000);
+ assert.equal(restored.refit(1000,1000),false);
+});
+test('fit includes the expanded group header and fits the card once the group is collapsed',()=>{
+ const model=new TaskWorkspace(token(1));
+ const item=model.openRoot(symbol(2),'lib.rs');
+ model.move(item,1000,2000);
+ const group=model.saveGroup(null,'Reading trail',[item]);
+ model.fit(1200,500);
+ const frame=model.groupBounds(group);
+ assert.ok((frame.y-model.camera.y)*model.camera.scale>=15);
+ assert.ok((frame.y+frame.h-model.camera.y)*model.camera.scale<500);
+ const expandedScale=model.camera.scale;
+ model.collapseGroup(group,true);
+ model.fit(1200,500);
+ assert.ok(model.camera.scale>expandedScale);
+ model.closeGroup(group);
+ const camera={...model.camera};
+ assert.equal(model.refit(1500,500),false);
+ assert.deepEqual(model.camera,camera);
+ model.fit(1500,500);
+ assert.deepEqual(model.camera,{x:0,y:0,scale:1});
+});
 test('eight distinct task groups are allowed and later additions leave them intact',()=>{
  const model=new TaskWorkspace(token(1));
  for(let n=0;n<8;n++){const a=model.openRoot(symbol(n+2),'lib.rs');const g=model.saveGroup(null,'Group '+n,[a]);assert.equal(model.group(g).title,'Group '+n);}

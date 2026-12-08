@@ -19,7 +19,7 @@ test("opening a map tile keeps the cursor steady and fetches only the first sour
   const session = await openWorkspace(chromium, host);
   try {
     const { page, requests } = session;
-    await page.getByRole("button", { name: "Fit map", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
     await paint(page);
     const position = await page.evaluate(() => {
       const { rect } = vizziMetrics.scene.files.find(file => file.path === "src/b.rs");
@@ -218,7 +218,7 @@ test("map tiles retain their language fills through selection, recovery and them
     await partial.click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "src/partial.rs");
     assert.equal(await partial.getAttribute("aria-description"), "Rust · Syntax with recovery");
-    await page.getByRole("button", { name: "Fit map", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
     await paint(page);
     const light = await tileColors();
     assert.equal(light["src/b.rs"].fill, await swatch("Rust"));
@@ -264,7 +264,7 @@ test("a fitted dense map shows analysis on tiles under twelve pixels", async () 
     session = await openWorkspace(chromium, localHost, { width: 980, height: 720 });
     const { page } = session;
     assert.equal(await page.locator("#file-title").textContent(), "a-recovery.rs");
-    await page.getByRole("button", { name: "Fit map", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
     await paint(page);
     const tiles = await page.evaluate(() => {
       const { scene, lastFrame: { camera } } = vizziMetrics;
@@ -857,7 +857,7 @@ test("map picking remains linked to source after zoom and keyboard pan", async (
     await page.mouse.move(point.x + 1, point.y);
     await page.waitForFunction(() => !document.getElementById("tooltip").hidden);
     assert.ok((await page.locator("#tooltip").textContent()).includes("src/b.rs"));
-    await page.getByRole("button", { name: "Fit map", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
     await paint(page);
     const frame = await page.evaluate(() => window.vizziMetrics.lastFrame);
     assert.equal(frame.visibleFiles, view.files.length);
@@ -1256,7 +1256,7 @@ test("Java source outlines and call trails work without a language server", asyn
     const link = page.locator('#workspace-links [data-kind="candidate"]');
     await link.waitFor({ state: "attached" });
     assert.match(await link.getAttribute("aria-label"), /→ Counter::finish/);
-    await page.getByRole("button", { name: "Fit workspace", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
     await finish.locator(".fragment-header").hover();
     await paint(page);
     assert.deepEqual(await run.locator(".is-linked-call").evaluateAll(lines => lines.map(line => line.dataset.line)), ["4", "5", "6"]);
@@ -1402,7 +1402,7 @@ test("C# project loading asks on demand and remembers workspace permission", { s
     await stack.getByRole("status").filter({ hasText: "Name-based candidates" }).waitFor();
     assert.equal(await status(), "undecided");
 
-    await page.getByRole("button", { name: "Fit workspace", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
     await caller.getByRole("button", { name: "Actions for Run bubble", exact: true }).click();
     await page.getByRole("menuitem", { name: "Find references", exact: true }).click();
     const lookup = page.waitForResponse(response => new URL(response.url()).pathname === "/api/references");

@@ -53,6 +53,11 @@ export class TaskWorkspace extends Workspace {
   return items;
  }
 
+ fitItems() {
+  const frames = this.groups.filter(group => !group.collapsed).map(group => this.groupBounds(group.id));
+  return [...this.visibleItems(), ...frames];
+ }
+
  place(x, y, w, h) {
   for (const item of this.visibleItems().toSorted((a, b) => a.y - b.y)) {
    if (x < item.x + item.w + 24 && item.x < x + w + 24 && y < item.y + height(item) + 24 && item.y < y + h + 24) {
@@ -211,18 +216,6 @@ export class TaskWorkspace extends Workspace {
    if (group) group.collapsed = false;
   }
   super.reveal(ids, width, viewportHeight);
- }
-
- fit(width, viewportHeight) {
-  const items = this.visibleItems();
-  if (!items.length) { super.fit(width, viewportHeight); return; }
-  require(Number.isFinite(width) && width > 0 && width <= 100000 && Number.isFinite(viewportHeight) && viewportHeight > 0 && viewportHeight <= 100000, 'Invalid viewport');
-  const x = Math.min(...items.map(item => item.x));
-  const y = Math.min(...items.map(item => item.y));
-  const right = Math.max(...items.map(item => item.x + item.w));
-  const bottom = Math.max(...items.map(item => item.y + height(item)));
-  const scale = Math.max(.02, Math.min(1, (width - 64) / (right - x), (viewportHeight - 64) / (bottom - y)));
-  this.camera = {x: (x + right) / 2 - width / (2 * scale), y: (y + bottom) / 2 - viewportHeight / (2 * scale), scale};
  }
 
  serialize() {

@@ -52,7 +52,7 @@ try{
  const srcCollapsed=()=>page.getByRole('button',{name:'Expand directory src',exact:true}).count();
  const focus=()=>page.evaluate(()=>vizziMetrics.scene.focus);
  const tiles=()=>page.evaluate(()=>vizziMetrics.scene.files.map(file=>file.path).sort());
- await page.getByRole('button',{name:'Fit map',exact:true}).click();
+ await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
  await clickHeader('src (3)','arrow');
  assert.equal(await srcCollapsed(),1);
  assert.equal(await focus(),'.');

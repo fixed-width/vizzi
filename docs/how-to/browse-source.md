@@ -32,9 +32,13 @@ Select file types in the map legend to show files of any selected type. Select a
 again to remove it from the filter. Directory counts reflect the matching files.
 
 Over the map, scroll vertically or pinch to zoom toward the pointer. Drag the background
-or hold Alt (Option on macOS) while scrolling to pan. **Fit map** resets the framing.
+or hold Alt (Option on macOS) while scrolling to pan. Use **Zoom to fit**, the framed
+rectangle icon above the minimap, to show the current map page with its active filters.
+Press **Home** while the map has focus to do the same with the keyboard.
 Use the small overview navigator to jump to a different region. Arrow keys move a
 focused map or navigator.
+In a compact pane, Browse can hide the navigator to make room for a readable map.
+Panning, zooming, or choosing **Zoom to fit** brings it back.
 
 On the nested map, click a directory name to focus it, just as you can in **Directories**.
 Click the arrow beside the name to collapse or expand the group. Drag rows or map headers,

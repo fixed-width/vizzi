@@ -1,10 +1,36 @@
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
-export function fitCamera(worldWidth,worldHeight,width,height,readable=false) {
-  const scale=clamp(Math.min(Math.max(1,width-36)/Math.max(1,worldWidth),Math.max(1,height-44)/Math.max(1,worldHeight)),readable ? .55 : .001,1.5);
+export const MIN_SCALE = .001, MAX_SCALE = 4;
+export const READABLE_MAP_MIN_SCALE = .55;
+export const clampScale = scale => clamp(scale, MIN_SCALE, MAX_SCALE);
+
+export function fitContent(bounds, {width, height}, obstruction, maximumScale = MAX_SCALE) {
+  const regions = obstruction ? [
+    {width, height: obstruction.top},
+    {width: obstruction.left, height},
+  ] : [{width, height}];
+  let best = {scale: 0};
+  for (const region of regions) {
+    const marginX = Math.min(16, region.width / 4);
+    const marginY = Math.min(16, region.height / 4);
+    const scale = Math.min((region.width - 2 * marginX) / bounds.width,
+      (region.height - 2 * marginY) / bounds.height);
+    if (scale > best.scale) best = {...region, marginX, marginY, scale};
+  }
+  const scale = clamp(best.scale, MIN_SCALE, maximumScale);
+  const halfWidth = bounds.width * scale / 2, halfHeight = bounds.height * scale / 2;
+  const x = best.scale < MIN_SCALE ? width / 2 :
+    Math.min(width / 2, best.width - best.marginX - halfWidth);
+  const y = best.scale < MIN_SCALE ? height / 2 :
+    Math.min(height / 2, best.height - best.marginY - halfHeight);
+  return {x: x - bounds.x * scale - halfWidth, y: y - bounds.y * scale - halfHeight, scale};
+}
+
+export function readableMapCamera(worldWidth,worldHeight,width,height) {
+  const scale=clamp(Math.min(Math.max(1,width-36)/Math.max(1,worldWidth),Math.max(1,height-44)/Math.max(1,worldHeight)),READABLE_MAP_MIN_SCALE,1.5);
   return {x:Math.max(18,(width-worldWidth*scale)/2),y:Math.max(22,(height-worldHeight*scale)/2),scale};
 }
 export function zoomCamera(camera,point,factor) {
-  const scale=clamp(camera.scale*factor,.001,4);
+  const scale=clampScale(camera.scale*factor);
   return {x:point.x-(point.x-camera.x)*scale/camera.scale,y:point.y-(point.y-camera.y)*scale/camera.scale,scale};
 }
 export function jumpCamera(camera,world,width,height) {

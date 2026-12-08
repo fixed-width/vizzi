@@ -41,9 +41,9 @@ These links are written-name candidates; the lesson runs without a language serv
 
 ## 4. Open the C++ branch
 
-Choose **Fit workspace** to bring the current chain into view. Return to the
+Choose the **Zoom to fit** icon to bring the current chain into view. Return to the
 `process_sample` bubble and open its `apply_gain` call. The fourth bubble
-shows the multiplication in `processor.cpp`. Choose **Fit workspace** to bring all four
+shows the multiplication in `processor.cpp`. Choose **Zoom to fit** to bring all four
 bubbles into view.
 
 Follow an input of `1.5` through the source: `clamp_sample` limits it to `1.0`,
@@ -57,11 +57,12 @@ Ctrl-click follows a call directly; Cmd-click provides the same shortcut on macO
 ## 5. Arrange the task
 
 Drag bubble headers to move them. Choose **↕ Fit height** to fit a bubble to its loaded
-code, and drag the background to pan. **Fit workspace** brings the chain and branch
+code, and drag the background to pan. **Zoom to fit** brings the chain and branch
 back into view.
 
 Open **Workspace → Groups**. Name the group `Signal path`, select all four bubbles,
-and choose **Save group**. Collapse and expand the group; the bubbles keep their positions.
+and choose **Save group**. Use **Zoom to fit** to show the group header. Collapse and expand
+the group to see that its bubbles keep their positions.
 
 ## 6. Leave and return
 

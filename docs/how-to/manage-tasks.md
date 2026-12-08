@@ -20,8 +20,9 @@ display wrapping. Source locations and copied text retain their original meaning
 ## Recover offscreen context
 
 Over the map, scroll vertically or pinch to zoom toward the pointer. Drag the background
-or hold Alt (Option on macOS) while scrolling to pan. Use **+** and **−** to change zoom
-from the toolbar or **Fit workspace** to show the working set. Select a box in the
+or hold Alt (Option on macOS) while scrolling to pan. Use **+** and **−** above the minimap
+to change zoom. Select the framed rectangle icon, **Zoom to fit**, to show the working set.
+Press **Home** while the canvas has focus to do the same with the keyboard. Select a box in the
 bottom-right overview to return to that bubble. Hover over a box for its name and location.
 
 Scroll inside source panes or caller/reference stacks to read their contents.

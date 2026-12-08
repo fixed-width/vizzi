@@ -19,7 +19,7 @@ and stale-call meaning; old or uncertain links remain visually distinct. Minimap
 name the qualified function and source path/line through a tooltip and accessible label.
 
 Opening or returning to a bubble pans only as needed, preserving the reader's zoom.
-Fit workspace and zoom controls are explicit scale changes. When caller and destination
+Zoom to fit and zoom controls are explicit scale changes. When caller and destination
 cannot both fit at the current scale, reveal the destination without changing scale.
 
 Separate **Fit height** and **Fit width** actions grow or shrink a bubble to fit its currently
@@ -97,7 +97,16 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   the device supplies them. A purely horizontal scroll without the modifier leaves the
   camera steady. Code and results panes handle their own scrolling. The overview
   provides direct navigation. Opening a destination reveals it with its parent where
-  viewport size allows. Overview and fit controls recover earlier offscreen context.
+  viewport size allows. Both views place the same zoom control above the lower-right
+  overview, with the framed rectangle icon for Zoom to fit, a zoom percentage, and
+  zoom buttons that multiply or divide by 1.2 around the canvas center. Home runs
+  Zoom to fit when the canvas has keyboard focus. Fit frames the current map page or
+  task, including offscreen items, group frames and collapsed summaries, within the
+  unobstructed viewport. Fit and manual zoom share a 0.1%–400% range. Content that
+  overflows at 0.1% is centred at that scale. An empty canvas disables Fit.
+  A fitted map or task refits after a viewport resize, including when restored at a
+  different size. Pan, zoom, or navigation that moves the camera ends the fitted state.
+  Layout edits preserve the camera position and take effect on the next fit or resize.
   Avoid non-user-triggered animation and global force layouts.
 - A local visual-workspace document preserves geometry, camera, reading state and source
   bindings separately from source facts and the existing investigation. Refresh restores

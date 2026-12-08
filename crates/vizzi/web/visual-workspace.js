@@ -7,6 +7,7 @@ import {installModuleOutlines} from '/module-outlines.js';
 import {installLinkHighlights} from '/linked-hover.js';
 import {BUBBLE_SIZE} from '/layout-growth.js';
 import {installCameraGestures} from '/camera.js';
+import {installZoomControls} from '/zoom-controls.js';
 import {worldPoint,frozenSource,frozenLabel} from '/visual-model.js';
 import {TaskWorkspace as Workspace} from '/task-workspace.js';
 import {installTaskControls,installTaskGroups} from '/workspace-tasks.js';
@@ -669,10 +670,15 @@ function flushSave(){clearTimeout(saveTimer);if(model&&taskControls)taskControls
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,120);}
 window.addEventListener('pagehide',flushSave);
 function size(){const r=el('workspace-canvas').getBoundingClientRect();return{w:r.width,h:r.height};}
+function fitViewport(){
+ el('workspace-overview').hidden=!model.items().length;
+ const {w,h}=size();
+ return [w,h,zoomControls.obstruction()];
+}
 function focus(ids){const s=size();model.reveal(ids,s.w,s.h);geometry();save();}
 function overview(){
  const root=el('overview-map');root.replaceChildren();if(!model)return;
- const items=model.visibleItems();if(!items.length)return;
+ const items=model.visibleItems();el('workspace-overview').hidden=!items.length;if(!items.length)return;
  const x=Math.min(...items.map(v=>v.x))-40,y=Math.min(...items.map(v=>v.y))-40,right=Math.max(...items.map(v=>v.x+v.w))+40,bottom=Math.max(...items.map(v=>v.y+(v.collapsed?54:v.h)))+40;
  root.setAttribute('viewBox',`${x} ${y} ${right-x} ${bottom-y}`);
  for(const v of items){
@@ -697,9 +703,9 @@ function links(){
  }
 }
 function geometry(){
- if(!model)return;for(const[id,r]of mounted)if(!model.views.some(v=>v.id===id)){r.controller.abort();r.historyController?.abort();r.sourcePane.dispose();r.element.remove();mounted.delete(id);}const c=model.camera;el('workspace-world').style.transform=`translate(${-c.x*c.scale}px,${-c.y*c.scale}px) scale(${c.scale})`;el('visual-zoom').textContent=Math.round(c.scale*100)+'%';el('visual-empty').hidden=model.items().length>0;el('visual-stale').hidden=!model.views.some(v=>v.state==='unresolved'&&!mounted.get(v.id)?.liveReturn);
+ if(!model)return;for(const[id,r]of mounted)if(!model.views.some(v=>v.id===id)){r.controller.abort();r.historyController?.abort();r.sourcePane.dispose();r.element.remove();mounted.delete(id);}const c=model.camera;el('workspace-world').style.transform=`translate(${-c.x*c.scale}px,${-c.y*c.scale}px) scale(${c.scale})`;const hasContent=model.items().length>0;zoomControls.update(c.scale,true,hasContent);el('visual-empty').hidden=hasContent;el('visual-stale').hidden=!model.views.some(v=>v.state==='unresolved'&&!mounted.get(v.id)?.liveReturn);
  for(const v of model.views){const r=mounted.get(v.id);if(!r)continue;r.element.hidden=!model.isVisible(v.id);Object.assign(r.element.style,{left:v.x+'px',top:v.y+'px',width:v.w+'px',height:(v.collapsed?54:v.h)+'px'});const membership=modulePresentation(v,model.views);r.element.classList.toggle('has-module',Boolean(membership));const moduleKey=JSON.stringify(membership);if(moduleKey!==r.moduleKey){r.moduleKey=moduleKey;r.moduleTag.hidden=!membership;if(membership){r.element.dataset.moduleId=membership.id;r.moduleTag.dataset.moduleId=membership.id;r.moduleTag.textContent=membership.label;r.moduleTag.title=membership.title;r.element.style.setProperty('--module-accent',`var(--module-${membership.colour})`);r.element.style.setProperty('--module-tint',`var(--module-tint-${membership.colour})`);}else{delete r.element.dataset.moduleId;delete r.moduleTag.dataset.moduleId;r.moduleTag.textContent='';r.element.style.removeProperty('--module-accent');r.element.style.removeProperty('--module-tint');}}r.body.hidden=v.collapsed;r.collapse.textContent=v.collapsed?'▾':'▴';r.collapse.setAttribute('aria-label',v.collapsed?'Expand bubble':'Collapse bubble');r.element.classList.toggle('is-selected',v.id===model.selected);r.element.classList.toggle('is-stale',!model.usable(v.id));r.prev.disabled=r.next.disabled=Boolean(r.historyLoading);r.callsButton.disabled=!model.navigable(v.id)||r.historyLoading;r.referenceActions.disabled=r.historyLoading||(!model.usable(v.id)&&!(!r.loading&&!returnPending(r)&&(canFindEarlier(v)||v.comparison&&canChooseRevision(v))));r.fitHeight.disabled=r.fitWidth.disabled=r.loading||!r.lines?.length||v.collapsed;inlineAvailability(r.code,v.id);r.keep.disabled=Boolean(v.symbol.origin)||!v.symbol.tracking||!model.usable(v.id)||r.historyLoading||!board||busy;r.keep.title=v.symbol.origin?'Dependency locations stay in this workspace.':'Save location';r.editor.disabled=dependencyEditorUnavailable(v.symbol.origin,editorJavaArchives)||!model.usable(v.id)||r.historyLoading||busy;historyControls(r,v);comparisonControls(r,v);updateFragmentStatus(r);restoreVisibleReading(r,v);}
- if(model.stale)callMenu.hide();links();overview();outlines.refresh();highlights.refresh();taskGroups.refresh();referenceStacks.refresh();
+ if(model.stale)callMenu.hide();links();overview();outlines.refresh();highlights.refresh();taskGroups.refresh();referenceStacks.refresh();positionDestinations();
 }
 function button(text,label,handler){const b=node('button',text);b.type='button';if(label)b.setAttribute('aria-label',label);b.onclick=()=>{try{handler();}catch(e){fail(e);}};return b;}
 function bindDrag(handle,id,resizing=false){handle.addEventListener('pointerdown',event=>{if(event.button!==0||(!resizing&&event.target.closest('button')))return;event.preventDefault();model.selected=id;const v=model.view(id),start={x:event.clientX,y:event.clientY,vx:v.x,vy:v.y,w:v.w,h:v.h,scale:model.camera.scale};handle.setPointerCapture(event.pointerId);
@@ -965,11 +971,24 @@ async function chooseCall(id,site,opener){
  highlightCall(id,choice.site);const target=directDestination(choice);if(target){follow(id,choice.site,target);return;}showDestinations(id,choice);
 }
 function highlightCall(id,site){const r=mounted.get(id);r.popup.hidden=true;for(const line of r.code.querySelectorAll('.is-call'))line.classList.remove('is-call');r.code.querySelector(`[data-line="${callLine(site)}"]`)?.classList.add('is-call');}
+function positionDestinations(){
+ const stack=el('destination-stack');
+ if(stack.hidden)return;
+ const caller=mounted.get(stack.dataset.caller)?.element;
+ if(!caller||caller.hidden){hideDestinations();return;}
+ const canvas=el('workspace-canvas').getBoundingClientRect(),bubble=caller.getBoundingClientRect();
+ const gap=12,maxLeft=canvas.width-stack.offsetWidth-gap,maxTop=canvas.height-stack.offsetHeight-gap;
+ const right=bubble.right-canvas.left+gap,left=bubble.left-canvas.left-gap-stack.offsetWidth;
+ const nextLeft=right<=maxLeft?right:left>=gap?left:maxLeft;
+ stack.style.left=Math.max(gap,Math.min(maxLeft,nextLeft))+'px';
+ stack.style.top=Math.max(gap,Math.min(maxTop,bubble.top-canvas.top))+'px';
+}
 function showDestinations(id,{site,note,semantic,captured}) {
- highlightCall(id,site);const candidates=site.candidates,stack=el('destination-stack'),v=model.view(id);
+ highlightCall(id,site);const candidates=site.candidates,stack=el('destination-stack');
  stack.replaceChildren(node('h2',site.spelling),node('p',candidates.length?`Choose among ${site.candidate_count} ${semantic?'definition locations':'terminal-name matches'}. ${candidates.length} captured destinations are shown.${note?' '+note:''}`:note||'No indexed destination. Dynamic or external calls remain unresolved.'));stack.append(button('Close choices',null,hideDestinations));
  if(captured?.browse)stack.append(button('Look in another file…',null,captured.browse));
- for(const candidate of candidates){const b=button([...candidate.parents,candidate.name].join('::'),null,()=>captured?captured.open(candidate):follow(id,site,candidate));b.dataset.candidate=candidate.id;b.dataset.path=candidate.source.path;b.append(node('small',`${candidate.origin?originLabel(candidate.origin)+' · ':''}${candidate.source.path}:${candidate.source.line}`));stack.append(b);}Object.assign(stack.style,{left:v.x+v.w+24+'px',top:v.y+'px'});stack.hidden=false;
+ for(const candidate of candidates){const b=button([...candidate.parents,candidate.name].join('::'),null,()=>captured?captured.open(candidate):follow(id,site,candidate));b.dataset.candidate=candidate.id;b.dataset.path=candidate.source.path;b.append(node('small',`${candidate.origin?originLabel(candidate.origin)+' · ':''}${candidate.source.path}:${candidate.source.line}`));stack.append(b);}
+ stack.dataset.caller=id;stack.hidden=false;positionDestinations();
 }
 function follow(parent,site,target){editorCalls.manual();try{const id=model.follow(parent,site,target);hideDestinations();const record=mounted.get(id);mount(id);if(target.origin&&record&&(record.element.classList.contains('is-stale')||!record.lines?.length)){void loadSource(id,model.view(id).reading.section);record.callsReady=false;void loadCalls(id,0);}focus([parent,id]);save();}catch(e){fail(e);}}
 async function keepLocation(id){
@@ -1008,6 +1027,7 @@ function replaceTask(next){
  editorCalls.manual();closeRevisionPicker();closeLineagePicker();closeCrossFilePicker();callMenu.hide();hideDestinations();clearTimeout(livePendingTimer);
  for(const r of mounted.values()){r.controller.abort();r.historyController?.abort();r.sourcePane.dispose();r.element.remove();}
  mounted.clear();referenceStacks.reset();jobs=Promise.resolve();model=next;
+ model.refit(...fitViewport());
  for(const v of model.views)mount(v.id);
  geometry();live.changed(currentSnapshot,true);save();
 }
@@ -1019,6 +1039,7 @@ function receive(status){
  if(changed)void updateJavaProject(currentSnapshot);
  if(!model){
   try{model=taskControls.load(status.name??'source',currentSnapshot);}catch(e){model=new Workspace(currentSnapshot);fail(e);}
+  model.refit(...fitViewport());
   for(const v of model.views)mount(v.id);geometry();save();
   if(new URLSearchParams(location.search).get('demo')==='minitosis'&&!model.items().length&&!demoOpened){demoOpened=true;void openMinitosis();}
  }else{model.markSnapshot(currentSnapshot);geometry();}
@@ -1073,9 +1094,19 @@ async function openMinitosis(){try{if(!model||model.stale)throw new Error('Wait 
 const openDialog=()=>{editorCalls.manual();el('fragment-dialog').showModal();el('fragment-search').focus();};el('add-fragment').onclick=openDialog;el('empty-add').onclick=openDialog;el('close-fragment-dialog').onclick=()=>el('fragment-dialog').close();el('fragment-form').onsubmit=e=>{e.preventDefault();void findFragments();};el('more-fragment-results').onclick=()=>void findFragments(Number(el('more-fragment-results').dataset.offset));
 el('fragment-form').addEventListener('input',resetFragmentResults);
 el('fragment-dialog').addEventListener('close',resetFragmentResults);
-el('fit-workspace').onclick=()=>{if(!model)return;const s=size();model.fit(s.w,s.h);geometry();save();};for(const[id,factor]of[['zoom-in',1.2],['zoom-out',1/1.2]])el(id).onclick=()=>{if(!model)return;const s=size();model.zoomAt(model.camera.scale*factor,{x:s.w/2,y:s.h/2});geometry();save();};
 const canvas = el('workspace-canvas');
-const overWorkspaceBackground = target => model && !target.closest('.fragment,.reference-stack,.task-group-header,#destination-stack,#workspace-overview,#visual-empty,[data-link-id]');
+const zoomControls=installZoomControls(canvas,el('workspace-overview').parentElement,{
+ fit(){
+  const viewport=fitViewport();
+  if(viewport[0]<1||viewport[1]<1)return;
+  model.fit(...viewport);geometry();save();
+ },
+ zoom(factor){
+  const {w,h}=size();
+  model.zoomAt(model.camera.scale*factor,{x:w/2,y:h/2});geometry();save();
+ },
+});
+const overWorkspaceBackground = target => model && !target.closest('.fragment,.reference-stack,.task-group-header,#destination-stack,.map-navigation,#visual-empty,[data-link-id]');
 let stopBackgroundDrag;
 canvas.addEventListener('pointerdown', event => {
  if (event.button !== 0 || stopBackgroundDrag || !overWorkspaceBackground(event.target)) return;
@@ -1104,14 +1135,18 @@ canvas.addEventListener('pointerdown', event => {
 });
 canvas.addEventListener('wheel', () => callMenu.hide(), { passive: true });
 installCameraGestures(canvas, {
- accepts: target => model && !target.closest('.code-pane,.reference-body,.calls-popover,#destination-stack,#workspace-overview'),
+ accepts: target => model && !target.closest('.code-pane,.reference-body,.calls-popover,#destination-stack,.map-navigation'),
  acceptsTouch: overWorkspaceBackground,
  cancelDrag: () => stopBackgroundDrag?.(),
  pan(dx, dy) { model.pan(dx, dy); },
  zoom(point, factor) { model.zoomAt(model.camera.scale * factor, point); },
  changed() { geometry(); save(); },
 });
-canvas.addEventListener('keydown',e=>{if(e.target!==canvas||!model)return;const moves={ArrowLeft:[70,0],ArrowRight:[-70,0],ArrowUp:[0,70],ArrowDown:[0,-70]};if(moves[e.key]){e.preventDefault();model.pan(...moves[e.key]);geometry();save();}if(e.key==='Escape')hideDestinations();});new ResizeObserver(()=>{geometry();void editorCalls.resume();}).observe(canvas);
+canvas.addEventListener('keydown',e=>{if(e.target!==canvas||!model)return;const moves={ArrowLeft:[70,0],ArrowRight:[-70,0],ArrowUp:[0,70],ArrowDown:[0,-70]};if(moves[e.key]){e.preventDefault();model.pan(...moves[e.key]);geometry();save();}if(e.key==='Escape')hideDestinations();});
+new ResizeObserver(()=>{
+ if(model?.fittedViewport && model.refit(...fitViewport()))save();
+ geometry();void editorCalls.resume();
+}).observe(canvas);
 const referenceStacks=installReferenceStacks(el('reference-layer'),{
  read:()=>model,post,transport,changed:()=>{geometry();save();},failed:fail,comparisonTitle,
  beforeRefresh:approveProjectLoading,

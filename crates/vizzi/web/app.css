@@ -125,9 +125,7 @@ footer { min-height: 36px; padding: 10px 24px; border-top: 1px solid var(--borde
 .splitter { position:relative;z-index:2;cursor:col-resize;background:var(--surface);touch-action:none;min-height:0; }
 .splitter::after { content:"";position:absolute;left:3px;top:calc(50% - 20px);height:40px;width:2px;background:var(--gutter);border-radius:2px; }
 .splitter:hover,.splitter:focus-visible { background:var(--hover); }
-.map-controls { display:flex;gap:4px;flex-shrink:0; }
-.map-controls button { padding:6px 9px; }
-#map-overview { inset:auto 10px 10px auto;width:160px;height:110px;border:1px solid var(--border);background:var(--paper);cursor:crosshair;border-radius:4px; }
+#map-overview { cursor:crosshair; }
 .kind-badge { display:inline-block;padding:1px 4px;border-radius:3px;background:var(--surface);color:var(--muted);font-weight:650; }
 .kind-type { color:var(--type);background:var(--type-bg); }
 .kind-function { color:var(--function);background:var(--function-bg); }

@@ -36,7 +36,7 @@ try{
  assert.doesNotMatch(await page.locator('#counts').textContent(),/shown|matching/);assert.equal(await page.locator('footer').count(),0);
  const camera=await page.evaluate(()=>window.vizziMetrics.lastFrame.camera);await page.locator('#map-overview').click({position:{x:140,y:90}});await paint(page);const jumped=await page.evaluate(()=>window.vizziMetrics.lastFrame.camera);assert.notDeepEqual(jumped,camera);assert.equal(jumped.scale,camera.scale);
  await page.getByRole('button',{name:'Zoom in',exact:true}).click();await paint(page);assert.ok(await page.evaluate(old=>window.vizziMetrics.lastFrame.camera.scale>old,camera.scale));
- await page.getByRole('button',{name:'Fit map',exact:true}).click();await paint(page);
+ await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();await paint(page);
  await page.locator('#map').evaluate(n=>{const r=n.getBoundingClientRect();window.mapRect={x:r.x,y:r.y};});
  const data=await (await fetch(host.url+'/api/view?projection=summary')).json();const c=await page.evaluate(()=>window.vizziMetrics.lastFrame.camera),tile=await page.evaluate(id=>window.vizziMetrics.scene.files.find(f=>f.id===id).rect,data.files[0].id),rect=await page.locator('#map').boundingBox();await page.mouse.move(rect.x+c.x+(tile.x+tile.width/2)*c.scale,rect.y+c.y+(tile.y+tile.height/2)*c.scale);await paint(page);assert.doesNotMatch(await page.locator('#tooltip').textContent(),/syntax syntax/i);
  await page.setViewportSize({width:600,height:900});await paint(page);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

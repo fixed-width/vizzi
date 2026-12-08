@@ -42,7 +42,7 @@ not proof of runtime dispatch. The built-in `strip` method has no body in this e
 
 ## 4. Open the second branch
 
-Return to `greet` and open its `message` call. Choose **Fit workspace** to bring the
+Return to `greet` and open its `message` call. Choose the **Zoom to fit** icon to bring the
 caller and both helpers into view. Read the interpolated greeting in `message`, then
 look back at how the name was prepared. Ruby returns the last expression of each method.
 
@@ -56,11 +56,12 @@ on macOS. You can also Tab to a call and use Ctrl/Cmd+Enter.
 ## 5. Arrange the workspace
 
 Drag bubble headers to move them. Choose **↕ Fit height** to fit a bubble to its loaded
-code. Drag the background to pan; **Fit workspace** brings the bubbles into view again.
+code. Drag the background to pan and use **Zoom to fit** to bring the bubbles into view again.
 The bottom-right overview can return you to an offscreen bubble.
 
 Open **Workspace → Groups**. Name the group `Greeting`, select all three bubbles,
-and choose **Save group**. Collapse and expand the group; its members keep their positions.
+and choose **Save group**. Use **Zoom to fit** to show the group header. Collapse and expand
+the group to see that its bubbles keep their positions.
 
 ## 6. Leave and return
 

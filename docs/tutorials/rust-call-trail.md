@@ -39,7 +39,7 @@ server.
 
 ## 4. Open a branch without losing the first step
 
-Return to the `greet` bubble and open its call to `message`. Choose **Fit workspace**
+Return to the `greet` bubble and open its call to `message`. Choose the **Zoom to fit** icon
 to bring the caller and both helpers into view. Read the returned greeting in `message`
 while keeping `prepare_name` available for comparison.
 
@@ -49,12 +49,12 @@ over that call line in `greet` to highlight the helper instead.
 ## 5. Arrange the task
 
 Drag bubble headers to move them. Choose **↕ Fit height** to shrink a bubble to its loaded
-code section, and drag the background to pan. **Fit workspace** brings all bubbles into
+code section, and drag the background to pan. **Zoom to fit** brings all bubbles into
 view. Selecting a box in the bottom-right overview returns to that bubble.
 
 Open **Workspace → Groups**. Name the group `Greeting`, select the three source bubbles,
-and choose **Save group**. Collapse and expand the group; its members return to their
-previous positions.
+and choose **Save group**. Use **Zoom to fit** to show the group header. Collapse and expand
+the group to see that its bubbles keep their positions.
 
 ## 6. Leave and return
 

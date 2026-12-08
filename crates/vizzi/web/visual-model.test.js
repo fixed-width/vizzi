@@ -20,7 +20,7 @@ assert.throws(()=>model.follow(root,{...call(a,b),owner:b.id},b));assert.throws(
 for(const bad of ['{}','null','not json',JSON.stringify({...JSON.parse(saved),schema:99}),JSON.stringify({...JSON.parse(saved),views:Array(25).fill(model.view(root))})])assert.throws(()=>Workspace.restore(bad,snapshot));
 const malicious=JSON.parse(saved);malicious.views[0].x=null;assert.throws(()=>Workspace.restore(JSON.stringify(malicious),snapshot));
 const camera=new Workspace(snapshot);camera.openRoot(a,'src');const point=worldPoint({x:230,y:170},camera.camera);camera.zoomAt(1.4,{x:230,y:170});assert.ok(Math.abs(worldPoint({x:230,y:170},camera.camera).x-point.x)<1e-8);assert.ok(Math.abs(worldPoint({x:230,y:170},camera.camera).y-point.y)<1e-8);
-camera.fit(1200,800);assert.ok(camera.camera.scale<=1);assert.throws(()=>camera.fit(0,800));
+camera.fit(1200,800);assert.ok(camera.camera.scale>1);assert.throws(()=>camera.fit(0,800));
 console.log('visual model: retained caller/branch geometry and reading state, revisits/cycles, layout controls, camera, bounded persistence and version guards');
 
 // Persisted links must still refer to their captured caller, not merely have valid IDs.
@@ -45,7 +45,8 @@ for(const[key,values]of Object.entries(badSource))for(const value of values){con
 for(const[key,values]of Object.entries({id:['bad'],name:['',12,'界'.repeat(43)],kind:[12,'x'.repeat(129)],parents:[null,'a',Array(17).fill('p'),['good',12],['good','p'.repeat(129)]],source:[null]}))for(const value of values){const data=document();data.views[0].symbol[key]=value;assert.throws(()=>restore(data),`invalid symbol ${key}`);}
 for(const[key,values]of Object.entries({id:['v0','v01','v1x','xv1','v1a','v1000000'],kind:['note'],area:[12,'x'.repeat(4097)],collapsed:[null,'false'],symbol:[null],reading:[null],x:[-100001,100001,null,'10'],y:[-100001,100001,null,'10'],w:[319,1601,null],h:[199,2401,null]}))for(const value of values){const data=document();data.views[0][key]=value;assert.throws(()=>restore(data),`invalid view ${key}`);}
 for(const[key,values]of Object.entries({top:[-1,10000001,null,'0'],left:[-1,10000001,null,'0'],section:[a.source.line-1,a.source.end_line+1,20.5,'20']}))for(const value of values){const data=document();data.views[0].reading[key]=value;assert.throws(()=>restore(data),`invalid reading ${key}`);assert.throws(()=>model.read(root,{...model.view(root).reading,[key]:value}));}
-for(const[key,values]of Object.entries({x:[-100001,100001,null],y:[-100001,100001,null],scale:[0,.001,1.51,null]}))for(const value of values){const data=document();data.camera[key]=value;assert.throws(()=>restore(data),`invalid camera ${key}`);}
+for(const[key,values]of Object.entries({x:[-200001,200001,null],y:[-200001,200001,null],scale:[0,.0009,4.01,null]}))for(const value of values){const data=document();data.camera[key]=value;assert.throws(()=>restore(data),`invalid camera ${key}`);}
+for(const fittedViewport of [{width:0,height:1000},{width:1000,height:'1000'},{width:1000,height:100001},null])assert.throws(()=>restore({...document(),fittedViewport}));
 for(const change of [d=>d.views.push({...d.views[0]}),d=>d.views[1].symbol=d.views[0].symbol,d=>d.selected='v999',d=>d.next=4,d=>d.next=1e6+1,d=>d.next=4.5,d=>d.views[0]=null,d=>d.links[0]=null,d=>d.links.push(d.links[0])]){const data=document();change(data);assert.throws(()=>restore(data));}
 for(const[key,values]of Object.entries({id:[12],from:['v999'],to:['v999'],kind:['resolved'],spelling:[null,'','a'.repeat(257)],source:[null]}))for(const value of values){const data=document();data.links[0][key]=value;assert.throws(()=>restore(data),`invalid link ${key}`);}
 assert.throws(()=>Workspace.restore(saved+' '.repeat(524288),snapshot));assert.throws(()=>Workspace.restore(null,snapshot));assert.throws(()=>Workspace.restore('no json',snapshot),/Invalid visual workspace JSON/);
@@ -65,8 +66,8 @@ assert.throws(()=>model.openRoot(a,12));assert.throws(()=>model.openRoot(a,'x'.r
 // Screen-space controls, bounded zoom and framing are independent of view coordinates.
 const controls=new Workspace(snapshot);controls.zoomAt(.5,{x:0,y:0});controls.pan(20,30);assert.deepEqual(controls.camera,{x:-40,y:-60,scale:.5});
 for(const [dx,dy]of[[NaN,0],[0,NaN],[100001,0],[0,-100001]])assert.throws(()=>controls.pan(dx,dy));
-controls.pan(-1e5,-1e5);controls.pan(-1e5,-1e5);assert.deepEqual(controls.camera,{x:1e5,y:1e5,scale:.5});controls.pan(1e5,1e5);controls.pan(1e5,1e5);assert.deepEqual(controls.camera,{x:-1e5,y:-1e5,scale:.5});
-controls.camera={x:0,y:0,scale:1};controls.zoomAt(99,{x:20,y:30});assert.equal(controls.camera.scale,1.5);controls.zoomAt(-1,{x:20,y:30});assert.equal(controls.camera.scale,.02);
+controls.pan(-1e5,-1e5);controls.pan(-1e5,-1e5);assert.deepEqual(controls.camera,{x:3e5,y:3e5,scale:.5});for(let step=0;step<3;step++)controls.pan(1e5,1e5);assert.deepEqual(controls.camera,{x:-3e5,y:-3e5,scale:.5});
+controls.camera={x:0,y:0,scale:1};controls.zoomAt(99,{x:20,y:30});assert.equal(controls.camera.scale,4);controls.zoomAt(-1,{x:20,y:30});assert.equal(controls.camera.scale,.001);
 for(const [scale,point]of[[NaN,{x:0,y:0}],[1,{x:NaN,y:0}],[1,{x:0,y:NaN}]])assert.throws(()=>controls.zoomAt(scale,point));
 const tall=new Workspace(snapshot);const t1=tall.openRoot(a,'src'),t2=tall.openRoot(b,'src');tall.move(t1,1000,2000);tall.move(t2,1000,4000);tall.fit(1200,800);for(const v of tall.views){assert.ok((v.y-tall.camera.y)*tall.camera.scale>=0);assert.ok((v.y+v.h-tall.camera.y)*tall.camera.scale<=800);}
 const priorZoom=tall.camera.scale;tall.reveal([t1,t2],500,300);assert.equal(tall.camera.scale,priorZoom);tall.collapse(t2);tall.fit(1200,800);assert.ok(tall.camera.scale>700/2400);assert.throws(()=>tall.reveal([t1],1200,0));

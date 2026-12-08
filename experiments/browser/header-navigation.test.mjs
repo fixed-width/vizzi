@@ -252,7 +252,7 @@ try {
  }));
 
  await test('a fitted map refits to the narrower pane on return',()=>withSource(async (page,selectView,ready)=>{
-  const fit=page.getByRole('button',{name:'Fit map',exact:true});
+  const fit=page.getByRole('button',{name:'Zoom to fit',exact:true});
   const camera=()=>page.evaluate(()=>vizziMetrics.lastFrame.camera);
   await fit.click();
   await paint(page);
