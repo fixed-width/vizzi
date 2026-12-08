@@ -26,7 +26,7 @@ cargo build --locked --release -p vizzi
 ```
 
 Open the printed address, normally <http://127.0.0.1:7474/>, to browse source. To follow
-a call, choose **Call workspace** in the header, then select **Add bubble** and find a
+a call, choose **Explore** in the header, then select **Add bubble** and find a
 function. With `vizzi` on your `PATH`, you can run it
 without arguments from the project directory. `--root` selects another directory;
 `--cache` overrides the automatically chosen [workspace cache](docs/reference/storage.md#cache-location).

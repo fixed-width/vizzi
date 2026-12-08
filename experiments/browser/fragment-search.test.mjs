@@ -13,7 +13,7 @@ const input=await workspace({files:{
  'z.rs':'fn process() {}',[scopedPath]:scopedText,[cppPath]:'void another_omitted() {}\nvoid Reader::read_file() {}\nvoid before_read_file() {}\n',
 }});let host,chromium;
 try{
- host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/explore');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  const path=page.getByLabel('Source file path (optional)',{exact:true});
  const queryInput=page.getByLabel('Find a function',{exact:true});
  const regex=page.getByRole('checkbox',{name:'Regex',exact:true});

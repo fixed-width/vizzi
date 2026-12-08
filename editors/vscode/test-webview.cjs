@@ -70,7 +70,7 @@ async function verifyWebview({port,report,editorCall=false}) {
   const frame = await findFrame();
   if(!workspace.editorCall) {
     await frame.locator('header[data-app-view="source"]').waitFor();
-    await frame.getByRole('link',{name:'Call workspace',exact:true}).click();
+    await frame.getByRole('link',{name:'Explore',exact:true}).click();
   }
   await frame.waitForFunction(()=>document.querySelector('#visual-source-status')?.textContent === 'Ready');
   if(!workspace.editorCall) {
@@ -108,7 +108,7 @@ async function verifyWebview({port,report,editorCall=false}) {
   await read(report+'.reopened');
   const reopened = await findFrame(frame);
   await reopened.locator('header[data-app-view="source"]').waitFor();
-  await reopened.getByRole('link',{name:'Call workspace',exact:true}).click();
+  await reopened.getByRole('link',{name:'Explore',exact:true}).click();
   await reopened.locator(`[data-view][data-name="${calleeName}"] .code-line`).first().waitFor();
   assert.equal(await reopened.locator('[data-view]').count(),2);
   assert.equal(await reopened.locator('#task-title').textContent(),'Embedded reading');

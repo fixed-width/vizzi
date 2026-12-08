@@ -78,7 +78,7 @@ try {
   await writeFile(join(tools, 'hold-initialize'), '');
   const matrix = matrixResponse();
   const initialEnrichment = matrixResponse('stream');
-  await page.goto(host.url + '/dependency-matrix');
+  await page.goto(host.url + '/dependencies');
   const response = await matrix;
   assert.equal(response.status(), 200);
   const source = await response.json();
@@ -250,7 +250,7 @@ try {
     const url = new URL(request.url());
     if (url.pathname === '/api/dependency-matrix' && url.searchParams.has('stream')) scans.push(url);
   });
-  await reopened.goto(host.url + '/dependency-matrix?offset=1');
+  await reopened.goto(host.url + '/dependencies?offset=1');
   await reopened.getByText(/^Saved scan · /).waitFor();
   await reopened.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
   assert.equal(scans.length, 0, 'restoring a completed page must not run a language server');
@@ -274,7 +274,7 @@ try {
   host = await startHost(configuredInput, 1);
   const configured = await chrome.newPage();
   configured.setDefaultTimeout(10000);
-  await configured.goto(host.url + '/dependency-matrix?scope=.');
+  await configured.goto(host.url + '/dependencies?scope=.');
   await configured.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
   await configured.getByText(/external column cap \(2 references\)/i).waitFor();
   assert.equal(await configured.getByText(/^Saved scan · /).count(), 0);
@@ -298,7 +298,7 @@ try {
   host = await startHost(configuredInput, 1);
   const reduced = await chrome.newPage();
   reduced.setDefaultTimeout(10000);
-  await reduced.goto(host.url + '/dependency-matrix?scope=dense');
+  await reduced.goto(host.url + '/dependencies?scope=dense');
   await reduced.getByText('Saved scan · 50 of 50 selected positions checked (100%)').waitFor();
   const evicted = reduced.waitForResponse(response => {
     const url = new URL(response.url());
@@ -315,7 +315,7 @@ try {
   host = await startHost(configuredInput, 1);
   const zero = await chrome.newPage();
   zero.setDefaultTimeout(10000);
-  await zero.goto(host.url + '/dependency-matrix?scope=app');
+  await zero.goto(host.url + '/dependencies?scope=app');
   const limitedSummary = 'No positions selected because of the per-file language-server limit';
   await zero.getByText(limitedSummary, { exact: true }).waitFor();
   await zero.getByText(/language-server position cap per file \(2 files\)/i).waitFor();

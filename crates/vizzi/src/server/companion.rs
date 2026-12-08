@@ -289,13 +289,13 @@ async fn return_destination(
     let page = match origin {
         EvidenceOrigin::SourceBrowser => {
             fragment.append_pair("editor-file", &target.file);
-            "/explore"
+            "/browse"
         }
         EvidenceOrigin::CallWorkspace { declaration } => {
             fragment
                 .append_pair("file", &target.file)
                 .append_pair("saved-bubble", declaration.as_str());
-            "/workspace"
+            "/explore"
         }
     };
     Ok(Json(

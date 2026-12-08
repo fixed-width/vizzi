@@ -230,7 +230,7 @@ against HEAD, including staged, unstaged and non-ignored untracked paths. Unsave
 buffers are excluded and are never saved automatically. Refresh working retains the
 pinned HEAD baseline.
 
-Both commands start or reuse Vizzi and open **Review changes** in its editor tab.
+Both commands start or reuse Vizzi and open **Compare** in its editor tab.
 Review covers the selected Git repository, including when VS Code opened a subfolder.
 Existing capture/status/error behaviour applies; no Git checkout, fetch, index or
 working-file modification is performed. Missing Git, an unborn HEAD and invalid

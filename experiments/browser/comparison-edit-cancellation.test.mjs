@@ -36,7 +36,7 @@ try{
     globalThis.fetch=(path,options)=>['/api/function-comparisons/window','/api/captured-functions'].includes(String(path).split('?')[0])
      ?request(path,{...options,signal:undefined}):request(path,options);
    });
-   await page.goto(host.url+'/workspace');
+   await page.goto(host.url+'/explore');
    await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
    await page.getByRole('button',{name:'Add bubble',exact:true}).click();
    await page.getByLabel('Find a function',{exact:true}).fill('caller');

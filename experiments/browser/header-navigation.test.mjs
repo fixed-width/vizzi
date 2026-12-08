@@ -19,14 +19,14 @@ try {
  page.on('pageerror',error=>errors.push(error.message));
  if(process.argv.includes('--source-assets'))await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  const html={'/':'index.html','/workspace':'visual.html','/review':'review.html','/dependency-matrix':'dependency-matrix.html','/explore':'index.html','/investigate':'companion.html'};
+  const html={'/':'index.html','/explore':'visual.html','/compare':'review.html','/dependencies':'dependency-matrix.html','/browse':'index.html','/investigate':'companion.html'};
   const file=html[path]??(/^\/[a-z-]+\.(?:js|css)$/.test(path)?path.slice(1):null);
   if(!file)return route.continue();
   await route.fulfill({contentType:file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript',body:await readFile('crates/vizzi/web/'+file,'utf8')});
  });
  await page.goto(host.url);
  await page.waitForFunction(()=>document.querySelector('#snapshot')?.textContent.length===8);
- const modes=[['Source browser','/','source'],['Call workspace','/workspace','calls'],['Dependency matrix','/dependency-matrix','matrix'],['Review changes','/review','review'],['Saved locations','/investigate#saved','locations']];
+ const modes=[['Browse','/browse','source'],['Explore','/explore','calls'],['Dependencies','/dependencies','matrix'],['Compare','/compare','review'],['Saved locations','/investigate#saved','locations']];
  async function checkHeader(mode){
   const navigation=page.getByRole('navigation',{name:'View modes',exact:true});
   await navigation.waitFor({timeout:5000});
@@ -41,7 +41,7 @@ try {
   assert.equal(await page.getByLabel('Theme',{exact:true}).isVisible(),false);
   assert.equal(await page.locator('#workspace-settings > summary').evaluate(n=>n===document.activeElement),true);
  }
- await checkHeader('Source browser');
+ await checkHeader('Browse');
  await page.locator('#status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await page.getByRole('button',{name:'Focus directory src',exact:true}).click();
  const search=page.getByRole('searchbox',{name:'Search',exact:true}), matches=page.getByRole('list',{name:'Source matches'});
@@ -70,9 +70,9 @@ try {
  }));
  const reading=await sourcePosition();
  assert.ok(reading.source>0 && reading.outline>0 && reading.matches>0);
- await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Call workspace',exact:true}).click();
+ await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Explore',exact:true}).click();
  await page.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
- await checkHeader('Call workspace');
+ await checkHeader('Explore');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('start');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
@@ -122,9 +122,9 @@ try {
   }
  }
  await page.setViewportSize({width:1440,height:1000});
- await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Call workspace',exact:true}).click();
+ await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Explore',exact:true}).click();
  await page.locator('[data-view][data-name="start"] .code-line').first().waitFor();
- await checkHeader('Call workspace');
+ await checkHeader('Explore');
  assert.deepEqual(await page.locator('[data-view]').evaluateAll(ns=>ns.map(n=>[n.dataset.view,n.style.left,n.style.top,n.style.width,n.style.height])),before);
  await page.screenshot({path:'/tmp/vizzi-header-workspace-dark.png'});
  await page.locator('#workspace-settings > summary').click();await page.getByLabel('Theme',{exact:true}).selectOption('light');await page.keyboard.press('Escape');
@@ -153,8 +153,8 @@ try {
   const search=page.getByRole('searchbox',{name:'Search',exact:true});
   await search.fill('retained_match');
   await page.getByRole('list',{name:'Source matches'}).getByText('retained_match_00',{exact:true}).waitFor();
-  await selectView('Review changes');
-  await selectView('Source browser');
+  await selectView('Compare');
+  await selectView('Browse');
   await ready();
   await search.fill('');
   await page.locator('#source-matches').waitFor({state:'hidden'});
@@ -185,7 +185,7 @@ try {
    if(url.pathname==='/api/matches')offsets.push(Number(url.searchParams.get('results_offset')));
   });
   await selectView('Saved locations');
-  await selectView('Source browser');
+  await selectView('Browse');
   await ready();
   await anchor.waitFor();
   await paint(page);
@@ -208,8 +208,8 @@ try {
   await goToRank(237);
   await anchor.waitFor();
   await page.locator('#source-matches summary').click();
-  await selectView('Review changes');
-  await selectView('Source browser');
+  await selectView('Compare');
+  await selectView('Browse');
   await ready();
   assert.equal(await page.locator('#source-matches').evaluate(panel=>panel.open),false);
   await page.locator('#source-matches summary').click();
@@ -240,10 +240,10 @@ try {
     return list.scrollTop;
    });
    await pending.promise;
-   await selectView('Review changes');
+   await selectView('Compare');
    await page.setViewportSize({width:1440,height:1000});
    release.resolve();
-   await selectView('Source browser');
+   await selectView('Browse');
    await ready();
    await page.locator('#match-count').getByText('48 of 288',{exact:true}).waitFor();
    await paint(page);
@@ -257,9 +257,9 @@ try {
   await fit.click();
   await paint(page);
   const wide=await camera();
-  await selectView('Call workspace');
+  await selectView('Explore');
   await page.setViewportSize({width:360,height:750});
-  await selectView('Source browser');
+  await selectView('Browse');
   await ready();
   await paint(page);
   const restored=await camera();
@@ -275,9 +275,9 @@ try {
   });
   await paint(page);
   const manual=await manualPosition();
-  await selectView('Call workspace');
+  await selectView('Explore');
   await page.setViewportSize({width:920,height:900});
-  await selectView('Source browser');
+  await selectView('Browse');
   await ready();
   await paint(page);
   const recentered=await manualPosition();
@@ -291,7 +291,7 @@ try {
   return status.snapshot && `Captured observation ${status.snapshot}`!==initial && !status.pending;
  },originalSnapshot,{polling:100,timeout:10000});
  await page.getByRole('link',{name:'Vizzi home',exact:true}).click();
- await checkHeader('Source browser');
+ await checkHeader('Browse');
  await page.getByText('Previously selected file is no longer available: src/reader.rs',{exact:true}).waitFor();
  await page.locator('#file-title').getByText('Choose a file',{exact:true}).waitFor();
  assert.equal(await search.inputValue(),'retained_match');

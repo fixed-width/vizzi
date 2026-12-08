@@ -160,7 +160,7 @@ export function createInspector({ source, space, outline, transport, select, onE
         else if(changedLine||node.actions?.length)renderStyledText(node.text,line);
         if(activateAction&&actions?.length){
           const captured=view;
-          decorateSourceActions(node.text,line,actions,(...args)=>activateAction(captured,...args),"Ctrl/⌘-click opens in Call workspace");
+          decorateSourceActions(node.text,line,actions,(...args)=>activateAction(captured,...args),"Ctrl/⌘-click opens in Explore");
         }
         node.line=line;node.actions=actions;
       }

@@ -1,7 +1,7 @@
 # Browse files and declarations
 
 Open the address printed when you [start Vizzi](run-workspace.md), or choose
-**Source browser** in the header.
+**Browse** in the header.
 Use the map to explore an area or **Search** to jump to a file or declaration.
 
 With the VS Code extension, right-click inside a saved project file or on its editor
@@ -69,13 +69,13 @@ in the legend apply to both. Clear the search box to return to the previous map
 position. **Clear filters** clears the search text and file-type selections and keeps
 your **Regex** and **Match case** settings.
 
-## Continue in the Call workspace
+## Continue in Explore
 
-Click a highlighted function name in its definition and choose **Open in Call
-workspace** to open its bubble in the active task. Click a highlighted call name and
-choose **Open definition in Call workspace** to open its caller and follow the call.
-If Vizzi finds several possible destinations, it opens the same chooser used in the
-[Call workspace](follow-a-call-trail.md).
+Click a highlighted function name in its definition and choose **Open in Explore**
+to open its bubble in the active task. Click a highlighted call name and
+choose **Open definition in Explore** to open its caller and follow the call.
+If Vizzi finds several possible destinations, it opens the same chooser used in
+[Explore](follow-a-call-trail.md).
 
 Ctrl-click or Cmd-click to open directly. With the keyboard, Tab to a highlighted
 name and press Enter for its menu or Ctrl/Cmd+Enter to open directly.

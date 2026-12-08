@@ -14,6 +14,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Rename the header views to **Browse**, **Explore**, **Dependencies**, and **Compare**,
+  with matching paths `/browse`, `/explore`, `/dependencies`, and `/compare`.
 - Show just the parse status and language assignment for analyzed files in the Source browser.
 - Remove the empty-outline label and map selection hint from the Source browser.
 - Clarify Source browser file-count labels for focused directories and collapsed groups.

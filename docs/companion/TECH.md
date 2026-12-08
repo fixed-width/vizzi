@@ -60,8 +60,8 @@ never a shell or a command supplied by an HTTP request. Tests use a recording ad
 The executable is configured at native launch (default `code`). File verification is bounded; race-free
 confirmation of editor buffer contents, including existing unsaved edits, is outside this CLI handoff's guarantee.
 
-A discovery route is the primary page; detailed source exploration stays at
-`/explore`, and review stays `/review`. Browser helpers continue to consume bounded native
+Browse opens at `/` and `/browse`, Explore at `/explore`, and Compare at `/compare`.
+Saved locations opens at `/investigate`. Browser helpers consume bounded native
 queries. An automatically populated overview precedes optional saved interpretation;
 source previews are temporary panels. Render all source, names and notes as text.
 Do not add a diagramming dependency or another parser for this bounded first slice.

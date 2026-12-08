@@ -3,7 +3,7 @@
 The Dependency matrix helps a reader see how files and directories refer to one another,
 spot cycles in those observations and find the source behind an unexpected connection.
 
-1. **Dependency matrix** in the shared header first opens the current workspace at its root.
+1. **Dependencies** in the shared header first opens the current workspace at its root.
    It first shows evidence from saved, captured source and can start the workspace index
    on demand. Language-server analysis starts automatically when this page has an
    available provider. The grid stays usable during analysis. Progress names the

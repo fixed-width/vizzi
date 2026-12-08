@@ -88,11 +88,11 @@ target/release/vizzi --root "$TRIAL_DIR/review/workspace" \
   --cache "$TRIAL_DIR/review/cache" --port 0 --workers 1
 ```
 
-Use the first printed URL for the editor-companion learning trial and append `/review`
+Use the first printed URL for the editor-companion learning trial and append `/compare`
 to the second printed URL. The source overview populates automatically and saved context
 starts empty; follow the
 [condition/order procedure](../../docs/companion/TRIAL.md) and keep editor-only observations
-separate. For a repeat of the earlier source-browser trial, append `/explore` instead
+separate. For a repeat of the earlier source-browser trial, append `/browse` instead
 and label that condition explicitly.
 The learning page's mode links stay on its learning archive; use the supplied review
 URL for the patched review task. In review, use the task's full baseline pin and subtree

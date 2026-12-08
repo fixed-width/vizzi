@@ -10,7 +10,7 @@ let host,chromium;
 try{
  host=await startHost(input,1);const legacyQuestion='How does the reader fit into source lookup?';const before=await (await fetch(host.url+'/api/investigation')).json();const seed=await fetch(host.url+'/api/investigation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'question',revision:before.board.revision,text:legacyQuestion})});assert.ok(seed.ok);chromium=await browser({desktopBus:false});const context=await chromium.newContext({viewport:{width:1600,height:1000}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/investigation',async route=>{const response=await route.fetch();await route.fulfill({response,json:{...await response.json(),editor:'Fixture editor'}});});
- await page.goto(host.url+'/investigate');await page.waitForFunction(()=>document.querySelector('#save-mode').textContent);assert.equal(await page.locator('#source').count(),0);assert.equal(await page.locator('#outline').count(),0);assert.equal(await page.locator('#discovery-panel').count(),0);assert.equal(await page.getByRole('link',{name:'Browse source'}).getAttribute('href'),'/');assert.equal(await page.locator('#question-form,#question').count(),0);assert.equal(await page.locator('#investigation-title').textContent(),'Saved locations');
+ await page.goto(host.url+'/investigate');await page.waitForFunction(()=>document.querySelector('#save-mode').textContent);assert.equal(await page.locator('#source').count(),0);assert.equal(await page.locator('#outline').count(),0);assert.equal(await page.locator('#discovery-panel').count(),0);assert.equal(await page.getByRole('link',{name:'Browse source'}).getAttribute('href'),'/browse');assert.equal(await page.locator('#question-form,#question').count(),0);assert.equal(await page.locator('#investigation-title').textContent(),'Saved locations');
  const known=async()=>{await page.locator('#locations-actions > summary').click();await page.getByRole('button',{name:'Add a location',exact:true}).click();};
  const add=async(path,title)=>{await known();await page.getByLabel('Workspace-relative path',{exact:true}).fill(path);await page.getByLabel('What does this location contribute?',{exact:true}).fill(title);await page.waitForFunction(()=>!document.querySelector('#pin-source').disabled);await page.getByRole('button',{name:'Save location',exact:true}).click();await page.waitForFunction(title=>[...document.querySelectorAll('.evidence-card h2')].some(n=>n.textContent===title),title);};
  await known();await page.getByLabel('Workspace-relative path',{exact:true}).fill('src/missing.rs');await page.getByLabel('What does this location contribute?',{exact:true}).fill('Missing');await page.waitForFunction(()=>!document.querySelector('#pin-source').disabled);await page.getByRole('button',{name:'Save location',exact:true}).click();await page.locator('#source-dialog-error').waitFor({state:'visible'});assert.match(await page.locator('#source-dialog-error').textContent(),/not in the current source index/);await page.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -28,7 +28,7 @@ try{
  const phoneInspector=await inspector.boundingBox();
  const phoneHeader=await page.getByRole('banner').boundingBox();
  assert.ok(phoneInspector.y>=phoneHeader.y+phoneHeader.height,'the inspector starts below the wrapped header');
- await page.getByRole('link',{name:'Review changes',exact:true}).click({trial:true});
+ await page.getByRole('link',{name:'Compare',exact:true}).click({trial:true});
  await inspector.getByRole('button',{name:'Close location',exact:true}).click({trial:true});
  await page.setViewportSize({width:1600,height:1000});
  await paint(page);
@@ -138,17 +138,17 @@ try{
  await close.click();
  await page.getByRole('button',{name:'Remove connection',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#connection-list li').length===0);assert.equal(await page.locator('.evidence-card').count(),2);assert.equal(await page.locator('#evidence-links path').count(),0);
  await writeFile(join(input.root,'src/entry.rs'),'pub fn changed() {}\n');await page.locator('.evidence-card').filter({hasText:'Entry point'}).getByRole('button',{name:'Open in Fixture editor',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#investigation-error').hidden);assert.match(await page.locator('#investigation-error').textContent(),/changed|differs/);assert.equal(await readFile(record,'utf8'),launched);assert.match(JSON.parse(await readFile(state,'utf8')).evidence[0].source.excerpt,/entry/);
- await page.goto(host.url+'/explore');
+ await page.goto(host.url+'/browse');
  await page.locator('summary').filter({hasText:/^Files$/}).click();
  await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/target.rs',exact:true}).click();
  await page.getByRole('button',{name:'Reveal function resume_here starting at Line 121'}).click();
  await page.getByRole('button',{name:'Save location',exact:true}).click();
  await page.waitForURL(host.url+'/investigate#saved');
- const sourceCard=page.locator('.evidence-card').filter({has:page.getByRole('button',{name:'Open in Source browser',exact:true})});
- const callCard=page.locator('.evidence-card').filter({has:page.getByRole('button',{name:'Open in Call workspace',exact:true})});
- assert.equal(await page.locator('.evidence-card').filter({hasText:'Reader contract'}).getByRole('button',{name:/Open in (Source browser|Call workspace)/}).count(),0);
- await sourceCard.getByRole('button',{name:'Open in Source browser',exact:true}).click();
- await page.waitForURL('**/explore');
+ const sourceCard=page.locator('.evidence-card').filter({has:page.getByRole('button',{name:'Open in Browse',exact:true})});
+ const callCard=page.locator('.evidence-card').filter({has:page.getByRole('button',{name:'Open in Explore',exact:true})});
+ assert.equal(await page.locator('.evidence-card').filter({hasText:'Reader contract'}).getByRole('button',{name:/Open in (Browse|Explore)/}).count(),0);
+ await sourceCard.getByRole('button',{name:'Open in Browse',exact:true}).click();
+ await page.waitForURL('**/browse');
  await page.waitForFunction(()=>{
   const container=document.querySelector('#source');
   const line=[...container.querySelectorAll('.line-no')].find(label=>label.textContent==='121')?.parentElement;
@@ -156,7 +156,8 @@ try{
    line && line.getBoundingClientRect().top>=container.getBoundingClientRect().top &&
    line.getBoundingClientRect().bottom<=container.getBoundingClientRect().bottom;
  });
- await page.getByRole('link',{name:'Call workspace',exact:true}).click();
+ await page.getByRole('link',{name:'Explore',exact:true}).click();
+ await page.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Add bubble',exact:true}).first().click();
  await page.locator('#fragment-search').fill('resume_here');
  await page.locator('#fragment-form button[type=submit]').click();
@@ -182,8 +183,8 @@ try{
   return status.snapshot && status.snapshot!==previous;
  },savedSnapshot);
  await page.getByRole('link',{name:'Saved locations',exact:true}).click();
- await callCard.getByRole('button',{name:'Open in Call workspace',exact:true}).click();
- await page.waitForURL('**/workspace');
+ await callCard.getByRole('button',{name:'Open in Explore',exact:true}).click();
+ await page.waitForURL('**/explore');
  await bubble.locator('.code-line').filter({hasText:'pub fn resume_here()'}).waitFor();
  assert.deepEqual(await bubble.evaluateAll(nodes=>nodes.map(node=>node.dataset.view)),[pinnedId]);
  assert.equal(await bubble.getByRole('button',{name:'Follow live changes',exact:true}).count(),1);
@@ -213,8 +214,8 @@ try{
  await close.click();
  assert.equal(await callCard.getByRole('heading').textContent(),'resume_here');
  await callCard.getByRole('button',{name:'Inspect location',exact:true}).click();
- await page.locator('#evidence-detail').getByRole('button',{name:'Open in Call workspace',exact:true}).click();
- await page.waitForURL('**/workspace');
+ await page.locator('#evidence-detail').getByRole('button',{name:'Open in Explore',exact:true}).click();
+ await page.waitForURL('**/explore');
  await bubble.locator('.code-line').filter({hasText:'pub fn resume_here()'}).waitFor();
  assert.equal(await bubble.count(),1);
  const current=await (await fetch(host.url+'/api/status')).json();
@@ -225,7 +226,7 @@ try{
 
  const other=await page.context().newPage();
  await other.goto(host.url+'/investigate#saved');
- const otherCard=other.locator('.evidence-card').filter({has:other.getByRole('button',{name:'Open in Call workspace',exact:true})});
+ const otherCard=other.locator('.evidence-card').filter({has:other.getByRole('button',{name:'Open in Explore',exact:true})});
  const callCardTitle=otherCard.getByRole('heading');
  assert.equal(await callCardTitle.textContent(),bubbleTitle);
  assert.equal(await callCardTitle.evaluate(heading=>heading.scrollWidth<=heading.clientWidth),true);
@@ -245,7 +246,7 @@ try{
  await page.getByRole('link',{name:'Saved locations',exact:true}).click();
  await writeFile(join(input.root,'src/target.rs'),'pub fn other_function() {}\n');
  await sourceCard.getByText(/Source changed/).waitFor();
- await callCard.getByRole('button',{name:'Open in Call workspace',exact:true}).click();
+ await callCard.getByRole('button',{name:'Open in Explore',exact:true}).click();
  await page.getByText(/Saved source has changed/).waitFor();
  assert.equal(new URL(page.url()).pathname,'/investigate');
  await callCard.getByRole('button',{name:'Inspect location',exact:true}).click();

@@ -38,7 +38,7 @@ if(trialStructure){
  showMode(location.hash==='#saved');
 }
 const fresh=()=>new Map(view?.freshness ?? []),stateText=state=>({current:'Saved source unchanged in the current index',changed:'Source changed · saved location retained',missing:'Source absent from current index · saved location retained',unchecked:'Source not checked · start the index'}[state] ?? 'Source not checked');
-const returnLabel=evidence=>({source_browser:'Open in Source browser',call_workspace:'Open in Call workspace'}[evidence.origin?.view]);
+const returnLabel=evidence=>({source_browser:'Open in Browse',call_workspace:'Open in Explore'}[evidence.origin?.view]);
 async function transport(uri,options){const response=await fetch(uri,options);if(!response.ok){let message=await response.text();try{message=JSON.parse(message).message ?? message;}catch{}throw Object.assign(new Error(message),{status:response.status});}return response.json();}
 function setBusy(value){
  busy=value;

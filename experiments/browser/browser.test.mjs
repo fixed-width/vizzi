@@ -795,7 +795,7 @@ test("initial map paints readable file labels", async () => {
     CanvasRenderingContext2D.prototype.fillText = function(text, ...args) { window.paintedLabels.push(String(text)); return fillText.call(this, text, ...args); };
   });
   try {
-    await page.goto(host.url+"/explore");
+    await page.goto(host.url+"/browse");
     await page.waitForFunction(() => document.getElementById("snapshot").textContent.length === 8);
     await paint(page);
     assert.ok(await page.evaluate(() => window.paintedLabels.includes("a.rs")), "the initial overview should have a readable file label");
@@ -990,7 +990,7 @@ test("JavaScript and TypeScript outlines and written calls work in the captured 
     assert.equal(await page.locator("#source .syntax-attribute").textContent(), "title");
     assert.match(await page.locator("#counts").textContent(), /5 files/);
 
-    await page.goto(live.url+"/workspace");
+    await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("start");
@@ -1052,7 +1052,7 @@ test("Java source outlines and call trails work without a language server", asyn
     assert.equal(await page.locator("#coverage").textContent(), "Java: syntax parsed · by .java extension");
     assert.match(await page.locator("#source .syntax-keyword").first().textContent(), /class/);
 
-    await page.goto(live.url+"/workspace");
+    await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
@@ -1101,7 +1101,7 @@ test("Java package cues group calls and track captured module descriptors withou
     host = await startHost(fixture);
     session = await openWorkspace(chromium, host);
     const { page } = session;
-    await page.goto(host.url+"/workspace");
+    await page.goto(host.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const open = async name => {
       await page.getByRole("button", { name: "Add bubble", exact: true }).click();
@@ -1178,7 +1178,7 @@ test("C# project loading asks on demand and remembers workspace permission", { s
     live = await startHost(fixture);
     session = await openWorkspace(chromium, live);
     const { page } = session;
-    await page.goto(live.url + "/workspace");
+    await page.goto(live.url + "/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const status = async () => (await page.request.get(live.url + "/api/csharp-project")).json();
     assert.equal(await status(), "undecided");
@@ -1297,7 +1297,7 @@ test("the workspace action imports a Gradle Java classpath explicitly", {
         imports.push(request);
       }
     });
-    await page.goto(host.url+"/workspace");
+    await page.goto(host.url+"/explore");
     await page.getByText("Workspace", { exact: true }).click();
     const action = page.getByRole("button", { name: "Import Gradle classpath", exact: true });
     await action.waitFor();
@@ -1382,7 +1382,7 @@ class Caller { int run() { return Engine.speak("hello") + "abc".length(); } }
     live = await startHost(fixture);
     session = await openWorkspace(chromium, live);
     const { page } = session;
-    await page.goto(live.url+"/workspace");
+    await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
@@ -1450,7 +1450,7 @@ test("managed TypeScript opens installed package source beside its caller", {
     session = await openWorkspace(chromium, live);
     const { page } = session;
     assert.match(await page.locator("#counts").textContent(), /1 files?/);
-    await page.goto(live.url+"/workspace");
+    await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
@@ -1497,7 +1497,7 @@ test("managed TypeScript follows project aliases and exposes semantic references
     live = await startHost(fixture);
     session = await openWorkspace(chromium, live);
     const { page } = session;
-    await page.goto(live.url+"/workspace");
+    await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");

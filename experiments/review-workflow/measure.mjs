@@ -96,7 +96,7 @@ try {
         if(response.status()===409 && retired.has(token))result.retiredQueryConflicts++;else result.errors.push(`${response.status()} ${url.pathname}`);
       });
       await page.route("**/*",route=>new URL(route.request().url()).origin===host.url?route.continue():route.abort());
-      await page.goto(host.url+"/review");await page.bringToFront();await page.getByLabel("Base revision",{exact:true}).fill(manifest.revision);await page.getByLabel("Repository path",{exact:true}).fill(manifest.scope);
+      await page.goto(host.url+"/compare");await page.bringToFront();await page.getByLabel("Base revision",{exact:true}).fill(manifest.revision);await page.getByLabel("Repository path",{exact:true}).fill(manifest.scope);
       result.startupStatus=await (await page.request.get(host.url+"/api/status")).json();
       assert.equal(result.startupStatus.readiness,"not_started");assert.equal(result.startupStatus.snapshot,null);assert.equal(result.startupStatus.measurements,null);
       started=performance.now();await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(()=>Boolean(document.getElementById("review-workspace").dataset.token) || document.getElementById("review-status").textContent.startsWith("Capture failed"));assert.ok(await page.locator("#review-workspace").getAttribute("data-token"),await page.locator("#review-status").textContent());await ready(page);result.firstComparisonCommandMs=performance.now()-started;result.firstComparisonMs=await inputAge(page);

@@ -7,7 +7,7 @@ async function mountEditorFrame(tab, height) {
  const fixture=host.url+'/editor-fixture';
  await tab.route(fixture,route=>route.fulfill({contentType:'text/html',body:
   `<iframe title="Vizzi" width="1250" height="${height}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>`}));
- const views=new Set(['/', '/present', '/explore', '/dependency-matrix', '/workspace']);
+ const views=new Set(['/', '/present', '/browse', '/dependencies', '/explore']);
  await tab.route(url=>url.origin===host.url && views.has(url.pathname),async route=>{
   const response=await route.fetch();
   const headers=response.headers();
@@ -48,7 +48,7 @@ async function verifyShallowReveal() {
   const frame=await mountEditorFrame(tab,120);
   const result=await tab.evaluate(()=>window.deliver({kind:'reveal'}));
   assert.deepEqual(result,{state:'applied'});
-  const selected=frame.getByRole('link',{name:'Source browser',exact:true});
+  const selected=frame.getByRole('link',{name:'Browse',exact:true});
   await selected.waitFor({timeout:3000});
   assert.equal(await selected.getAttribute('aria-current'),'page');
   assert.equal(await frame.locator('#source').evaluate(source=>source.clientHeight),0);
@@ -64,7 +64,7 @@ async function verifyMatrixDelivery(call, snapshot) {
   const frame=await mountEditorFrame(tab,850);
   const deliver=action=>tab.evaluate(action=>window.deliver(action),action);
   assert.deepEqual(await deliver({kind:'reveal'}),{state:'applied'});
-  const matrixLink=frame.getByRole('link',{name:'Dependency matrix',exact:true});
+  const matrixLink=frame.getByRole('link',{name:'Dependencies',exact:true});
   const openMatrix=async()=>{
    await matrixLink.click();
    await tab.waitForFunction(()=>window.editorMode==='matrix',{},{timeout:3000});
@@ -76,8 +76,9 @@ async function verifyMatrixDelivery(call, snapshot) {
 
   await frame.getByRole('button',{name:'a.py → util.py, 1 reference',exact:true}).click();
   await frame.getByRole('button',{name:'a.py:5',exact:true}).click();
-  const evidence=frame.getByRole('link',{name:'Open in Source browser',exact:true});
+  const evidence=frame.getByRole('link',{name:'Open in Browse',exact:true});
   const url=new URL(await evidence.getAttribute('href'),host.url);
+  assert.equal(url.pathname,'/browse');
   const anchor=new URLSearchParams(url.hash.slice(1));
   const fileAction={kind:'file',snapshot,file:anchor.get('editor-file'),version:anchor.get('version'),line:5};
   assert.notEqual(await evidence.getAttribute('target'),'_blank');
@@ -91,7 +92,7 @@ async function verifyMatrixDelivery(call, snapshot) {
   await openMatrix();
   await evidence.waitFor();
   assert.equal(matrixRequests,1);
-  await frame.getByRole('link',{name:'Open util.py in Source browser',exact:true}).click();
+  await frame.getByRole('link',{name:'Open util.py in Browse',exact:true}).click();
   await frame.locator('#file-title').getByText('util.py',{exact:true}).waitFor();
 
   await openMatrix();
@@ -100,6 +101,23 @@ async function verifyMatrixDelivery(call, snapshot) {
   await openMatrix();
   assert.deepEqual(await deliver({kind:'call',snapshot,call}),{state:'applied'});
   await frame.locator('[data-name="first_leaf"] .code-line').first().waitFor();
+
+  const legacy=await chrome.newPage();
+  try {
+   const exploreUrl=host.url+'/explore?reading=kept';
+   const verifyOpenedFile=async()=>{
+    await legacy.waitForURL(host.url+'/browse?reading=kept',{timeout:5000});
+    await legacy.locator('#file-title').getByText('a.py',{exact:true}).waitFor();
+    assert.equal(await legacy.locator('#source [data-line="5"] .source-text').textContent(),'from .util import helper');
+   };
+   await legacy.goto(exploreUrl+url.hash);
+   await verifyOpenedFile();
+
+   await legacy.goto(exploreUrl);
+   await legacy.getByRole('link',{name:'Explore',exact:true}).waitFor();
+   await legacy.evaluate(fragment=>{location.hash=fragment;},url.hash);
+   await verifyOpenedFile();
+  } finally {await legacy.close();}
  } finally {await tab.close();}
 }
 
@@ -118,11 +136,11 @@ try {
  await direct.goto(host.url+'/'+link(first));
  assert.deepEqual(directErrors,[]);
  await direct.locator('[data-name="first_leaf"] .code-line').first().waitFor({timeout:10000});
- assert.equal(new URL(direct.url()).pathname,'/workspace');
+ assert.equal(new URL(direct.url()).pathname,'/explore');
  assert.equal(new URL(direct.url()).hash,'');
  assert.deepEqual(directErrors,[]);
  await direct.close();
- async function page(){const value=await chrome.newPage();value.setDefaultTimeout(10000);value.errors=[];value.on('pageerror',error=>value.errors.push(error.message));await value.goto(host.url+'/workspace');await value.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');return value;}
+ async function page(){const value=await chrome.newPage();value.setDefaultTimeout(10000);value.errors=[];value.on('pageerror',error=>value.errors.push(error.message));await value.goto(host.url+'/explore');await value.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');return value;}
  const newest=await page();let held,release;const blocked=new Promise(r=>{held=r;});
  await newest.route('**/api/editor/call',async route=>{if(route.request().postDataJSON().query.call===first){await new Promise(r=>{release=r;held();});await route.fulfill({status:500,body:'obsolete failure'}).catch(()=>{});}else await route.continue();});
  await newest.evaluate(hash=>{location.hash=hash;},link(first));await blocked;

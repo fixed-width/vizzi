@@ -9,7 +9,7 @@ const [root,output]=process.argv.slice(2);assert.ok(root&&output,'Use replay.mjs
 const sourceRevision=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).stdout.trim(),binarySha256=createHash('sha256').update(await readFile('target/release/vizzi')).digest('hex');
 let host,chromium;
 try{
- host=await startHost({root:resolve(root),cache:join(resolve(output),'analysis')},1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1680,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(host.url+'/workspace?demo=minitosis');await page.locator('[data-view][data-name="process"] .code-line').first().waitFor();
+ host=await startHost({root:resolve(root),cache:join(resolve(output),'analysis')},1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1680,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(host.url+'/explore?demo=minitosis');await page.locator('[data-view][data-name="process"] .code-line').first().waitFor();
  const steps=[];
  const getView=name=>page.locator(`[data-view][data-name="${name}"]`);
  async function follow(from,name,path,parent){

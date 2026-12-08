@@ -7,8 +7,8 @@ Contributor standards belong in [AGENTS.md](AGENTS.md).
 
 ## Product role
 
-The source browser opens at the launch URL. The shared header links to Source browser,
-Call workspace, Dependency matrix, Review changes, and Saved locations in that order.
+Browse opens at the launch URL. The shared header links to Browse, Explore, Dependencies,
+Compare, and Saved locations in that order.
 See the [header contract](docs/visual/HEADER_PRODUCT.md).
 
 Vizzi is a visual workspace beside an editor for understanding unfamiliar source and

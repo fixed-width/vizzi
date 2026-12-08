@@ -8,8 +8,8 @@ reference, with no separate design mock.
 
 Workspace controls use **bubble** for a canvas view and **saved location** for a retained
 source anchor. Workspace actions (tasks, task shelf and groups) have their own menu.
-The [shared header](HEADER_PRODUCT.md) connects Source browser, Call workspace, Review
-changes and Saved locations. Settings contains Theme, Code layout and optional Module
+The [shared header](HEADER_PRODUCT.md) connects Browse, Explore, Dependencies, Compare
+and Saved locations. Settings contains Theme, Code layout and optional Module
 outlines. The example button is absent from the header.
 Call arrows have a continuous 20-screen-pixel inspection target across dash gaps and zoom
 levels, with an information cursor. Arrow inspection does not start canvas dragging;
@@ -32,7 +32,7 @@ bubble stays anchored. Compute the complete bounded change before applying it; f
 leaves the layout intact. Width caps at 1,600 and height at 2,400 canvas pixels; code that
 still exceeds these bounds remains scrollable. Manual resizing and section paging remain.
 
-- `/workspace` opens the canvas. **Add bubble** reveals a function chooser supporting
+- `/explore` opens the canvas. **Add bubble** reveals a function chooser supporting
   captured qualified names with `::` or `.`. Rust method searches can omit the impl
   target's generic arguments while results display the captured name. Rank the complete
   function result set before paging: exact names/qualified names, exact qualified suffixes,

@@ -19,7 +19,7 @@ exports.verifyComparisonWebview=async({port,report})=>{
     async function review() {
       const deadline=Date.now()+15000;
       for(;;) {
-        const frame=browser.contexts().flatMap(c=>c.pages()).flatMap(p=>p.frames()).find(f=>f.url()===workspace.url+'review');
+        const frame=browser.contexts().flatMap(c=>c.pages()).flatMap(p=>p.frames()).find(f=>f.url()===workspace.url+'compare');
         if(frame){await frame.locator('#review-workspace[data-token]:not([data-token=""])').waitFor();return frame;}
         assert.ok(Date.now()<deadline,'Embedded review did not load');await pause();
       }

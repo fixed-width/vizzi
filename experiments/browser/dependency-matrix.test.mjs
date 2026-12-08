@@ -49,11 +49,11 @@ try {
     if (++startRequests === 1) return route.fulfill({ status: 503, body: 'Index start unavailable' });
     return route.continue();
   });
-  await page.goto(host.url + '/dependency-matrix');
+  await page.goto(host.url + '/dependencies');
   await page.getByRole('alert').getByText('Index start unavailable').waitFor();
   await page.getByRole('button', { name: 'Start indexing', exact: true }).click({ timeout: 3000 });
   const header = page.getByRole('navigation', { name: 'View modes' });
-  assert.equal(await header.getByRole('link', { name: 'Dependency matrix' }).getAttribute('aria-current'), 'page');
+  assert.equal(await header.getByRole('link', { name: 'Dependencies' }).getAttribute('aria-current'), 'page');
   const grid = page.getByRole('table', { name: 'References from row to column' });
   const towardNative = grid.getByRole('button', { name: 'bridge → native, 1 reference, observed cycle' });
   const towardBridge = grid.getByRole('button', { name: 'native → bridge, 1 reference, observed cycle' });
@@ -88,7 +88,7 @@ try {
   assert.equal(await coverageInspector.isVisible(), false);
   assert.ok(await coverageButton.evaluate(button => button === document.activeElement));
   assert.equal((await scroll.boundingBox()).width, fullWidth);
-  const fileLinks = grid.getByRole('link', { name: / in Source browser$/ });
+  const fileLinks = grid.getByRole('link', { name: / in Browse$/ });
   assert.equal(await fileLinks.count(), 0);
   const edgeCount = grid.getByRole('button', { name: 'samples00 → samples20, 1 reference', exact: true });
   const focusedCountInView = () => edgeCount.evaluate(button => {
@@ -272,7 +272,7 @@ try {
   await closeCoverage.click();
   assert.equal(await filter.inputValue(), '^bridge/client\\.ts:2$');
   await literal.getByText("'../native/plugin.c'", { exact: true }).waitFor();
-  const source = page.getByRole('link', { name: 'Open in Source browser' });
+  const source = page.getByRole('link', { name: 'Open in Browse' });
   const anchor = new URL(await source.getAttribute('href'), host.url);
   assert.ok(new URLSearchParams(anchor.hash.slice(1)).get('snapshot').startsWith(capture.split(' ').at(-1)));
   const [sourcePage] = await Promise.all([page.waitForEvent('popup'), source.click()]);
@@ -288,10 +288,10 @@ try {
   });
   assert.ok(position.every(value => value > 0));
   const leaveMatrix = async () => {
-    await header.getByRole('link', { name: 'Source browser' }).click();
-    assert.equal(await header.getByRole('link', { name: 'Source browser' }).getAttribute('aria-current'), 'page');
+    await header.getByRole('link', { name: 'Browse' }).click();
+    assert.equal(await header.getByRole('link', { name: 'Browse' }).getAttribute('aria-current'), 'page');
   };
-  const returnToMatrix = () => header.getByRole('link', { name: 'Dependency matrix' }).click();
+  const returnToMatrix = () => header.getByRole('link', { name: 'Dependencies' }).click();
   await leaveMatrix();
   await returnToMatrix();
   await towardNative.waitFor();
@@ -368,7 +368,7 @@ try {
   assert.equal(await grid.getByRole('columnheader').getByText('client.ts', { exact: true }).count(), 1);
   assert.equal(await grid.getByRole('rowheader').getByRole('link').count(), 2);
   assert.equal(await grid.getByRole('columnheader').getByRole('link').count(), 0);
-  const fileLink = grid.getByRole('link', { name: 'Open bridge.h in Source browser', exact: true });
+  const fileLink = grid.getByRole('link', { name: 'Open bridge.h in Browse', exact: true });
   const [filePage] = await Promise.all([page.waitForEvent('popup'), fileLink.press('Enter')]);
   await filePage.locator('#file-title').getByText('bridge/bridge.h', { exact: true }).waitFor();
   await filePage.locator('#source').getByText('void connect(void);', { exact: false }).first().waitFor();
@@ -405,7 +405,7 @@ try {
   const rowHeaders = grid.getByRole('rowheader');
   const headerWidth = (await rowHeaders.first().boundingBox()).width;
   await rowHeaders.getByRole('button', { name: 'Open directory other', exact: true }).click();
-  const longFileLink = rowHeaders.getByRole('link', { name: 'Open ' + longFilename + ' in Source browser' });
+  const longFileLink = rowHeaders.getByRole('link', { name: 'Open ' + longFilename + ' in Browse' });
   assert.equal(await longFileLink.evaluate(link => link.closest('th').getBoundingClientRect().width), headerWidth);
   await coverageNotice.waitFor();
   await coverageStatus.getByText('1 unsupported source file.', { exact: true }).waitFor();
@@ -413,8 +413,8 @@ try {
   await coverageInspector.getByRole('button', { name: 'other/' + longFilename, exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await closeCoverage.click();
-  const previousFileLink = rowHeaders.getByRole('link', { name: 'Open row-09.py in Source browser', exact: true });
-  await rowHeaders.getByRole('link', { name: 'Open row-10.py in Source browser', exact: true }).focus();
+  const previousFileLink = rowHeaders.getByRole('link', { name: 'Open row-09.py in Browse', exact: true });
+  await rowHeaders.getByRole('link', { name: 'Open row-10.py in Browse', exact: true }).focus();
   await previousFileLink.evaluate(link => {
     const scroll = link.closest('.matrix-scroll');
     const header = link.closest('table').querySelector('thead th');
@@ -445,7 +445,7 @@ try {
   await closeEvidence.click();
   assert.equal(await evidence.isVisible(), false);
   const beforeDirectLink = matrixRequests;
-  await page.goto(host.url + '/dependency-matrix?scope=bridge');
+  await page.goto(host.url + '/dependencies?scope=bridge');
   await fileLink.waitFor();
   assert.equal(matrixRequests, beforeDirectLink + 1);
 
@@ -478,12 +478,12 @@ try {
 
   const historyPage = await chrome.newPage();
   historyPage.setDefaultTimeout(5000);
-  await historyPage.goto(host.url + '/dependency-matrix');
+  await historyPage.goto(host.url + '/dependencies');
   const historyNav = historyPage.getByRole('navigation', { name: 'View modes' });
   const historyRange = historyPage.locator('#matrix-range');
   await historyRange.getByText('. · 1–32 of 34 items', { exact: true }).waitFor();
-  await historyNav.getByRole('link', { name: 'Source browser' }).click();
-  await historyNav.getByRole('link', { name: 'Dependency matrix' }).click();
+  await historyNav.getByRole('link', { name: 'Browse' }).click();
+  await historyNav.getByRole('link', { name: 'Dependencies' }).click();
   await historyPage.getByRole('rowheader').getByRole('button', { name: 'Open directory bridge' }).click();
   await historyRange.getByText('bridge · 1–2 of 2 items', { exact: true }).waitFor();
   await historyPage.goBack();
@@ -521,7 +521,7 @@ async function checkLargeEvidence(chrome) {
       queries.push(new URL(request.url()).searchParams.get('filter'));
       return route.continue();
     });
-    await page.goto(host.url + '/dependency-matrix');
+    await page.goto(host.url + '/dependencies');
     await page.getByRole('button', { name: 'clients → shared, 12 references', exact: true }).click();
     await page.getByRole('searchbox', { name: 'Filter source evidence' }).fill('/manifest-11/');
     await page.getByText('1 matching result', { exact: true }).waitFor();

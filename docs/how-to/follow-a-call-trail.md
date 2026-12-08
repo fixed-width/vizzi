@@ -1,6 +1,6 @@
 # Follow calls, callers and references
 
-Use the Call workspace to read related functions without replacing earlier context.
+Use Explore to read related functions without replacing earlier context.
 Start Vizzi [on your project](run-workspace.md), or use the guided
 [Python](../tutorials/python-call-trail.md), [Rust](../tutorials/rust-call-trail.md),
 [Ruby](../tutorials/ruby-call-trail.md) or
@@ -8,7 +8,7 @@ Start Vizzi [on your project](run-workspace.md), or use the guided
 
 ## Open a function
 
-Choose **Call workspace** in the header, then select **Add bubble**, enter a function
+Choose **Explore** in the header, then select **Add bubble**, enter a function
 or qualified name, and select **Find functions**.
 Choose the result using its name and source path. Qualified Rust names such as
 `Greeter::greet` are accepted; supported separator forms are in the

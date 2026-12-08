@@ -28,7 +28,7 @@ or vendored directories you do not want to explore. Vizzi uses its own source po
 being ignored by Git does not by itself define the reading scope.
 
 Open the printed address, normally `http://127.0.0.1:7474/`, to browse the repository's
-files and declarations. Choose **Call workspace** in the header to
+files and declarations. Choose **Explore** in the header to
 [follow calls](follow-a-call-trail.md) or [manage a reading task](manage-tasks.md).
 
 The server binds to loopback. If the port is occupied, add `--port 7475` and use the new
@@ -39,14 +39,14 @@ Stop the server with Ctrl-C. The [CLI reference](../reference/cli.md) lists all 
 
 Use the shared header:
 
-- **Source browser** shows the repository map, files and declaration outlines.
-- **Call workspace** keeps functions, branches and result stacks together on a canvas.
-- **Dependency matrix** shows [which captured paths refer to one another](inspect-dependencies.md).
-- **Review changes** compares a working tree or two existing Git commits.
+- **Browse** shows the repository map, files and declaration outlines.
+- **Explore** keeps functions, branches and result stacks together on a canvas.
+- **Dependencies** shows [which captured paths refer to one another](inspect-dependencies.md).
+- **Compare** shows changes against a working tree or between two Git commits.
 - **Saved locations** holds source anchors, notes and reader-authored connections.
 
 Opening the call workspace or a browsing view starts live indexing. To begin with a
-scoped review before live indexing, open the printed address with `/review` appended.
+scoped review before live indexing, open the printed address with `/compare` appended.
 Once indexing has started, it continues until the server stops.
 
 **Settings → Theme** uses the system setting by default. Choose Light or Dark for an

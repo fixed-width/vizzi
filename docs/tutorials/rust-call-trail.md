@@ -17,7 +17,7 @@ cp -R docs/tutorials/first-call-trail-rust/. "$vizzi_demo/"
   --workers 1
 ```
 
-Open the printed address in your browser, choose **Call workspace** in the header, and
+Open the printed address in your browser, choose **Explore** in the header, and
 wait for **Ready**.
 You do not need to build the example or install rust-analyzer.
 
