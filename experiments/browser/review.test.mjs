@@ -21,7 +21,7 @@ try {
   page.on("response",response=>{const u=new URL(response.url());if(u.pathname.endsWith("/window") && response.status()===200)windows.push(response.json());});
   const dormant=async()=>{const response=await fetch(`${host.url}/api/status`);assert.equal(response.status,200);const status=await response.json();assert.equal(status.readiness,"not_started");assert.equal(status.snapshot,null);assert.equal(status.measurements,null);};
   await dormant();
-  await page.goto(`${host.url}/review`);
+  await page.goto(`${host.url}/compare`);
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token);
   const token=await page.locator("#review-workspace").getAttribute("data-token");

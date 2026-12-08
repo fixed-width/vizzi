@@ -42,11 +42,11 @@ test('a standalone opaque mode-continuation URL cannot strand the ordinary sourc
 });
 
 test('all same-tab view-mode links cancel queued editor navigation',async t=>{
- for(const path of ['/','/workspace','/explore','/dependency-matrix','/review','/investigate#saved']){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink(path);ready=true;await f.page.resume();await turn();assert.deepEqual(f.opened,[],path);}
+ for(const path of ['/','/browse','/explore','/dependencies','/compare','/investigate#saved','/workspace','/dependency-matrix','/review']){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink(path);ready=true;await f.page.resume();await turn();assert.deepEqual(f.opened,[],path);}
 });
 test('links opened elsewhere and modifier clicks preserve the pending action in this view',async t=>{
- for(const options of [{button:1},{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},{target:'_blank'},{download:true}]){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink('/review',options);ready=true;await f.page.resume();await turn();assert.equal(f.opened.length,1,JSON.stringify(options));}
- let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink('https://external.invalid/review');ready=true;await f.page.resume();await turn();assert.equal(f.opened.length,1);
+ for(const options of [{button:1},{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},{target:'_blank'},{download:true}]){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink('/compare',options);ready=true;await f.page.resume();await turn();assert.equal(f.opened.length,1,JSON.stringify(options));}
+ let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink('https://external.invalid/compare');ready=true;await f.page.resume();await turn();assert.equal(f.opened.length,1);
 });
 test('valid legacy calls use native identities and are consumed without losing the query or extra fragment data',async t=>{
  const f=fixture({mode:'call',hash:`?ignored`});t.after(()=>f.page.dispose());f.window.location=new URL(`http://127.0.0.1:7474/?demo=kept#editor-call=${id(3)}&snapshot=${id(1)}&reading=kept`);

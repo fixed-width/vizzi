@@ -7,7 +7,7 @@ before live indexing and starts that work only when exploration requests it.
 
 ## Readiness and entry points
 
-Opening `/review` serves the interface/status/subscription and permits explicit scoped
+Opening `/compare` serves the interface/status/subscription and permits explicit scoped
 comparison without first capturing the live workspace. A review-only session does not
 start live discovery, watchers, periodic reconciliation or idle source maintenance.
 Review uses the same source policy, logical workspace, analysis cache and aggregate

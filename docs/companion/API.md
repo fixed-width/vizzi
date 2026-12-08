@@ -37,9 +37,9 @@ with a line inside its captured text. Stale source returns 409, invalid location
 Neither the evidence list nor its revision changes. Direct and saved handoffs share the
 same single editor-operation allowance.
 
-The primary page is `/` (also `/investigate`); `/explore` and `/review` are supporting
-surfaces. The primary page activates read-only indexing automatically; fetching saved
-state or discovery metadata does not itself start indexing. Discovery uses one immutable
+Saved locations is at `/investigate`. Browse at `/` or `/browse` activates read-only
+indexing automatically. Fetching saved state or discovery metadata does not start
+indexing. Discovery uses one immutable
 snapshot per response and returns exact file/version/line bindings for existing windows
 and evidence capture. Paths cap at 4,096 UTF-8 bytes and search at 256; invalid input is
 400 and absent live indexing is 503. Name search is case-insensitive lexical substring

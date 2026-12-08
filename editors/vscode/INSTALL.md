@@ -35,7 +35,7 @@ alongside native archives; local source builds are described below.
 2. **Click Vizzi in the status bar**, or open the Command Palette with **Ctrl+Shift+P**
    (**Cmd+Shift+P** on macOS) and run **Vizzi: Open Workspace**. If several folders are
    open, select the one to inspect. Output opens immediately with startup information.
-3. **Use the Vizzi editor tab that opens.** Browse files, or choose **Call workspace**
+3. **Use the Vizzi editor tab that opens.** Browse files, or choose **Explore**
    in the header and wait for **Ready**. Choose **Add bubble**, enter a function
    name, select **Find functions**, and choose a result. Click a highlighted call and
    choose **Open definition** to open the called function beside it. Use a bubble's
@@ -111,7 +111,7 @@ Choose **Vizzi: Compare Revisions…**. Select the base revision (left), then th
 revision (right) in the picker at the top of
 the window. Choose a branch, tag or commit, use **More commits…** to browse further
 back, or **Enter a revision…** for a local revision such as `HEAD~1`. Vizzi opens
-**Review changes** in its editor tab with the two selected trees. Escape cancels.
+**Compare** in its editor tab with the two selected trees. Escape cancels.
 
 For local edits, choose **Vizzi: Compare Working Changes with HEAD** from the same
 menu. This compares saved files with the current commit, including staged, unstaged

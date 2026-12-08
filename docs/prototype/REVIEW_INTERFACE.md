@@ -6,7 +6,7 @@ This reference describes the browser implementation of the
 
 ## Layout and selection
 
-`/review` has an explicit mode/base/optional-target/repository-path form, capture labels, a paged file list,
+`/compare` has an explicit mode/base/optional-target/repository-path form, capture labels, a paged file list,
 hunk navigation and two captured-source inspectors. The workspace links to this page;
 review links back to exploration. Each mode owns its own session navigation policy.
 

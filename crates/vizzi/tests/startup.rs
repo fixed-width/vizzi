@@ -333,7 +333,7 @@ async fn http_metadata_is_passive_and_activation_requires_json() {
         .unwrap(),
     );
     let router = router_with_host(host.clone(), review.clone());
-    for uri in ["/", "/review", "/api/status", "/api/comparisons/status"] {
+    for uri in ["/", "/compare", "/api/status", "/api/comparisons/status"] {
         assert_eq!(
             diagnostic(router.clone(), json!(1), uri)
                 .await

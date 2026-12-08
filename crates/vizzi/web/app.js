@@ -209,10 +209,10 @@ const inspector = createInspector({
     const open=()=>{
       if(!trigger.isConnected || captured.snapshot!==view?.snapshot || captured.source.id!==view.source?.id)return;
       const hash=new URLSearchParams({[isFunction?"source-function":"source-call"]:action.id,snapshot:captured.snapshot,file:captured.source.id});
-      location.assign(`/workspace#${hash}`);
+      location.assign(`/explore#${hash}`);
     };
     if(direct){callMenu.hide();open();return;}
-    callMenu.show(trigger,action.name,[{label:isFunction?"Open in Call workspace":"Open definition in Call workspace",hint:"Ctrl/⌘-click",run:open}],keyboard);
+    callMenu.show(trigger,action.name,[{label:isFunction?"Open in Explore":"Open definition in Explore",hint:"Ctrl/⌘-click",run:open}],keyboard);
   },
 });
 installCodeLayout(element("code-layout"),enabled=>inspector.setReflow(enabled),message=>messages.error.show(message));
@@ -786,7 +786,7 @@ function legacyLaunchDestination() {
   const fragment = new URLSearchParams(location.hash.slice(1));
   const demo = new URLSearchParams(location.search).get('demo');
   if (demo === 'minitosis' || ['source-function', 'source-call', 'editor-call'].some(key => fragment.has(key))) {
-    return `/workspace${location.search}${location.hash}`;
+    return `/explore${location.search}${location.hash}`;
   }
 }
 

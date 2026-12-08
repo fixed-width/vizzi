@@ -1,6 +1,6 @@
 # Inspect dependencies between files and directories
 
-Open **Dependency matrix** from the workspace header. Find the referencing file or
+Open **Dependencies** from the workspace header. Find the referencing file or
 directory on the left and the destination along the top. A count is the number of
 observed written references. A diagonal count shows matches within that file or directory.
 
@@ -18,7 +18,7 @@ observed written references. A diagonal count shows matches within that file or 
    evidence** to narrow the results by path, written reference or relationship kind.
    Use CamelHumps such as `HRC` for `HttpRequestClient`, or enable **Regex** for a
    regular expression. Scroll the evidence list to load more results. Select a source location
-   to preview the captured lines. **Open in Source browser** opens current
+   to preview the captured lines. **Open in Browse** opens current
    evidence in the editor tab when embedded or in a separate browser tab. Select
    **×** in the evidence panel to give the matrix the full width again.
 4. Check the **Incomplete coverage** notice above the grid for omissions and limits

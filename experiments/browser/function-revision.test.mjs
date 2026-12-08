@@ -38,7 +38,7 @@ try{
  chromium=await browser({desktopBus:false});
  const page=await chromium.newPage({viewport:{width:1500,height:1000}}),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
- await page.goto(host.url+'/workspace');
+ await page.goto(host.url+'/explore');
  await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('target');
@@ -60,7 +60,7 @@ try{
  const dialog=page.getByRole('dialog',{name:'Choose revision'});
  const revision=dialog.getByLabel('Local commit ID, branch or tag');
  const label=bubble.locator('.fragment-history span');
- const atCommit=commit=>page.waitForFunction(hash=>document.querySelector('[data-name="target"] .fragment-history span').textContent===hash.slice(0,8),commit);
+ const atCommit=commit=>page.waitForFunction(hash=>document.querySelector('[data-name="target"] .fragment-history span')?.textContent===hash.slice(0,8),commit);
  const confirmed=new Set();
  page.on('request',request=>{
   if(new URL(request.url()).pathname==='/api/function-history/confirm')confirmed.add(request.postDataJSON().token);

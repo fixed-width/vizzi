@@ -52,7 +52,7 @@ try {
   controller=createReviewController({transport,onView:next=>{view=next;},onStatus:next=>{status=next;},capture:()=>Object.fromEntries(["base","working"].map(side=>[side,view?.windows[side]?.position ?? {sourceTop:0,sourceLeft:0,outlineTop:0,cursorIndex:0,column:0}])),history:{push:m=>markers.push(m),replace:m=>markers.push(m),go(){}},onError:error=>{throw error;}});
   const subscription=controller.updates();
   async function synchronise() {const deadline=Date.now()+60000;do{assert.ok(Date.now()<deadline,"capture timed out");status=await transport("/api/comparisons/status");await new Promise(r=>setTimeout(r,20));}while(status.pending);assert.equal(status.error,null);subscription.receive({schema:1,stream:"finite-diagnostic",revision:String(++revision),status});await waitFor(()=>view?.metadata.token===status.active?.token);}
-  const assets=[];for(const uri of ["/review","/review-app.js","/review-controller.js","/review-windows.js","/review.css","/windows.js","/inspector.js"]){const data=await transport(uri);assert.ok(data.length>100);assets.push({uri,sha256:createHash("sha256").update(data).digest("hex")});}
+  const assets=[];for(const uri of ["/compare","/review-app.js","/review-controller.js","/review-windows.js","/review.css","/windows.js","/inspector.js"]){const data=await transport(uri);assert.ok(data.length>100);assets.push({uri,sha256:createHash("sha256").update(data).digest("hex")});}
   await controller.create({revision:oracle.base_revision,scope:"."});await synchronise();
   assert.equal(view.files.total,2);assert.deepEqual(view.files.files.map(f=>f.path).sort(),[...oracle.changed_paths].sort());
   const compiler=view.files.files.find(f=>f.path===oracle.source_path);

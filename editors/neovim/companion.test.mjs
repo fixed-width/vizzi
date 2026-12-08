@@ -78,7 +78,7 @@ async function openFromBrowser(url, cleanups) {
   cleanups.push(() => chromium.close());
   const page = await chromium.newPage();
   await page.goto(url);
-  await page.getByRole('link', {name: 'Call workspace', exact: true}).click();
+  await page.getByRole('link', {name: 'Explore', exact: true}).click();
   await page.waitForFunction(() => document.querySelector('#visual-source-status').textContent === 'Ready');
   await page.getByRole('button', {name: 'Add bubble', exact: true}).click();
   await page.getByLabel('Find a function', {exact: true}).fill('entry');

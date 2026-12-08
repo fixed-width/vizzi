@@ -514,7 +514,7 @@ function sourceLink(label, snapshot, { file, version, line = 1 }) {
   const link = node('a', label);
   link.dataset.currentSource = snapshot;
   link.hidden = snapshot !== latest?.snapshot;
-  link.href = '/#' + new URLSearchParams({ 'editor-file': file, snapshot, version, line });
+  link.href = '/browse#' + new URLSearchParams({ 'editor-file': file, snapshot, version, line });
   if (window.parent === window) {
     link.target = '_blank';
     link.rel = 'noopener';
@@ -542,7 +542,7 @@ function axisHeader(axis, direction, external = false) {
     ));
   }
   if (direction === 'row' && axis.source) {
-    const name = 'Open ' + axis.label + ' in Source browser';
+    const name = 'Open ' + axis.label + ' in Browse';
     const link = sourceLink(name, shown.data.snapshot, axis.source);
     link.className = 'axis-source';
     link.title = name;
@@ -991,7 +991,7 @@ function sourceExcerpt() {
         return { row, text, line };
       });
       code.replaceChildren(...rows.map(({ row }) => row));
-      preview.replaceChildren(code, sourceLink('Open in Source browser', snapshot, item));
+      preview.replaceChildren(code, sourceLink('Open in Browse', snapshot, item));
       reflow();
     },
   };

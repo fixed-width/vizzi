@@ -20,15 +20,15 @@ describes which data each storage mechanism retains.
 
 ## Save and annotate a location
 
-Choose **Save** on a source bubble, or use **Search** in the Source browser and
+Choose **Save** on a source bubble, or use **Search** in Browse and
 choose **Save location** at the file or declaration.
 Then choose **Saved locations** in the shared header. Choose **Add notes** on a saved
 card to open its inspector and start typing. Choose **Inspect location** to read the
 captured excerpt or edit existing notes. Choose **Save note** to keep your changes.
 
-Choose **Open in Source browser** or **Open in Call workspace** on a saved card to
-return to the view where you saved it. Vizzi reveals the saved line in the Source
-browser or the bubble in the active Call workspace task. If the source
+Choose **Open in Browse** or **Open in Explore** on a saved card to
+return to the view where you saved it. Vizzi reveals the saved line in Browse
+or the bubble in the active Explore task. If the source
 has changed, the saved card still has its captured excerpt and notes.
 
 **Locations → Add a location** provides a path, line and title form for a location

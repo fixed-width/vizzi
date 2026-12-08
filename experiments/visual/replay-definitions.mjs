@@ -7,7 +7,8 @@ const cases=[{owner:'process',parents:'GsMeter',area:'gs-meter/src/lib.rs',spell
 try{
  host=await startHost({executable:hostBinary,root:resolve(root),cache:join(resolve(output),'analysis'),sourceArguments:['--rust-analyzer',process.env.VIZZI_RUST_ANALYZER??'rust-analyzer']},1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1600,height:1100}}),errors=[],records=[];page.on('pageerror',e=>errors.push(e.message));
  const post=async(path,body)=>{const r=await fetch(host.url+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const value=await r.json();assert.ok(r.ok,JSON.stringify(value));return value;};
- await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');const status=await(await fetch(host.url+'/api/status')).json();
+ // Pinned executables may still serve Browse at /explore.
+ await page.goto(host.url+'/workspace');await page.waitForFunction(()=>['Source ready','Ready'].includes(document.querySelector('#visual-source-status')?.textContent));const status=await(await fetch(host.url+'/api/status')).json();
  for(const [caseIndex,c] of cases.entries()){
   const symbols=await post('/api/structure',{snapshot:status.snapshot,query:{kind:'inventory',area:c.area,search:c.owner,offset:0}});const owner=symbols.items.find(i=>i.symbol.name===c.owner&&i.symbol.kind==='function'&&i.symbol.parents.some(p=>p.includes(c.parents))).symbol;
   let offset=0,site;for(let i=0;i<20;i++){const calls=await post('/api/structure',{snapshot:status.snapshot,query:{kind:'calls',symbol:owner.id,area:c.area,offset}});site=calls.items.find(s=>s.spelling===c.spelling);if(site||calls.next===null)break;offset=calls.next;}assert.ok(site,c.spelling);

@@ -15,7 +15,7 @@ investigation and produces an explanation. The editor opens a live file and may 
 unsaved edits; this CLI handoff cannot confirm the buffer's bytes. Export keeps a
 portable copy; the save-mode label indicates whether host persistence is configured.
 
-**Browse source** at `/explore` links a file map, captured source and a declaration outline. Use
+**Browse** at `/browse` links a file map, captured source and a declaration outline. Use
 the path filter or accessible file list to find files. Selecting a declaration reveals
 its source. Kind badges identify types and callables; **Line N** is the starting source
 line. Use the overview navigator to jump across the map, or +/− and Fit map to zoom.

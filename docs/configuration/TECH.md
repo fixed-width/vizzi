@@ -163,7 +163,7 @@ arguments select their own repository; ambiguous palette invocations ask the use
 The selected repository must intersect an open local workspace folder. Canonical
 repository roots override the ordinary folder launch root, including subfolder opens.
 Selections become immutable hashes before launch. POST `/api/comparisons` starts the
-existing native capture; `/review` consumes its ordinary status/event stream. The
+existing native capture; `/compare` consumes its ordinary status/event stream. The
 webview accepts only a nonce-bound fixed review-navigation message, without arbitrary
 paths or browser-provided Git operations. No new native comparison API is needed.
 

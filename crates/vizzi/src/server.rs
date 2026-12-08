@@ -108,10 +108,13 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/events", get(events)).route("/api/window",get(window))
         .route("/api/inspection", get(inspection))
         .route("/", get(source_browser))
+        .route("/explore", get(visual_workspace))
         .route("/workspace", get(visual_workspace))
+        .route("/explore.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/explore.js")) }))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
         .route("/api/dependency-matrix/evidence", get(dependency_matrix::evidence))
         .route("/api/dependency-matrix/coverage", get(dependency_matrix::coverage))
+        .route("/dependencies", get(matrix_page))
         .route("/dependency-matrix", get(matrix_page))
         .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
         .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))
@@ -149,13 +152,14 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/reference-stacks.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/reference-stacks.js")) }))
         .route("/visual-model.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/visual-model.js")) }))
         .route("/visual-workspace.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/visual-workspace.js")) }))
-        .route("/explore", get(source_browser))
+        .route("/browse", get(source_browser))
         .route("/investigate", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/companion.html")) }))
         .route("/companion.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/companion.js")) }))
         .route("/structural-preview.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/structural-preview.js")) }))
         .route("/structure.js",get(||async{asset("text/javascript; charset=utf-8",include_str!("../web/structure.js"))}))
         .route("/companion.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/companion.css")) }))
-        .route("/review", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/review.html")) }))
+        .route("/compare", get(compare_page))
+        .route("/review", get(compare_page))
         .route("/review-app.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/review-app.js")) }))
         .route("/review-controller.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/review-controller.js")) }))
         .route("/review-windows.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/review-windows.js")) }))
@@ -202,6 +206,12 @@ async fn visual_workspace() -> Response {
     asset(
         "text/html; charset=utf-8",
         include_str!("../web/visual.html"),
+    )
+}
+async fn compare_page() -> Response {
+    asset(
+        "text/html; charset=utf-8",
+        include_str!("../web/review.html"),
     )
 }
 async fn status(State(app): State<Arc<Application>>) -> Json<crate::application::Status> {
@@ -517,7 +527,14 @@ mod tests {
     async fn pages_allow_editor_frames_and_exclude_web_page_ancestors() {
         use tower::ServiceExt;
         let app = router(Arc::new(Application::new("fixture".into()).unwrap()));
-        for path in ["/", "/workspace", "/review", "/explore", "/investigate"] {
+        for path in [
+            "/",
+            "/browse",
+            "/explore",
+            "/dependencies",
+            "/compare",
+            "/investigate",
+        ] {
             let response = app
                 .clone()
                 .oneshot(
@@ -548,9 +565,13 @@ mod tests {
         let app = router(Arc::new(Application::new("fixture".into()).unwrap()));
         for (path, marker) in [
             ("/", "id=\"map\""),
-            ("/workspace", "id=\"workspace-canvas\""),
+            ("/browse", "id=\"map\""),
+            ("/explore", "id=\"workspace-canvas\""),
+            ("/dependencies", "id=\"matrix-scroll\""),
+            ("/compare", "id=\"review-workspace\""),
             ("/investigate", "id=\"saved-workspace\""),
-            ("/explore", "id=\"map\""),
+            ("/workspace", "id=\"workspace-canvas\""),
+            ("/dependency-matrix", "id=\"matrix-scroll\""),
             ("/review", "id=\"review-workspace\""),
         ] {
             let page = diagnostic(app.clone(), serde_json::json!(1), path)

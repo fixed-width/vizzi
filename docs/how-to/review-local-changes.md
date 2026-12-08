@@ -1,7 +1,7 @@
 # Review working changes or two Git commits
 
-Start Vizzi [on the Git repository](run-workspace.md), then choose **Review changes**.
-To review before live exploration starts, open the printed server address with `/review`
+Start Vizzi [on the Git repository](run-workspace.md), then choose **Compare**.
+To review before live exploration starts, open the printed server address with `/compare`
 appended. The review captures only the repository path you select.
 
 With the VS Code extension, open Source Control (**Ctrl+Shift+G**), hover over the

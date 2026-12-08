@@ -29,7 +29,7 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  const bubble=name=>page.locator(`[data-view][data-name="${name}"]`);
  const header=page.getByRole('navigation',{name:'View modes'});
- await page.goto(host.url+'/workspace');
+ await page.goto(host.url+'/explore');
  await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('retained');
@@ -39,7 +39,7 @@ try{
  const retained=await bubble('retained').getAttribute('data-view');
 
  async function browseCode(file='lib.rs'){
-  await header.getByRole('link',{name:'Source browser',exact:true}).click();
+  await header.getByRole('link',{name:'Browse',exact:true}).click();
   await page.locator('summary').filter({hasText:/^Files$/}).click();
   await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:file,exact:true}).click();
   await page.waitForFunction(file=>document.querySelector('#navigation').getAttribute('aria-busy')==='false'&&document.querySelector('#file-title').textContent===file,file);
@@ -61,7 +61,7 @@ try{
  }finally{highlights.resolve();}
  await page.unroute('**/api/structure',delayHighlights);
  await action('function','start').press('Enter');
- const openFunction=page.getByRole('menuitem',{name:'Open in Call workspace'});
+ const openFunction=page.getByRole('menuitem',{name:'Open in Explore'});
  await openFunction.waitFor();
  await openFunction.press('Escape');
  assert.equal(await action('function','start').evaluate(node=>node===document.activeElement),true);
@@ -93,7 +93,7 @@ try{
 
  await browseCode();
  await action('call','step').click();
- await page.getByRole('menuitem',{name:'Open definition in Call workspace'}).click();
+ await page.getByRole('menuitem',{name:'Open definition in Explore'}).click();
  const chooser=page.locator('#destination-stack');
  await chooser.waitFor();
  assert.match(await chooser.textContent(),/Choose among 2 terminal-name matches/);
@@ -159,14 +159,14 @@ try{
  assert.equal(await topLine(),'194');
  assert.ok(await source.evaluate(node=>node.scrollWidth>node.clientWidth));
  await settings.click();
- await header.getByRole('link',{name:'Call workspace',exact:true}).click();
+ await header.getByRole('link',{name:'Explore',exact:true}).click();
  assert.equal(await page.getByLabel('Code layout',{exact:true}).inputValue(),'original');
 
  await browseCode();
  const failWindow=route=>route.fulfill({status:410,body:'Requested function source expired'});
  await page.route(/\/api\/window\?.*line_start=9(?:&|$)/,failWindow);
  await action('function','failed_handoff').press('Control+Enter');
- await page.waitForURL(host.url+'/workspace');
+ await page.waitForURL(host.url+'/explore');
  await page.getByRole('alert').filter({hasText:'Requested function source expired'}).waitFor();
  assert.equal(await bubble('failed_handoff').count(),0);
  assert.equal(await bubble('retained').getAttribute('data-view'),retained);

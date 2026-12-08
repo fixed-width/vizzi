@@ -279,9 +279,9 @@ export function createDeliveryClient({
   };
 }
 const routes = {
-  call: '/workspace',
-  file: '/explore',
-  review: '/review'
+  call: '/explore',
+  file: '/browse',
+  review: '/compare'
 };
 export function createDeliveryPage({
   mode,

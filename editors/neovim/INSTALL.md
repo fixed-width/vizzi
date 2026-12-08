@@ -14,7 +14,7 @@ vim.g.vizzi_executable = '/path/to/vizzi/target/release/vizzi'
 1. Restart Neovim and run `:VizziOpen` from the project directory. To select a
    directory explicitly, run `:VizziOpen /path/to/project`. Escape spaces in
    the path with a backslash.
-2. In the browser, choose **Call workspace**, wait for **Ready**, and use
+2. In the browser, choose **Explore**, wait for **Ready**, and use
    **Add bubble** to open a function. Click **Editor** on the bubble to jump to
    its saved line in the Neovim split that launched Vizzi. Switch back to see the
    selected line. If the target has unsaved changes, save it and retry once the browser

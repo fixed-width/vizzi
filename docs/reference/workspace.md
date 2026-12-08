@@ -5,10 +5,10 @@ and Settings menu across views; each view's controls occupy the row below it.
 
 | View | Direct route | Purpose |
 | --- | --- | --- |
-| Source browser | `/` (also `/explore`) | Repository map, file and declaration search, captured source |
-| Call workspace | `/workspace` | Source bubbles, call trails, result stacks and tasks |
-| Dependency matrix | `/dependency-matrix` | File and directory relationships with source evidence |
-| Review changes | `/review` | A scoped Git comparison and paired source |
+| Browse | `/browse` or `/` | Repository map, file and declaration search, captured source |
+| Explore | `/explore` | Source bubbles, call trails, result stacks and tasks |
+| Dependencies | `/dependencies` | File and directory relationships with source evidence |
+| Compare | `/compare` | A scoped Git comparison and paired source |
 | Saved locations | `/investigate#saved` | Source anchors, notes and reader connections |
 
 `/investigate` also opens Saved locations. The contributor structural trial is available
@@ -16,18 +16,18 @@ at `/investigate?trial=structure`.
 
 ## Settings
 
-**Theme** is available in every view. **Code layout** is shared by Source browser,
-Call workspace, Dependency matrix source previews and the Saved source section of
+**Theme** is available in every view. **Code layout** is shared by Browse,
+Explore, Dependencies source previews and the Saved source section of
 the Saved locations inspector.
 **Smart reflow** wraps at syntax-aware break points where available. **Original lines**
 displays each captured line on a single row. Saved excerpts use plain text when a
-matching source capture is unavailable. **Module outlines** is available in Call workspace.
+matching source capture is unavailable. **Module outlines** is available in Explore.
 
 Both layouts preserve source line numbers where shown. Copying fully captured rows preserves
 their original whitespace and line endings. Long indivisible tokens and bounded
 source fragments can still require scrolling or paging.
 
-## Call workspace
+## Explore
 
 | Control or gesture | Result |
 | --- | --- |
