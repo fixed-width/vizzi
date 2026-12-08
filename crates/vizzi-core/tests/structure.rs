@@ -845,6 +845,28 @@ fn function_search_prefers_the_best_camel_humps_even_after_a_one_word_match() {
 }
 
 #[test]
+fn function_search_camel_humps_can_jump_to_digits_in_mixed_case_queries() {
+    let index = Structure::new(&snapshot(&[
+        (
+            "src/reader.cpp",
+            "void Reader::runFile_2Next() {}\nvoid Reader::runFile_2_next() {}",
+        ),
+        (
+            "src/reader.py",
+            "def read_file_tmp_2n(): pass\ndef run_file_2_next(): pass\n",
+        ),
+    ]));
+    let page = index.functions("", "rF2n", 0).unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|entry| entry.symbol.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Reader::runFile_2Next", "read_file_tmp_2n"]
+    );
+}
+
+#[test]
 fn function_regex_ranks_names_then_qualified_names_and_paths_across_languages() {
     let index = Structure::new(&snapshot(&[
         (

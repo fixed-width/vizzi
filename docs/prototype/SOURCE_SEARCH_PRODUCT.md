@@ -12,6 +12,10 @@ map and the Matches list show the same search at file and declaration granularit
    name or displayed qualified name. A pattern error appears beside the search
    field and keeps the current source selection. All captured declaration kinds
    are eligible, including module declarations.
+   In a mixed-case CamelHumps query such as `modCon`, a typed capital or digit
+   can start a new matched piece. The letters within each piece stay contiguous
+   in the name. All-lowercase, all-uppercase and initial-capital-only queries
+   can also jump at other word starts.
 2. Search covers the repository by default. **In this directory** uses the directory
    where the reader began searching when that directory is available. Map file-type
    filters also apply to matches. Clearing the search restores the previous directory,

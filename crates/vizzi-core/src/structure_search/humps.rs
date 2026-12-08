@@ -21,6 +21,7 @@ struct Prefix {
     matched_capitals: usize,
     starts_name: bool,
     matched_words: Reverse<usize>,
+    last_word: usize,
 }
 
 pub(super) struct Humps {
@@ -30,6 +31,7 @@ pub(super) struct Humps {
     prefixes: Vec<Option<Prefix>>,
     ascii: bool,
     case_sensitive: bool,
+    mixed_case: bool,
 }
 
 impl Humps {
@@ -50,6 +52,8 @@ impl Humps {
             Vec::new()
         };
         let max_matched_capitals = capitals.iter().filter(|&&capital| capital).count();
+        let mixed_case =
+            input.chars().skip(1).any(char::is_uppercase) && input.chars().any(char::is_lowercase);
         Some(Self {
             prefixes: vec![None; needle.len()],
             needle,
@@ -57,6 +61,7 @@ impl Humps {
             max_matched_capitals,
             ascii: folded.is_ascii(),
             case_sensitive,
+            mixed_case,
         })
     }
 
@@ -70,11 +75,16 @@ impl Humps {
         let mut best: Option<HumpRank> = None;
         let max_matched_capitals = Reverse(self.max_matched_capitals);
         let name_starts_with_word = name.starts_with(char::is_alphanumeric);
-        let mut score_word = |word, at_name_end| {
+        let mut score_word = |word, joins_previous, at_name_end| {
             let starts_name = name_starts_with_word && word_index == 0;
-            if let Some(rank) =
-                self.match_word(word, word_index, starts_name, at_name_end, &mut furthest)
-            {
+            if let Some(rank) = self.match_word(
+                word,
+                word_index,
+                joins_previous,
+                starts_name,
+                at_name_end,
+                &mut furthest,
+            ) {
                 let best_rank = best.map_or(rank, |previous| rank.min(previous));
                 best = Some(best_rank);
                 if best_rank.matched_words == 1
@@ -99,17 +109,19 @@ impl Humps {
             let Some((mut start, mut previous)) = chars.next() else {
                 continue;
             };
+            let mut joins_previous = false;
             while let Some((end, current)) = chars.next() {
                 let next = chars.peek().map(|&(_, ch)| ch);
                 if starts_word(previous, current, next) {
-                    if let Some(rank) = score_word(&part[start..end], false) {
+                    if let Some(rank) = score_word(&part[start..end], joins_previous, false) {
                         return Some(rank);
                     }
                     start = end;
+                    joins_previous = true;
                 }
                 previous = current;
             }
-            if let Some(rank) = score_word(&part[start..], parts.peek().is_none()) {
+            if let Some(rank) = score_word(&part[start..], joins_previous, parts.peek().is_none()) {
                 return Some(rank);
             }
         }
@@ -127,6 +139,7 @@ impl Humps {
         &mut self,
         word: &str,
         word_index: usize,
+        joins_previous: bool,
         starts_name: bool,
         at_name_end: bool,
         furthest: &mut usize,
@@ -147,6 +160,13 @@ impl Humps {
             let Some(mut prefix) = self.prefixes[start] else {
                 continue;
             };
+            if start != 0
+                && self.requires_adjacency(start)
+                && (!joins_previous || prefix.last_word + 1 != word_index)
+            {
+                continue;
+            }
+            prefix.last_word = word_index;
             prefix.end_without_gaps += 1;
             prefix.matched_words.0 += 1;
             let mut chars = word.chars();
@@ -175,13 +195,25 @@ impl Humps {
                     };
                     best = Some(best.map_or(rank, |previous| rank.min(previous)));
                 } else {
+                    let contiguous = self.requires_adjacency(end);
+                    if contiguous && !chars.as_str().is_empty() {
+                        continue;
+                    }
                     // A larger end without gaps means fewer skipped words at any later completion.
-                    self.prefixes[end] = self.prefixes[end].max(Some(prefix));
+                    let previous = self.prefixes[end]
+                        .filter(|previous| !contiguous || previous.last_word == word_index);
+                    self.prefixes[end] = previous.max(Some(prefix));
                     *furthest = (*furthest).max(end);
                 }
             }
         }
         best
+    }
+
+    fn requires_adjacency(&self, offset: usize) -> bool {
+        self.mixed_case
+            && self.capitals.get(offset) != Some(&true)
+            && !self.needle[offset].is_numeric()
     }
 
     fn fold_ascii(&self, ch: char) -> char {

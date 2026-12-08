@@ -9,6 +9,7 @@ const files = {
   'engine/ranking.rs': 'fn a_moderate_can_one() {}\nfn a_RF() {}\n',
   'tools/contours.js': 'function moduleContours() {}\nfunction z_ReadFile() {}\n',
   'tools/module-context.py': 'def module_context():\n    pass\n',
+  'tools/module-c-on.py': '# Split abbreviation decoy\n',
   'tools/ReadFile.rs': '// CamelHumps file match\n',
   'tools/run.py': 'def read_file():\n    pass\n',
   'zz-many.rs': Array.from({length:600}, (_, i) =>
@@ -140,8 +141,8 @@ try {
 
   await test('CamelHumps ranks compact matches across files and languages', () => withSearch(async (page, search, matches) => {
     await search.fill('modCon');
-    await matches.getByText('a_moderate_can_one', {exact:true}).waitFor();
-    const ordered = ['moduleContours', 'module-context.py', 'module_context', 'a_moderate_can_one'];
+    await page.locator('#match-count').getByText('3', {exact:true}).waitFor();
+    const ordered = ['moduleContours', 'module-context.py', 'module_context'];
     for (const [index, name] of ordered.entries()) {
       const row = matches.locator(`li[aria-posinset="${index + 1}"]`);
       assert.equal(await row.getByText(name, {exact:true}).isVisible(), true, name);

@@ -10,6 +10,7 @@ remains in Git and the project documentation.
 
 - Rank compact CamelHumps matches ahead of scattered matches in Source browser search
   and the Add bubble chooser. Matching typed capitals can improve the rank in either case mode.
+- Keep mixed-case CamelHumps pieces contiguous so a query like `modCon` skips scattered names.
 
 ### Changed
 

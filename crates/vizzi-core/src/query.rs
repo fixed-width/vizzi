@@ -809,6 +809,51 @@ mod tests {
     }
 
     #[test]
+    fn source_search_camel_humps_keeps_mixed_case_pieces_together() {
+        const SCATTERED: &str =
+            "a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention";
+        let snapshot = snapshot(&format!(
+            "fn {SCATTERED}() {{}} fn moduleContours() {{}} fn module_context() {{}}\n\
+             fn module_read_context() {{}} fn mod_cOn() {{}} fn modC_on() {{}}\n\
+             fn module_c_on() {{}} fn m_od_context() {{}} fn mo_d_context() {{}}\n\
+             fn moduleCaOn() {{}} fn moduleCMoreOn() {{}} fn moduleCMore_cOn() {{}}",
+        ));
+        let search = SourceSearch::default();
+        let names = |filter: &str, search_case_sensitive| {
+            let mut names = search
+                .matches(
+                    &snapshot,
+                    &ViewQuery {
+                        find: true,
+                        filter: filter.into(),
+                        search_case_sensitive,
+                        ..ViewQuery::default()
+                    },
+                )
+                .items
+                .into_iter()
+                .map(|hit| hit.name)
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(
+            names("modCon", false),
+            [
+                "mod_cOn",
+                "moduleCMore_cOn",
+                "moduleContours",
+                "module_context",
+                "module_read_context"
+            ]
+        );
+        assert_eq!(names("modCon", true), ["moduleContours"]);
+        for filter in ["modcon", "Modcon", "MODCON"] {
+            assert!(names(filter, false).iter().any(|name| name == SCATTERED));
+        }
+    }
+
+    #[test]
     fn source_search_camel_humps_follow_match_case_and_regex() {
         let snapshot = snapshot(
             "fn ReadFile() {} fn read_file() {} fn refresh() {} fn AA_111() {} fn ΟςFile() {}",

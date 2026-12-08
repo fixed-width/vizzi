@@ -143,7 +143,18 @@ Chromium use that ordering as a regression case, with Rust and JavaScript
 declarations and a filename in the browser fixture. Focused mutation testing
 caught all nine variants of the updated capital scoring and name-start logic.
 
-For `modCon`, the IntelliJ matcher returned the compact names and omitted the
-scattered test name. The Vizzi checkout still returns that name seventh.
 On the generated fixture, the median uncached search went from 25.4 ms to
 31.7 ms after the acronym ranking correction.
+
+Probes against the bundled IntelliJ matcher found that `modCon` requires the
+letters after `C` to continue contiguously. `modcon`, `Modcon`, and `MODCON`
+also admit the scattered match. The shared Rust matcher now applies that
+rule to mixed-case queries. It keeps adjacent characters eligible across a
+CamelCase or numeric boundary and permits jumps to typed capitals or digits.
+The two matchers admitted the same sets across 736 generated names for
+`modCon` in both case modes and `Modcon` and `MODCON` with case matching off.
+The Vizzi checkout returns six results for `modCon`, led by `moduleContours`.
+The focused mutation run caught nine variants. A follow-up test for replacing
+an earlier partial match caught the tenth.
+On the generated performance fixture, the median of 15 uncached requests was
+38.9 ms before the matching change and 38.8 ms after it.
