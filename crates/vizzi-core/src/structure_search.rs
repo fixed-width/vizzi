@@ -5,7 +5,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 use tree_sitter::Node;
 
 mod humps;
-use humps::Humps;
+use humps::{HumpRank, Humps};
 
 #[derive(Default)]
 pub(crate) struct RustImplNames<'a> {
@@ -148,12 +148,6 @@ pub(crate) enum Rank {
     ScopePrefix,
     ScopeSubstring,
     Path,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct HumpRank {
-    word_span: usize,
-    start_word: usize,
 }
 
 pub(crate) struct Pattern(Regex);

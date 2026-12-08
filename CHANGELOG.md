@@ -8,7 +8,8 @@ remains in Git and the project documentation.
 
 ### Fixed
 
-- Rank compact CamelHumps matches ahead of widely scattered matches in Source browser search and the Add bubble chooser.
+- Rank compact CamelHumps matches ahead of scattered matches in Source browser search
+  and the Add bubble chooser. Matching typed capitals can improve the rank in either case mode.
 
 ### Changed
 

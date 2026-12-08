@@ -730,7 +730,7 @@ mod tests {
     }
 
     #[test]
-    fn source_search_prefers_camel_humps_in_fewer_words_then_earlier_words() {
+    fn source_search_prefers_camel_humps_with_fewer_gaps_then_earlier_starts() {
         let snapshot = snapshot(
             "fn a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention() {}\n\
              fn a_module_context() {}\n\
@@ -742,7 +742,7 @@ mod tests {
             &snapshot,
             &ViewQuery {
                 find: true,
-                filter: "modCon".into(),
+                filter: "modcon".into(),
                 ..ViewQuery::default()
             },
         );
@@ -759,6 +759,49 @@ mod tests {
                 "a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention",
             ]
         );
+    }
+
+    #[test]
+    fn source_search_prefers_capitals_contiguous_pieces_and_name_ends() {
+        let snapshot = snapshot(
+            "fn Model_context() {} fn modelConfig() {} fn modelConEarlier() {}\n\
+             fn moduleCon() {} fn before_modcon() {}\n\
+             fn a_b_c_d_e() {} fn prefix_one_two_three_ab_cde() {} fn ab_noise_cde() {}\n\
+             fn strasse_file() {} fn straßeFile() {}",
+        );
+        let search = SourceSearch::default();
+        for (filter, expected) in [
+            (
+                "modCon",
+                &[
+                    "moduleCon",
+                    "modelConEarlier",
+                    "modelConfig",
+                    "before_modcon",
+                    "Model_context",
+                ][..],
+            ),
+            (
+                "abcde",
+                &["prefix_one_two_three_ab_cde", "a_b_c_d_e", "ab_noise_cde"],
+            ),
+            ("straßeF", &["straßeFile", "strasse_file"]),
+        ] {
+            let page = search.matches(
+                &snapshot,
+                &ViewQuery {
+                    find: true,
+                    filter: filter.into(),
+                    ..ViewQuery::default()
+                },
+            );
+            let names = page
+                .items
+                .iter()
+                .map(|hit| hit.name.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected, "query {filter}");
+        }
     }
 
     #[test]
@@ -791,6 +834,34 @@ mod tests {
         assert_eq!(names("ΟF", true, false), ["ΟςFile"]);
         assert!(names("ΟΣF", true, false).is_empty());
         assert!(names("RF", false, true).is_empty());
+    }
+
+    #[test]
+    fn source_search_camel_humps_rank_capitals_with_match_case() {
+        let snapshot = snapshot(
+            "fn a_RF() {} fn z_ReadFile() {} fn a_rf() {}\n\
+             fn a_ẞR() {} fn z_ẞRead() {}",
+        );
+        let search = SourceSearch::default();
+        let names = |filter: &str, search_case_sensitive| {
+            search
+                .matches(
+                    &snapshot,
+                    &ViewQuery {
+                        find: true,
+                        filter: filter.into(),
+                        search_case_sensitive,
+                        ..ViewQuery::default()
+                    },
+                )
+                .items
+                .into_iter()
+                .map(|hit| hit.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("RF", true), ["z_ReadFile", "a_RF"]);
+        assert_eq!(names("RF", false), ["z_ReadFile", "a_RF", "a_rf"]);
+        assert_eq!(names("ẞR", true), ["z_ẞRead", "a_ẞR"]);
     }
 
     #[test]

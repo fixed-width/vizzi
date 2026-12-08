@@ -119,3 +119,23 @@ An optimized host stopped scoring each name at its first one-word match. On
 113,750 generated Rust declarations with `contiguous` as the second word and a
 long suffix, the median of 15 uncached match-page requests dropped from 128.5 ms
 to 28.6 ms. Both builds returned the same match count and first page.
+
+The ranking refinement uses [IntelliJ IDEA's search by name](https://www.jetbrains.com/help/idea/searching-everywhere.html)
+as a behavioral reference and scores matches in the Rust matcher. Each query
+prefix keeps the alignment with the fewest potential gaps for a future completion,
+followed by capital matches and the number of pieces used. A one-word match can
+end the scan once it matches all typed capitals at word starts.
+
+On the same generated fixture, the median went from 27.3 ms before the refinement
+to 33.4 ms after it. Five queries on the Vizzi checkout kept the same result sets,
+and the highest-ranked `modCon` result became `moduleContours`.
+
+Focused tests caught 16 of 17 distinct ranking variants across the initial run
+and follow-up. The equivalent variant added twice the matched-word count to
+the starting position. The start only breaks ties between matches with the same
+matched-word count, so adding that amount leaves their order intact.
+
+Match case keeps the capital ranking and aligns it to the original query
+characters. Native tests cover both modes and `ẞR`, and Chromium checks the
+ranked Rust and JavaScript results after turning Match case on. The focused
+capital-position mutation run caught all seven variants.
