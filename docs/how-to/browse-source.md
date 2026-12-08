@@ -36,9 +36,10 @@ framing. The small overview navigator jumps to a different region. Arrow keys mo
 focused map or navigator. These gestures differ from the call workspace's background
 wheel panning.
 
-On the nested map, use directory controls to collapse, focus or reorder groups. Drag
-rows or headers, or use their up/down controls to reorder siblings. **Reset map**
-restores the default order and expansion.
+On the nested map, click a directory name to focus it, just as you can in **Directories**.
+Click the arrow beside the name to collapse or expand the group. Drag rows or map headers,
+or use the row's up/down controls to reorder siblings. **Reset map** restores the default
+order and expansion.
 
 ## Find a file or declaration
 

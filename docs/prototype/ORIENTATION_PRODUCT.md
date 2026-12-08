@@ -21,8 +21,9 @@ no separate mock is supplied. Research rationale belongs in
   literal UTF-8 source, viewport limits and existing line metrics.
 - The map displays actual directory containment, ordered siblings and readable group
   labels. Compact single-child directory paths instead of inventing package relations.
-  Collapse/expand a directory, focus it, return to ancestors, and reorder siblings by
-  dragging or keyboard controls. Reordering changes this view, never repository paths.
+  A directory name focuses its group and its arrow collapses or expands it. Return to
+  ancestors and reorder siblings by dragging or keyboard controls. Reordering changes
+  this view, never repository paths.
 - A directory tree complements spatial navigation. Keep tree DOM and canvas/data work
   bounded. Preserve selected source when collapsing
   its directory. A new file selection can reveal its ancestors. Keep collapse/order

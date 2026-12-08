@@ -15,6 +15,7 @@ remains in Git and the project documentation.
 - Use **Ready** for source availability in Source browser, Call workspace, and Saved locations.
 - Start Source browser analysis and source-only labels with the proper language or format name.
 - Rename the Source browser search field to **Search**.
+- Click a directory name on the repository map to focus it. Use its arrow to collapse or expand the group.
 
 ## 0.4.0 - 2026-12-06
 
