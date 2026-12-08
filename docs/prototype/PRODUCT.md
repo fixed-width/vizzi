@@ -21,7 +21,8 @@ comparison semantics do not imply that review views are already available.
   reported separately. Assigned C/C++ inputs receive raw definition/type-alias outlines.
   Capture and analysis counts remain distinct. Source-only files have no outline.
 - The overview groups files by directory, supports filtering, pan, zoom, and selection,
-  and provides readable file labels and hover details.
+  and provides readable file labels and hover details. The main map uses the
+  [same gestures as Explore](../visual/PRODUCT.md).
   Its initial camera reveals readable labels; fitting the whole map can hide labels
   until the user zooms in again.
 - Selecting a file updates its source and declaration outline together. Selecting a

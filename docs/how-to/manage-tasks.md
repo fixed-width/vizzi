@@ -19,12 +19,12 @@ display wrapping. Source locations and copied text retain their original meaning
 
 ## Recover offscreen context
 
-Drag or scroll the background to pan. Use **+**/**−**, or Ctrl/Cmd+wheel, to zoom.
-**Fit workspace** shows the working set. Select a box in the bottom-right overview to
-return to that bubble; hovering a box shows its name and source location.
+Over the map, scroll vertically or pinch to zoom toward the pointer. Drag the background
+or hold Alt (Option on macOS) while scrolling to pan. Use **+** and **−** to change zoom
+from the toolbar or **Fit workspace** to show the working set. Select a box in the
+bottom-right overview to return to that bubble. Hover over a box for its name and location.
 
-Scrolling inside source reads that pane. Scrolling a caller/reference stack reads its
-results rather than panning the workspace.
+Scroll inside source panes or caller/reference stacks to read their contents.
 
 ## Group related views
 

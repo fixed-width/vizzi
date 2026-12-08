@@ -91,10 +91,14 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   including tabs and mixed whitespace, is retained. Lines indented less than the baseline
   stop at the gutter. Copying retains original source indentation and original byte/line
   identities continue to drive navigation and editor handoff.
-- Canvas/background dragging and ordinary wheel panning move the workspace. Zoom is explicit
-  through controls or modified wheel. Code-pane scrolling stays local. Opening a destination
-  reveals it with its parent where viewport size allows; overview/fit controls recover earlier
-  offscreen context. Avoid non-user-triggered animation and global force layouts.
+- Explore and Browse share map gestures. Vertical scroll and trackpad pinch zoom at the
+  pointer. Two fingers on the map background zoom around their midpoint on a touchscreen.
+  Background drag and Alt/Option + scroll pan. The scroll modifier uses both axes when
+  the device supplies them. A purely horizontal scroll without the modifier leaves the
+  camera steady. Code and results panes handle their own scrolling. The overview
+  provides direct navigation. Opening a destination reveals it with its parent where
+  viewport size allows. Overview and fit controls recover earlier offscreen context.
+  Avoid non-user-triggered animation and global force layouts.
 - A local visual-workspace document preserves geometry, camera, reading state and source
   bindings separately from source facts and the existing investigation. Refresh restores
   those views; storage failure is visible. This prototype's persistence is browser-local,

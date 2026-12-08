@@ -31,10 +31,10 @@ Expand **Files** to see the files on the same page as the map.
 Select file types in the map legend to show files of any selected type. Select a type
 again to remove it from the filter. Directory counts reflect the matching files.
 
-Drag the map background to pan. Wheel scrolling zooms this map; **Fit map** resets the
-framing. The small overview navigator jumps to a different region. Arrow keys move a
-focused map or navigator. These gestures differ from the call workspace's background
-wheel panning.
+Over the map, scroll vertically or pinch to zoom toward the pointer. Drag the background
+or hold Alt (Option on macOS) while scrolling to pan. **Fit map** resets the framing.
+Use the small overview navigator to jump to a different region. Arrow keys move a
+focused map or navigator.
 
 On the nested map, click a directory name to focus it, just as you can in **Directories**.
 Click the arrow beside the name to collapse or expand the group. Drag rows or map headers,
