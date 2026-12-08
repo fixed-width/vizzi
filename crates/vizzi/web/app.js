@@ -44,7 +44,6 @@ const outline = element("outline"), outlinePane = outline.closest(".outline");
 const sourceLayout = outlinePane.parentElement;
 installSplitter(sourceLayout,{key:"explore-outline",label:"Declarations and source widths",initial:.3,minBefore:100,minAfter:200});
 const outlineDivider = sourceLayout.querySelector(".splitter");
-const outlineStatus = element("outline-status");
 outlinePane.hidden = true;
 const source = element("source"), space = element("source-space");
 const callMenu = createCallMenu(element("call-action-menu"));
@@ -170,8 +169,8 @@ function renderCounts(){
   if(!view)return;
   const page=view.browse;
   const count=page?fileCount(page.files,page.files,view.total):fileCount(view.files.length,view.matching,view.total);
-  element("counts").textContent=count+(!page && scene?.focus!=="."?` · ${scene?.files.length ?? 0} drawn here`:"")+
-    (scene?.hiddenFiles?` · ${scene.hiddenFiles} inside groups`:"")+(view.deferred?` · ${view.deferred} awaiting analysis`:"");
+  element("counts").textContent=count+(!page && scene?.focus!=="."?` · ${scene?.files.length ?? 0} visible`:"")+
+    (scene?.hiddenFiles?` · ${scene.hiddenFiles} inside collapsed groups`:"")+(view.deferred?` · ${view.deferred} awaiting analysis`:"");
 }
 function saveMap(){if(view?.matches)return;try{const value=JSON.stringify(mapModel.preferences());if(new TextEncoder().encode(value).length>65536)throw new Error("layout size");localStorage.setItem(`vizzi.map.v1.${mapWorkspace}`,value);messages["map-notice"].show(null);}catch{messages["map-notice"].show("Map preferences could not be saved. The current layout is kept until reload.");}}
 element("reset-map").addEventListener("click",()=>{if(!mapModel)return;if(view.browse){openDirectory(".");return;}mapModel.reset();refreshScene();saveMap();fit(true);});
@@ -408,8 +407,6 @@ const controller = createController({
     messages.coverage.show(coverage,next.source?.id);
     messages.diagnostics.show(diagnostics.join(". "),next.source?.version);
     const hideOutline = !next.source?.summary.declarations;
-    const outlineMessage = next.source && hideOutline ? "No declarations extracted" : "";
-    if (outlineStatus.textContent !== outlineMessage) outlineStatus.textContent = outlineMessage;
     const focused = document.activeElement;
     if (hideOutline && (outlinePane.contains(focused) || focused === outlineDivider)) {
       source.focus({ preventScroll: true });

@@ -39,7 +39,7 @@ try{
  const page=await chromium.newPage({viewport:{width:1500,height:1000}}),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(host.url+'/workspace');
- await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent.includes('ready'));
+ await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('target');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();

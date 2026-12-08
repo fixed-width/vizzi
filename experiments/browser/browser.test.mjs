@@ -40,6 +40,7 @@ test("opening a map tile keeps the cursor steady and fetches only the first sour
     assert.equal(pressedCursor, hoverCursor);
     await page.locator("#source .code-line").filter({ hasText: "fn beta() {}" }).waitFor();
     assert.equal(await page.locator("#file-title").textContent(), "src/b.rs");
+    assert.equal(await page.locator("#coverage").textContent(), "Rust: syntax parsed · by .rs extension");
     assert.match(await page.locator("#outline").textContent(), /beta/);
     assert.deepEqual(requests.slice(start).filter(path => path !== "/api/structure"), ["/api/inspection"]);
     assert.deepEqual(session.errors, []);
@@ -65,7 +66,7 @@ test("collapsing the directory list gives its space to the map", async () => {
     assert.ok(await map.evaluate(canvas => canvas.clientHeight) > expandedHeight);
     await page.getByRole("button", { name: "Repository root", exact: true }).waitFor();
 
-    const search = page.getByRole("searchbox", { name: "Find source" });
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
     await search.fill("definitely_missing_source_file");
     await page.getByText("No source files match this filter.", { exact: true }).waitFor();
     assert.equal(await toggle.isVisible(), false);
@@ -132,7 +133,7 @@ test("a bundled inspection with a missing version keeps the current file visible
       data.window.version = "";
       await route.fulfill({ response, json: data });
     });
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.locator("#file-list").getByRole("button", { name: "src/b.rs", exact: true }).click();
     await page.locator("#error").getByText(/Invalid captured document summary/).waitFor({ timeout: 3000 });
     assert.equal(await title.textContent(), previous);
@@ -140,7 +141,7 @@ test("a bundled inspection with a missing version keeps the current file visible
 });
 
 test("files without declarations use the full source width", async () => {
-  const fixture = await workspace({ files: { "a.rs": "fn example() {}\n", "b.rs": "// comment only\n" } });
+  const fixture = await workspace({ files: { "a.rs": "fn example() {}\n", "b.py": "# comment only\n" } });
   let live, session;
   try {
     live = await startHost(fixture);
@@ -149,32 +150,30 @@ test("files without declarations use the full source width", async () => {
     const source = page.getByRole("region", { name: "Source code" });
     const outline = page.getByRole("navigation", { name: "Declaration outline" });
     const divider = page.getByRole("separator", { name: "Declarations and source widths" });
-    const emptyStatus = page.getByRole("region", { name: "Captured source inspector" })
-      .getByRole("status").filter({ hasText: /^No declarations extracted$/ });
+    const emptyStatus = page.getByText("No declarations extracted", { exact: true }).filter({ visible: true });
     const declaration = outline.getByRole("button", { name: /Reveal function example/ });
     await declaration.waitFor();
     assert.equal(await page.getByText("Directories", { exact: true }).isVisible(), false);
     await divider.press("ArrowRight");
     const resizedWidth = await divider.getAttribute("aria-valuenow");
 
-    await page.getByText("Accessible file list", { exact: true }).click();
-    await page.getByRole("button", { name: "b.rs", exact: true }).click();
-    await source.getByText("// comment only", { exact: true }).waitFor();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
+    await page.getByRole("button", { name: "b.py", exact: true }).click();
+    await source.getByText("# comment only", { exact: true }).waitFor();
     assert.equal(await outline.isVisible(), false);
     assert.equal(await divider.isVisible(), false);
-    assert.equal(await emptyStatus.isVisible(), true);
+    assert.equal(await emptyStatus.count(), 0);
     assert.ok(await source.evaluate(node =>
       node.getBoundingClientRect().width === node.parentElement.getBoundingClientRect().width));
 
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await declaration.waitFor();
-    assert.equal(await emptyStatus.isVisible(), false);
     assert.equal(await divider.getAttribute("aria-valuenow"), resizedWidth);
     await declaration.focus();
     await writeFile(join(fixture.root, "a.rs"), "// removed declaration\n");
     await source.getByText("// removed declaration", { exact: true }).waitFor();
     assert.equal(await outline.isVisible(), false);
-    assert.equal(await emptyStatus.isVisible(), true);
+    assert.equal(await emptyStatus.count(), 0);
     assert.equal(await source.evaluate(node => node === document.activeElement), true);
     await writeFile(join(fixture.root, "a.rs"), "fn example() {}\n");
     await declaration.waitFor();
@@ -214,7 +213,7 @@ test("map tiles retain their language fills through selection, recovery and them
   const swatch = label => legend.getByText(label, { exact: true }).evaluate(item => getComputedStyle(item).getPropertyValue("--swatch"));
   try {
     await page.emulateMedia({ colorScheme: "light" });
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     const partial = page.getByRole("button", { name: "src/partial.rs", exact: true });
     await partial.click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "src/partial.rs");
@@ -240,10 +239,10 @@ test("map tiles retain their language fills through selection, recovery and them
     assert.equal(dark["src/b.rs"].fill, await swatch("Rust"));
     assert.notEqual(dark["src/b.rs"].fill, light["src/b.rs"].fill);
     for (const tile of Object.values(dark)) assert.equal(tile.overview, tile.fill);
-    await page.getByRole("searchbox", { name: "Find source" }).fill("src/z.py");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("src/z.py");
     await legend.getByText("Syntax recovery", { exact: true }).waitFor({ state: "hidden" });
     assert.equal(await legend.getByRole("button", { name: "Rust" }).isVisible(), true);
-    await page.getByRole("searchbox", { name: "Find source" }).fill("no-matching-path");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("no-matching-path");
     await page.locator("#empty").waitFor({ state: "visible" });
     assert.equal(await legend.isVisible(), true);
     assert.deepEqual(session.errors, []);
@@ -310,7 +309,7 @@ test("map legend toggles combine file types and Clear filters restores the full 
     const legend = page.locator("#map-legend");
     const rust = legend.getByRole("button", { name: "Rust", exact: true });
     const python = legend.getByRole("button", { name: "Python", exact: true });
-    const search = page.getByRole("searchbox", { name: "Find source" });
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
     const clear = page.getByRole("group", { name: "Map filters and legend" })
       .getByRole("button", { name: "Clear filters" });
     const mapTypes = () => [...new Set(vizziMetrics.scene.files.map(file => file.type))].sort().join(",");
@@ -325,7 +324,7 @@ test("map legend toggles combine file types and Clear filters restores the full 
     await rust.click();
     await page.waitForFunction(() => new Set(vizziMetrics.scene.files.map(file => file.type)).size === 2);
     assert.equal(await page.evaluate(mapTypes), "python,rust");
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.locator("#file-list button").first().waitFor();
     assert.deepEqual(await page.locator("#file-list button").allTextContents(), [
       "src/a.rs", "src/b.rs", "src/encoding.rs", "src/partial.rs", "src/z.py", "zzz/large.rs",
@@ -460,7 +459,7 @@ test("a large repository exposes every directory, file page and local landmark",
     assert.equal(await landmarks.getByRole("button", { name: "Cargo.toml", exact: true }).count(), 0);
     await page.locator("#map-landmarks").getByRole("button", { name: "README.md" }).click({ timeout: 5000 });
     await page.locator("#source .syntax-keyword").getByText("# Project orientation", { exact: true }).waitFor();
-    assert.match(await page.locator("#coverage").textContent(), /Source only · README/);
+    assert.equal(await page.locator("#coverage").textContent(), "Markdown: source only · README");
     const late = page.getByRole("button", { name: "Open directory z-late, 5 files", exact: true });
     await late.focus();
     await page.keyboard.press("Enter");
@@ -476,13 +475,13 @@ test("a large repository exposes every directory, file page and local landmark",
     assert.equal(await page.locator("#file-title").textContent(), "z-late/Cargo.toml");
     await entryPoints.selectOption({ label: "z-late/target.rs" });
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "z-late/target.rs");
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.locator("#file-list").getByRole("button", { name: "z-late/settings.toml", exact: true }).click();
     await page.locator("#source .syntax-constant").getByText("true", { exact: true }).waitFor();
     await page.locator("#file-list").getByRole("button", { name: "z-late/guide.markdown", exact: true }).click();
     await page.locator("#source .syntax-string").getByText("`🙂code`", { exact: true }).waitFor();
     assert.equal(await page.locator("#source .syntax-attribute").textContent(), "**this**");
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "Repository root", exact: true }).click();
     await page.getByRole("button", { name: "Open directory bulk, 2,001 files", exact: true }).waitFor();
     await paint(page);
@@ -494,7 +493,7 @@ test("a large repository exposes every directory, file page and local landmark",
     });
     await page.locator("#map").click({ position: bulkCard });
     await page.getByText("1–100 of 2,001 entries", { exact: true }).waitFor();
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "Next page", exact: true }).click();
     await page.getByText("101–200 of 2,001 entries", { exact: true }).waitFor();
     assert.equal(await page.locator("#file-list button").count(), 100);
@@ -546,10 +545,10 @@ test("a large repository exposes every directory, file page and local landmark",
     assert.equal(await page.locator("#map-page-range").textContent(), "1–100 of 2,002 matches");
     await page.unroute(modeQuery, holdModeChange);
     await matchCase.uncheck();
-    await page.getByRole("searchbox", { name: "Find source" }).fill("target.rs");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("target.rs");
     await page.getByRole("button", { name: "z-late/target.rs", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "z-late/target.rs");
-    await page.getByRole("searchbox", { name: "Find source" }).fill("");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("");
     await page.getByText("101–200 of 2,001 entries", { exact: true }).waitFor();
     await page.getByRole("button", { name: "bulk/file-0199.rs", exact: true }).waitFor();
     await page.getByRole("button", { name: "Previous page", exact: true }).click();
@@ -615,7 +614,7 @@ test("clicking a declaration keeps the outline in place and reveals its source",
   const session = await openWorkspace(chromium, host);
   const { page } = session;
   try {
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "zzz/large.rs", exact: true }).click();
     await page.locator("#file-title").getByText("zzz/large.rs", { exact: true }).waitFor();
     const outline = page.getByRole("list", { name: "Declarations" });
@@ -656,7 +655,7 @@ test("clicking a declaration keeps the outline in place and reveals its source",
 test("a large outline keeps bounded DOM and keyboard/source identity across edits", async () => {
   const session = await openWorkspace(chromium, host); const { page } = session;
   try {
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "zzz/large.rs", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "zzz/large.rs");
     assert.ok(await page.locator("#outline button[data-declaration]").count() <= 200);
@@ -685,10 +684,10 @@ test("source-only headers expose reasons, encoding, and pinned metadata without 
   const session = await openWorkspace(chromium, host);
   const { page } = session;
   try {
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "include/shared.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/shared.h");
-    assert.ok((await page.locator("#coverage").textContent()).includes("Source only"));
+    assert.equal(await page.locator("#coverage").textContent(), "C/C++: source only · by .h extension");
     assert.ok((await page.locator("#diagnostics").textContent()).includes("language is unassigned"));
     assert.ok((await page.locator("#source").textContent()).includes("struct Header;"));
     assert.equal(await page.locator("#outline button[data-declaration]").count(), 0);
@@ -715,6 +714,7 @@ test("source-only headers expose reasons, encoding, and pinned metadata without 
     assert.deepEqual(old.classification, view.source.classification); assert.equal(old.policy, view.policy);
     await page.getByRole("button", { name: "include/device.cuh", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/device.cuh");
+    assert.equal(await page.locator("#coverage").textContent(), "CUDA: source only · by .cuh extension");
     assert.ok((await page.locator("#diagnostics").textContent()).includes("CUDA"));
     await page.getByRole("button", { name: "include/encoding.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/encoding.h");
@@ -722,7 +722,7 @@ test("source-only headers expose reasons, encoding, and pinned metadata without 
     assert.ok((await page.locator("#diagnostics").textContent()).includes("language is unassigned"));
     await page.getByRole("button", { name: "include/example.c++", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/example.c++");
-    assert.ok((await page.locator("#coverage").textContent()).includes("cpp"));
+    assert.equal(await page.locator("#coverage").textContent(), "C++: syntax parsed · by .c++ extension");
     assert.ok((await page.locator("#outline").textContent()).includes("Example"));
     assert.deepEqual(session.errors, []);
   } finally { await session.close(); }
@@ -732,15 +732,14 @@ test("C/C++ definitions and explicitly assigned headers share source selection a
   const session = await openWorkspace(chromium, host);
   const { page } = session;
   try {
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "include/sample.c", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/sample.c");
-    assert.ok((await page.locator("#coverage").textContent()).includes("c: syntax parsed"));
+    assert.equal(await page.locator("#coverage").textContent(), "C: syntax parsed · by .c extension");
     assert.ok((await page.locator("#outline").textContent()).includes("sum"));
     await page.getByRole("button", { name: "include/assigned/defs.h", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "include/assigned/defs.h");
-    assert.ok((await page.locator("#coverage").textContent()).includes("assigned for include/assigned"));
-    assert.ok((await page.locator("#coverage").textContent()).includes("configuration unknown"));
+    assert.equal(await page.locator("#coverage").textContent(), "C++: syntax parsed · assigned for include/assigned");
     await page.getByRole("button", { name: /^Reveal (?:function|method) read starting at Line/ }).click();
     const snapshot = await page.locator("#snapshot").getAttribute("title");
     await writeFile(join(input.root, "include/assigned/defs.h"), "// shifted\nclass Definition { public: int read() { return 1; } };");
@@ -755,10 +754,10 @@ test("Python source and outline share selection and update through native notifi
   const session = await openWorkspace(chromium, host);
   const { page } = session;
   try {
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "src/z.py", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("file-title").textContent === "src/z.py");
-    assert.ok((await page.locator("#coverage").textContent()).includes("python"));
+    assert.equal(await page.locator("#coverage").textContent(), "Python: syntax parsed · by .py extension");
     assert.ok((await page.locator("#counts").textContent()).includes("files"));
     await page.getByRole("button", { name: /^Reveal (?:function|method) read starting at Line/ }).click();
     const selected = await page.locator('#outline [aria-current="true"]').textContent();
@@ -808,7 +807,7 @@ test("an edit preserves declaration selection and the reader's scroll position",
   const session = await openWorkspace(chromium, host);
   const { page } = session;
   try {
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "src/a.rs", exact: true }).click();
     await page.getByRole("button", { name: /^Reveal function anchor starting at Line/ }).click();
     await page.waitForFunction(() => document.querySelector('#outline button[data-declaration][aria-current="true"]')?.textContent.startsWith("anchor"));
@@ -883,7 +882,7 @@ test("opening the file list resizes the canvas with its viewport", async () => {
   try {
     await paint(session.page);
     const original = await session.page.locator("#map").evaluate(canvas => canvas.clientHeight);
-    await session.page.getByText("Accessible file list",{exact:true}).click();
+    await session.page.locator("summary").filter({hasText:/^Files$/}).click();
     await paint(session.page);
     const dimensions = await session.page.evaluate(() => ({ actual: document.getElementById("map").clientHeight, pixels: document.getElementById("map").height, dpr: Math.min(devicePixelRatio, 2), drawn: window.vizziMetrics.lastFrame.height }));
     assert.ok(dimensions.actual < original, "fixture must change the map viewport height");
@@ -896,7 +895,7 @@ test("a live client resynchronises after host restart without polling or losing 
   const session = await openWorkspace(chromium, host);
   const { page } = session;
   try {
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "src/b.rs", exact: true }).click();
     await page.getByRole("button", { name: /^Reveal function beta starting at Line/ }).click();
     await page.waitForFunction(() => document.querySelector('#outline [aria-current="true"]')?.textContent.startsWith("beta"));
@@ -931,7 +930,7 @@ test("source text stays text, and syntax/encoding limits are visible", async () 
   try {
     assert.equal(await page.locator("#source img").count(), 0);
     assert.equal(await page.evaluate(() => window.injected), undefined);
-    await page.getByText("Accessible file list",{exact:true}).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "src/partial.rs", exact: true }).click();
     await page.waitForFunction(() => document.getElementById("coverage").textContent.includes("partial syntax"));
     assert.equal(await page.locator("#diagnostics").isVisible(), true);
@@ -984,15 +983,15 @@ test("JavaScript and TypeScript outlines and written calls work in the captured 
     live = await startHost(fixture);
     session = await openWorkspace(chromium, live);
     const { page } = session;
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "view.tsx", exact: true }).click();
     await page.locator("#outline button[data-declaration]").filter({ hasText: "renderCard" }).waitFor();
-    assert.match(await page.locator("#coverage").textContent(), /tsx: syntax parsed/);
+    assert.equal(await page.locator("#coverage").textContent(), "TSX: syntax parsed · by .tsx extension");
     assert.equal(await page.locator("#source .syntax-attribute").textContent(), "title");
     assert.match(await page.locator("#counts").textContent(), /5 files/);
 
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("start");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1047,14 +1046,14 @@ test("Java source outlines and call trails work without a language server", asyn
     live = await startHost(fixture);
     session = await openWorkspace(chromium, live);
     const { page } = session;
-    await page.getByText("Accessible file list", { exact: true }).click();
+    await page.locator("summary").filter({hasText:/^Files$/}).click();
     await page.getByRole("button", { name: "Caller.java", exact: true }).click();
     await page.locator("#outline button[data-declaration]").filter({ hasText: "run" }).waitFor();
-    assert.match(await page.locator("#coverage").textContent(), /java: syntax parsed/);
+    assert.equal(await page.locator("#coverage").textContent(), "Java: syntax parsed · by .java extension");
     assert.match(await page.locator("#source .syntax-keyword").first().textContent(), /class/);
 
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1103,7 +1102,7 @@ test("Java package cues group calls and track captured module descriptors withou
     session = await openWorkspace(chromium, host);
     const { page } = session;
     await page.goto(host.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const open = async name => {
       await page.getByRole("button", { name: "Add bubble", exact: true }).click();
       await page.getByLabel("Find a function", { exact: true }).fill(name);
@@ -1180,7 +1179,7 @@ test("C# project loading asks on demand and remembers workspace permission", { s
     session = await openWorkspace(chromium, live);
     const { page } = session;
     await page.goto(live.url + "/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const status = async () => (await page.request.get(live.url + "/api/csharp-project")).json();
     assert.equal(await status(), "undecided");
     const withoutOrigin = await page.request.post(live.url + "/api/csharp-project", { data: { allow: true } });
@@ -1384,7 +1383,7 @@ class Caller { int run() { return Engine.speak("hello") + "abc".length(); } }
     session = await openWorkspace(chromium, live);
     const { page } = session;
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1452,7 +1451,7 @@ test("managed TypeScript opens installed package source beside its caller", {
     const { page } = session;
     assert.match(await page.locator("#counts").textContent(), /1 files?/);
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1499,7 +1498,7 @@ test("managed TypeScript follows project aliases and exposes semantic references
     session = await openWorkspace(chromium, live);
     const { page } = session;
     await page.goto(live.url+"/workspace");
-    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent.includes("ready"));
+    await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     await page.getByRole("button", { name: "Add bubble", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();

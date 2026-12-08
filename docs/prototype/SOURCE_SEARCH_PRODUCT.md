@@ -5,7 +5,7 @@ map and the Matches list show the same search at file and declaration granularit
 
 ## Behaviour
 
-1. **Find source** matches captured paths and declaration names as the reader types.
+1. **Search** matches captured paths and declaration names as the reader types.
    Default matching is case-insensitive and supports partial names and lexical
    qualification. **Match case** and **Regex** are independent options. A regular
    expression can match a repository-relative path, basename, simple declaration

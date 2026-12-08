@@ -42,8 +42,9 @@ try {
   assert.equal(await page.locator('#workspace-settings > summary').evaluate(n=>n===document.activeElement),true);
  }
  await checkHeader('Source browser');
+ await page.locator('#status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await page.getByRole('button',{name:'Focus directory src',exact:true}).click();
- const search=page.getByRole('searchbox',{name:'Find source'}), matches=page.getByRole('list',{name:'Source matches'});
+ const search=page.getByRole('searchbox',{name:'Search',exact:true}), matches=page.getByRole('list',{name:'Source matches'});
  const matchCase=page.getByRole('checkbox',{name:'Match case',exact:true});
  const scope=page.getByRole('checkbox',{name:/In this directory/});
  const destination=matches.getByRole('button',{name:/function retained_match_29 /});
@@ -70,7 +71,7 @@ try {
  const reading=await sourcePosition();
  assert.ok(reading.source>0 && reading.outline>0 && reading.matches>0);
  await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Call workspace',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('#visual-source-status')?.textContent.includes('ready'));
+ await page.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await checkHeader('Call workspace');
  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('start');
@@ -99,7 +100,10 @@ try {
    for(const pane of ['source','outline','matches'])assert.equal(restored[pane],reading[pane]);
    for(const key of ['x','y','scale'])assert.ok(Math.abs(restored.camera[key]-reading.camera[key])<0.01,`restored camera ${key}`);
   }
-  if(mode==='locations')assert.equal(await page.getByRole('navigation',{name:'Location views'}).count(),0);
+  if(mode==='locations'){
+   await page.locator('#source-state').getByText('Ready',{exact:true}).waitFor({timeout:5000});
+   assert.equal(await page.getByRole('navigation',{name:'Location views'}).count(),0);
+  }
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   for(const width of [1440,360]){
    await page.setViewportSize({width,height:1000});await paint(page);
@@ -143,10 +147,10 @@ try {
 
  await test('clearing a restored search keeps the browsing map revealed before search',()=>withSource(async (page,selectView,ready)=>{
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).click();
-  await page.getByText('Accessible file list',{exact:true}).click();
+  await page.locator('summary').filter({hasText:/^Files$/}).click();
   await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/reader.rs',exact:true}).click();
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).waitFor();
-  const search=page.getByRole('searchbox',{name:'Find source'});
+  const search=page.getByRole('searchbox',{name:'Search',exact:true});
   await search.fill('retained_match');
   await page.getByRole('list',{name:'Source matches'}).getByText('retained_match_00',{exact:true}).waitFor();
   await selectView('Review changes');
@@ -159,7 +163,7 @@ try {
 
  await test('a long search restores its rank and inset across views',()=>withSource(async (page,selectView,ready)=>{
   const matches=page.getByRole('list',{name:'Source matches'});
-  await page.getByRole('searchbox',{name:'Find source'}).fill('overflow_match');
+  await page.getByRole('searchbox',{name:'Search',exact:true}).fill('overflow_match');
   await matches.getByText(overflowName(0),{exact:true}).waitFor();
   for(let visited=48;visited<=264;visited+=24){
    await matches.evaluate(list=>list.scrollTop=list.scrollHeight);
@@ -217,7 +221,7 @@ try {
  await test('restoring into a taller viewport waits for the saved match anchor to fit',()=>withSource(async (page,selectView,ready)=>{
   await page.setViewportSize({width:1440,height:440});
   const matches=page.getByRole('list',{name:'Source matches'});
-  await page.getByRole('searchbox',{name:'Find source'}).fill('overflow_match');
+  await page.getByRole('searchbox',{name:'Search',exact:true}).fill('overflow_match');
   await matches.getByText(overflowName(0),{exact:true}).waitFor();
   const pending=Promise.withResolvers(), release=Promise.withResolvers();
   let first=true;

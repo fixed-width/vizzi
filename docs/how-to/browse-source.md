@@ -2,7 +2,7 @@
 
 Open the address printed when you [start Vizzi](run-workspace.md), or choose
 **Source browser** in the header.
-Use the map to explore an area or **Find source** to jump to a file or declaration.
+Use the map to explore an area or **Search** to jump to a file or declaration.
 
 With the VS Code extension, right-click inside a saved project file or on its editor
 tab and choose **Vizzi: Open in Source Browser**. The command starts Vizzi if needed,
@@ -12,8 +12,8 @@ the Command Palette. Unsaved buffers are never saved automatically; save the fil
 ## Select a file and read its structure
 
 Select a file in the repository map to read its source. The **Declarations** pane
-appears when Vizzi finds declarations in that file. Otherwise, the inspector shows
-**No declarations extracted** and gives the source the full width.
+appears when Vizzi finds declarations in that file. When Vizzi extracts zero declarations,
+the source fills the inspector.
 The legend below the map identifies file colors. An outline marks the selected file,
 and corner marks show syntax recovery and deferred or unavailable analysis.
 Selecting a declaration reveals its lines; kind badges distinguish types, functions and
@@ -26,7 +26,7 @@ directory card on the map or a directory name in the list to see what's inside. 
 directory shows its total captured file count. Use the breadcrumbs to return to a parent directory.
 
 Use **Next page** and **Previous page** to see more entries in a large directory.
-The expandable **Accessible file list** shows the files on the same page as the map.
+Expand **Files** to see the files on the same page as the map.
 
 Select file types in the map legend to show files of any selected type. Select a type
 again to remove it from the filter. Directory counts reflect the matching files.
@@ -42,7 +42,7 @@ restores the default order and expansion.
 
 ## Find a file or declaration
 
-Enter a file path or a name such as `read_file` in **Find source**. You can also
+Enter a file path or a name such as `read_file` in **Search**. You can also
 enter a qualified name such as `Reader::read_file`. The map narrows to matching
 files. Expand **Matches** below the map to choose a file or jump to a declaration.
 Scroll down in the list to load more matches. You can also focus the list and use

@@ -9,7 +9,7 @@ let host,chromium;
 try {
  host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host.url+'/investigate?trial=structure');assert.equal(await page.locator('#structure-panel').count(),1);
- await page.waitForFunction(()=>document.querySelector('#source-state').textContent.includes('ready'));
+ await page.waitForFunction(()=>document.querySelector('#source-state').textContent === 'Ready');
  assert.equal(await page.locator('input:visible,textarea:visible').count(),1);
  await page.getByLabel('Find a source area or name',{exact:true}).fill('middle');await page.getByRole('button',{name:'Find areas',exact:true}).click();await page.locator('button[data-area="beacon/run.rs"]').click();await page.locator('[data-structure-symbol][data-name="middle"]').waitFor();assert.equal(await page.locator('[data-structure-symbol]').count(),1);
  await page.getByLabel('Find a source area or name',{exact:true}).fill('beacon');await page.getByRole('button',{name:'Find areas',exact:true}).click();

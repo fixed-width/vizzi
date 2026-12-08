@@ -79,7 +79,7 @@ renames or moves. Historical bubbles disable current-source actions. See
 ## Other views
 
 The Source browser's map uses wheel scrolling to **zoom**, unlike background panning in
-the call workspace. Its Accessible file list provides keyboard file selection. Back/Forward
+the call workspace. Expand **Files** to select a file with the keyboard. Back/Forward
 returns through the accepted browsing trail, which is separate from saved visual tasks.
 Repositories with up to 2,000 captured files use a nested map. Larger repositories show
 immediate directory contents in pages of 100 entries, with directory cards reporting

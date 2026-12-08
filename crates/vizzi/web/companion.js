@@ -1,5 +1,6 @@
 import {installWorkspaceDelivery} from '/editor-delivery.js';
 import {installAppHeader} from '/app-header.js';
+import {SOURCE_READY_LABEL} from '/view-status.js';
 import {installAppearance,installCodeLayout} from '/appearance.js';
 import {createMessage,textRow} from '/messages.js';
 import {copySourceSelection,renderReflowText} from '/reflow-text.js';
@@ -143,7 +144,7 @@ function installSavedSource(details,excerpt){
 }
 function drawConnections(){if(!view)return;const svg=element('evidence-links'),bounds=element('evidence-map').getBoundingClientRect();svg.replaceChildren();for(const connection of view.board.connections){const from=element('evidence-cards').querySelector(`[data-evidence="${connection.from}"]`),to=element('evidence-cards').querySelector(`[data-evidence="${connection.to}"]`);if(!from || !to)continue;const a=from.getBoundingClientRect(),b=to.getBoundingClientRect(),x=a.left+a.width/2-bounds.left,y=a.bottom-bounds.top,tx=b.left+b.width/2-bounds.left,ty=b.top-bounds.top,mid=(y+ty)/2;const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M ${x} ${y} C ${x} ${mid} ${tx} ${mid} ${tx} ${ty}`);svg.append(path);}}
 async function startIndex(){wantIndex=true;try{await transport('/api/workspace/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});}catch(e){showError(e);}}
-function updateSourceControls(){const ready=Boolean(sourceStatus?.snapshot);element('pin-source').disabled=busy || !ready;element('source-dialog-state').textContent=ready?'The saved excerpt will use the current captured version.':sourceStatus?.error?sourceStatus.error:wantIndex?'Preparing the source index…':'Start the source index to capture evidence.';if(sourceStatus)sourceLabel.show(ready?'Source ready':sourceStatus.error?'Source indexing failed':'Mapping source…');
+function updateSourceControls(){const ready=Boolean(sourceStatus?.snapshot);element('pin-source').disabled=busy || !ready;element('source-dialog-state').textContent=ready?'The saved excerpt will use the current captured version.':sourceStatus?.error?sourceStatus.error:wantIndex?'Preparing the source index…':'Start the source index to capture evidence.';if(sourceStatus)sourceLabel.show(ready?SOURCE_READY_LABEL:sourceStatus.error?'Source indexing failed':'Mapping source…');
  for(const control of document.querySelectorAll('#detail-return,.return-location'))control.disabled=busy||!ready;
 }
 function showSourceError(e){element('source-dialog-error').textContent=e?.message ?? '';element('source-dialog-error').hidden=!e;}

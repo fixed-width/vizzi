@@ -16,9 +16,8 @@ reveals only as much scroll as needed and does not move outer-page scroll.
 Source inspection remains linked to reconciled selection from the backend. Clicking
 the current declaration again still reveals its source. Focus is not optimistic
 selection: moving focus does not replace the selected entity until activation succeeds.
-Empty outlines have an accessible empty state and no invented declarations. In the
-Source browser, the inspector status says **No declarations extracted** and the source
-uses the full inspector width when the selected file has no outline.
+The standalone outline has an accessible empty state. In the Source browser, the source
+uses the full inspector width when the selected file has zero extracted declarations.
 
 ## Stable updates and work bounds
 
