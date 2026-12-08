@@ -22,10 +22,11 @@ map and the Matches list show the same search at file and declaration granularit
    collapsible **Matches** list appears below it during search. Scrolling near the
    end of the list appends more matches, one row per matching file path or declaration.
    Literal searches rank exact names ahead of partial matches. CamelHumps prefers
-   fewer skipped words between matched words, then more typed capitals at word starts,
-   then fewer matched pieces. Remaining ties favor an earlier start and a match that
-   reaches the end of the name. This ordering applies in both case modes. Each
-   declaration row displays its kind, qualified name, path and line.
+   fewer skipped words and more matching typed capitals throughout the matched pieces.
+   Among those results, prefer matches that begin at the start of the name, then fewer
+   pieces, an earlier starting word and a match that reaches the end of the name. This
+   ordering applies in both case modes. Each declaration row displays its kind,
+   qualified name, path and line.
 4. Selecting a tile opens its file; selecting a row reveals its exact captured file
    or declaration with the file selected on the map. Both actions enter the reading
    trail for a new location and keep the results available. If the selected tile is

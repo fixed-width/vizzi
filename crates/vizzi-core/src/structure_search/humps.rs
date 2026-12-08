@@ -9,6 +9,7 @@ use unicase::UniCase;
 pub(crate) struct HumpRank {
     skipped_words: usize,
     matched_capitals: Reverse<usize>,
+    starts_name: Reverse<bool>,
     matched_words: usize,
     start_word: usize,
     reaches_end: Reverse<bool>,
@@ -18,6 +19,7 @@ pub(crate) struct HumpRank {
 struct Prefix {
     end_without_gaps: usize,
     matched_capitals: usize,
+    starts_name: bool,
     matched_words: Reverse<usize>,
 }
 
@@ -65,14 +67,25 @@ impl Humps {
         self.prefixes.fill(None);
         let mut furthest = 0;
         let mut word_index = 0;
-        let mut best = None;
+        let mut best: Option<HumpRank> = None;
         let max_matched_capitals = Reverse(self.max_matched_capitals);
+        let name_starts_with_word = name.starts_with(char::is_alphanumeric);
         let mut score_word = |word, at_name_end| {
-            if let Some(rank) = self.match_word(word, word_index, at_name_end, &mut furthest) {
-                if rank.matched_words == 1 && rank.matched_capitals == max_matched_capitals {
-                    return Some(rank);
+            let starts_name = name_starts_with_word && word_index == 0;
+            if let Some(rank) =
+                self.match_word(word, word_index, starts_name, at_name_end, &mut furthest)
+            {
+                let best_rank = best.map_or(rank, |previous| rank.min(previous));
+                best = Some(best_rank);
+                if best_rank.matched_words == 1
+                    && best_rank.matched_capitals == max_matched_capitals
+                    && (best_rank.starts_name.0
+                        || !self.prefixes[1..].iter().flatten().any(|prefix| {
+                            prefix.starts_name && prefix.end_without_gaps == word_index + 1
+                        }))
+                {
+                    return best;
                 }
-                best = Some(best.map_or(rank, |previous| rank.min(previous)));
             }
             word_index += 1;
             None
@@ -114,15 +127,18 @@ impl Humps {
         &mut self,
         word: &str,
         word_index: usize,
+        starts_name: bool,
         at_name_end: bool,
         furthest: &mut usize,
     ) -> Option<HumpRank> {
-        let starts_with_capital = !self.capitals.is_empty() && word.starts_with(char::is_uppercase);
         let folded =
             (!self.case_sensitive && !word.is_ascii()).then(|| UniCase::new(word).to_folded_case());
+        let word_capitals =
+            (!self.capitals.is_empty() && folded.is_some()).then(|| capital_positions(word, false));
         let word = folded.as_deref().unwrap_or(word);
         self.prefixes[0] = Some(Prefix {
             end_without_gaps: word_index,
+            starts_name,
             ..Prefix::default()
         });
         let mut best = None;
@@ -131,36 +147,39 @@ impl Humps {
             let Some(mut prefix) = self.prefixes[start] else {
                 continue;
             };
-            let length = word
-                .chars()
-                .zip(&self.needle[start..])
-                .take_while(|&(actual, &expected)| self.fold_ascii(actual) == expected)
-                .count();
-            if length == 0 {
-                continue;
-            }
-            if starts_with_capital && self.capitals.get(start) == Some(&true) {
-                prefix.matched_capitals += 1;
-            }
             prefix.end_without_gaps += 1;
             prefix.matched_words.0 += 1;
-            let mut end = start + length;
-            if end == self.needle.len() {
-                let rank = HumpRank {
-                    skipped_words: word_index + 1 - prefix.end_without_gaps,
-                    matched_capitals: Reverse(prefix.matched_capitals),
-                    matched_words: prefix.matched_words.0,
-                    start_word: prefix.end_without_gaps - prefix.matched_words.0,
-                    reaches_end: Reverse(at_name_end && word.chars().nth(length).is_none()),
-                };
-                best = Some(best.map_or(rank, |previous| rank.min(previous)));
-                end -= 1;
+            let mut chars = word.chars();
+            for (offset, &expected) in self.needle[start..].iter().enumerate() {
+                let Some(actual) = chars.next() else { break };
+                if self.fold_ascii(actual) != expected {
+                    break;
+                }
+                let position = start + offset;
+                if self.capitals.get(position) == Some(&true) {
+                    let matches_capital = word_capitals.as_ref().map_or_else(
+                        || actual.is_uppercase(),
+                        |capitals| capitals.get(offset) == Some(&true),
+                    );
+                    prefix.matched_capitals += usize::from(matches_capital);
+                }
+                let end = position + 1;
+                if end == self.needle.len() {
+                    let rank = HumpRank {
+                        skipped_words: word_index + 1 - prefix.end_without_gaps,
+                        matched_capitals: Reverse(prefix.matched_capitals),
+                        starts_name: Reverse(prefix.starts_name),
+                        matched_words: prefix.matched_words.0,
+                        start_word: prefix.end_without_gaps - prefix.matched_words.0,
+                        reaches_end: Reverse(at_name_end && chars.as_str().is_empty()),
+                    };
+                    best = Some(best.map_or(rank, |previous| rank.min(previous)));
+                } else {
+                    // A larger end without gaps means fewer skipped words at any later completion.
+                    self.prefixes[end] = self.prefixes[end].max(Some(prefix));
+                    *furthest = (*furthest).max(end);
+                }
             }
-            // A larger end without gaps means fewer skipped words at any later completion.
-            for reached in &mut self.prefixes[start + 1..=end] {
-                *reached = (*reached).max(Some(prefix));
-            }
-            *furthest = (*furthest).max(end);
         }
         best
     }

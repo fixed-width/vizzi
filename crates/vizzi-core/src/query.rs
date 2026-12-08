@@ -720,10 +720,10 @@ mod tests {
             [
                 "rf",
                 "rf_prefix",
-                "a_rf",
-                "aReadFileRffLater",
                 "ReadFile",
                 "read_file",
+                "a_rf",
+                "aReadFileRffLater",
                 "surface"
             ]
         );
@@ -766,7 +766,7 @@ mod tests {
         let snapshot = snapshot(
             "fn Model_context() {} fn modelConfig() {} fn modelConEarlier() {}\n\
              fn moduleCon() {} fn before_modcon() {}\n\
-             fn a_b_c_d_e() {} fn prefix_one_two_three_ab_cde() {} fn ab_noise_cde() {}\n\
+             fn early_a_b_c_d_e() {} fn prefix_one_two_three_ab_cde() {} fn ab_noise_cde() {}\n\
              fn strasse_file() {} fn straßeFile() {}",
         );
         let search = SourceSearch::default();
@@ -777,13 +777,17 @@ mod tests {
                     "moduleCon",
                     "modelConEarlier",
                     "modelConfig",
-                    "before_modcon",
                     "Model_context",
+                    "before_modcon",
                 ][..],
             ),
             (
                 "abcde",
-                &["prefix_one_two_three_ab_cde", "a_b_c_d_e", "ab_noise_cde"],
+                &[
+                    "prefix_one_two_three_ab_cde",
+                    "early_a_b_c_d_e",
+                    "ab_noise_cde",
+                ],
             ),
             ("straßeF", &["straßeFile", "strasse_file"]),
         ] {
@@ -837,10 +841,11 @@ mod tests {
     }
 
     #[test]
-    fn source_search_camel_humps_rank_capitals_with_match_case() {
+    fn source_search_camel_humps_rank_contiguous_capitals_in_both_case_modes() {
         let snapshot = snapshot(
-            "fn a_RF() {} fn z_ReadFile() {} fn a_rf() {}\n\
-             fn a_ẞR() {} fn z_ẞRead() {}",
+            "fn a_RF() {} fn z_ReadFile() {} fn a_rf() {} fn a_Rf() {} fn ReadFile() {}\n\
+             fn a_ẞR() {} fn z_ẞRead() {}\n\
+             fn AA_ABABAC() {} fn AB_ABABAC_C() {}",
         );
         let search = SourceSearch::default();
         let names = |filter: &str, search_case_sensitive| {
@@ -859,9 +864,14 @@ mod tests {
                 .map(|hit| hit.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names("RF", true), ["z_ReadFile", "a_RF"]);
-        assert_eq!(names("RF", false), ["z_ReadFile", "a_RF", "a_rf"]);
-        assert_eq!(names("ẞR", true), ["z_ẞRead", "a_ẞR"]);
+        assert_eq!(names("RF", true), ["ReadFile", "a_RF", "z_ReadFile"]);
+        assert_eq!(
+            names("RF", false),
+            ["ReadFile", "a_RF", "z_ReadFile", "a_Rf", "a_rf"]
+        );
+        assert_eq!(names("ẞR", true), ["a_ẞR", "z_ẞRead"]);
+        assert_eq!(names("ẞR", false), ["a_ẞR", "z_ẞRead"]);
+        assert_eq!(names("ABABAC", false), ["AB_ABABAC_C", "AA_ABABAC"]);
     }
 
     #[test]

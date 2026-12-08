@@ -131,8 +131,9 @@ try {
     await search.fill('RF');
     await file.waitFor();
     assert.equal(await declaration.count(), 0);
-    await matches.locator('li[aria-posinset="2"]').getByText('z_ReadFile', {exact:true}).waitFor();
-    assert.equal(await matches.locator('li[aria-posinset="3"]').getByText('a_RF', {exact:true}).isVisible(), true);
+    await matches.locator('li[aria-posinset="2"]').getByText('a_RF', {exact:true}).waitFor();
+    assert.equal(await file.locator('..').getAttribute('aria-posinset'), '1');
+    assert.equal(await matches.locator('li[aria-posinset="3"]').getByText('z_ReadFile', {exact:true}).isVisible(), true);
     await file.click();
     await page.locator('#file-title').getByText('tools/ReadFile.rs', {exact:true}).waitFor();
   }));

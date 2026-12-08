@@ -123,8 +123,9 @@ to 28.6 ms. Both builds returned the same match count and first page.
 The ranking refinement uses [IntelliJ IDEA's search by name](https://www.jetbrains.com/help/idea/searching-everywhere.html)
 as a behavioral reference and scores matches in the Rust matcher. Each query
 prefix keeps the alignment with the fewest potential gaps for a future completion,
-followed by capital matches and the number of pieces used. A one-word match can
-end the scan once it matches all typed capitals at word starts.
+followed by capital matches, a name-start match and the number of pieces used.
+A one-word match can end the scan once it matches all typed capitals and no
+ongoing match from the start of the name can outrank it.
 
 On the same generated fixture, the median went from 27.3 ms before the refinement
 to 33.4 ms after it. Five queries on the Vizzi checkout kept the same result sets,
@@ -135,7 +136,14 @@ and follow-up. The equivalent variant added twice the matched-word count to
 the starting position. The start only breaks ties between matches with the same
 matched-word count, so adding that amount leaves their order intact.
 
-Match case keeps the capital ranking and aligns it to the original query
-characters. Native tests cover both modes and `ẞR`, and Chromium checks the
-ranked Rust and JavaScript results after turning Match case on. The focused
-capital-position mutation run caught all seven variants.
+Match case keeps capital scoring aligned to the original query characters.
+The name matcher bundled with IntelliJ IDEA 2026.2.4 scored `ReadFile`, `a_RF`,
+and `z_ReadFile` in that order for `RF` in both case modes. Native search and
+Chromium use that ordering as a regression case, with Rust and JavaScript
+declarations and a filename in the browser fixture. Focused mutation testing
+caught all nine variants of the updated capital scoring and name-start logic.
+
+For `modCon`, the IntelliJ matcher returned the compact names and omitted the
+scattered test name. The Vizzi checkout still returns that name seventh.
+On the generated fixture, the median uncached search went from 25.4 ms to
+31.7 ms after the acronym ranking correction.
