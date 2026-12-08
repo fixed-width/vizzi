@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {buildHost,browser,startHost,workspace,paint} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
 const code=name=>`// readable comment\n#[derive(Debug)]\npub struct ${name};\npub fn demo() { let n: usize = 42; let s = "literal🙂"; }\n`;
-const input=await workspace({files:{'src/compiler/a.rs':code('First'),'src/compiler/b.rs':'fn helper() {}\n','src/runtime/c.rs':'fn runtime() {}\n','tests/check.rs':'fn test_case() {}\n'}});
+const input=await workspace({files:{'src/compiler/a.rs':code('First'),'src/compiler/b.rs':'fn helper() {}\n','src/runtime/c.py':'def runtime(): pass\n','tests/check.rs':'fn test_case() {}\n'}});
 const git=(...args)=>{const r=spawnSync('git',['-C',input.root,'-c','core.hooksPath=/dev/null','-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{encoding:'utf8',env:{...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
 let host,chromium;
 try{
@@ -27,6 +27,54 @@ try{
  const snapshot=await page.locator('#snapshot').textContent();assert.equal(await page.locator('#status .message-close').count(),0);assert.equal(await page.locator('#explore-workspace .message-close').count(),0);assert.equal(await page.locator('#snapshot').textContent(),snapshot);
  const initial=await page.evaluate(()=>window.vizziMetrics.scene);
  assert.ok(initial.groups.some(g=>g.path==='src' && g.parent==='.'),'directory containment is visible');
+ const map=page.locator('#map');
+ await map.evaluate(canvas=>{
+  const context=canvas.getContext('2d'), fillText=context.fillText.bind(context);
+  window.directoryHeaderPoints=new Map();
+  context.fillText=(text,x,baseline,...rest)=>{
+   if(/^[▸▾] /.test(text)){
+    const prefix=text.slice(0,2), y=baseline-4;
+    window.directoryHeaderPoints.set(text.slice(2),{
+     arrow:{x:x+context.measureText(prefix.trim()).width/2,y},
+     name:{x:x+context.measureText(prefix).width+3,y},
+    });
+   }
+   fillText(text,x,baseline,...rest);
+  };
+ });
+ const headerPoint=async(label,part)=>{
+  await paint(page);
+  const position=await page.evaluate(([label,part])=>window.directoryHeaderPoints.get(label)?.[part],[label,part]);
+  assert.ok(position,`Directory heading ${label} was painted`);
+  return position;
+ };
+ const clickHeader=async(label,part)=>map.click({position:await headerPoint(label,part)});
+ const srcCollapsed=()=>page.getByRole('button',{name:'Expand directory src',exact:true}).count();
+ const focus=()=>page.evaluate(()=>vizziMetrics.scene.focus);
+ const tiles=()=>page.evaluate(()=>vizziMetrics.scene.files.map(file=>file.path).sort());
+ await page.getByRole('button',{name:'Fit map',exact:true}).click();
+ await clickHeader('src (3)','arrow');
+ assert.equal(await srcCollapsed(),1);
+ assert.equal(await focus(),'.');
+ await clickHeader('src (3)','arrow');
+ assert.equal(await srcCollapsed(),0);
+ assert.equal(await focus(),'.');
+ await clickHeader('src (3)','arrow');
+ await clickHeader('src (3)','name');
+ assert.equal(await focus(),'src');
+ assert.equal(await srcCollapsed(),0);
+ assert.deepEqual(await tiles(),['src/compiler/a.rs','src/compiler/b.rs','src/runtime/c.py']);
+ assert.equal(await page.locator('#file-title').textContent(),'src/compiler/a.rs');
+ await page.getByRole('button',{name:'Repository root',exact:true}).click();
+ const from=await headerPoint('tests (1)','name'), to=await headerPoint('src (3)','name');
+ const bounds=await map.boundingBox();
+ await page.mouse.move(bounds.x+from.x,bounds.y+from.y);
+ await page.mouse.down();
+ await page.mouse.move(bounds.x+to.x,bounds.y+to.y,{steps:4});
+ await page.mouse.up();
+ assert.equal(await focus(),'.');
+ assert.deepEqual(await page.evaluate(()=>vizziMetrics.scene.groups.filter(group=>group.parent==='.').map(group=>group.path)),['tests','src']);
+ await page.getByRole('button',{name:'Reset map',exact:true}).click();
  await page.getByRole('button',{name:'Collapse directory src/compiler',exact:true}).click();await paint(page);assert.equal(await page.evaluate(()=>window.vizziMetrics.scene.files.some(f=>f.path.startsWith('src/compiler/'))),false);assert.equal(await page.locator('#file-title').textContent(),'src/compiler/a.rs');
  await page.getByRole('button',{name:'Expand directory src/compiler',exact:true}).click();await paint(page);assert.equal(await page.evaluate(()=>window.vizziMetrics.scene.files.filter(f=>f.path.startsWith('src/compiler/')).length),2);
  await page.getByRole('button',{name:'Move src/runtime earlier',exact:true}).click();assert.ok(await page.evaluate(()=>{const groups=window.vizziMetrics.scene.groups;return groups.findIndex(g=>g.path==='src/runtime')<groups.findIndex(g=>g.path==='src/compiler');}));

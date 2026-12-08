@@ -88,8 +88,13 @@ const messages=Object.fromEntries([["status","workspace status"],["navigation-no
 let palette=mapPalette(canvas);
 const directories=createDirectoryControls({
   section:element("map-directories"),toggle:element("toggle-directories"),tree:element("directory-tree"),
-  breadcrumbs:element("map-breadcrumbs"),onOpen:openDirectory,onChange:()=>{refreshScene();saveMap();fit(true);},
+  breadcrumbs:element("map-breadcrumbs"),onOpen:openDirectory,onChange:updateMapLayout,
 });
+function updateMapLayout() {
+  refreshScene();
+  saveMap();
+  fit(true);
+}
 function refreshScene() {
   const projection = mapModel.project();
   const files = projection.files.map(file => ({ ...file, type: file.file_type, marker: coverageMarker(file) }));
@@ -555,6 +560,14 @@ function fit(readable = false) {
   camera = fitCamera(bounds.width,bounds.height,canvas.clientWidth,canvas.clientHeight,readable);
   invalidate();
 }
+function directoryHeading(group, x, y, width) {
+  const arrow = group.collapsed ? "▸ " : "▾ ";
+  const title = `${arrow}${group.label} (${group.count.toLocaleString()})`;
+  const band = {x:x+3,y,width:Math.max(0,width-6),height:group.header*camera.scale};
+  context.font = "600 11px 'DejaVu Sans', sans-serif";
+  const placement = headingPlacement(band, context.measureText(title));
+  return placement && {arrow, title, band, ...placement};
+}
 function drawDirectorySummary(group,x,y,width,height) {
   const available=width-12;
   if(available<18 || height<18)return;
@@ -618,10 +631,12 @@ function draw(timestamp) {
       if(x+w<0 || y+h<0 || x>width || y>height)continue;
       context.fillStyle=palette.group;context.fillRect(x,y,w,h);context.strokeStyle=palette.border;context.lineWidth=1;context.strokeRect(x+.5,y+.5,Math.max(0,w-1),Math.max(0,h-1));
       if(group.summary){drawDirectorySummary(group,x,y,w,h);continue;}
-      const title=`${group.collapsed?"▸":"▾"} ${group.label} (${group.count.toLocaleString()})`;
-      context.font="600 11px 'DejaVu Sans', sans-serif";
-      const band={x:x+3,y,width:Math.max(0,w-6),height:Math.min(h,group.header*camera.scale)},placement=headingPlacement(band,context.measureText(title));
-      if(placement){context.save();context.beginPath();context.rect(band.x,band.y,band.width,band.height);context.clip();context.fillStyle=palette.text;context.fillText(title,placement.x,placement.baseline);context.restore();}
+      const heading = directoryHeading(group, x, y, w);
+      if (heading) {
+        const {band, title, x, baseline} = heading;
+        context.save();context.beginPath();context.rect(band.x,band.y,band.width,band.height);context.clip();
+        context.fillStyle=palette.text;context.fillText(title,x,baseline);context.restore();
+      }
     }
     for (const file of scene.files) {
       const rect = file.rect, x = camera.x + rect.x * camera.scale, y = camera.y + rect.y * camera.scale, w = rect.width * camera.scale, h = rect.height * camera.scale;
@@ -682,23 +697,38 @@ function hit(x, y) {
   return file;
 }
 function groupAt(x,y,header=false){if(!scene)return null;const wx=(x-camera.x)/camera.scale,wy=(y-camera.y)/camera.scale;return [...scene.groups].reverse().find(g=>wx>=g.rect.x && wx<=g.rect.x+g.rect.width && wy>=g.rect.y && wy<=g.rect.y+(header && !g.summary?g.header:g.rect.height));}
+function hitDirectoryArrow(group, x) {
+  if (group.summary || group.limited) return false;
+  const r = group.rect, scale = camera.scale;
+  const heading = directoryHeading(group, camera.x+r.x*scale, camera.y+r.y*scale, r.width*scale);
+  return heading !== null && x < heading.x + context.measureText(heading.arrow).width;
+}
 function point(event) { const bounds = canvas.getBoundingClientRect(); return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }; }
 canvas.addEventListener("pointerdown", event => { if (event.button !== 0) return; const p = point(event); drag = { ...p, startX: p.x, startY: p.y, moved: false, group:groupAt(p.x,p.y,true)?.path }; canvas.setPointerCapture(event.pointerId); element("tooltip").hidden = true; });
 canvas.addEventListener("pointermove", event => {
   const p = point(event);
   if (drag) { if(!drag.group){fitMode=null;camera.x += p.x - drag.x; camera.y += p.y - drag.y;} drag.moved ||= Math.hypot(p.x - drag.startX, p.y - drag.startY) > 4; drag.x = p.x; drag.y = p.y; invalidate(); return; }
   const file = hit(p.x, p.y), tooltip = element("tooltip"); tooltip.hidden = !file;
-  if (!file){const group=groupAt(p.x,p.y);if(group){tooltip.hidden=false;tooltip.textContent=`${group.path}\n${group.count.toLocaleString()} files · ${group.summary?"click to open":group.limited?"click header to focus":group.collapsed?"click header to expand":"click header to collapse"}`;tooltip.style.left=`${Math.min(p.x+12,canvas.clientWidth*.45)}px`;tooltip.style.top=`${Math.min(p.y+12,canvas.clientHeight-65)}px`;}}
+  if (!file) {
+    const group = groupAt(p.x,p.y);
+    if (!group) return;
+    const hint = group.summary ? "click to open" : group.limited ? "click header to focus"
+      : `click name to focus · click arrow to ${group.collapsed?"expand":"collapse"}`;
+    tooltip.hidden=false;tooltip.textContent=`${group.path}\n${group.count.toLocaleString()} files · ${hint}`;
+    tooltip.style.left=`${Math.min(p.x+12,canvas.clientWidth*.45)}px`;tooltip.style.top=`${Math.min(p.y+12,canvas.clientHeight-65)}px`;
+  }
   if (file) { tooltip.textContent = `${file.path}\n${file.bytes.toLocaleString()} bytes · ${fileDescription(file)}`; tooltip.style.left = `${Math.min(p.x + 12, canvas.clientWidth * .45)}px`; tooltip.style.top = `${Math.max(0, Math.min(p.y + 12, canvas.clientHeight - 65))}px`; }
 });
 canvas.addEventListener("pointerup",event=>{
   const p=point(event);
   if(drag?.group){
     const target=groupAt(p.x,p.y,true);
-    if(target?.summary && !drag.moved && target.path===drag.group)openDirectory(target.path);
-    else if(target && !target.summary){
-      const changed=drag.moved?mapModel.move(drag.group,target.path):target.limited?mapModel.focus(drag.group):mapModel.toggle(drag.group);
-      if(changed){refreshScene();saveMap();fit(true);}
+    if (drag.moved) {
+      if (target && !target.summary && mapModel.move(drag.group,target.path)) updateMapLayout();
+    } else if (target?.path === drag.group) {
+      if (hitDirectoryArrow(target, p.x)) {
+        if (mapModel.toggle(target.path)) updateMapLayout();
+      } else directories.open(target.path);
     }
   }else if(drag && !drag.moved){
     const file=hit(p.x,p.y);if(file)navigate({file:file.id,entity:null});

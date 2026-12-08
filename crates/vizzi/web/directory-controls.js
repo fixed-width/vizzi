@@ -68,5 +68,5 @@ export function createDirectoryControls({section,toggle,tree,breadcrumbs,onChang
     if(event.key==='ArrowLeft' || event.key==='ArrowRight'){event.preventDefault();if(dir.summary){if(event.key==='ArrowRight')open(path);}else if((event.key==='ArrowLeft')!==dir.collapsed)change(()=>model.toggle(path));return;}
     const next={ArrowUp:at-1,ArrowDown:at+1,Home:0,End:rows.length-1}[event.key];if(next===undefined)return;event.preventDefault();const index=Math.max(0,Math.min(rows.length-1,next));focused=rows[index].path;tree.scrollTop=Math.max(0,Math.min(index*ROW,Math.max(tree.scrollTop,(index+1)*ROW-tree.clientHeight)));render();[...space.querySelectorAll('[data-focus-directory]')].find(b=>b.dataset.focusDirectory===focused)?.focus({preventScroll:true});
   });
-  return {apply(next){model=next;const scene=model.project();if(scene.tree!==rows || scene.breadcrumbs!==lastBreadcrumbs)render();}};
+  return {open,apply(next){model=next;const scene=model.project();if(scene.tree!==rows || scene.breadcrumbs!==lastBreadcrumbs)render();}};
 }
