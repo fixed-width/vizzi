@@ -6,6 +6,10 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Fixed
+
+- Rank compact CamelHumps matches ahead of widely scattered matches in Source browser search and the Add bubble chooser.
+
 ### Changed
 
 - Show just the parse status and language assignment for analyzed files in the Source browser.

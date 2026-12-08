@@ -6,6 +6,9 @@ if (!process.argv.includes('--no-build')) buildHost();
 const files = {
   'engine/input.rs': 'pub mod reader {\n    pub fn read_file() {}\n    pub fn read_file_extra() {}\n}\n' +
     Array.from({length:53}, (_, i) => `fn paged_name_${String(i).padStart(2,'0')}() {}\n`).join(''),
+  'engine/ranking.rs': 'fn a_moderate_can_one() {}\n',
+  'tools/contours.js': 'function moduleContours() {}\n',
+  'tools/module-context.py': 'def module_context():\n    pass\n',
   'tools/ReadFile.rs': '// CamelHumps file match\n',
   'tools/run.py': 'def read_file():\n    pass\n',
   'zz-many.rs': Array.from({length:600}, (_, i) =>
@@ -130,6 +133,16 @@ try {
     assert.equal(await declaration.count(), 0);
     await file.click();
     await page.locator('#file-title').getByText('tools/ReadFile.rs', {exact:true}).waitFor();
+  }));
+
+  await test('CamelHumps ranks compact matches across files and languages', () => withSearch(async (page, search, matches) => {
+    await search.fill('modCon');
+    await matches.getByText('a_moderate_can_one', {exact:true}).waitFor();
+    const ordered = ['module-context.py', 'moduleContours', 'module_context', 'a_moderate_can_one'];
+    for (const [index, name] of ordered.entries()) {
+      const row = matches.locator(`li[aria-posinset="${index + 1}"]`);
+      assert.equal(await row.getByText(name, {exact:true}).isVisible(), true, name);
+    }
   }));
 
   await test('search modes update matches, survive Back and report invalid patterns inline', () => withSearch(async (page, search, matches) => {

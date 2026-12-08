@@ -700,7 +700,7 @@ mod tests {
     fn source_search_ranks_camel_humps_between_prefixes_and_substrings() {
         let snapshot = snapshot(
             "fn surface() {} fn refresh() {} fn read_file() {} fn ReadFile() {}\n\
-             fn rf_prefix() {} fn rf() {}",
+             fn rf_prefix() {} fn rf() {} fn a_rf() {} fn aReadFileRffLater() {}",
         );
         let page = snapshot
             .view(&ViewQuery {
@@ -711,13 +711,53 @@ mod tests {
             .unwrap()
             .matches
             .unwrap();
-        assert_eq!(page.total, 5);
+        assert_eq!(page.total, 7);
         assert_eq!(
             page.items
                 .iter()
                 .map(|hit| hit.name.as_str())
                 .collect::<Vec<_>>(),
-            ["rf", "rf_prefix", "ReadFile", "read_file", "surface"]
+            [
+                "rf",
+                "rf_prefix",
+                "a_rf",
+                "aReadFileRffLater",
+                "ReadFile",
+                "read_file",
+                "surface"
+            ]
+        );
+    }
+
+    #[test]
+    fn source_search_prefers_camel_humps_in_fewer_words_then_earlier_words() {
+        let snapshot = snapshot(
+            "fn a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention() {}\n\
+             fn a_module_context() {}\n\
+             fn module_read_context() {}\n\
+             fn module_spare_context_module_context() {}\n\
+             fn module_context() {}",
+        );
+        let page = SourceSearch::default().matches(
+            &snapshot,
+            &ViewQuery {
+                find: true,
+                filter: "modCon".into(),
+                ..ViewQuery::default()
+            },
+        );
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|hit| hit.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "module_context",
+                "a_module_context",
+                "module_spare_context_module_context",
+                "module_read_context",
+                "a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention",
+            ]
         );
     }
 

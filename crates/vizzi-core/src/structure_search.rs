@@ -130,17 +130,30 @@ impl Name {
             path: symbol.source.path.to_lowercase(),
         }
     }
+
+    fn unqualified<'a>(&self, original: &'a str) -> &'a str {
+        original
+            .get(self.unqualified_start..)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(original)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rank {
     Exact,
     QualifiedSuffix,
     Prefix,
-    Hump,
+    Hump(HumpRank),
     Substring,
     ScopePrefix,
     ScopeSubstring,
     Path,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HumpRank {
+    word_span: usize,
+    start_word: usize,
 }
 
 pub(crate) struct Pattern(Regex);
@@ -172,11 +185,7 @@ impl Pattern {
     }
 
     pub(crate) fn rank_symbol(&self, symbol: &Symbol, name: &Name) -> Option<Rank> {
-        let unqualified = symbol
-            .name
-            .get(name.unqualified_start..)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&symbol.name);
+        let unqualified = name.unqualified(&symbol.name);
         self.rank_declaration(unqualified, || {
             (!symbol.parents.is_empty() || unqualified != symbol.name).then(|| {
                 symbol
@@ -225,7 +234,7 @@ impl Query {
         let literal = self
             .rank_names(&name.simple, qualified_names)
             .or_else(|| name.path.contains(&self.literal).then_some(Rank::Path));
-        self.rank_humps(literal, original)
+        self.rank_humps(literal, name.unqualified(original))
     }
 
     pub(crate) fn uses_qualification(&self) -> bool {
@@ -266,14 +275,14 @@ impl Query {
     }
 
     fn rank_humps(&mut self, literal: Option<Rank>, name: &str) -> Option<Rank> {
-        if literal.is_some_and(|rank| rank < Rank::Hump) {
+        if literal.is_some_and(|rank| rank <= Rank::Prefix) {
             return literal;
         }
-        if self.humps.as_mut().is_some_and(|humps| humps.matches(name)) {
-            Some(Rank::Hump)
-        } else {
-            literal
-        }
+        self.humps
+            .as_mut()
+            .and_then(|humps| humps.rank(name))
+            .map(Rank::Hump)
+            .or(literal)
     }
 
     fn rank_names<'a>(

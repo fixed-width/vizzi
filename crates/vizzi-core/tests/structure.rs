@@ -772,11 +772,14 @@ fn function_search_ranks_camel_humps_before_paging() {
     let index = Structure::new(&snapshot(&[
         ("src/humps.rs", &declarations),
         ("src/rank.rs", "fn rf() {} fn rf_extra() {} fn surface() {}"),
-        ("src/decoys.rs", "struct ReadFile; fn refresh() {}"),
+        (
+            "src/decoys.rs",
+            "struct ReadFile; fn refresh() {} fn a_read_local_file() {}",
+        ),
         ("other/lib.rs", "fn read_file() {}"),
     ]));
     let first = index.functions("src", "RF", 0).unwrap();
-    assert_eq!(first.matching, 28);
+    assert_eq!(first.matching, 29);
     assert_eq!(first.next, Some(24));
     assert_eq!(first.items[0].symbol.name, "rf");
     assert_eq!(first.items[1].symbol.name, "rf_extra");
@@ -790,8 +793,39 @@ fn function_search_ranks_camel_humps_before_paging() {
             .iter()
             .map(|entry| entry.symbol.name.as_str())
             .collect::<Vec<_>>(),
-        ["read_file_22", "read_file_23", "read_file_24", "surface"]
+        [
+            "read_file_22",
+            "read_file_23",
+            "read_file_24",
+            "a_read_local_file",
+            "surface",
+        ]
     );
+}
+
+#[test]
+fn function_search_scores_camel_humps_on_unqualified_names() {
+    let index = Structure::new(&snapshot(&[
+        (
+            "src/reader.cpp",
+            "void A::Reader::read_file() {}\nvoid before_read_file() {}\n",
+        ),
+        ("src/reader.rs", "mod reader { fn read_file() {} }"),
+    ]));
+    let names = |query| {
+        index
+            .functions("", query, 0)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|entry| entry.symbol.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("rf"),
+        ["A::Reader::read_file", "read_file", "before_read_file"]
+    );
+    assert!(names("arrf").is_empty());
 }
 
 #[test]

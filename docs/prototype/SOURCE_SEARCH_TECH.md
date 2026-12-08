@@ -94,3 +94,28 @@ matcher and map paging run caught 14, with 6 build failures and one equivalent
 survivor. In `exact_scope`, replacing `<` with `<=` is equivalent because the key
 ends in a slash and normalized captured file paths forbid trailing slashes. Both
 runs passed their unmodified baseline.
+
+The CamelHumps ranking regression covers later, tighter alignments within a name.
+Chromium checks the ordering of Rust, Python and JavaScript declarations and a
+filename. Five queries on the Vizzi checkout returned the same destinations before
+and after scoring, with the reported `modCon` test declaration moving from first
+to seventh.
+
+The focused CamelHumps run and follow-up both passed their unmodified baselines.
+Tests caught 44 of 49 distinct variants, including two caught after extending
+the prefix ranking test. Two variants failed to build and three were equivalent.
+The equivalent variants bypassed the ASCII subsequence prefilter, removed the
+constant one from every word span, or included the current prefix in its own
+update range. The full matcher already enforces the subsequence condition, the
+constant leaves ordering intact, and writing the same start back to the current
+prefix has no effect.
+
+The review follow-up checks repository-wide ranking across C++ and Rust and
+file-scoped C++ ranking in Chromium. The chooser uses the captured unqualified
+name when scoring CamelHumps. A focused mutation run caught six variants after
+its unmodified baseline passed. One variant failed to build.
+
+An optimized host stopped scoring each name at its first one-word match. On
+113,750 generated Rust declarations with `contiguous` as the second word and a
+long suffix, the median of 15 uncached match-page requests dropped from 128.5 ms
+to 28.6 ms. Both builds returned the same match count and first page.

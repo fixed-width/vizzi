@@ -1,3 +1,4 @@
+use super::HumpRank;
 use icu_properties::{
     CodePointMapData,
     props::{GeneralCategory, GeneralCategoryGroup},
@@ -7,7 +8,7 @@ use unicase::UniCase;
 
 pub(super) struct Humps {
     needle: Vec<char>,
-    reachable: Vec<bool>,
+    starts: Vec<Option<usize>>,
     ascii: bool,
     case_sensitive: bool,
 }
@@ -25,20 +26,35 @@ impl Humps {
         };
         let needle: Vec<_> = folded.chars().collect();
         Some(Self {
-            reachable: vec![false; needle.len()],
+            starts: vec![None; needle.len()],
             needle,
             ascii: folded.is_ascii(),
             case_sensitive,
         })
     }
 
-    pub(super) fn matches(&mut self, name: &str) -> bool {
+    pub(super) fn rank(&mut self, name: &str) -> Option<HumpRank> {
         if self.ascii && name.is_ascii() && !self.ascii_subsequence(name) {
-            return false;
+            return None;
         }
-        self.reachable.fill(false);
-        self.reachable[0] = true;
+        self.starts.fill(None);
         let mut furthest = 0;
+        let mut word_index = 0;
+        let mut best = None;
+        let mut score_word = |word| {
+            if let Some(start_word) = self.match_word(word, word_index, &mut furthest) {
+                let rank = HumpRank {
+                    word_span: word_index - start_word + 1,
+                    start_word,
+                };
+                if rank.word_span == 1 {
+                    return Some(rank);
+                }
+                best = Some(best.map_or(rank, |previous| rank.min(previous)));
+            }
+            word_index += 1;
+            None
+        };
         for part in name.split(|ch| !is_word_char(ch)) {
             let mut chars = part
                 .char_indices()
@@ -50,18 +66,18 @@ impl Humps {
             while let Some((end, current)) = chars.next() {
                 let next = chars.peek().map(|&(_, ch)| ch);
                 if starts_word(previous, current, next) {
-                    if self.match_word(&part[start..end], &mut furthest) {
-                        return true;
+                    if let Some(rank) = score_word(&part[start..end]) {
+                        return Some(rank);
                     }
                     start = end;
                 }
                 previous = current;
             }
-            if self.match_word(&part[start..], &mut furthest) {
-                return true;
+            if let Some(rank) = score_word(&part[start..]) {
+                return Some(rank);
             }
         }
-        false
+        best
     }
 
     fn ascii_subsequence(&self, name: &str) -> bool {
@@ -71,28 +87,34 @@ impl Humps {
             .all(|&expected| bytes.any(|actual| self.fold_ascii(char::from(actual)) == expected))
     }
 
-    fn match_word(&mut self, word: &str, furthest: &mut usize) -> bool {
+    fn match_word(&mut self, word: &str, word_index: usize, furthest: &mut usize) -> Option<usize> {
         let folded =
             (!self.case_sensitive && !word.is_ascii()).then(|| UniCase::new(word).to_folded_case());
         let word = folded.as_deref().unwrap_or(word);
-        // Descending offsets keep prefixes reached in this word from using it again.
+        self.starts[0] = Some(word_index);
+        let mut completed_start = None;
+        // Descending offsets let each prefix use this word once.
         for start in (0..=*furthest).rev() {
-            if !self.reachable[start] {
+            let Some(start_word) = self.starts[start] else {
                 continue;
-            }
+            };
             let length = word
                 .chars()
                 .zip(&self.needle[start..])
                 .take_while(|&(actual, &expected)| self.fold_ascii(actual) == expected)
                 .count();
-            let end = start + length;
+            let mut end = start + length;
             if end == self.needle.len() {
-                return true;
+                completed_start = completed_start.max(Some(start_word));
+                end -= 1;
             }
-            self.reachable[start + 1..end + 1].fill(true);
+            // A later start gives this prefix the shortest span at any future word.
+            for reached in &mut self.starts[start + 1..=end] {
+                *reached = (*reached).max(Some(start_word));
+            }
             *furthest = (*furthest).max(end);
         }
-        false
+        completed_start
     }
 
     fn fold_ascii(&self, ch: char) -> char {
