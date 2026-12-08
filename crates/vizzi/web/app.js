@@ -6,7 +6,8 @@ import {createDirectoryControls} from "/directory-controls.js";
 import {createMessage,textRow} from "/messages.js";
 import {installAppearance,installCodeLayout,mapFileTypes,mapPalette} from "/appearance.js";
 import {coverageLabel,fileCount} from "/presentation.js";
-import {fitCamera,zoomCamera,jumpCamera,installCameraGestures} from "/camera.js";
+import {readableMapCamera,fitContent,zoomCamera,jumpCamera,installCameraGestures,READABLE_MAP_MIN_SCALE} from "/camera.js";
+import {installZoomControls} from "/zoom-controls.js";
 import {installSplitter} from "/splitter.js";
 import { createController } from "/controller.js";
 import { followChanges } from "/updates.js";
@@ -38,6 +39,14 @@ const searchRegex = element("search-regex"), searchCase = element("search-match-
 const searchError = element("search-error");
 const canvas = element("map"), context = canvas.getContext("2d");
 const overview=element("map-overview"),overviewContext=overview.getContext("2d");
+const zoomControls=installZoomControls(canvas,overview.parentElement,{
+  fit:()=>fit(),
+  zoom(factor) {
+    fitMode=null;
+    camera=zoomCamera(camera,{x:canvas.clientWidth/2,y:canvas.clientHeight/2},factor);
+    invalidate();
+  },
+});
 let overviewTransform,overviewDrag=false;
 installSplitter(element("explore-workspace"),{key:"explore",label:"Repository map and source widths",initial:.43,minBefore:240,minAfter:320});
 const outline = element("outline"), outlinePane = outline.closest(".outline");
@@ -79,6 +88,7 @@ window.vizziMetrics = metrics;
 function sample(series, value) { series.push(value); if (series.length > 512) series.shift(); }
 let view = null, camera = { x: 20, y: 20, scale: 1 };
 let scheduled = false, drag = null, previousFrame = null, filterTimer = null,fitMode="readable",mapSize;
+let hideOverviewForReadability=false;
 let updates, viewFilter = "",mapModel,scene,mapWorkspace;
 let viewTypes = "", selectedTypes = new Set();
 let browseMap, searchOrigin, viewSearchDirectory = null;
@@ -93,12 +103,13 @@ const directories=createDirectoryControls({
 function updateMapLayout() {
   refreshScene();
   saveMap();
-  fit(true);
+  invalidate();
 }
 function refreshScene() {
   const projection = mapModel.project();
   const files = projection.files.map(file => ({ ...file, type: file.file_type, marker: coverageMarker(file) }));
   scene = { ...projection, files };
+  syncOverviewVisibility();
   directories.apply(mapModel);
   metrics.scene = scene;
   renderCounts();
@@ -217,17 +228,19 @@ const inspector = createInspector({
 });
 installCodeLayout(element("code-layout"),enabled=>inspector.setReflow(enabled),message=>messages.error.show(message));
 
-const mapPosition = () => ({camera:{...camera},layoutRevision:mapModel?.revision,fitMode,mapSize});
+const mapPosition = () => ({camera:{...camera},layoutRevision:mapModel?.revision,fitMode,mapSize,hideOverviewForReadability});
 function restoreMapPosition(position) {
   camera={...position.camera};
   fitMode=position.fitMode ?? null;
+  hideOverviewForReadability=position.hideOverviewForReadability===true;
   const old=position.mapSize;
   mapSize={width:canvas.clientWidth,height:canvas.clientHeight};
-  if(fitMode && (old?.width!==mapSize.width || old?.height!==mapSize.height)){
+  const resized=old?.width!==mapSize.width || old?.height!==mapSize.height;
+  if(fitMode==="overview" || fitMode && resized || fitMode==="readable" && !Object.hasOwn(position,"hideOverviewForReadability")){
     fit(fitMode==="readable");
     return;
   }
-  if(old)camera=jumpCamera(camera,{x:(old.width/2-camera.x)/camera.scale,y:(old.height/2-camera.y)/camera.scale},mapSize.width,mapSize.height);
+  if(old && resized)camera=jumpCamera(camera,{x:(old.width/2-camera.x)/camera.scale,y:(old.height/2-camera.y)/camera.scale},mapSize.width,mapSize.height);
   invalidate();
 }
 function captureLocation() {
@@ -553,11 +566,36 @@ function renderFileList() {
   }
 }
 function invalidate() { if (!scheduled) { scheduled = true; requestAnimationFrame(draw); } }
+function hasMapContent() { return Boolean(scene && (scene.groups.length || scene.files.length)); }
+function syncOverviewVisibility() {
+  overview.hidden=!hasMapContent() || (fitMode==="readable" && hideOverviewForReadability);
+}
 function fit(readable = false) {
-  if (!view) return;
-  fitMode=readable?"readable":"overview";
-  const bounds=worldBounds();
-  camera = fitCamera(bounds.width,bounds.height,canvas.clientWidth,canvas.clientHeight,readable);
+  const hasContent=hasMapContent();
+  if (!view || !hasContent && !readable) return;
+  const width=canvas.clientWidth,height=canvas.clientHeight;
+  fitMode=readable?"readable":"content";
+  hideOverviewForReadability=false;
+  syncOverviewVisibility();
+  if (readable) {
+    const bounds=worldBounds();
+    camera=readableMapCamera(bounds.width,bounds.height,width,height);
+  }
+  if (hasContent) {
+    const rectangles=[...scene.groups,...scene.files].map(item=>item.rect);
+    const x=Math.min(...rectangles.map(rect=>rect.x)),y=Math.min(...rectangles.map(rect=>rect.y));
+    const right=Math.max(...rectangles.map(rect=>rect.x+rect.width));
+    const bottom=Math.max(...rectangles.map(rect=>rect.y+rect.height));
+    const bounds={x,y,width:right-x,height:bottom-y},viewport={width,height};
+    const maximumScale=readable?camera.scale:undefined;
+    const fitted=fitContent(bounds,viewport,zoomControls.obstruction(),maximumScale);
+    if (!readable || fitted.scale>=READABLE_MAP_MIN_SCALE) camera=fitted;
+    else if (fitContent(bounds,viewport).scale>=READABLE_MAP_MIN_SCALE) {
+      hideOverviewForReadability=true;
+      syncOverviewVisibility();
+      camera=fitContent(bounds,viewport,zoomControls.obstruction(),maximumScale);
+    }
+  }
   invalidate();
 }
 function directoryHeading(group, x, y, width) {
@@ -654,14 +692,14 @@ function draw(timestamp) {
     }
   }
   drawOverview(dpr);
+  zoomControls.update(camera.scale,Boolean(view),hasMapContent());
   sample(metrics.drawCpuMs, performance.now() - start);
   metrics.lastFrame = { snapshot: view?.snapshot, camera: { ...camera }, visibleFiles, labels, width, height };
 }
 function worldBounds() { return {width:scene?.width ?? 1,height:scene?.height ?? 1}; }
 function drawOverview(dpr) {
   const world=worldBounds();
-  overview.hidden=Boolean(scene?.paged && camera.x>=0 && camera.y>=0 &&
-    camera.x+world.width*camera.scale<=canvas.clientWidth && camera.y+world.height*camera.scale<=canvas.clientHeight);
+  syncOverviewVisibility();
   if(overview.hidden){overviewTransform=null;return;}
   const width=overview.clientWidth,height=overview.clientHeight;
   overview.width=Math.round(width*dpr);overview.height=Math.round(height*dpr);
@@ -687,7 +725,6 @@ overview.addEventListener("pointerdown",event=>{if(event.button!==0)return;event
 overview.addEventListener("pointermove",event=>{if(overviewDrag)jumpOverview(event);});
 overview.addEventListener("pointerup",()=>{overviewDrag=false;});overview.addEventListener("pointercancel",()=>{overviewDrag=false;});
 overview.addEventListener("keydown",event=>{const world=worldBounds(),step={ArrowLeft:[-world.width/8,0],ArrowRight:[world.width/8,0],ArrowUp:[0,-world.height/8],ArrowDown:[0,world.height/8]}[event.key];if(!step)return;event.preventDefault();fitMode=null;camera.x-=step[0]*camera.scale;camera.y-=step[1]*camera.scale;invalidate();});
-for(const [id,factor] of [["zoom-in",1.5],["zoom-out",1/1.5]])element(id).addEventListener("click",()=>{fitMode=null;camera=zoomCamera(camera,{x:canvas.clientWidth/2,y:canvas.clientHeight/2},factor);invalidate();});
 function hit(x, y) {
   if (!view) return null;
   const worldX = (x - camera.x) / camera.scale, worldY = (y - camera.y) / camera.scale;
@@ -748,8 +785,7 @@ installCameraGestures(canvas, {
   zoom(point, factor) { camera = zoomCamera(camera, point, factor); },
   changed() { fitMode = null; element("tooltip").hidden = true; invalidate(); },
 });
-canvas.addEventListener("keydown", event => { const direction = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[event.key]; if (direction) { event.preventDefault();fitMode=null; camera.x += direction[0]; camera.y += direction[1]; invalidate(); } else if (event.key === "Home") { event.preventDefault(); fit(); } });
-element("fit").addEventListener("click", () => fit());
+canvas.addEventListener("keydown", event => { const direction = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[event.key]; if (direction) { event.preventDefault();fitMode=null; camera.x += direction[0]; camera.y += direction[1]; invalidate(); } });
 pathFilter.addEventListener("input", () => {
   editorFiles.manual();
   clearTimeout(filterTimer);

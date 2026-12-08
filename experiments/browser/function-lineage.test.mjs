@@ -99,7 +99,7 @@ try{
  await liveHelper.getByRole('button',{name:'Actions for helper bubble',exact:true}).click();
  await page.getByRole('menuitem',{name:'Find callers',exact:true}).click();
  const showPair=page.locator('[data-reference-stack]').getByRole('button',{name:'Show comparison',exact:true});
- await page.getByRole('button',{name:'Fit workspace',exact:true}).click();
+ await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
  for(const side of [before,after])await side.getByRole('button',{name:'Collapse bubble',exact:true}).click();
  await showPair.press('Enter');
  assert.equal(await page.locator('[data-comparison-side] .code-pane:visible').count(),2);

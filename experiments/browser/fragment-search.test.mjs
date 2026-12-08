@@ -99,7 +99,7 @@ try{
  await start.getByRole('button',{name:'Calls',exact:true}).click();
  await start.getByRole('button',{name:'process · line 1',exact:true}).click();
  await page.locator('[data-view][data-name="process"] .code-line').first().waitFor();
- await page.getByRole('button',{name:'Fit workspace',exact:true}).click();
+ await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
  await finish.getByRole('button',{name:'Actions for omitted_finish bubble',exact:true}).click();
  await page.getByRole('menuitem',{name:'Find callers',exact:true}).click();
  const references=page.locator('[data-reference-stack]');

@@ -14,7 +14,7 @@ Existing `/workspace`, `/dependency-matrix`, and `/review` URLs still open their
 Older `/explore` file links with an `editor-file` fragment continue to open in Browse.
 The bare `/investigate` route also opens Saved locations.
 
-Mode-specific actions occupy a second row. Workspace task/group, bubble and zoom controls,
+Mode-specific actions occupy a second row. Workspace task/group and bubble controls,
 source/review history, and location actions retain their current behaviour. Status text
 belongs beside the controls for the view it describes. Settings always starts with
 **Theme**. **Code layout** follows it in Browse, Explore, Dependencies and Saved

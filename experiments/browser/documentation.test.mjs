@@ -32,22 +32,23 @@ try{
    await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill(kind==='rust'?'Greeter::greet':kind==='ruby'?'Greetings::Greeter#greet':callerName);await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator(`[data-add-symbol][data-name="${callerName}"]`).click();
    const caller=page.locator(`[data-view][data-name="${callerName}"]`);await caller.locator('.code-line').first().waitFor();
    await caller.getByRole('button',{name:`Actions for ${firstName}`,exact:true}).click();await page.getByRole('menuitem',{name:'Open definition',exact:false}).click();await page.locator(`[data-view][data-name="${firstName}"] .code-line`).first().waitFor();
-   if(cpp){await page.locator('[data-view][data-name="prepare_sample"]').getByRole('button',{name:'Actions for clamp_sample',exact:true}).click({modifiers:['Control']});await page.locator('[data-view][data-name="clamp_sample"] .code-line').first().waitFor();await page.getByRole('button',{name:'Fit workspace',exact:true}).click();}
+   if(cpp){await page.locator('[data-view][data-name="prepare_sample"]').getByRole('button',{name:'Actions for clamp_sample',exact:true}).click({modifiers:['Control']});await page.locator('[data-view][data-name="clamp_sample"] .code-line').first().waitFor();await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();}
    await caller.getByRole('button',{name:`Actions for ${branchName}`,exact:true}).click({modifiers:['Control']});await page.locator(`[data-view][data-name="${branchName}"] .code-line`).first().waitFor();
    assert.equal(await page.locator('[data-view]').count(),names.length);assert.equal(await page.locator('#workspace-links .link-stroke').count(),names.length-1);assert.equal(await page.locator('#destination-stack').isVisible(),false);
    if(kind==='ruby')for(const name of names)assert.equal(await page.locator(`[data-view][data-name="${name}"] .module-tag`).textContent(),'Greetings');
-   await page.getByRole('button',{name:'Fit workspace',exact:true}).click();
+   await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
    for(const name of names)await page.locator(`[data-view][data-name="${name}"]`).getByRole('button',{name:'Fit height',exact:true}).click();
    const message=page.locator(`[data-view][data-name="${branchName}"] .fragment-header`);await message.focus();for(let n=0;n<12;n++)await page.keyboard.press('ArrowUp');
-   await page.getByRole('button',{name:'Fit workspace',exact:true}).click();
+   await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
    async function menu(name){await page.locator('#workspace-actions > summary').click();await page.getByRole('button',{name,exact:true}).click();}
    await menu('Groups');await page.getByLabel('Group name',{exact:true}).fill(group);for(const member of await page.locator('#group-members input').all())await member.check();await page.getByRole('button',{name:'Save group',exact:true}).click();
+   await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
    await page.getByRole('button',{name:`Collapse group ${group}`,exact:true}).click();assert.equal(await caller.isVisible(),false);await page.getByRole('button',{name:`Expand group ${group}`,exact:true}).click();assert.equal(await caller.isVisible(),true);
    await menu('Rename task');await page.getByLabel('Task name',{exact:true}).fill(task);await page.getByRole('button',{name:'Save name',exact:true}).click();
    await menu('New task');assert.equal(await page.locator('[data-view]').count(),0);await menu('Task shelf');await page.getByRole('button',{name:task,exact:true}).click();await caller.locator('.code-line').first().waitFor();
    assert.equal(await page.locator('[data-view]').count(),names.length);assert.equal(await page.locator('[data-group] strong').textContent(),group);
    if(kind==='python'){
-    await page.getByRole('button',{name:'Fit workspace',exact:true}).click();await paint(page);await page.screenshot({path:process.argv.includes('--update-images')?join(project,'docs/images/call-workspace.png'):'/tmp/vizzi-documentation-call-workspace.png'});
+    await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();await paint(page);await page.screenshot({path:process.argv.includes('--update-images')?join(project,'docs/images/call-workspace.png'):'/tmp/vizzi-documentation-call-workspace.png'});
     await caller.getByRole('button',{name:'Save location',exact:true}).click();
     await caller.getByRole('button',{name:'Actions for greet bubble',exact:true}).click();await page.getByRole('menuitem',{name:'Find callers',exact:true}).click();await page.locator('[data-reference-stack] [role="status"]').filter({hasText:'Name-based candidates'}).waitFor();
    }

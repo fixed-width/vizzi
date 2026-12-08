@@ -44,8 +44,8 @@ source fragments can still require scrolling or paging.
 | ↔ Fit width / ↕ Fit height | Grow or shrink to fit the loaded section |
 | Background drag or Alt/Option + scroll over the map | Pan the call workspace |
 | Vertical scroll or pinch over the map | Zoom toward the pointer |
-| + / − | Zoom from the toolbar |
-| Fit workspace | Frame the current working set |
+| + / − above the minimap | Zoom around the canvas center |
+| Zoom to fit icon / Home on the focused canvas | Frame the current working set |
 | Overview box | Return to a bubble; hover for its name/location |
 | Pin version / Follow live | Hold captured source / resume saved-file updates |
 | Previous change / Next change | Step through changes to this function in local first-parent Git history |

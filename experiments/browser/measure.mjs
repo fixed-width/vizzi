@@ -211,7 +211,7 @@ async function openFilePage(page, directory) {
     for (const component of directory === "." ? [] : directory.split("/")) {
       path = path ? `${path}/${component}` : component;
       while (!await page.evaluate(target => window.vizziMetrics.scene.groups.some(group => group.path === target), path)) await advance();
-      await page.getByRole("button", { name: "Fit map", exact: true }).click();
+      await page.getByRole("button", { name: "Zoom to fit", exact: true }).click();
       await paint(page);
       const position = await page.evaluate(target => {
         const { rect } = window.vizziMetrics.scene.groups.find(group => group.path === target);

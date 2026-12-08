@@ -1,8 +1,11 @@
 import {validOrigin} from './source-origin.js';
 import {validModule} from './module-identity.js';
 import {fitViews,BUBBLE_SIZE} from './layout-growth.js';
+import {clampScale,fitContent,MIN_SCALE,MAX_SCALE} from './camera.js';
 // Presentation state is independent of captured source and relationship facts.
-export const LIMIT=24,MIN_SCALE=0.02,MAX_SCALE=1.5;
+export const LIMIT=24;
+const MAX_VIEWPORT=1e5;
+const cameraLimit=scale=>1e5+MAX_VIEWPORT/scale;
 const bytes=s=>new TextEncoder().encode(s).length;
 const opaque=s=>typeof s==='string'&&s.length===64&&!/[^0-9a-f]/.test(s);
 const finite=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;
@@ -62,14 +65,19 @@ function validLinkSource(link,caller){
 }
 function geometry(v){return finite(v.x,-1e5,1e5)&&finite(v.y,-1e5,1e5)&&finite(v.w,320,BUBBLE_SIZE.maxWidth)&&finite(v.h,200,BUBBLE_SIZE.maxHeight);}
 function reading(r,s){return r&&finite(r.top,0,1e7)&&finite(r.left,0,1e7)&&integer(r.section,s.line,s.end_line)&&(r.anchor==null||(integer(r.anchor.line,r.section,Math.min(s.end_line,r.section+95))&&integer(r.anchor.byte,0,32768)&&finite(r.anchor.offset,-1024,1024)));}
-function camera(c){return c&&finite(c.x,-1e5,1e5)&&finite(c.y,-1e5,1e5)&&finite(c.scale,MIN_SCALE,MAX_SCALE);}
+function camera(c){
+ if(!c||!finite(c.scale,MIN_SCALE,MAX_SCALE))return false;
+ const limit=cameraLimit(c.scale);
+ return finite(c.x,-limit,limit)&&finite(c.y,-limit,limit);
+}
+function viewport(size){return size&&finite(size.width,1,MAX_VIEWPORT)&&finite(size.height,1,MAX_VIEWPORT);}
 function within(call,owner){return source(call)&&call.path===owner.path&&call.file===owner.file&&call.version===owner.version&&call.context===owner.context&&call.line>=owner.line&&call.end_line<=owner.end_line;}
 function sameSymbol(a,b){return symbol(a)&&a.id===b.id&&a.name===b.name&&a.kind===b.kind&&JSON.stringify(a.parents)===JSON.stringify(b.parents)&&['path','file','version','context','line','end_line'].every(k=>a.source[k]===b.source[k]);}
 const linkKey=(from,to,s,spelling,context)=>[from,to,s.file,s.line,spelling,...(context?[context]:[])].join('|');
 function bounds(views){return{x:Math.min(...views.map(v=>v.x)),y:Math.min(...views.map(v=>v.y)),right:Math.max(...views.map(v=>v.x+v.w)),bottom:Math.max(...views.map(v=>v.y+(v.collapsed?54:v.h)))};}
 export function worldPoint(point,c){return{x:point.x/c.scale+c.x,y:point.y/c.scale+c.y};}
 export class Workspace {
- constructor(snapshot){require(opaque(snapshot),'Invalid source snapshot');this.snapshot=snapshot;this.views=[];this.links=[];this.camera={x:0,y:0,scale:1};this.next=1;this.selected=null;this.stale=false;}
+ constructor(snapshot){require(opaque(snapshot),'Invalid source snapshot');this.snapshot=snapshot;this.views=[];this.links=[];this.camera={x:0,y:0,scale:1};this.fittedViewport=null;this.next=1;this.selected=null;this.stale=false;}
  view(id){const v=this.views.find(v=>v.id===id);require(v,'Fragment view is absent');return v;}
  fresh(){require(!this.stale,'Source changed; start a current workspace before following calls.');}
  markSnapshot(snapshot){this.stale=snapshot!==this.snapshot;}
@@ -199,23 +207,48 @@ export class Workspace {
  fitSize(id,axis,extent){this.views=fitViews(this.views,id,axis,extent);this.selected=id;}
  collapse(id){const v=this.view(id);if(v.collapsed)this.fitSize(id,'height',v.h);else v.collapsed=true;this.selected=id;}
  close(id){this.view(id);this.views=this.views.filter(v=>v.id!==id);this.links=this.links.filter(l=>l.from!==id&&l.to!==id);if(this.selected===id)this.selected=this.views.at(-1)?.id??null;}
- pan(dx,dy){require(finite(dx,-1e5,1e5)&&finite(dy,-1e5,1e5),'Invalid camera movement');this.camera.x=Math.max(-1e5,Math.min(1e5,this.camera.x-dx/this.camera.scale));this.camera.y=Math.max(-1e5,Math.min(1e5,this.camera.y-dy/this.camera.scale));}
- zoomAt(scale,point){require(Number.isFinite(scale)&&finite(point.x,-1e5,1e5)&&finite(point.y,-1e5,1e5),'Invalid zoom');const p=worldPoint(point,this.camera);const next=Math.max(MIN_SCALE,Math.min(MAX_SCALE,scale));this.camera={x:Math.max(-1e5,Math.min(1e5,p.x-point.x/next)),y:Math.max(-1e5,Math.min(1e5,p.y-point.y/next)),scale:next};}
+ pan(dx,dy){
+  require(finite(dx,-1e5,1e5)&&finite(dy,-1e5,1e5),'Invalid camera movement');
+  const {x,y,scale}=this.camera,limit=cameraLimit(scale);
+  this.camera={x:Math.max(-limit,Math.min(limit,x-dx/scale)),y:Math.max(-limit,Math.min(limit,y-dy/scale)),scale};
+  this.fittedViewport=null;
+ }
+ zoomAt(scale,point){
+  require(Number.isFinite(scale)&&finite(point.x,-1e5,1e5)&&finite(point.y,-1e5,1e5),'Invalid zoom');
+  const anchor=worldPoint(point,this.camera),next=clampScale(scale),limit=cameraLimit(next);
+  this.camera={x:Math.max(-limit,Math.min(limit,anchor.x-point.x/next)),y:Math.max(-limit,Math.min(limit,anchor.y-point.y/next)),scale:next};
+  this.fittedViewport=null;
+ }
  reveal(ids,width,height){
   require(finite(width,1,1e5)&&finite(height,1,1e5),'Invalid viewport');const views=ids.map(id=>this.view(id));if(!views.length)return;
   const scale=this.camera.scale,pad=24/scale,w=width/scale,h=height/scale,all=bounds(views),b=all.right-all.x+2*pad<=w&&all.bottom-all.y+2*pad<=h?all:bounds([views.at(-1)]);
-  const position=(start,end,current,span)=>Math.max(-1e5,Math.min(1e5,Math.min(start-pad,Math.max(current,end+pad-span))));
-  this.camera={x:position(b.x,b.right,this.camera.x,w),y:position(b.y,b.bottom,this.camera.y,h),scale};
+  const limit=cameraLimit(scale);
+  const position=(start,end,current,span)=>Math.max(-limit,Math.min(limit,Math.min(start-pad,Math.max(current,end+pad-span))));
+  const next={x:position(b.x,b.right,this.camera.x,w),y:position(b.y,b.bottom,this.camera.y,h),scale};
+  if(next.x!==this.camera.x||next.y!==this.camera.y)this.fittedViewport=null;
+  this.camera=next;
  }
- fit(width,height){
-  require(finite(width,1,1e5)&&finite(height,1,1e5),'Invalid viewport');if(!this.views.length){this.camera={x:0,y:0,scale:1};return;}
-  const b=bounds(this.views),scale=Math.max(MIN_SCALE,Math.min(1,(width-64)/(b.right-b.x),(height-64)/(b.bottom-b.y)));
-  this.camera={x:(b.x+b.right)/2-width/(2*scale),y:(b.y+b.bottom)/2-height/(2*scale),scale};
+ fitItems(){return this.views;}
+ fit(width,height,obstruction){
+  const size={width,height};
+  require(viewport(size),'Invalid viewport');
+  const items=this.fitItems();
+  if(!items.length){this.camera={x:0,y:0,scale:1};this.fittedViewport=null;return;}
+  const {x,y,right,bottom}=bounds(items);
+  const fitted=fitContent({x,y,width:right-x,height:bottom-y},size,obstruction);
+  this.camera={x:-fitted.x/fitted.scale,y:-fitted.y/fitted.scale,scale:fitted.scale};
+  this.fittedViewport=size;
  }
- serialize(){return JSON.stringify({schema:1,snapshot:this.snapshot,next:this.next,selected:this.selected,views:this.views,links:this.links,camera:this.camera});}
+ refit(width,height,obstruction){
+  if(!this.fittedViewport||!viewport({width,height})||!this.fitItems().length||
+     width===this.fittedViewport.width&&height===this.fittedViewport.height)return false;
+  this.fit(width,height,obstruction);
+  return true;
+ }
+ serialize(){return JSON.stringify({schema:1,snapshot:this.snapshot,next:this.next,selected:this.selected,views:this.views,links:this.links,camera:this.camera,fittedViewport:this.fittedViewport??undefined});}
  static restore(raw,currentSnapshot){
   require(typeof raw==='string'&&bytes(raw)<=524288,'Invalid visual workspace size');let data;try{data=JSON.parse(raw);}catch{throw new Error('Invalid visual workspace JSON');}
-  require(data&&data.schema===1&&opaque(data.snapshot)&&integer(data.next,1,1e6)&&Array.isArray(data.views)&&data.views.length<=LIMIT&&Array.isArray(data.links)&&data.links.length<=96&&camera(data.camera),'Invalid visual workspace document');
+  require(data&&data.schema===1&&opaque(data.snapshot)&&integer(data.next,1,1e6)&&Array.isArray(data.views)&&data.views.length<=LIMIT&&Array.isArray(data.links)&&data.links.length<=96&&camera(data.camera)&&(data.fittedViewport===undefined||viewport(data.fittedViewport)),'Invalid visual workspace document');
   const ids=new Set();for(const v of data.views){if(v){v.snapshot??=data.snapshot;v.mode??='live';v.state??='current';}require(v&&opaque(v.snapshot)&&['live','pinned'].includes(v.mode)&&['current','unresolved'].includes(v.state)&&typeof v.id==='string'&&/^v[1-9][0-9]{0,5}$/.test(v.id)&&!ids.has(v.id)&&v.kind==='source'&&symbol(v.symbol)&&typeof v.area==='string'&&bytes(v.area)<=4096&&geometry(v)&&typeof v.collapsed==='boolean'&&reading(v.reading,v.symbol.source)&&(v.history==null||historyLocation(v.history,v.snapshot,v.symbol)&&(v.mode==='pinned'&&!v.history.returning||v.mode==='live'&&v.history.returning===true&&v.state==='unresolved')&&!v.symbol.origin),'Invalid restored fragment');ids.add(v.id);require(Number(v.id.slice(1))<data.next,'Invalid next view identity');}
   for(const v of data.views)if(v.comparison!=null)require(comparison(v.comparison,v.symbol.source)&&!v.symbol.origin&&(v.mode==='pinned'&&!v.comparison.returning||v.mode==='live'&&v.comparison.returning===true&&v.state==='unresolved'),'Invalid restored comparison');
   for(const v of data.views)if(v.captured!=null)require(captured(v.captured)&&!v.history&&!v.comparison&&!v.symbol.origin&&(v.mode==='pinned'&&!v.captured.returning||v.mode==='live'&&v.captured.returning===true&&v.state==='unresolved'),'Invalid retained capture');
@@ -225,6 +258,6 @@ export class Workspace {
    if(l.captured_target_scope!=null)require(l.captured_scope&&typeof l.captured_target_scope==='string'&&bytes(l.captured_target_scope)<=512&&l.captured_target_scope!==l.captured_scope&&commit(l.captured_label)&&l.kind==='candidate','Invalid cross-file relationship');
    if(l.state==='captured')require(l.captured_scope&&retainedCapturedLink(l,data.views),'Captured relationship differs from its views');
   }
-  const model=new Workspace(data.snapshot);model.views=data.views;model.links=data.links;model.camera=data.camera;model.next=data.next;model.selected=data.selected;model.markSnapshot(currentSnapshot);return model;
+  const model=new Workspace(data.snapshot);model.views=data.views;model.links=data.links;model.camera=data.camera;model.fittedViewport=data.fittedViewport?{width:data.fittedViewport.width,height:data.fittedViewport.height}:null;model.next=data.next;model.selected=data.selected;model.markSnapshot(currentSnapshot);return model;
  }
 }

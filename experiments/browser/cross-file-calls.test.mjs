@@ -60,7 +60,7 @@ try{
  await revision.press('Enter');
  await page.getByRole('dialog',{name:'Choose revision'}).waitFor({state:'hidden'});
  const rect=await caller.evaluate(node=>node.style.cssText);
- const zoom=await page.locator('#visual-zoom').textContent();
+ const zoom=await page.locator('.map-zoom-level').textContent();
  const dialog=page.getByRole('dialog',{name:'Look in another file'});
  const path=dialog.getByLabel('Repository-relative file path');
  async function inline(bubble,name,keyboard=false){
@@ -142,7 +142,7 @@ try{
  assert.match(await helper.locator('.code-pane').textContent(),/historical_python/);
  assert.match(await live.locator('.code-pane').textContent(),/live_python/);
  assert.equal(await caller.evaluate(node=>node.style.cssText),rect);
- assert.equal(await page.locator('#visual-zoom').textContent(),zoom);
+ assert.equal(await page.locator('.map-zoom-level').textContent(),zoom);
  await helper.getByRole('button',{name:'Calls',exact:true}).click();
  await helper.getByRole('button',{name:'Look for target in another file',exact:true}).click();
  await chooseFile('py/caller.py');

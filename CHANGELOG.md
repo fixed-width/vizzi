@@ -8,12 +8,16 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Keep call choices and zoom controls reachable after fitting in Explore, and keep
+  Browse tiles selectable when a compact map pane first opens.
 - Rank compact CamelHumps matches ahead of scattered matches in Source browser search
   and the Add bubble chooser. Matching typed capitals can improve the rank in either case mode.
 - Keep mixed-case CamelHumps pieces contiguous so a query like `modCon` skips scattered names.
 
 ### Changed
 
+- Share zoom controls and the Zoom to fit icon above the minimap in Browse and Explore.
+  Fitted views reframe when resized, and both views use the same zoom limits.
 - Use the same map gestures in Browse and Explore. Scroll or pinch to zoom, and hold
   Alt/Option while scrolling to pan. Touchscreens support two-finger zoom on the map.
 - Rename the header views to **Browse**, **Explore**, **Dependencies**, and **Compare**,
