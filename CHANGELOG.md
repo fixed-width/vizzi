@@ -14,6 +14,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Use the same map gestures in Browse and Explore. Scroll or pinch to zoom, and hold
+  Alt/Option while scrolling to pan. Touchscreens support two-finger zoom on the map.
 - Rename the header views to **Browse**, **Explore**, **Dependencies**, and **Compare**,
   with matching paths `/browse`, `/explore`, `/dependencies`, and `/compare`.
 - Show just the parse status and language assignment for analyzed files in the Source browser.

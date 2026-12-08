@@ -6,7 +6,7 @@ import {createDirectoryControls} from "/directory-controls.js";
 import {createMessage,textRow} from "/messages.js";
 import {installAppearance,installCodeLayout,mapFileTypes,mapPalette} from "/appearance.js";
 import {coverageLabel,fileCount} from "/presentation.js";
-import {fitCamera,zoomCamera,jumpCamera} from "/camera.js";
+import {fitCamera,zoomCamera,jumpCamera,installCameraGestures} from "/camera.js";
 import {installSplitter} from "/splitter.js";
 import { createController } from "/controller.js";
 import { followChanges } from "/updates.js";
@@ -704,8 +704,9 @@ function hitDirectoryArrow(group, x) {
   return heading !== null && x < heading.x + context.measureText(heading.arrow).width;
 }
 function point(event) { const bounds = canvas.getBoundingClientRect(); return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }; }
-canvas.addEventListener("pointerdown", event => { if (event.button !== 0) return; const p = point(event); drag = { ...p, startX: p.x, startY: p.y, moved: false, group:groupAt(p.x,p.y,true)?.path }; canvas.setPointerCapture(event.pointerId); element("tooltip").hidden = true; });
+canvas.addEventListener("pointerdown", event => { if (event.button !== 0 || drag) return; const p = point(event); drag = { ...p, pointerId: event.pointerId, startX: p.x, startY: p.y, moved: false, group:groupAt(p.x,p.y,true)?.path }; canvas.setPointerCapture(event.pointerId); element("tooltip").hidden = true; });
 canvas.addEventListener("pointermove", event => {
+  if (drag && drag.pointerId !== event.pointerId) return;
   const p = point(event);
   if (drag) { if(!drag.group){fitMode=null;camera.x += p.x - drag.x; camera.y += p.y - drag.y;} drag.moved ||= Math.hypot(p.x - drag.startX, p.y - drag.startY) > 4; drag.x = p.x; drag.y = p.y; invalidate(); return; }
   const file = hit(p.x, p.y), tooltip = element("tooltip"); tooltip.hidden = !file;
@@ -720,6 +721,7 @@ canvas.addEventListener("pointermove", event => {
   if (file) { tooltip.textContent = `${file.path}\n${file.bytes.toLocaleString()} bytes · ${fileDescription(file)}`; tooltip.style.left = `${Math.min(p.x + 12, canvas.clientWidth * .45)}px`; tooltip.style.top = `${Math.max(0, Math.min(p.y + 12, canvas.clientHeight - 65))}px`; }
 });
 canvas.addEventListener("pointerup",event=>{
+  if (drag?.pointerId !== event.pointerId) return;
   const p=point(event);
   if(drag?.group){
     const target=groupAt(p.x,p.y,true);
@@ -735,12 +737,17 @@ canvas.addEventListener("pointerup",event=>{
   }
   drag=null;previousFrame=null;
 });
-canvas.addEventListener("pointercancel", () => { drag = null; previousFrame = null; });
+function endMapDrag() { drag = null; previousFrame = null; }
+const cancelMapPointer = event => { if (drag?.pointerId === event.pointerId) endMapDrag(); };
+canvas.addEventListener("pointercancel", cancelMapPointer);
+canvas.addEventListener("lostpointercapture", cancelMapPointer);
 canvas.addEventListener("pointerleave", () => { element("tooltip").hidden = true; });
-canvas.addEventListener("wheel", event => {
-  event.preventDefault();fitMode=null;camera=zoomCamera(camera,point(event),Math.exp(-event.deltaY*.0015));
-  element("tooltip").hidden = true; invalidate();
-}, { passive: false });
+installCameraGestures(canvas, {
+  cancelDrag: endMapDrag,
+  pan(dx, dy) { camera.x += dx; camera.y += dy; },
+  zoom(point, factor) { camera = zoomCamera(camera, point, factor); },
+  changed() { fitMode = null; element("tooltip").hidden = true; invalidate(); },
+});
 canvas.addEventListener("keydown", event => { const direction = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[event.key]; if (direction) { event.preventDefault();fitMode=null; camera.x += direction[0]; camera.y += direction[1]; invalidate(); } else if (event.key === "Home") { event.preventDefault(); fit(); } });
 element("fit").addEventListener("click", () => fit());
 pathFilter.addEventListener("input", () => {

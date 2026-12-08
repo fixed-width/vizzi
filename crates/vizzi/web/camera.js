@@ -10,6 +10,118 @@ export function zoomCamera(camera,point,factor) {
 export function jumpCamera(camera,world,width,height) {
   return {x:width/2-world.x*camera.scale,y:height/2-world.y*camera.scale,scale:camera.scale};
 }
+
+export function installCameraGestures(surface, {
+  pan, zoom, changed, accepts = () => true, acceptsTouch = accepts, cancelDrag,
+}) {
+  const point = event => {
+    const bounds = surface.getBoundingClientRect();
+    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+  };
+  const hasTouchContact = installTouchPinch(surface, { point, pan, zoom, changed, acceptsTouch, cancelDrag });
+  let webkitPinch = null;
+  let controlHeld = false;
+  const view = surface.ownerDocument.defaultView;
+  const trackControl = event => { controlHeld = event.ctrlKey; };
+  view.addEventListener("keydown", trackControl, true);
+  view.addEventListener("keyup", trackControl, true);
+  view.addEventListener("blur", () => { controlHeld = false; });
+
+  surface.addEventListener("wheel", event => {
+    if (!accepts(event.target)) return;
+    event.preventDefault();
+    if (event.ctrlKey && (webkitPinch || hasTouchContact())) return;
+
+    const { deltaMode, deltaX, deltaY } = event;
+    const line = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    const page = deltaMode === WheelEvent.DOM_DELTA_PAGE;
+    const dy = deltaY * (page ? surface.clientHeight : line);
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (!deltaX && !deltaY) return;
+      const dx = deltaX * (page ? surface.clientWidth : line);
+      pan(-dx, -dy);
+    } else {
+      if (!deltaY) return;
+      // Cap ambiguous Ctrl+wheel input in case the Control key was pressed outside the page.
+      const pinch = event.ctrlKey && !controlHeld && deltaMode === WheelEvent.DOM_DELTA_PIXEL;
+      const step = pinch ? clamp(-dy / 100, -0.2, 0.2) : -dy * 0.0015;
+      zoom(point(event), Math.exp(step));
+    }
+    changed();
+  }, { passive: false });
+
+  surface.addEventListener("gesturestart", event => {
+    if (!accepts(event.target)) return;
+    event.preventDefault();
+    webkitPinch = { scale: 1, touchscreen: hasTouchContact() };
+  }, { passive: false });
+  surface.addEventListener("gesturechange", event => {
+    if (!webkitPinch) return;
+    event.preventDefault();
+    if (hasTouchContact()) webkitPinch.touchscreen = true;
+    if (webkitPinch.touchscreen || !Number.isFinite(event.scale) || event.scale <= 0 || event.scale === webkitPinch.scale) return;
+    const factor = event.scale / webkitPinch.scale;
+    webkitPinch.scale = event.scale;
+    zoom(point(event), factor);
+    changed();
+  }, { passive: false });
+  surface.addEventListener("gestureend", event => {
+    if (!webkitPinch) return;
+    event.preventDefault();
+    webkitPinch = null;
+  }, { passive: false });
+}
+
+function installTouchPinch(surface, { point, pan, zoom, changed, acceptsTouch, cancelDrag }) {
+  const contacts = new Map();
+  let pinching = false;
+  let previous = null;
+  const pair = () => {
+    if (contacts.size !== 2) return null;
+    const [a, b] = contacts.values();
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+
+  surface.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "touch" || !acceptsTouch(event.target)) return;
+    contacts.set(event.pointerId, point(event));
+    if (!pinching && contacts.size === 2) {
+      pinching = true;
+      cancelDrag();
+    }
+    if (!pinching) return;
+    previous = pair();
+    surface.setPointerCapture(event.pointerId);
+    event.stopImmediatePropagation();
+  }, true);
+  surface.addEventListener("pointermove", event => {
+    if (!contacts.has(event.pointerId)) return;
+    contacts.set(event.pointerId, point(event));
+    if (!pinching) return;
+    event.stopImmediatePropagation();
+    const next = pair();
+    if (next && previous) {
+      if (next.distance && previous.distance && next.distance !== previous.distance) {
+        zoom(previous, next.distance / previous.distance);
+      }
+      pan(next.x - previous.x, next.y - previous.y);
+      changed();
+    }
+    previous = next;
+  }, true);
+  const end = event => {
+    if (event.type === "lostpointercapture" && event.target !== surface) return;
+    if (!contacts.delete(event.pointerId) || !pinching) return;
+    event.stopImmediatePropagation();
+    previous = pair();
+    pinching = contacts.size > 0;
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    surface.addEventListener(type, end, true);
+  }
+  return () => contacts.size > 0;
+}
+
 export function splitFraction(value,extent,before,after) {
   const minimum=Math.min(.45,before/Math.max(1,extent)),maximum=1-Math.min(.45,after/Math.max(1,extent));
   return clamp(Number.isFinite(value)?value:.5,minimum,maximum);

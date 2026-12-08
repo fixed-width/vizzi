@@ -20,7 +20,7 @@
   </div>
   <div id="directory-tree" tabindex="0"></div>
 </section>
-<nav id="map-breadcrumbs" aria-label="Map location"></nav><nav id="map-pages" aria-label="Map pages" hidden><button id="map-page-previous" type="button">Previous page</button><span id="map-page-range" role="status"></span><button id="map-page-next" type="button">Next page</button></nav><div class="map-surface"><canvas id="map" tabindex="0" aria-label="Repository map. Drag to pan and scroll to zoom. Use the directory controls and file list for keyboard navigation."></canvas><canvas id="map-overview" tabindex="0" aria-label="Map overview navigator. Click or drag to jump; arrow keys move the viewport."></canvas><div id="tooltip" hidden></div><div id="empty" hidden>No source files match this filter.</div></div>
+<nav id="map-breadcrumbs" aria-label="Map location"></nav><nav id="map-pages" aria-label="Map pages" hidden><button id="map-page-previous" type="button">Previous page</button><span id="map-page-range" role="status"></span><button id="map-page-next" type="button">Next page</button></nav><div class="map-surface"><canvas id="map" tabindex="0" aria-label="Repository map. Use the directory controls and file list for keyboard navigation." aria-describedby="map-help"></canvas><canvas id="map-overview" tabindex="0" aria-label="Map overview navigator. Click or drag to jump; arrow keys move the viewport."></canvas><div id="tooltip" hidden></div><div id="empty" hidden>No source files match this filter.</div></div>
 <div class="map-legend-controls" role="group" aria-label="Map filters and legend">
   <ul id="map-legend" role="list" aria-label="File type filters and map analysis status" hidden></ul>
   <button id="clear-filters" type="button" hidden>
@@ -31,7 +31,7 @@
     Clear filters
   </button>
 </div>
-<div class="map-footer" id="map-help"><span>Drag background to pan · wheel to zoom</span></div>
+<div class="map-footer" id="map-help"><span>Drag background or Alt/Option + scroll to pan · scroll or pinch to zoom</span></div>
 <details id="source-matches" open hidden><summary>Matches <span id="match-count" role="status"></span></summary>
 <button id="retry-matches" type="button" hidden>Retry loading matches</button>
 <ul id="match-list" role="list" aria-label="Source matches" tabindex="0"></ul></details>

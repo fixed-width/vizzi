@@ -865,6 +865,193 @@ test("map picking remains linked to source after zoom and keyboard pan", async (
   } finally { await session.close(); }
 });
 
+function mapCamera(page, mode) {
+  return page.evaluate(mode => {
+    if (mode === "browse") return vizziMetrics.lastFrame.camera;
+    const transform = new DOMMatrix(document.getElementById("workspace-world").style.transform);
+    return { x: transform.e, y: transform.f, scale: transform.a };
+  }, mode);
+}
+
+for (const mode of ["browse", "explore"]) {
+  test(`${mode} map gestures zoom at the pointer, pan on Alt, and leave the overview alone`, async () => {
+    const session = await openWorkspace(chromium, host);
+    const { page } = session;
+    const exploring = mode === "explore";
+    try {
+      if (exploring) {
+        await page.goto(host.url + "/explore");
+        await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
+        await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+        await page.getByLabel("Find a function", { exact: true }).fill("read");
+        await page.getByLabel("Source file path (optional)", { exact: true }).fill("src/z.py");
+        await page.getByRole("button", { name: "Find functions", exact: true }).click();
+        await page.locator('[data-add-symbol][data-name="read"]').click();
+        await page.locator(".code-pane .code-line").first().waitFor();
+      } else {
+        const files = page.locator("summary").filter({ hasText: /^Files$/ });
+        await files.click();
+        await page.getByRole("button", { name: "src/a.rs", exact: true }).click();
+        await files.click();
+        await page.locator("#source .code-line").first().waitFor();
+      }
+      const map = page.locator(exploring ? "#workspace-canvas" : "#map");
+      const overview = page.locator(exploring ? "#workspace-overview" : "#map-overview");
+      const camera = () => mapCamera(page, mode);
+      const pane = page.locator(exploring ? ".code-pane" : "#source");
+      await pane.hover();
+      await paint(page);
+      const reading = await camera();
+      await page.mouse.wheel(0, 120);
+      await paint(page);
+      assert.deepEqual(await camera(), reading);
+      if (!exploring) assert.ok(await pane.evaluate(element => element.scrollTop > 0));
+
+      const bounds = await map.boundingBox();
+      const point = { x: Math.floor(bounds.width * 0.75), y: 70 };
+      const pointer = { x: bounds.x + point.x, y: bounds.y + point.y };
+      await page.mouse.move(pointer.x, pointer.y);
+      await paint(page);
+      const worldPoint = view => ({
+        x: (point.x - view.x) / view.scale,
+        y: (point.y - view.y) / view.scale,
+      });
+      const assertAnchoredZoom = (before, after, zoomIn) => {
+        assert.ok(zoomIn ? after.scale > before.scale : after.scale < before.scale);
+        const old = worldPoint(before), current = worldPoint(after);
+        assert.ok(Math.abs(old.x - current.x) < 0.01 && Math.abs(old.y - current.y) < 0.01);
+      };
+
+      const start = await camera();
+      await page.mouse.wheel(0, 120);
+      await paint(page);
+      const zoomed = await camera();
+      assertAnchoredZoom(start, zoomed, false);
+
+      await page.mouse.wheel(60, 0);
+      await paint(page);
+      assert.deepEqual(await camera(), zoomed);
+
+      await page.keyboard.down("Alt");
+      await page.mouse.wheel(30, -60);
+      await page.keyboard.up("Alt");
+      await paint(page);
+      const panned = await camera();
+      assert.equal(panned.scale, zoomed.scale);
+      assert.ok(Math.abs(panned.x - zoomed.x + 30) < 0.01);
+      assert.ok(Math.abs(panned.y - zoomed.y - 60) < 0.01);
+
+      const handled = await map.evaluate(element => !element.dispatchEvent(new WheelEvent("wheel", {
+        altKey: true, deltaMode: WheelEvent.DOM_DELTA_LINE, deltaX: 1, deltaY: -2,
+        bubbles: true, cancelable: true,
+      })));
+      assert.ok(handled);
+      await paint(page);
+      const linePan = await camera();
+      assert.equal(linePan.scale, panned.scale);
+      assert.ok(Math.abs(linePan.x - panned.x + 16) < 0.01);
+      assert.ok(Math.abs(linePan.y - panned.y - 32) < 0.01);
+
+      await page.keyboard.down("Control");
+      await page.mouse.wheel(0, -100);
+      await page.keyboard.up("Control");
+      await paint(page);
+      const controlZoom = await camera();
+      assertAnchoredZoom(linePan, controlZoom, true);
+      assert.ok(Math.abs(controlZoom.scale / linePan.scale - Math.exp(0.15)) < 0.001,
+        "holding Ctrl while scrolling a mouse wheel should keep the regular wheel rate");
+
+      await map.evaluate((element, pointer) => {
+        element.dispatchEvent(new WheelEvent("wheel", {
+          clientX: pointer.x, clientY: pointer.y, ctrlKey: true,
+          deltaY: -100, bubbles: true, cancelable: true,
+        }));
+      }, pointer);
+      await paint(page);
+      const ambiguousZoom = await camera();
+      assertAnchoredZoom(controlZoom, ambiguousZoom, true);
+      assert.ok(ambiguousZoom.scale / controlZoom.scale < 1.25, "Ctrl+wheel with no preceding key event must also stay gradual");
+
+      const defaultsPrevented = await map.evaluate((element, pointer) => {
+        const defaultsPrevented = [];
+        for (const [type, scale] of [["gesturestart", 1], ["gesturechange", 1.1], ["gesturechange", 1.2], ["gestureend", 1.2]]) {
+          const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: pointer.x, clientY: pointer.y });
+          Object.defineProperty(event, "scale", { value: scale });
+          defaultsPrevented.push(!element.dispatchEvent(event));
+          if (type === "gesturechange") {
+            const copy = new WheelEvent("wheel", { ctrlKey: true, deltaY: -10, bubbles: true, cancelable: true });
+            defaultsPrevented.push(!element.dispatchEvent(copy));
+          }
+        }
+        return defaultsPrevented;
+      }, pointer);
+      assert.ok(defaultsPrevented.every(Boolean));
+      await paint(page);
+      const webkitPinch = await camera();
+      assertAnchoredZoom(ambiguousZoom, webkitPinch, true);
+      assert.ok(Math.abs(webkitPinch.scale - ambiguousZoom.scale * 1.2) < 0.001);
+
+      await overview.hover();
+      await page.mouse.wheel(0, 60);
+      await page.keyboard.down("Alt");
+      await page.mouse.wheel(30, -60);
+      await page.keyboard.up("Alt");
+      await paint(page);
+      assert.deepEqual(await camera(), webkitPinch);
+      assert.deepEqual(session.errors, []);
+    } finally { await session.close(); }
+  });
+
+  test(`${mode} touchscreen map pinch owns both contacts until they lift`, async () => {
+    const session = await openWorkspace(chromium, host);
+    const { page } = session;
+    try {
+      if (mode === "explore") {
+        await page.goto(host.url + "/explore");
+        await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
+      }
+      const map = page.locator(mode === "browse" ? "#map" : "#workspace-canvas");
+      const bounds = await map.boundingBox();
+      const origin = { x: Math.round(bounds.width * 0.75), y: 70 };
+      const touch = (id, x, y) => ({ id, x: bounds.x + origin.x + x, y: bounds.y + origin.y + y });
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+      const send = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await paint(page);
+      const start = await mapCamera(page, mode);
+
+      const first = touch(0, -20, 0);
+      await send("touchStart", [first]);
+      await send("touchStart", [first, touch(1, 20, 0)]);
+      await send("touchMove", [touch(0, -18, 14), touch(1, 38, 14)]);
+      await paint(page);
+      const pinched = await mapCamera(page, mode);
+      assert.ok(Math.abs(pinched.scale / start.scale - 1.4) < 0.001, "spreading two touch points should zoom the map");
+      const x = (origin.x - start.x) * 1.4 + pinched.x;
+      const y = (origin.y - start.y) * 1.4 + pinched.y;
+      assert.ok(Math.abs(x - origin.x - 10) < 0.01 && Math.abs(y - origin.y - 14) < 0.01,
+        "the original map point should follow the moving midpoint");
+
+      await send("touchEnd", [touch(1, 38, 14)]);
+      await send("touchMove", [touch(0, -18, 34)]);
+      await send("touchEnd", []);
+      await paint(page);
+      assert.deepEqual(await mapCamera(page, mode), pinched, "the remaining contact must not resume a drag");
+
+      const corner = touch(0, 8 - origin.x, 8 - origin.y);
+      await send("touchStart", [corner]);
+      await send("touchMove", [{ ...corner, x: corner.x + 20, y: corner.y + 12 }]);
+      await send("touchEnd", []);
+      await paint(page);
+      const dragged = await mapCamera(page, mode);
+      assert.equal(dragged.scale, pinched.scale);
+      assert.ok(Math.abs(dragged.x - pinched.x - 20) < 0.01 && Math.abs(dragged.y - pinched.y - 12) < 0.01,
+        "a new single-finger drag should pan normally after the pinch");
+      assert.deepEqual(session.errors, []);
+    } finally { await session.close(); }
+  });
+}
+
 test("narrow viewport preserves a bounded source view without horizontal page overflow", async () => {
   const session = await openWorkspace(chromium, host, { width: 390, height: 844 });
   try {

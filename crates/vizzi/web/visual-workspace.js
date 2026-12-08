@@ -6,6 +6,7 @@ import {modulePresentation} from '/module-identity.js';
 import {installModuleOutlines} from '/module-outlines.js';
 import {installLinkHighlights} from '/linked-hover.js';
 import {BUBBLE_SIZE} from '/layout-growth.js';
+import {installCameraGestures} from '/camera.js';
 import {worldPoint,frozenSource,frozenLabel} from '/visual-model.js';
 import {TaskWorkspace as Workspace} from '/task-workspace.js';
 import {installTaskControls,installTaskGroups} from '/workspace-tasks.js';
@@ -1073,8 +1074,44 @@ const openDialog=()=>{editorCalls.manual();el('fragment-dialog').showModal();el(
 el('fragment-form').addEventListener('input',resetFragmentResults);
 el('fragment-dialog').addEventListener('close',resetFragmentResults);
 el('fit-workspace').onclick=()=>{if(!model)return;const s=size();model.fit(s.w,s.h);geometry();save();};for(const[id,factor]of[['zoom-in',1.2],['zoom-out',1/1.2]])el(id).onclick=()=>{if(!model)return;const s=size();model.zoomAt(model.camera.scale*factor,{x:s.w/2,y:s.h/2});geometry();save();};
-const canvas=el('workspace-canvas');canvas.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('.fragment,.reference-stack,.task-group-header,#destination-stack,#workspace-overview,#visual-empty,[data-link-id]'))return;if(!model)return;e.preventDefault();canvas.setPointerCapture(e.pointerId);let last={x:e.clientX,y:e.clientY};const move=event=>{model.pan(event.clientX-last.x,event.clientY-last.y);last={x:event.clientX,y:event.clientY};geometry();};const end=()=>{canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',end);canvas.removeEventListener('pointercancel',end);save();};canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);});
-canvas.addEventListener('wheel',e=>{callMenu.hide();if(!model||e.target.closest('.code-pane,.reference-body,.calls-popover,#destination-stack'))return;e.preventDefault();if(e.ctrlKey||e.metaKey){const rect=canvas.getBoundingClientRect();model.zoomAt(model.camera.scale*Math.exp(-e.deltaY/500),{x:e.clientX-rect.left,y:e.clientY-rect.top});}else model.pan(-e.deltaX,-e.deltaY);geometry();save();},{passive:false});canvas.addEventListener('keydown',e=>{if(e.target!==canvas||!model)return;const moves={ArrowLeft:[70,0],ArrowRight:[-70,0],ArrowUp:[0,70],ArrowDown:[0,-70]};if(moves[e.key]){e.preventDefault();model.pan(...moves[e.key]);geometry();save();}if(e.key==='Escape')hideDestinations();});new ResizeObserver(()=>{geometry();void editorCalls.resume();}).observe(canvas);
+const canvas = el('workspace-canvas');
+const overWorkspaceBackground = target => model && !target.closest('.fragment,.reference-stack,.task-group-header,#destination-stack,#workspace-overview,#visual-empty,[data-link-id]');
+let stopBackgroundDrag;
+canvas.addEventListener('pointerdown', event => {
+ if (event.button !== 0 || stopBackgroundDrag || !overWorkspaceBackground(event.target)) return;
+ event.preventDefault();
+ const { pointerId } = event;
+ canvas.setPointerCapture(pointerId);
+ const listeners = new AbortController();
+ const { signal } = listeners;
+ let lastX = event.clientX, lastY = event.clientY;
+ stopBackgroundDrag = () => {
+  listeners.abort();
+  stopBackgroundDrag = null;
+  save();
+ };
+ canvas.addEventListener('pointermove', move => {
+  if (move.pointerId !== pointerId) return;
+  model.pan(move.clientX - lastX, move.clientY - lastY);
+  lastX = move.clientX;
+  lastY = move.clientY;
+  geometry();
+ }, { signal });
+ const end = event => { if (event.pointerId === pointerId) stopBackgroundDrag(); };
+ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(type, end, { signal });
+ }
+});
+canvas.addEventListener('wheel', () => callMenu.hide(), { passive: true });
+installCameraGestures(canvas, {
+ accepts: target => model && !target.closest('.code-pane,.reference-body,.calls-popover,#destination-stack,#workspace-overview'),
+ acceptsTouch: overWorkspaceBackground,
+ cancelDrag: () => stopBackgroundDrag?.(),
+ pan(dx, dy) { model.pan(dx, dy); },
+ zoom(point, factor) { model.zoomAt(model.camera.scale * factor, point); },
+ changed() { geometry(); save(); },
+});
+canvas.addEventListener('keydown',e=>{if(e.target!==canvas||!model)return;const moves={ArrowLeft:[70,0],ArrowRight:[-70,0],ArrowUp:[0,70],ArrowDown:[0,-70]};if(moves[e.key]){e.preventDefault();model.pan(...moves[e.key]);geometry();save();}if(e.key==='Escape')hideDestinations();});new ResizeObserver(()=>{geometry();void editorCalls.resume();}).observe(canvas);
 const referenceStacks=installReferenceStacks(el('reference-layer'),{
  read:()=>model,post,transport,changed:()=>{geometry();save();},failed:fail,comparisonTitle,
  beforeRefresh:approveProjectLoading,

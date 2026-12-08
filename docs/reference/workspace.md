@@ -42,8 +42,9 @@ source fragments can still require scrolling or paging.
 | Drag header / lower-right grip | Move / resize a bubble |
 | Arrow keys on a focused header / grip | Move / resize with the keyboard |
 | ↔ Fit width / ↕ Fit height | Grow or shrink to fit the loaded section |
-| Background drag or wheel | Pan the call workspace |
-| + / −, or Ctrl/Cmd+wheel | Zoom |
+| Background drag or Alt/Option + scroll over the map | Pan the call workspace |
+| Vertical scroll or pinch over the map | Zoom toward the pointer |
+| + / − | Zoom from the toolbar |
 | Fit workspace | Frame the current working set |
 | Overview box | Return to a bubble; hover for its name/location |
 | Pin version / Follow live | Hold captured source / resume saved-file updates |
@@ -78,8 +79,8 @@ renames or moves. Historical bubbles disable current-source actions. See
 
 ## Other views
 
-The Source browser's map uses wheel scrolling to **zoom**, unlike background panning in
-the call workspace. Expand **Files** to select a file with the keyboard. Back/Forward
+The Source browser's map uses the same zoom and pan gestures as Explore. Expand
+**Files** to select a file with the keyboard. Back/Forward
 returns through the accepted browsing trail, which is separate from saved visual tasks.
 Repositories with up to 2,000 captured files use a nested map. Larger repositories show
 immediate directory contents in pages of 100 entries, with directory cards reporting
