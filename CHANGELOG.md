@@ -6,6 +6,12 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Fixed
+
+- Rank compact CamelHumps matches ahead of scattered matches in Source browser search
+  and the Add bubble chooser. Matching typed capitals can improve the rank in either case mode.
+- Keep mixed-case CamelHumps pieces contiguous so a query like `modCon` skips scattered names.
+
 ### Changed
 
 - Show just the parse status and language assignment for analyzed files in the Source browser.

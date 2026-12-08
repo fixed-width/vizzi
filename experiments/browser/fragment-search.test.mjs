@@ -10,7 +10,7 @@ const scopedPath='zz/scoped.rs',scopedText='fn omitted_start() { omitted_finish(
 const cppPath='zz/second.cpp';
 const input=await workspace({files:{
  ...padding,'a.rs':types+prefixes+' struct LufsMeter; impl LufsMeter { fn process_sample(&self) {} }',
- 'z.rs':'fn process() {}',[scopedPath]:scopedText,[cppPath]:'void another_omitted() {}\nvoid Reader::read_file() {}\n',
+ 'z.rs':'fn process() {}',[scopedPath]:scopedText,[cppPath]:'void another_omitted() {}\nvoid Reader::read_file() {}\nvoid before_read_file() {}\n',
 }});let host,chromium;
 try{
  host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/workspace');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');await page.getByRole('button',{name:'Add bubble',exact:true}).click();
@@ -71,6 +71,8 @@ try{
  assert.equal(global.coverage.omitted_files,2);
  await path.fill(cppPath);
  assert.equal((await search('another_omitted')).matching,1);
+ const cppAbbreviation=await search('rf');
+ assert.deepEqual(cppAbbreviation.items.map(item=>item.symbol.name),['Reader::read_file','before_read_file']);
  await path.fill(scopedPath);
  assert.equal((await search('os')).items[0].symbol.name,'omitted_start');
  await regex.check();

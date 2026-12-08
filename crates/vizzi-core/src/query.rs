@@ -700,7 +700,7 @@ mod tests {
     fn source_search_ranks_camel_humps_between_prefixes_and_substrings() {
         let snapshot = snapshot(
             "fn surface() {} fn refresh() {} fn read_file() {} fn ReadFile() {}\n\
-             fn rf_prefix() {} fn rf() {}",
+             fn rf_prefix() {} fn rf() {} fn a_rf() {} fn aReadFileRffLater() {}",
         );
         let page = snapshot
             .view(&ViewQuery {
@@ -711,14 +711,146 @@ mod tests {
             .unwrap()
             .matches
             .unwrap();
-        assert_eq!(page.total, 5);
+        assert_eq!(page.total, 7);
         assert_eq!(
             page.items
                 .iter()
                 .map(|hit| hit.name.as_str())
                 .collect::<Vec<_>>(),
-            ["rf", "rf_prefix", "ReadFile", "read_file", "surface"]
+            [
+                "rf",
+                "rf_prefix",
+                "ReadFile",
+                "read_file",
+                "a_rf",
+                "aReadFileRffLater",
+                "surface"
+            ]
         );
+    }
+
+    #[test]
+    fn source_search_prefers_camel_humps_with_fewer_gaps_then_earlier_starts() {
+        let snapshot = snapshot(
+            "fn a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention() {}\n\
+             fn a_module_context() {}\n\
+             fn module_read_context() {}\n\
+             fn module_spare_context_module_context() {}\n\
+             fn module_context() {}",
+        );
+        let page = SourceSearch::default().matches(
+            &snapshot,
+            &ViewQuery {
+                find: true,
+                filter: "modcon".into(),
+                ..ViewQuery::default()
+            },
+        );
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|hit| hit.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "module_context",
+                "a_module_context",
+                "module_spare_context_module_context",
+                "module_read_context",
+                "a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention",
+            ]
+        );
+    }
+
+    #[test]
+    fn source_search_prefers_capitals_contiguous_pieces_and_name_ends() {
+        let snapshot = snapshot(
+            "fn Model_context() {} fn modelConfig() {} fn modelConEarlier() {}\n\
+             fn moduleCon() {} fn before_modcon() {}\n\
+             fn early_a_b_c_d_e() {} fn prefix_one_two_three_ab_cde() {} fn ab_noise_cde() {}\n\
+             fn strasse_file() {} fn straßeFile() {}",
+        );
+        let search = SourceSearch::default();
+        for (filter, expected) in [
+            (
+                "modCon",
+                &[
+                    "moduleCon",
+                    "modelConEarlier",
+                    "modelConfig",
+                    "Model_context",
+                    "before_modcon",
+                ][..],
+            ),
+            (
+                "abcde",
+                &[
+                    "prefix_one_two_three_ab_cde",
+                    "early_a_b_c_d_e",
+                    "ab_noise_cde",
+                ],
+            ),
+            ("straßeF", &["straßeFile", "strasse_file"]),
+        ] {
+            let page = search.matches(
+                &snapshot,
+                &ViewQuery {
+                    find: true,
+                    filter: filter.into(),
+                    ..ViewQuery::default()
+                },
+            );
+            let names = page
+                .items
+                .iter()
+                .map(|hit| hit.name.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected, "query {filter}");
+        }
+    }
+
+    #[test]
+    fn source_search_camel_humps_keeps_mixed_case_pieces_together() {
+        const SCATTERED: &str =
+            "a_moderate_paragraph_with_several_mentions_can_outrank_one_isolated_mention";
+        let snapshot = snapshot(&format!(
+            "fn {SCATTERED}() {{}} fn moduleContours() {{}} fn module_context() {{}}\n\
+             fn module_read_context() {{}} fn mod_cOn() {{}} fn modC_on() {{}}\n\
+             fn module_c_on() {{}} fn m_od_context() {{}} fn mo_d_context() {{}}\n\
+             fn moduleCaOn() {{}} fn moduleCMoreOn() {{}} fn moduleCMore_cOn() {{}}",
+        ));
+        let search = SourceSearch::default();
+        let names = |filter: &str, search_case_sensitive| {
+            let mut names = search
+                .matches(
+                    &snapshot,
+                    &ViewQuery {
+                        find: true,
+                        filter: filter.into(),
+                        search_case_sensitive,
+                        ..ViewQuery::default()
+                    },
+                )
+                .items
+                .into_iter()
+                .map(|hit| hit.name)
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(
+            names("modCon", false),
+            [
+                "mod_cOn",
+                "moduleCMore_cOn",
+                "moduleContours",
+                "module_context",
+                "module_read_context"
+            ]
+        );
+        assert_eq!(names("modCon", true), ["moduleContours"]);
+        for filter in ["modcon", "Modcon", "MODCON"] {
+            assert!(names(filter, false).iter().any(|name| name == SCATTERED));
+        }
     }
 
     #[test]
@@ -751,6 +883,40 @@ mod tests {
         assert_eq!(names("ΟF", true, false), ["ΟςFile"]);
         assert!(names("ΟΣF", true, false).is_empty());
         assert!(names("RF", false, true).is_empty());
+    }
+
+    #[test]
+    fn source_search_camel_humps_rank_contiguous_capitals_in_both_case_modes() {
+        let snapshot = snapshot(
+            "fn a_RF() {} fn z_ReadFile() {} fn a_rf() {} fn a_Rf() {} fn ReadFile() {}\n\
+             fn a_ẞR() {} fn z_ẞRead() {}\n\
+             fn AA_ABABAC() {} fn AB_ABABAC_C() {}",
+        );
+        let search = SourceSearch::default();
+        let names = |filter: &str, search_case_sensitive| {
+            search
+                .matches(
+                    &snapshot,
+                    &ViewQuery {
+                        find: true,
+                        filter: filter.into(),
+                        search_case_sensitive,
+                        ..ViewQuery::default()
+                    },
+                )
+                .items
+                .into_iter()
+                .map(|hit| hit.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("RF", true), ["ReadFile", "a_RF", "z_ReadFile"]);
+        assert_eq!(
+            names("RF", false),
+            ["ReadFile", "a_RF", "z_ReadFile", "a_Rf", "a_rf"]
+        );
+        assert_eq!(names("ẞR", true), ["a_ẞR", "z_ẞRead"]);
+        assert_eq!(names("ẞR", false), ["a_ẞR", "z_ẞRead"]);
+        assert_eq!(names("ABABAC", false), ["AB_ABABAC_C", "AA_ABABAC"]);
     }
 
     #[test]

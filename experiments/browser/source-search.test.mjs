@@ -6,6 +6,10 @@ if (!process.argv.includes('--no-build')) buildHost();
 const files = {
   'engine/input.rs': 'pub mod reader {\n    pub fn read_file() {}\n    pub fn read_file_extra() {}\n}\n' +
     Array.from({length:53}, (_, i) => `fn paged_name_${String(i).padStart(2,'0')}() {}\n`).join(''),
+  'engine/ranking.rs': 'fn a_moderate_can_one() {}\nfn a_RF() {}\n',
+  'tools/contours.js': 'function moduleContours() {}\nfunction z_ReadFile() {}\n',
+  'tools/module-context.py': 'def module_context():\n    pass\n',
+  'tools/module-c-on.py': '# Split abbreviation decoy\n',
   'tools/ReadFile.rs': '// CamelHumps file match\n',
   'tools/run.py': 'def read_file():\n    pass\n',
   'zz-many.rs': Array.from({length:600}, (_, i) =>
@@ -128,8 +132,21 @@ try {
     await search.fill('RF');
     await file.waitFor();
     assert.equal(await declaration.count(), 0);
+    await matches.locator('li[aria-posinset="2"]').getByText('a_RF', {exact:true}).waitFor();
+    assert.equal(await file.locator('..').getAttribute('aria-posinset'), '1');
+    assert.equal(await matches.locator('li[aria-posinset="3"]').getByText('z_ReadFile', {exact:true}).isVisible(), true);
     await file.click();
     await page.locator('#file-title').getByText('tools/ReadFile.rs', {exact:true}).waitFor();
+  }));
+
+  await test('CamelHumps ranks compact matches across files and languages', () => withSearch(async (page, search, matches) => {
+    await search.fill('modCon');
+    await page.locator('#match-count').getByText('3', {exact:true}).waitFor();
+    const ordered = ['moduleContours', 'module-context.py', 'module_context'];
+    for (const [index, name] of ordered.entries()) {
+      const row = matches.locator(`li[aria-posinset="${index + 1}"]`);
+      assert.equal(await row.getByText(name, {exact:true}).isVisible(), true, name);
+    }
   }));
 
   await test('search modes update matches, survive Back and report invalid patterns inline', () => withSearch(async (page, search, matches) => {

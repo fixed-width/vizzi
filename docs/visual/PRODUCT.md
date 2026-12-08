@@ -37,7 +37,9 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   target's generic arguments while results display the captured name. Rank the complete
   function result set before paging: exact names/qualified names, exact qualified suffixes,
   function-name prefixes, CamelHumps matches on unqualified names, function-name
-  substrings, namespace prefixes/substrings, then path matches.
+  substrings, namespace prefixes/substrings, then path matches. Use the
+  [Source browser's CamelHumps ordering](../prototype/SOURCE_SEARCH_PRODUCT.md#behaviour)
+  on the unqualified function name.
   The chooser shows a CamelHumps example. **Regex** searches unqualified names, displayed
   qualified names, and captured paths with a case-insensitive pattern, in the repository
   or in the selected file. Rank simple-name matches before qualified-name and path

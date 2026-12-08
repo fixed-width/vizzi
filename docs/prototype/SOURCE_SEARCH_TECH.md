@@ -94,3 +94,67 @@ matcher and map paging run caught 14, with 6 build failures and one equivalent
 survivor. In `exact_scope`, replacing `<` with `<=` is equivalent because the key
 ends in a slash and normalized captured file paths forbid trailing slashes. Both
 runs passed their unmodified baseline.
+
+The CamelHumps ranking regression covers later, tighter alignments within a name.
+Chromium checks the ordering of Rust, Python and JavaScript declarations and a
+filename. Five queries on the Vizzi checkout returned the same destinations before
+and after scoring, with the reported `modCon` test declaration moving from first
+to seventh.
+
+The focused CamelHumps run and follow-up both passed their unmodified baselines.
+Tests caught 44 of 49 distinct variants, including two caught after extending
+the prefix ranking test. Two variants failed to build and three were equivalent.
+The equivalent variants bypassed the ASCII subsequence prefilter, removed the
+constant one from every word span, or included the current prefix in its own
+update range. The full matcher already enforces the subsequence condition, the
+constant leaves ordering intact, and writing the same start back to the current
+prefix has no effect.
+
+The review follow-up checks repository-wide ranking across C++ and Rust and
+file-scoped C++ ranking in Chromium. The chooser uses the captured unqualified
+name when scoring CamelHumps. A focused mutation run caught six variants after
+its unmodified baseline passed. One variant failed to build.
+
+An optimized host stopped scoring each name at its first one-word match. On
+113,750 generated Rust declarations with `contiguous` as the second word and a
+long suffix, the median of 15 uncached match-page requests dropped from 128.5 ms
+to 28.6 ms. Both builds returned the same match count and first page.
+
+The ranking refinement uses [IntelliJ IDEA's search by name](https://www.jetbrains.com/help/idea/searching-everywhere.html)
+as a behavioral reference and scores matches in the Rust matcher. Each query
+prefix keeps the alignment with the fewest potential gaps for a future completion,
+followed by capital matches, a name-start match and the number of pieces used.
+A one-word match can end the scan once it matches all typed capitals and no
+ongoing match from the start of the name can outrank it.
+
+On the same generated fixture, the median went from 27.3 ms before the refinement
+to 33.4 ms after it. Five queries on the Vizzi checkout kept the same result sets,
+and the highest-ranked `modCon` result became `moduleContours`.
+
+Focused tests caught 16 of 17 distinct ranking variants across the initial run
+and follow-up. The equivalent variant added twice the matched-word count to
+the starting position. The start only breaks ties between matches with the same
+matched-word count, so adding that amount leaves their order intact.
+
+Match case keeps capital scoring aligned to the original query characters.
+The name matcher bundled with IntelliJ IDEA 2026.2.4 scored `ReadFile`, `a_RF`,
+and `z_ReadFile` in that order for `RF` in both case modes. Native search and
+Chromium use that ordering as a regression case, with Rust and JavaScript
+declarations and a filename in the browser fixture. Focused mutation testing
+caught all nine variants of the updated capital scoring and name-start logic.
+
+On the generated fixture, the median uncached search went from 25.4 ms to
+31.7 ms after the acronym ranking correction.
+
+Probes against the bundled IntelliJ matcher found that `modCon` requires the
+letters after `C` to continue contiguously. `modcon`, `Modcon`, and `MODCON`
+also admit the scattered match. The shared Rust matcher now applies that
+rule to mixed-case queries. It keeps adjacent characters eligible across a
+CamelCase or numeric boundary and permits jumps to typed capitals or digits.
+The two matchers admitted the same sets across 736 generated names for
+`modCon` in both case modes and `Modcon` and `MODCON` with case matching off.
+The Vizzi checkout returns six results for `modCon`, led by `moduleContours`.
+The focused mutation run caught nine variants. A follow-up test for replacing
+an earlier partial match caught the tenth.
+On the generated performance fixture, the median of 15 uncached requests was
+38.9 ms before the matching change and 38.8 ms after it.
