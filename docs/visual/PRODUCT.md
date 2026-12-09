@@ -36,14 +36,16 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   captured qualified names with `::` or `.`. Rust method searches can omit the impl
   target's generic arguments while results display the captured name. Search after a
   short typing pause when the function name, file path or Regex option changes; submitting
-  the form runs the search immediately. Clearing both fields clears the results. Rank all
-  function results before paging: exact names/qualified names, exact qualified suffixes,
-  function-name prefixes, CamelHumps matches on unqualified names, function-name
-  substrings, namespace prefixes/substrings, then path matches. Use the
-  [Source browser's CamelHumps ordering](../prototype/SOURCE_SEARCH_PRODUCT.md#behaviour)
-  on the unqualified function name.
-  The chooser shows a CamelHumps example. **Regex** searches unqualified names, displayed
-  qualified names, and captured paths with a case-insensitive pattern, in the repository
+  the form runs the search immediately. While a search is pending, keep the previous
+  results selectable and pause paging. The response to the latest search replaces those
+  results, including when it returns zero matches or an error. A source refresh invalidates
+  previous results. Selecting an outdated row leaves any pending search running. Clearing
+  both fields clears the results immediately. Before paging, rank exact function-name
+  and qualified-name matches first, then exact qualified suffixes, function-name prefixes,
+  CamelHumps matches on unqualified names, function-name substrings, namespace prefixes and
+  substrings, and path matches. Use the [Source browser's CamelHumps ordering](../prototype/SOURCE_SEARCH_PRODUCT.md#behaviour)
+  on the unqualified function name. **Regex** searches unqualified names, displayed qualified
+  names, and captured paths with a case-insensitive pattern, in the repository
   or in the selected file. Rank simple-name matches before qualified-name and path
   matches. Invalid patterns show an error in the chooser. Break ties alphabetically
   and by source location. A guided Minitosis

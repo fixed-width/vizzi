@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {buildHost,browser,startHost,workspace} from './support.mjs';
+import {buildHost,browser,paint,startHost,workspace} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
 const types=Array.from({length:30},(_,i)=>`struct process_${i};`).join('');
 const prefixes=Array.from({length:30},(_,i)=>`fn process_${String(i).padStart(2,'0')}() {}`).join('');
@@ -20,11 +20,23 @@ try{
  const next=page.getByRole('button',{name:'Next results',exact:true});
  const submit=page.getByRole('button',{name:'Find functions',exact:true});
  const status=page.locator('#fragment-search-status');
+ const rows=page.locator('#fragment-results [data-add-symbol]');
+ const close=page.locator('#fragment-dialog').getByRole('button',{name:'Close',exact:true});
+ assert.equal(await page.locator('#fragment-search-hint').count(),0);
+ assert.equal(await queryInput.getAttribute('aria-describedby'),null);
+ assert.equal(await close.evaluate(button=>getComputedStyle(button,'::before').content),'"×"');
  const search=async (query,{button=submit,invalid=false}={})=>{
   if(await queryInput.inputValue()!==query)await queryInput.fill(query);
-  const file=await path.inputValue();
+  const file=await path.inputValue(),useRegex=await regex.isChecked();
+  const offset=button===next?Number(await next.getAttribute('data-offset')):0;
   const endpoint=file?'/api/file-functions':'/api/structure';
-  const result=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST'&&(file||r.request().postDataJSON().query.kind==='inventory'));
+  const result=page.waitForResponse(response=>{
+   const request=response.request();
+   if(new URL(request.url()).pathname!==endpoint||request.method()!=='POST')return false;
+   const body=request.postDataJSON(),options=file?body:body.query;
+   return (file?body.path===file:options.kind==='inventory')&&options.offset===offset&&
+    options.regex===useRegex&&options.search===(useRegex?query:query.trim());
+  });
   await button.click();
   const response=await result;
   if(invalid){
@@ -33,8 +45,13 @@ try{
    return;
   }
   assert.equal(response.status(),200);
-  await page.waitForFunction(()=>document.querySelector('#fragment-search-status').textContent.includes('matching functions'));
-  return response.json();
+  const data=await response.json();
+  await page.waitForFunction(({matching,ids})=>
+   !document.querySelector('#more-fragment-results').disabled&&
+   document.querySelector('#fragment-search-status').textContent.startsWith(`${matching} matching functions.`)&&
+   JSON.stringify([...document.querySelectorAll('#fragment-results [data-add-symbol]')].map(row=>row.dataset.addSymbol))===JSON.stringify(ids),
+   {matching:data.matching,ids:data.items.map(({symbol})=>symbol.id)});
+  return data;
  };
  const liveResult=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/structure'&&r.request().method()==='POST'&&r.request().postDataJSON().query.search==='process_sample');
  await queryInput.fill('process_sample');
@@ -49,13 +66,45 @@ try{
  await page.getByText('No captured file at this path.',{exact:true}).waitFor();
  await path.clear();
  const ranked=await search('process');assert.equal(ranked.matching,32);assert.equal(ranked.items[0].symbol.name,'process');await page.waitForFunction(()=>document.querySelector('[data-add-symbol]')?.dataset.name==='process');assert.equal(await page.locator('[data-add-symbol]').count(),24);assert.equal(await page.getByRole('button',{name:'Next results',exact:true}).isVisible(),true);
+ const oldQuery='process_01',newQuery='no_matching_function';
+ const oldReply=Promise.withResolvers(),newReply=Promise.withResolvers();
+ const searchEndpoint='**/api/structure';
+ const isRepositorySearch=(request,query)=>new URL(request.url()).pathname==='/api/structure'&&request.postDataJSON()?.query?.search===query;
+ const holdResponses=async route=>{
+  if(isRepositorySearch(route.request(),oldQuery))await oldReply.promise;
+  if(isRepositorySearch(route.request(),newQuery))await newReply.promise;
+  await route.continue();
+ };
+ await page.route(searchEndpoint,holdResponses);
+ try{
+  await Promise.all([page.waitForRequest(request=>isRepositorySearch(request,oldQuery)),queryInput.fill(oldQuery)]);
+  assert.equal(await rows.count(),24);
+  await Promise.all([page.waitForRequest(request=>isRepositorySearch(request,newQuery)),queryInput.fill(newQuery)]);
+  const oldResponse=page.waitForResponse(response=>isRepositorySearch(response.request(),oldQuery));
+  oldReply.resolve();
+  await (await oldResponse).finished();
+  await paint(page);
+  assert.equal(await rows.count(),24);
+  assert.equal(await rows.first().getAttribute('data-name'),'process');
+  assert.equal(await rows.first().isEnabled(),true);
+  assert.match(await status.textContent(),/^32 matching functions\./);
+  assert.equal(await next.isVisible(),true);
+  assert.equal(await next.isDisabled(),true);
+  newReply.resolve();
+  await status.filter({hasText:/^0 matching functions\./}).waitFor();
+  assert.equal(await rows.count(),0);
+  assert.equal(await next.isVisible(),false);
+ }finally{
+  oldReply.resolve();newReply.resolve();
+  await page.unroute(searchEndpoint,holdResponses);
+ }
  const abbreviated=await search('ps');assert.deepEqual(abbreviated.items.map(item=>item.symbol.name),['process_sample']);await page.locator('[data-add-symbol][data-name="process_sample"]').waitFor();
- assert.match(await queryInput.getAttribute('aria-describedby'),/\bfragment-search-hint\b/);
- assert.equal(await page.getByText('Try CamelHumps', {exact:false}).isVisible(),true);
+ await queryInput.clear();
+ assert.equal(await rows.count(),0);
+ assert.equal(await status.textContent(),'');
  assert.equal(await regex.count(),1);
  assert.equal(await regex.isChecked(),false);
  await regex.check();
- assert.equal(await page.locator('[data-add-symbol]').count(),0);
  const pattern='^PROCESS_[0-9]{2}$';
  const firstPage=await search(pattern);
  assert.equal(firstPage.matching,30);
@@ -79,8 +128,29 @@ try{
  assert.equal((await cppBrowse).status(),200);
  await page.locator('[data-add-symbol][data-name="another_omitted"]').waitFor();
  assert.equal((await search('another_omitted')).matching,1);
- const cppAbbreviation=await search('rf');
- assert.deepEqual(cppAbbreviation.items.map(item=>item.symbol.name),['Reader::read_file','before_read_file']);
+ const cppReply=Promise.withResolvers(),fileEndpoint='**/api/file-functions';
+ const isCppAbbreviation=request=>{
+  if(new URL(request.url()).pathname!=='/api/file-functions')return false;
+  const body=request.postDataJSON();
+  return body?.path===cppPath&&body.search==='rf';
+ };
+ const holdCppResponse=async route=>{
+  if(isCppAbbreviation(route.request()))await cppReply.promise;
+  await route.continue();
+ };
+ await page.route(fileEndpoint,holdCppResponse);
+ try{
+  await queryInput.fill('rf');
+  await Promise.all([page.waitForRequest(isCppAbbreviation),queryInput.press('Enter')]);
+  assert.equal(await rows.count(),1);
+  assert.equal(await rows.first().getAttribute('data-name'),'another_omitted');
+  cppReply.resolve();
+  await rows.filter({hasText:'Reader::read_file'}).waitFor();
+  assert.deepEqual(await rows.evaluateAll(buttons=>buttons.map(button=>button.dataset.name)),['Reader::read_file','before_read_file']);
+ }finally{
+  cppReply.resolve();
+  await page.unroute(fileEndpoint,holdCppResponse);
+ }
  await path.fill(scopedPath);
  assert.equal((await search('os')).items[0].symbol.name,'omitted_start');
  await regex.check();
@@ -100,7 +170,7 @@ try{
  await page.getByRole('button',{name:/^Reader::read_file /}).waitFor();
  await regex.uncheck();
  await search('another_omitted');
- await page.getByRole('button',{name:'Close',exact:true}).click();
+ await close.click();
  await start.getByRole('button',{name:'Actions for omitted_finish',exact:true}).click({modifiers:['Control']});
  const finish=page.locator('[data-view][data-name="omitted_finish"]');
  await finish.locator('.code-line').first().waitFor();
@@ -114,8 +184,34 @@ try{
  await references.getByRole('status').filter({hasText:'Name-based candidates'}).waitFor();
  assert.equal(await references.locator('[data-reference-row]').count(),1);
  assert.match(await references.locator('[data-reference-row]').textContent(),/omitted_start/);
- await writeFile(join(input.root,scopedPath),scopedText.replace('omitted_finish();','let updated = 2; omitted_finish();'));
+ await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await path.fill(scopedPath);
+ const prior=await search('omitted_start');
+ const refreshedName='added_after_refresh';
+ const updatedSource=scopedText.replace('omitted_finish();','let updated = 2; omitted_finish();')+`fn ${refreshedName}() {}\n`;
+ await writeFile(join(input.root,scopedPath),updatedSource);
  await page.waitForFunction(()=>document.querySelector('[data-name="omitted_start"] .code-pane')?.textContent.includes('updated'));
  await page.waitForFunction(()=>document.querySelectorAll('#workspace-links path.link-stroke[data-state="current"]').length===2);
- console.log('fragment search: live Rust/C++ lookup, CamelHumps, regex, ranking, paging, calls and refresh');
+ const refreshedReply=Promise.withResolvers();
+ const isRefreshedSearch=request=>new URL(request.url()).pathname==='/api/file-functions'&&request.postDataJSON()?.search===refreshedName;
+ const holdRefreshedSearch=async route=>{
+  if(isRefreshedSearch(route.request()))await refreshedReply.promise;
+  await route.continue();
+ };
+ await page.route(fileEndpoint,holdRefreshedSearch);
+ try{
+  const [request]=await Promise.all([page.waitForRequest(isRefreshedSearch),queryInput.fill(refreshedName)]);
+  assert.notEqual(request.postDataJSON().snapshot,prior.snapshot);
+  const retained=rows.filter({hasText:'omitted_start'});
+  await retained.click();
+  assert.equal(await page.locator('#fragment-dialog').isVisible(),true);
+  assert.equal(await retained.isVisible(),true,'rejecting a stale row keeps the pending search active');
+  refreshedReply.resolve();
+  await rows.filter({hasText:refreshedName}).click();
+  await page.locator(`[data-view][data-name="${refreshedName}"] .code-line`).first().waitFor();
+ }finally{
+  refreshedReply.resolve();
+  await page.unrouteAll({behavior:'wait'});
+ }
+ console.log('fragment search: stable live Rust/C++ lookup, CamelHumps, regex, ranking, paging, calls and stale-row rejection during refresh');
 }finally{await chromium?.close();await host?.close();await input.close();}
