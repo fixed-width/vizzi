@@ -37,7 +37,7 @@ Browsing works without Node.js, a package install or a project build.
 Outlines include named functions, named classes, variable-bound objects, and their
 identifier-named or unescaped quoted methods. TypeScript also shows interfaces, enums,
 type aliases and named signatures. Computed methods and anonymous argument callbacks
-appear in the outline. Named function bodies and methods are available in **Add bubble**.
+appear in the outline. Named function bodies and methods are available in **Add function**.
 
 Direct calls, dotted member calls and constructor expressions provide written-call
 candidates. A managed TypeScript language server or VS Code provider sharing can
@@ -57,7 +57,7 @@ determines whether a definition points to an implementation or a declaration fil
 
 Vizzi captures `.java` files by default. Syntax coloring, outlines, and written-call
 navigation work without a JDK or project build. Outlines include classes, interfaces,
-enums, records, annotation types, methods, and constructors. Use **Add bubble** to
+enums, records, annotation types, methods, and constructors. Use **Add function** to
 open methods and constructors with bodies.
 
 Bubbles show their declared Java package and share a cue with other bubbles in
@@ -81,7 +81,7 @@ source archives in independent bubbles. [Configure Java library source](../how-t
 Vizzi captures `.cs` files by default. Syntax coloring and declaration outlines work
 without the .NET SDK or a project build. Outlines include block-scoped and file-scoped
 namespaces, named types, members, and local functions. Methods, explicit constructors,
-and local functions with block or expression bodies can open in **Add bubble**.
+and local functions with block or expression bodies can open in **Add function**.
 Bodies inside preprocessor branches are included in these outlines and bubbles.
 
 Bubbles use declared namespaces for shared labels and accents. A sole eligible captured

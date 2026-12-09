@@ -23,7 +23,7 @@ wait for **Ready**.
 
 ## 2. Open the C++ caller
 
-Choose **Add bubble**, enter `process_sample`, wait for the matches, and choose the
+Choose **Add function**, enter `process_sample`, wait for the matches, and choose the
 matching function in `processor.cpp`. Its source bubble shows two calls:
 `prepare_sample` limits the incoming sample, then `apply_gain` halves it.
 

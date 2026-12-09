@@ -10,7 +10,7 @@ in place. Vizzi tries to retain a nearby unchanged reading line; if that context
 be recovered it returns to the function start and reports the reset.
 
 If a function is removed, renamed, moved or ambiguous, its earlier view remains visible
-with a notice. Use **Add bubble** to choose its current declaration. Vizzi does not
+with a notice. Use **Add function** to choose its current declaration. Vizzi does not
 silently replace it with a similarly named function.
 
 An earlier call arrow can become historical, unverified or removed. Hover it for the

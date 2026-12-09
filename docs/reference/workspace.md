@@ -31,7 +31,7 @@ source fragments can still require scrolling or paging.
 
 | Control or gesture | Result |
 | --- | --- |
-| Add bubble | Find a function and open its captured declaration |
+| Add function | Find a function and open its captured declaration |
 | Workspace → Clear task | Remove all bubbles, result stacks, groups and call links from the current task |
 | Click a highlighted call | Open its action menu |
 | Ctrl-click / Cmd-click | Follow a highlighted call directly |

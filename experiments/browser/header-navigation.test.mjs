@@ -73,7 +73,7 @@ try {
  await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Explore',exact:true}).click();
  await page.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
  await checkHeader('Explore');
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('start');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="start"]').click();

@@ -882,7 +882,7 @@ for (const mode of ["browse", "explore"]) {
       if (exploring) {
         await page.goto(host.url + "/explore");
         await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
-        await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+        await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
         await page.getByLabel("Find a function", { exact: true }).fill("read");
         await page.getByLabel("Source file path (optional)", { exact: true }).fill("src/z.py");
         await page.getByRole("button", { name: "Find functions", exact: true }).click();
@@ -1179,7 +1179,7 @@ test("JavaScript and TypeScript outlines and written calls work in the captured 
 
     await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("start");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="start"]').click();
@@ -1241,7 +1241,7 @@ test("Java source outlines and call trails work without a language server", asyn
 
     await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="run"]').click();
@@ -1291,7 +1291,7 @@ test("Java package cues group calls and track captured module descriptors withou
     await page.goto(host.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
     const open = async name => {
-      await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+      await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
       await page.getByLabel("Find a function", { exact: true }).fill(name);
       await page.getByRole("button", { name: "Find functions", exact: true }).click();
       await page.locator(`[data-add-symbol][data-name="${name}"]`).click();
@@ -1372,7 +1372,7 @@ test("C# project loading asks on demand and remembers workspace permission", { s
     const withoutOrigin = await page.request.post(live.url + "/api/csharp-project", { data: { allow: true } });
     assert.equal(withoutOrigin.status(), 400);
 
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("Run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="Run"]').click();
@@ -1526,7 +1526,7 @@ test("the workspace action imports a Gradle Java classpath explicitly", {
     assert.equal(nextPage.status(), 200);
     assert.equal((await nextPage.json()).items.length, 2);
 
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="run"]').click();
@@ -1571,7 +1571,7 @@ class Caller { int run() { return Engine.speak("hello") + "abc".length(); } }
     const { page } = session;
     await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("run");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="run"]').click();
@@ -1639,7 +1639,7 @@ test("managed TypeScript opens installed package source beside its caller", {
     assert.match(await page.locator("#counts").textContent(), /1 files?/);
     await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="launch"]').click();
@@ -1686,7 +1686,7 @@ test("managed TypeScript follows project aliases and exposes semantic references
     const { page } = session;
     await page.goto(live.url+"/explore");
     await page.waitForFunction(() => document.querySelector("#visual-source-status").textContent === "Ready");
-    await page.getByRole("button", { name: "Add bubble", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Add function", exact: true }).click();
     await page.getByLabel("Find a function", { exact: true }).fill("launch");
     await page.getByRole("button", { name: "Find functions", exact: true }).click();
     await page.locator('[data-add-symbol][data-name="launch"]').click();

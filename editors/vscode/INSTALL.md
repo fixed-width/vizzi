@@ -36,7 +36,7 @@ alongside native archives; local source builds are described below.
    (**Cmd+Shift+P** on macOS) and run **Vizzi: Open Workspace**. If several folders are
    open, select the one to inspect. Output opens immediately with startup information.
 3. **Use the Vizzi editor tab that opens.** Browse files, or choose **Explore**
-   in the header and wait for **Ready**. Choose **Add bubble**, enter a function
+   in the header and wait for **Ready**. Choose **Add function**, enter a function
    name, select **Find functions**, and choose a result. Click a highlighted call and
    choose **Open definition** to open the called function beside it. Use a bubble's
    **⋯ → Find references** to find its references through VS Code.

@@ -158,7 +158,7 @@ try{
  });
  await page.getByRole('link',{name:'Explore',exact:true}).click();
  await page.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Add bubble',exact:true}).first().click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.locator('#fragment-search').fill('resume_here');
  await page.locator('#fragment-form button[type=submit]').click();
  await page.locator('[data-add-symbol][data-name="resume_here"]').click();
