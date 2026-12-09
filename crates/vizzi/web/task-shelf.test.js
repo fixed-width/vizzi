@@ -2,8 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {TaskWorkspace} from './task-workspace.js';
 import {TaskShelf} from './task-shelf.js';
+import {installTaskControls} from './workspace-tasks.js';
 const token=n=>n.toString(16).padStart(64,'0');
 const layout=()=>new TaskWorkspace(token(1)).serialize();
+const controlsDocument=()=>{const elements=new Map();return {getElementById(id){if(!elements.has(id))elements.set(id,{});return elements.get(id);},querySelectorAll(){return [];}};};
 test('editing the active task preserves the other task and deleting it preserves the active task',()=>{
  const first=new TaskWorkspace(token(1));first.openRoot({id:token(2),name:'first',kind:'function',parents:[],source:{file:token(90),version:token(91),context:token(92),path:'lib.rs',line:1,end_line:2}},'lib.rs');
  const shelf=new TaskShelf(layout()),a=shelf.active,b=shelf.create(first.serialize(),'  Second  ');
@@ -30,4 +32,11 @@ test('task renaming, updates and persistence validate their public byte and iden
  const shelf=new TaskShelf(layout());shelf.rename(shelf.active,'é'.repeat(128));assert.equal(shelf.current().title,'é'.repeat(128));assert.equal(TaskShelf.restore(shelf.serialize()).current().title,shelf.current().title);assert.throws(()=>shelf.rename(shelf.active,'é'.repeat(129)));assert.throws(()=>shelf.open('missing'));assert.throws(()=>shelf.remove('missing'));assert.throws(()=>shelf.rename('missing','Name'));assert.throws(()=>shelf.create(layout(),''));assert.throws(()=>shelf.update(null));shelf.update(layout());assert.equal(shelf.current().layout,layout());
  const saved=JSON.parse(shelf.serialize());for(const change of [d=>d.schema=2,d=>d.next=1e6+1,d=>d.next=2.5,d=>d.tasks[0].id='t0',d=>d.tasks[0].id='t2',d=>d.tasks[0].updated=1.2,d=>d.tasks[0].title=null,d=>d.tasks[0]=null,d=>d.tasks=null]){const bad=structuredClone(saved);change(bad);assert.throws(()=>TaskShelf.restore(JSON.stringify(bad)));}
  assert.throws(()=>TaskShelf.restore(' '.repeat(3*1024*1024+1)));const before=shelf.serialize();assert.throws(()=>shelf.commit(Array(20).fill({layout:'x'.repeat(200000)})));assert.equal(shelf.serialize(),before);
+});
+test('clear task discards a live layout that cannot be serialized',()=>{
+ const shelf=new TaskShelf(layout()),active=shelf.active;shelf.rename(active,'Large investigation');const other=shelf.create(layout(),'Other task');shelf.open(active);
+ const key='vizzi.visual.tasks.v1.source',values=new Map([[key,shelf.serialize()]]),storage={getItem:name=>values.get(name)??null,setItem:(name,value)=>values.set(name,value)},document=controlsDocument();let replacement=null;const failures=[];
+ const controls=installTaskControls({read:()=>({serialize(){throw new Error('Task layout exceeds its storage allowance');}}),replace:model=>replacement=model,snapshot:()=>token(1),changed:()=>{},failed:error=>failures.push(error),storage,document});controls.load('source',token(1));
+ document.getElementById('clear-task').onclick();
+ assert.deepEqual(failures,[]);assert.equal(replacement.items().length,0);const stored=TaskShelf.restore(values.get(key));assert.equal(stored.current().title,'Large investigation');assert.equal(stored.tasks.find(task=>task.id===other).title,'Other task');
 });

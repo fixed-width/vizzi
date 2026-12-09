@@ -42,6 +42,19 @@ export function installTaskControls({read, replace, snapshot, changed, failed, s
   } catch (error) { failed(error); return false; }
  }
 
+ function clearCurrent() {
+  try {
+   const currentSnapshot = snapshot();
+   const layout = new TaskWorkspace(currentSnapshot).serialize();
+   const next = shelf.fork();
+   next.update(layout);
+   const model = TaskWorkspace.restore(layout, currentSnapshot);
+   write(next);
+   replace(model);
+   return true;
+  } catch (error) { failed(error); return false; }
+ }
+
  function showRename(id) {
   renameId = id;
   el('task-name').value = shelf.tasks.find(task => task.id === id).title;
@@ -79,6 +92,10 @@ export function installTaskControls({read, replace, snapshot, changed, failed, s
  el('new-workspace').onclick = () => {
   el('workspace-actions').open = false;
   transaction(next => next.create(new TaskWorkspace(snapshot()).serialize()), true);
+ };
+ el('clear-task').onclick = () => {
+  el('workspace-actions').open = false;
+  clearCurrent();
  };
  el('rename-task').onclick = () => {
   if (shelf) showRename(shelf.active);

@@ -68,6 +68,9 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   scroll through long functions in either direction, including across an internal source
   boundary. Adjacent sections keep their original line numbers, indentation and call
   actions. Previous/Next section remain shortcuts for moving by a section.
+- **Workspace → Clear task** removes every bubble, result stack, group and presentation
+  link from the active task at once. It retains the task's name, does not create another
+  task and does not change other tasks on the shelf.
 - Loading an adjacent section keeps the visible source line in place. The pane keeps a
   bounded run of neighbouring sections and can reuse space after the reader scrolls away
   from it. Text selection and copying work across loaded sections. At the retention limit,
