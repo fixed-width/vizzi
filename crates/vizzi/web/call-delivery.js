@@ -68,6 +68,7 @@ export function createCallPreparation({
   bind,
   resolve,
   source,
+  openingSource = () => {},
   apply
 }) {
   return async function prepare(action, {
@@ -103,6 +104,7 @@ export function createCallPreparation({
     const initial = plan(),
       wanted = [...new Map([initial.planned.view(initial.caller), ...(initial.target ? [initial.planned.view(initial.target)] : [])].map(view => [view.symbol.id, view])).values()];
     const sources = new Map();
+    openingSource(action, signal);
     await Promise.all(wanted.map(async view => {
       if (sources.has(view.symbol.id)) return;
       const data = await source(view.symbol, view.reading, signal, action.snapshot);

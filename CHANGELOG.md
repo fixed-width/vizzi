@@ -10,6 +10,8 @@ remains in Git and the project documentation.
 
 - Clear every bubble, result stack, group and call link from the current Explore task
   with **Workspace → Clear task**, without creating or changing other saved tasks.
+- Show which call Explore is opening while it finds a definition and loads source
+  after following a call from Browse.
 
 ### Fixed
 
