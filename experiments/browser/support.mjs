@@ -77,3 +77,21 @@ export async function openWorkspace(browser, host, viewport = { width: 1440, hei
 export async function paint(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
+
+export async function openRepository(page) {
+  const section = page.locator("#repository");
+  if (!await section.evaluate(node => node.open)) await section.locator("summary").click();
+  return section.getByRole("tree", { name: "Repository" });
+}
+
+export async function repositoryFile(page, path) {
+  const tree = await openRepository(page);
+  const parts = path.split("/");
+  let directory = "";
+  for (const part of parts.slice(0, -1)) {
+    directory = directory ? `${directory}/${part}` : part;
+    const folder = tree.getByRole("treeitem").and(tree.getByTitle(directory, { exact: true }));
+    if (await folder.getAttribute("aria-expanded") === "false") await folder.click();
+  }
+  return tree.getByRole("treeitem").and(tree.getByTitle(path, { exact: true }));
+}

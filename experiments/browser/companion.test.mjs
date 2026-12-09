@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';import {writeFile,readFile,chmod,mkdir} from 'node:fs/promises';import {join} from 'node:path';
-import {buildHost,browser,startHost,workspace,paint} from './support.mjs';
+import {buildHost,browser,startHost,workspace,paint,repositoryFile} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
 const callNamespace='call_namespace_'.repeat(8)+'test';
 const entrySource='\uFEFFpub fn entry() { call(first_argument, second_argument, third_argument, fourth_argument, fifth_argument); let html = "<img src=x>"; }\n// Short line\n';
@@ -139,8 +139,7 @@ try{
  await page.getByRole('button',{name:'Remove connection',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#connection-list li').length===0);assert.equal(await page.locator('.evidence-card').count(),2);assert.equal(await page.locator('#evidence-links path').count(),0);
  await writeFile(join(input.root,'src/entry.rs'),'pub fn changed() {}\n');await page.locator('.evidence-card').filter({hasText:'Entry point'}).getByRole('button',{name:'Open in Fixture editor',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#investigation-error').hidden);assert.match(await page.locator('#investigation-error').textContent(),/changed|differs/);assert.equal(await readFile(record,'utf8'),launched);assert.match(JSON.parse(await readFile(state,'utf8')).evidence[0].source.excerpt,/entry/);
  await page.goto(host.url+'/browse');
- await page.locator('summary').filter({hasText:/^Files$/}).click();
- await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/target.rs',exact:true}).click();
+ await (await repositoryFile(page,'src/target.rs')).click();
  await page.getByRole('button',{name:'Reveal function resume_here starting at Line 121'}).click();
  await page.getByRole('button',{name:'Save location',exact:true}).click();
  await page.waitForURL(host.url+'/investigate#saved');

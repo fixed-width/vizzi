@@ -38,9 +38,8 @@ remains in Git and the project documentation.
 - Show just the parse status and language assignment for analyzed files in the Source browser.
 - Remove the empty-outline label and map selection hint from the Source browser.
 - Clarify Source browser file-count labels for focused directories and collapsed groups.
-- Rename the Source browser’s file list to **Files**.
-- Place **Directories** directly above **Files** in Browse. Both use matching dropdowns
-  and start collapsed.
+- Browse files and folders in one **Repository** tree. Open folders on demand and
+  reveal files in the tree by selecting search matches.
 - Show search **Matches** above the repository map in Browse.
 - Use **Ready** for source availability in Source browser, Call workspace, and Saved locations.
 - Start Source browser analysis and source-only labels with the proper language or format name.

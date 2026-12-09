@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
-import { buildHost, browser, startHost, paint } from "../browser/support.mjs";
+import { buildHost, browser, startHost, paint, repositoryFile } from "../browser/support.mjs";
 
 const options = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -84,7 +84,7 @@ try {
       observation: document.querySelector("#snapshot").title,
       status: document.querySelector("#status").textContent, observationMode: document.querySelector("#status").title,
       counts: document.querySelector("#counts").textContent,
-      selectedFile: document.querySelector('#file-list button[aria-current="true"]')?.textContent ?? null,
+      selectedFile: document.querySelector('#repository-tree [aria-current="location"]')?.title ?? null,
       selectedDeclaration: outline.querySelector('[aria-current="true"]')?.title ?? null,
       sourceTop: source.scrollTop, outlineTop: outline.scrollTop,
       sourceRows: [...source.querySelectorAll(".code-line")].filter(row => {
@@ -116,8 +116,7 @@ try {
     await paint(page);
   };
   const chooseFile = async path => {
-    if (!await page.locator("details").evaluate(node => node.open)) await page.locator("summary").click();
-    await page.locator("#file-list").getByRole("button", { name: path, exact: true }).click();
+    await (await repositoryFile(page, path)).click();
     await page.waitForFunction(path => document.querySelector("#file-title").textContent === path && document.querySelectorAll(".code-line").length > 0, path);
     await paint(page);
   };

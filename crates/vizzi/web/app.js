@@ -2,7 +2,7 @@ import {installAppHeader} from '/app-header.js';
 import {headingPlacement} from "/map-headings.js";
 import {workspaceLabel} from "/view-status.js";
 import {createMapModel} from "/map-scene.js";
-import {createDirectoryControls} from "/directory-controls.js";
+import {createRepositoryTree} from "/directory-controls.js";
 import {createMessage,textRow} from "/messages.js";
 import {installAppearance,installCodeLayout,mapFileTypes,mapPalette} from "/appearance.js";
 import {coverageLabel,fileCount} from "/presentation.js";
@@ -96,10 +96,51 @@ let viewSearchRegex = false, viewSearchCase = false;
 const dismissible=new Set(["navigation-notice","error","map-notice"]);
 const messages=Object.fromEntries([["status","workspace status"],["navigation-notice","navigation notice"],["coverage","source status"],["diagnostics","source diagnostics"],["error","workspace error"],["map-notice","map notice"]].map(([id,label])=>[id,dismissible.has(id)?createMessage(element(id),{label:`Dismiss ${label}`}):textRow(element(id))]));
 let palette=mapPalette(canvas);
-const directories=createDirectoryControls({
-  section:element("map-directories"),toggle:element("toggle-directories"),tree:element("directory-tree"),
-  breadcrumbs:element("map-breadcrumbs"),onOpen:openDirectory,onChange:updateMapLayout,
+const repository=createRepositoryTree({
+  section:element("repository"),tree:element("repository-tree"),onShowOnMap:focusMapDirectory,
+  onOpen:file=>navigate({file:file.id,entity:null}),
+  onMoveOnMap(directory,direction) {
+    if(view?.browse)return;
+    const path=mapModel.resolveDirectory(directory);
+    const entry=scene.tree.find(entry=>entry.path===path);
+    if(!entry || !(direction<0?entry.earlier:entry.later))return;
+    const siblings=scene.tree.filter(node=>node.parent===entry.parent);
+    const before=siblings[siblings.indexOf(entry)+(direction<0?-1:2)]?.path ?? null;
+    if(mapModel.move(path,before))updateMapLayout();
+  },
+  canShowOnMap:directory=>Boolean(view.browse) || view.files.some(file=>file.path.startsWith(directory+"/")),
+  describeFile(file) {
+    const tile=view.files.find(tile=>tile.id===file.id);
+    return tile ? fileDescription(tile) : undefined;
+  },
+  async readPage({snapshot,directory,offset,reveal,signal}) {
+    const query=new URLSearchParams({snapshot,directory,offset});
+    if(reveal)query.set("reveal",reveal);
+    const response=await fetchRead(`/api/repository?${query}`,{signal});
+    if(!response.ok)throw new Error("Repository page is unavailable");
+    const page=await response.json();
+    if(page.snapshot!==snapshot || page.directory!==directory || !Array.isArray(page.directories) ||
+        !Array.isArray(page.files))throw new Error("Mismatched repository page");
+    return page;
+  },
 });
+let shownBreadcrumbs;
+function renderBreadcrumbs(breadcrumbs) {
+  if(shownBreadcrumbs===breadcrumbs)return;
+  shownBreadcrumbs=breadcrumbs;
+  const nav=element("map-breadcrumbs");
+  const focused=nav.contains(document.activeElement) ? document.activeElement.dataset.breadcrumb : undefined;
+  const buttons=breadcrumbs.map(({path,label})=>{
+    const button=document.createElement("button");
+    button.type="button";button.textContent=label;button.dataset.breadcrumb=path;
+    if(path===".")button.setAttribute("aria-label","Repository root");
+    if(path===scene.focus)button.setAttribute("aria-current","location");
+    button.onclick=()=>focusMapDirectory(path);
+    return button;
+  });
+  nav.replaceChildren(...buttons);
+  if(focused!==undefined)(buttons.find(button=>button.dataset.breadcrumb===focused) ?? buttons.at(-1))?.focus({preventScroll:true});
+}
 function updateMapLayout() {
   refreshScene();
   saveMap();
@@ -110,7 +151,8 @@ function refreshScene() {
   const files = projection.files.map(file => ({ ...file, type: file.file_type, marker: coverageMarker(file) }));
   scene = { ...projection, files };
   syncOverviewVisibility();
-  directories.apply(mapModel);
+  renderBreadcrumbs(scene.breadcrumbs);
+  element("reset-map").hidden=Boolean(view?.matches) || (scene.focus==="." && !scene.groups.length);
   metrics.scene = scene;
   renderCounts();
   renderLandmarks();
@@ -321,6 +363,10 @@ function openDirectory(directory) {
   pathFilter.value="";
   return navigate({directory,offset:0});
 }
+function focusMapDirectory(directory) {
+  if(view?.browse)openDirectory(directory);
+  else if(mapModel?.focus(directory,{includeCompressed:true}))updateMapLayout();
+}
 function changePage(direction) {
   const page=view?.browse;
   if(!page || searchChanged(draftSearch()))return;
@@ -431,7 +477,11 @@ const controller = createController({
       source.focus({ preventScroll: true });
     }
     outlinePane.hidden = hideOutline;
-    callMenu.hide();inspector.apply(next); renderFileList();
+    callMenu.hide();inspector.apply(next);
+    repository.update(next,!searching);
+    if(searching && info.query.reveal_match && info.intent?.anchor && next.source) {
+      void repository.reveal(next.source.path);
+    }
     const restore=navigation.restoration(next,info.intent);
     const sameScene=restore && restore.snapshot===next.snapshot && restore.position.layoutRevision===mapModel.revision &&
       !searchChanged({filter:restore.filter,types:restore.types,search_directory:restore.searchDirectory,
@@ -556,16 +606,6 @@ async function fetchMatchPage(results,offset,query,signal) {
   return page.items;
 }
 
-function renderFileList() {
-  const list = element("file-list"); list.replaceChildren();
-  if (!list.closest("details").open || !view) return;
-  for (const file of view.files) {
-    const button = document.createElement("button"); button.textContent = file.path;
-    button.setAttribute("aria-current", String(file.id === view.selection.file));
-    button.setAttribute("aria-description", fileDescription(file));
-    button.addEventListener("click", () => navigate({ file: file.id, entity: null })); list.append(button);
-  }
-}
 function invalidate() { if (!scheduled) { scheduled = true; requestAnimationFrame(draw); } }
 function hasMapContent() { return Boolean(scene && (scene.groups.length || scene.files.length)); }
 function syncOverviewVisibility() {
@@ -768,7 +808,7 @@ canvas.addEventListener("pointerup",event=>{
     } else if (target?.path === drag.group) {
       if (hitDirectoryArrow(target, p.x)) {
         if (mapModel.toggle(target.path)) updateMapLayout();
-      } else directories.open(target.path);
+      } else focusMapDirectory(target.path);
     }
   }else if(drag && !drag.moved){
     const file=hit(p.x,p.y);if(file)navigate({file:file.id,entity:null});
@@ -810,7 +850,6 @@ element("map-page-next").addEventListener("click",()=>changePage(1));
 element("nav-back").addEventListener("click",()=>{editorFiles.manual();clearTimeout(filterTimer);navigation.move(-1);});
 element("nav-forward").addEventListener("click",()=>{editorFiles.manual();clearTimeout(filterTimer);navigation.move(1);});
 window.addEventListener("popstate",event=>{editorFiles.manual();clearTimeout(filterTimer);void navigation.traverse(event.state);});
-element("file-list").closest("details").addEventListener("toggle", renderFileList);
 const viewportObserver = new ResizeObserver(()=>{
   const next={width:canvas.clientWidth,height:canvas.clientHeight};
   if(view && mapSize && (next.width!==mapSize.width || next.height!==mapSize.height)){

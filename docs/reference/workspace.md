@@ -83,8 +83,9 @@ renames or moves. Historical bubbles disable current-source actions. See
 
 ## Other views
 
-The Source browser's map uses the same zoom and pan gestures as Explore. Expand
-**Files** to select a file with the keyboard. Back/Forward
+The Source browser's map uses the same zoom and pan gestures as Explore. The
+**Repository** tree shows captured files and folders in pages of up to 100 children
+per folder. Search and map file-type filters leave the full tree available. Back/Forward
 returns through the accepted browsing trail, which is separate from saved visual tasks.
 Repositories with up to 2,000 captured files use a nested map. Larger repositories show
 immediate directory contents in pages of 100 entries, with directory cards reporting

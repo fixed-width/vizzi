@@ -21,12 +21,16 @@ other declarations. **Line N** is the declaration's starting line.
 
 Use **Landmarks** to open the current directory's README or project manifests. Open the
 **Entry points** picker to find files with launch conventions anywhere under the current
-directory. Start at the repository root to see every captured entry-point file. Select a
-directory card on the map or a directory name in the list to see what's inside. Each
-directory shows its total captured file count. Use the breadcrumbs to return to a parent directory.
+directory. Start at the repository root to see every captured entry-point file.
 
-Use **Next page** and **Previous page** to see more entries in a large directory.
-Expand **Files** to see the files on the same page as the map.
+Expand **Repository** below the map to browse folders and open files. Use Up and Down
+to move between rows, Right to expand a folder or enter its children, and Left to
+collapse a folder or return to its parent. Press Enter to open the focused file.
+Use **Next entries** and **Previous entries** to browse a folder with many children.
+
+Select a directory card on the map, or use **Show on map** (Shift+Enter on a folder
+row), to focus that directory. The map has its own breadcrumbs, **Next page** and
+**Previous page** controls.
 
 Select file types in the map legend to show files of any selected type. Select a type
 again to remove it from the filter. Directory counts reflect the matching files.
@@ -40,11 +44,9 @@ focused map or navigator.
 In a compact pane, Browse can hide the navigator to make room for a readable map.
 Panning, zooming, or choosing **Zoom to fit** brings it back.
 
-Expand **Directories** above **Files** to browse the directory tree. On the nested map,
-click a directory name to focus it, just as you can in **Directories**. Click the arrow
-beside the name to collapse or expand the group. Drag rows or map headers, or use the row's
-up/down controls to reorder siblings. **Reset map** in **Directories** restores the default
-order and expansion.
+On the nested map, click the arrow beside a directory name to collapse or expand its
+group. Drag map headers or press Alt+Up or Alt+Down on a folder row to reorder siblings
+on the map. **Reset map** beside the breadcrumbs restores the default map layout.
 
 ## Find a file or declaration
 
@@ -53,8 +55,8 @@ enter a qualified name such as `Reader::read_file`. The map narrows to matching
 files. Use **Matches** above the map to choose a file or jump to a declaration.
 Scroll down in the list to load more matches. You can also focus the list and use
 Page Down or End. If loading fails, select **Retry loading matches**. Select a match
-to read its source while keeping the other matches available. A file with several
-matching declarations has one tile and a row for each declaration.
+to read its source and reveal the file in **Repository**. A file with several matching
+declarations has one tile and a row for each declaration.
 
 Type a CamelHumps abbreviation such as `rf` to find `read_file` or `ReadFile.rs`.
 You can type part of each word, as in `ReaFi` for `ReadFile`. Exact names and

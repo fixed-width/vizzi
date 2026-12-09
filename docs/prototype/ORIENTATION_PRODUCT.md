@@ -61,9 +61,10 @@ counts. Open a card from the map or the directory controls and use breadcrumbs t
 to an ancestor. Keep the selected source open as the reader moves between directories.
 
 Page immediate children in alphabetical order within directories and files, with
-directories first. The map and **Files** list display the same page, and the
-controls show its range and total. Path search still covers the whole repository and
-pages through large result sets. Clearing the filter returns to directory browsing.
+directories first. The map shows the range and total for its current page. Each
+expanded folder in **Repository** has its own page. Path search covers the whole
+repository and pages through large result sets. Clearing the search restores the
+previous map position.
 
 Surface the current directory's captured README and recognized project manifests in Landmarks
 near the top of the map pane. Ruby gem specifications use the `.gemspec` suffix.

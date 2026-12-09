@@ -286,10 +286,8 @@ async function singleEdits(page, input, host, picking) {
 async function largeSource(page, input, host, file) {
   const path = file.path.slice(input.root.length + 1);
   await settled(host);
-  const filesSummary = page.locator("summary").filter({ hasText: /^Files$/ });
-  if (!await filesSummary.evaluate(node => node.parentElement.open)) await filesSummary.click();
   await page.locator("#filter").fill(path);
-  const button = page.getByRole("button", { name: path, exact: true });
+  const button = page.locator("#match-list button").filter({ hasText: path }).first();
   await button.waitFor();
   await beginProbe(page);
   const opened = performance.now();
