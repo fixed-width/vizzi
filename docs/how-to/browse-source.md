@@ -40,16 +40,17 @@ focused map or navigator.
 In a compact pane, Browse can hide the navigator to make room for a readable map.
 Panning, zooming, or choosing **Zoom to fit** brings it back.
 
-On the nested map, click a directory name to focus it, just as you can in **Directories**.
-Click the arrow beside the name to collapse or expand the group. Drag rows or map headers,
-or use the row's up/down controls to reorder siblings. **Reset map** restores the default
+Expand **Directories** above **Files** to browse the directory tree. On the nested map,
+click a directory name to focus it, just as you can in **Directories**. Click the arrow
+beside the name to collapse or expand the group. Drag rows or map headers, or use the row's
+up/down controls to reorder siblings. **Reset map** in **Directories** restores the default
 order and expansion.
 
 ## Find a file or declaration
 
 Enter a file path or a name such as `read_file` in **Search**. You can also
 enter a qualified name such as `Reader::read_file`. The map narrows to matching
-files. Expand **Matches** below the map to choose a file or jump to a declaration.
+files. Use **Matches** above the map to choose a file or jump to a declaration.
 Scroll down in the list to load more matches. You can also focus the list and use
 Page Down or End. If loading fails, select **Retry loading matches**. Select a match
 to read its source while keeping the other matches available. A file with several

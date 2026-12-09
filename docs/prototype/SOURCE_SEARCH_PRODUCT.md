@@ -23,7 +23,7 @@ map and the Matches list show the same search at file and declaration granularit
    **Clear filters** is available when there is search text or a file-type selection.
    It clears both and keeps the search options.
 3. The map shows one tile per matching file, with paging where required. The compact,
-   collapsible **Matches** list appears below it during search. Scrolling near the
+   collapsible **Matches** list appears above it during search. Scrolling near the
    end of the list appends more matches, one row per matching file path or declaration.
    Literal searches rank exact names ahead of partial matches. CamelHumps prefers
    fewer skipped words and more matching typed capitals throughout the matched pieces.
