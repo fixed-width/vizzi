@@ -7,6 +7,42 @@
 #fragment-dialog{width:min(640px,95vw);max-height:80dvh;padding:22px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--paper)}#fragment-dialog::backdrop{background:#18304455}.dialog-heading{display:flex;gap:15px;align-items:center;justify-content:space-between;margin-bottom:18px}.dialog-heading h2{font-size:18px;margin:0}#fragment-form>label{display:block;font-size:12px;margin-bottom:10px}#fragment-form>label input{display:block;width:100%;padding:10px;margin-top:7px}#fragment-form .search-options{align-items:center}#fragment-results{max-height:44dvh;overflow:auto}#fragment-results button{display:block;width:100%;text-align:left;margin:7px 0}#fragment-results small{display:block;color:var(--muted);font-size:11px;margin-top:5px}#fragment-search-status{font-size:12px;color:var(--muted)}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 
+#call-opening-status {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  margin: 0;
+  pointer-events: none;
+}
+#call-opening-status:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--active-bg);
+  color: var(--link);
+  border-bottom: 1px solid var(--faint-border);
+}
+#call-opening-status:not(:empty)::before {
+  content: "";
+  flex: 0 0 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: call-opening-spin .8s linear infinite;
+}
+#call-opening-status > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#call-opening-status bdi { font-family: "DejaVu Sans Mono", monospace; }
+@keyframes call-opening-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #call-opening-status:not(:empty)::before { animation: none; }
+}
+
 .message-close::before{content:"×"}
 
 #workspace-links path.self-call{stroke-dasharray:none}

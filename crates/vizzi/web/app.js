@@ -220,6 +220,7 @@ const inspector = createInspector({
     const open=()=>{
       if(!trigger.isConnected || captured.snapshot!==view?.snapshot || captured.source.id!==view.source?.id)return;
       const hash=new URLSearchParams({[isFunction?"source-function":"source-call"]:action.id,snapshot:captured.snapshot,file:captured.source.id});
+      if(!isFunction)hash.set("source-call-name",action.name);
       location.assign(`/explore#${hash}`);
     };
     if(direct){callMenu.hide();open();return;}

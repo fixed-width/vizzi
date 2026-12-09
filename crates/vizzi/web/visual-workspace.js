@@ -154,6 +154,32 @@ function liveRefreshFailed(error){
 }
 const live=new LiveUpdates({capture:refreshCapture,request:requestLiveRefresh,apply:applyLive,blocked:()=>busy||[...mounted.values()].some(r=>r.loading||r.sourcePane.selected()),pending:snapshot=>{if(model){clearTimeout(livePendingTimer);model.markSnapshot(snapshot);geometry();if(model.stale)livePendingTimer=setTimeout(()=>{for(const r of mounted.values()){r.awaitingLive=model.stale;updateFragmentStatus(r);}},150);}},failed:liveRefreshFailed});
 function refreshLive(){if(model&&currentSnapshot)live.changed(currentSnapshot,true);}
+const callOpeningStatus=el('call-opening-status');
+let pendingSourceCall;
+function showCallOpening(message,name){
+ const label=node('span',message);
+ if(name)label.append(' for ',node('bdi',name));
+ label.append('…');
+ callOpeningStatus.replaceChildren(label);
+}
+function startSourceCall(action,name){
+ const pending={action,name:name?.trim().slice(0,256)};
+ pendingSourceCall=pending;
+ showCallOpening('Finding definition',pending.name);
+ return ()=>{
+  clearTimeout(pending.sourceTimer);
+  if(pendingSourceCall!==pending)return;
+  pendingSourceCall=undefined;
+  callOpeningStatus.replaceChildren();
+ };
+}
+function openingCallSource(action,signal){
+ const pending=pendingSourceCall;
+ if(!pending||pending.action.call!==action.call||pending.action.snapshot!==action.snapshot||pending.action.file!==action.file)return;
+ pending.sourceTimer=setTimeout(()=>{
+  if(!signal.aborted&&pendingSourceCall===pending)showCallOpening('Opening source',pending.name);
+ },150);
+}
 const prepareCall=createCallPreparation({read:()=>model,
  bind:(action,signal)=>post('/api/editor/call',{snapshot:action.snapshot,query:{kind:'invocation',call:action.call,file:action.file}},signal),
  resolve:async(site,signal,snapshot,caller)=>{
@@ -162,6 +188,7 @@ const prepareCall=createCallPreparation({read:()=>model,
   return resolveCallChoice(site,{snapshot,provider,warmup:()=>definitionWarmup.wait(),request:(snapshot,call,signal)=>post('/api/call-definition',{snapshot,call,path:caller.source.path},signal),signal});
  },
  source:prepareFragmentSource,
+ openingSource:openingCallSource,
  apply:({caller,target,choice,sources})=>{
   geometry();mount(caller,sources.get(model.view(caller).symbol.id));
   if(target)mount(target,sources.get(model.view(target).symbol.id));
@@ -207,7 +234,7 @@ const editorCalls=installWorkspaceDelivery({mode:'call',
  async prepare(action,context){
   if(action.kind==='reveal')return {commit(){}};
   return action.kind==='call'?prepareCall(action,context):prepareBubble(action,context);
- },failed:fail,
+ },failed:fail,sourceCallStarted:startSourceCall,
  changed:pending=>{if(pending){closeRevisionPicker();closeLineagePicker();closeCrossFilePicker();callMenu.hide();hideDestinations();window.getSelection()?.removeAllRanges();for(const r of mounted.values()){r.navigation=(r.navigation??0)+1;r.historyTicket=(r.historyTicket??0)+1;r.historyController?.abort();if(r.historyLoading)r.comparing=r.historyLoading=r.loading=false;r.resolving=false;updateFragmentStatus(r);}geometry();live.resume();}}
 });
 document.addEventListener('selectionchange',()=>live.resume());

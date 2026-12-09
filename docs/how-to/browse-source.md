@@ -78,6 +78,7 @@ your **Regex** and **Match case** settings.
 Click a highlighted function name in its definition and choose **Open in Explore**
 to open its bubble in the active task. Click a highlighted call name and
 choose **Open definition in Explore** to open its caller and follow the call.
+Explore shows the call name while it looks up the definition and opens the source.
 If Vizzi finds several possible destinations, it opens the same chooser used in
 [Explore](follow-a-call-trail.md).
 

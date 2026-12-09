@@ -5,6 +5,7 @@ export function installWorkspaceDelivery({
   prepare,
   failed = () => {},
   changed = () => {},
+  sourceCallStarted = () => {},
   window = globalThis.window,
   document = globalThis.document
 }) {
@@ -84,7 +85,7 @@ export function installWorkspaceDelivery({
       keys = ['source-function', 'snapshot', 'file'];
     } else if (mode === 'call' && values.has('source-call')) {
       action = {kind:'call', snapshot:values.get('snapshot'), file:values.get('file'), call:values.get('source-call')};
-      keys = ['source-call', 'snapshot', 'file'];
+      keys = ['source-call', 'snapshot', 'file', 'source-call-name'];
     } else if (mode === 'call' && values.has('editor-call')) {
       action = {
         kind: 'call',
@@ -110,6 +111,7 @@ export function installWorkspaceDelivery({
       failed(error);
       return;
     }
+    const finish = keys.includes('source-call') ? sourceCallStarted(action, values.get('source-call-name')) : undefined;
     if (window.location.hash === hash) {
       for (const key of keys) values.delete(key);
       const remaining = values.toString();
@@ -117,7 +119,7 @@ export function installWorkspaceDelivery({
     }
     void controller.submit(action, {
       replaceHistory: true
-    }).catch(() => {});
+    }).finally(finish).catch(() => {});
   }
   const hashChanged = event => {
     const hash = new URL(event.newURL).hash;
