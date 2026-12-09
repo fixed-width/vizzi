@@ -16,6 +16,7 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Zoom Explore around the pointer with trackpad pinch or Ctrl/Cmd + scroll over a bubble.
 - Share zoom controls and the Zoom to fit icon above the minimap in Browse and Explore.
   Fitted views reframe when resized, and both views use the same zoom limits.
 - Use the same map gestures in Browse and Explore. Scroll or pinch to zoom, and hold

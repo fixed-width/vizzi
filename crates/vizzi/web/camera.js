@@ -37,26 +37,45 @@ export function jumpCamera(camera,world,width,height) {
   return {x:width/2-world.x*camera.scale,y:height/2-world.y*camera.scale,scale:camera.scale};
 }
 
+export function hasZoomModifier(event) {
+  return event.ctrlKey || event.metaKey;
+}
+
 export function installCameraGestures(surface, {
-  pan, zoom, changed, accepts = () => true, acceptsTouch = accepts, cancelDrag,
+  pan, zoom, changed, accepts = () => true, acceptsZoom = accepts, acceptsTouch = accepts, cancelDrag,
 }) {
   const point = event => {
     const bounds = surface.getBoundingClientRect();
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   };
-  const hasTouchContact = installTouchPinch(surface, { point, pan, zoom, changed, acceptsTouch, cancelDrag });
+  const ownsMapPinch = installTouchPinch(surface, { point, pan, zoom, changed, acceptsTouch, cancelDrag });
   let webkitPinch = null;
   let controlHeld = false;
+  let touchingSurface = false;
   const view = surface.ownerDocument.defaultView;
   const trackControl = event => { controlHeld = event.ctrlKey; };
+  const nativeTouchActive = () => touchingSurface && !ownsMapPinch();
+  // WebKit emits gesture events for both trackpad and touchscreen pinches.
+  const trackTouches = event => {
+    touchingSurface = Array.from(event.touches).some(touch => surface.contains(touch.target));
+    if (nativeTouchActive()) webkitPinch = null;
+  };
+  for (const type of ["touchstart", "touchend", "touchcancel"]) {
+    view.addEventListener(type, trackTouches, { capture: true, passive: true });
+  }
   view.addEventListener("keydown", trackControl, true);
   view.addEventListener("keyup", trackControl, true);
-  view.addEventListener("blur", () => { controlHeld = false; });
+  view.addEventListener("blur", () => {
+    controlHeld = false;
+    touchingSurface = false;
+    webkitPinch = null;
+  });
 
   surface.addEventListener("wheel", event => {
-    if (!accepts(event.target)) return;
+    const acceptsWheel = hasZoomModifier(event) ? acceptsZoom : accepts;
+    if (!acceptsWheel(event.target) || (event.ctrlKey && nativeTouchActive())) return;
     event.preventDefault();
-    if (event.ctrlKey && (webkitPinch || hasTouchContact())) return;
+    if (event.ctrlKey && (webkitPinch || ownsMapPinch())) return;
 
     const { deltaMode, deltaX, deltaY } = event;
     const line = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
@@ -77,14 +96,14 @@ export function installCameraGestures(surface, {
   }, { passive: false });
 
   surface.addEventListener("gesturestart", event => {
-    if (!accepts(event.target)) return;
+    if (!acceptsZoom(event.target) || nativeTouchActive()) return;
     event.preventDefault();
-    webkitPinch = { scale: 1, touchscreen: hasTouchContact() };
+    webkitPinch = { scale: 1, touchscreen: ownsMapPinch() };
   }, { passive: false });
   surface.addEventListener("gesturechange", event => {
     if (!webkitPinch) return;
     event.preventDefault();
-    if (hasTouchContact()) webkitPinch.touchscreen = true;
+    if (ownsMapPinch()) webkitPinch.touchscreen = true;
     if (webkitPinch.touchscreen || !Number.isFinite(event.scale) || event.scale <= 0 || event.scale === webkitPinch.scale) return;
     const factor = event.scale / webkitPinch.scale;
     webkitPinch.scale = event.scale;
@@ -145,7 +164,7 @@ function installTouchPinch(surface, { point, pan, zoom, changed, acceptsTouch, c
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     surface.addEventListener(type, end, true);
   }
-  return () => contacts.size > 0;
+  return () => pinching;
 }
 
 export function splitFraction(value,extent,before,after) {

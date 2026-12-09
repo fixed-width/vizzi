@@ -6,7 +6,7 @@ import {modulePresentation} from '/module-identity.js';
 import {installModuleOutlines} from '/module-outlines.js';
 import {installLinkHighlights} from '/linked-hover.js';
 import {BUBBLE_SIZE} from '/layout-growth.js';
-import {installCameraGestures} from '/camera.js';
+import {hasZoomModifier,installCameraGestures} from '/camera.js';
 import {installZoomControls} from '/zoom-controls.js';
 import {worldPoint,frozenSource,frozenLabel} from '/visual-model.js';
 import {TaskWorkspace as Workspace} from '/task-workspace.js';
@@ -753,7 +753,7 @@ function mount(id,prepared){
   record.scrollTop=code.scrollTop;recordReading(record);save();
   if(moved)void extendSource(record,before);
  });
- code.addEventListener('wheel',event=>{if(event.deltaY)void extendSource(record,event.deltaY<0);},{passive:true});
+ code.addEventListener('wheel',event=>{if(event.deltaY&&!hasZoomModifier(event))void extendSource(record,event.deltaY<0);},{passive:true});
  let touchStart;
  code.addEventListener('touchstart',event=>{touchStart=event.touches.length===1?event.touches[0]:null;},{passive:true});
  code.addEventListener('touchmove',event=>{
@@ -1134,8 +1134,10 @@ canvas.addEventListener('pointerdown', event => {
  }
 });
 canvas.addEventListener('wheel', () => callMenu.hide(), { passive: true });
+const acceptsCanvasZoom = target => model && !target.closest('.calls-popover,#destination-stack,.map-navigation');
 installCameraGestures(canvas, {
- accepts: target => model && !target.closest('.code-pane,.reference-body,.calls-popover,#destination-stack,.map-navigation'),
+ accepts: target => acceptsCanvasZoom(target) && !target.closest('.code-pane,.reference-body'),
+ acceptsZoom: acceptsCanvasZoom,
  acceptsTouch: overWorkspaceBackground,
  cancelDrag: () => stopBackgroundDrag?.(),
  pan(dx, dy) { model.pan(dx, dy); },

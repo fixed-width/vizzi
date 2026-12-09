@@ -4,10 +4,10 @@ import {buildHost,browser,startHost,workspace,paint} from './support.mjs';
 
 if(!process.argv.includes('--no-build'))buildHost();
 const input=await workspace({files:{
- 'main.rs':'fn rust_entry() { helper(); }\n',
+ 'main.rs':'fn rust_entry() { helper();\n'+'    // Rust example line\n'.repeat(120)+'}\n',
  'alpha.rs':'fn helper() {}\n',
  'beta.rs':'fn helper() {}\n',
- 'reader.py':'def python_entry():\n    return 1\n',
+ 'reader.py':'def python_entry():\n'+'    # Python example line\n'.repeat(120)+'    return 1\n',
 }});
 let host,chrome;
 try {
@@ -69,10 +69,17 @@ try {
 
  await page.goto(host.url+'/explore');
  const canvas=page.locator('#workspace-canvas');
- const taskCamera=()=>page.locator('#workspace-world').evaluate(world=>{
+ const taskCamera=(target=page)=>target.locator('#workspace-world').evaluate(world=>{
   const transform=new DOMMatrixReadOnly(getComputedStyle(world).transform);
   return {x:transform.e,y:transform.f,scale:transform.a};
  });
+ const webkitPinch=(code,pointer)=>code.evaluate((element,pointer)=>{
+  return [['gesturestart',1],['gesturechange',1.1],['gestureend',1.1]].map(([type,scale])=>{
+   const event=new MouseEvent(type,{clientX:pointer.x,clientY:pointer.y,bubbles:true,cancelable:true});
+   Object.defineProperty(event,'scale',{value:scale});
+   return !element.dispatchEvent(event);
+  });
+ },pointer);
  await page.getByText('Keep the caller in view.').waitFor();
  assert.equal(await fit.isDisabled(),true);
  async function addBubble(name,target=page) {
@@ -177,6 +184,102 @@ try {
    assert.deepEqual(await widget.boundingBox(),position);
    await widget.getByRole('button',{name:'Zoom to fit',exact:true}).click();
    assert.ok((await bubble.boundingBox()).x<(await canvas.boundingBox()).width);
+  } finally {await explore.close();}
+ });
+
+ for(const name of ['rust_entry','python_entry'])await test(`Explore zooms over ${name} and preserves ordinary reading scroll`,async()=>{
+  const explore=await chrome.newPage({viewport:{width:900,height:700}});
+  try {
+   await explore.goto(host.url+'/explore');
+   const code=(await addBubble(name,explore)).locator('.code-pane');
+   const canvas=await explore.locator('#workspace-canvas').boundingBox();
+   const pane=await code.boundingBox();
+   const pointer={x:Math.round(pane.x+pane.width/2),y:Math.round(pane.y+40)};
+   const point={x:pointer.x-canvas.x,y:pointer.y-canvas.y};
+   const before=await taskCamera(explore);
+   await explore.mouse.move(pointer.x,pointer.y);
+   await explore.mouse.wheel(0,120);
+   await explore.waitForFunction(()=>document.querySelector('.code-pane').scrollTop>0);
+   assert.deepEqual(await taskCamera(explore),before);
+   const reading=await code.evaluate(element=>element.scrollTop);
+
+   await explore.keyboard.down('Control');
+   await explore.mouse.wheel(0,-100);
+   await explore.keyboard.up('Control');
+   await paint(explore);
+   const after=await taskCamera(explore);
+   assert.ok(after.scale>before.scale);
+   for(const axis of ['x','y'])assert.ok(Math.abs((point[axis]-after[axis])/after.scale-(point[axis]-before[axis])/before.scale)<.01);
+
+   const handled=await code.evaluate((element,pointer)=>!element.dispatchEvent(new WheelEvent('wheel',{
+    clientX:pointer.x,clientY:pointer.y,metaKey:true,deltaY:-80,bubbles:true,cancelable:true,
+   })),pointer);
+   assert.equal(handled,true,'Cmd+wheel should be consumed over code');
+   let current=await taskCamera(explore);
+   assert.ok(current.scale>after.scale);
+   await code.evaluate((element,pointer)=>element.dispatchEvent(new WheelEvent('wheel',{
+    clientX:pointer.x,clientY:pointer.y,ctrlKey:true,deltaY:-10,bubbles:true,cancelable:true,
+   })),pointer);
+   const pinch=await taskCamera(explore);
+   assert.ok(pinch.scale>current.scale);
+   assert.deepEqual(await webkitPinch(code,pointer),[true,true,true],'WebKit trackpad pinch should be consumed over code');
+   current=await taskCamera(explore);
+   assert.ok(Math.abs(current.scale/pinch.scale-1.1)<.001);
+   assert.equal(await code.evaluate(element=>element.scrollTop),reading);
+  } finally {await explore.close();}
+ });
+
+ await test('Explore leaves WebKit touchscreen pinches over code to the browser',async()=>{
+  const explore=await chrome.newPage({viewport:{width:900,height:700}});
+  try {
+   await explore.goto(host.url+'/explore');
+   const code=(await addBubble('python_entry',explore)).locator('.code-pane');
+   const pane=await code.boundingBox();
+   const pointer={x:Math.round(pane.x+pane.width/2),y:Math.round(pane.y+40)};
+   const cdp=await explore.context().newCDPSession(explore);
+   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+   const start=await taskCamera(explore);
+   const first={id:0,x:pointer.x-20,y:pointer.y};
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[first]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[first,{id:1,x:pointer.x+20,y:pointer.y}]});
+   assert.deepEqual(await webkitPinch(code,pointer),[false,false,false],'touchscreen gesture over code belongs to the browser');
+   assert.deepEqual(await webkitPinch(explore.locator('#workspace-canvas'),pointer),[false,false,false]);
+   assert.deepEqual(await taskCamera(explore),start);
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+   assert.deepEqual(await webkitPinch(code,pointer),[true,true,true],'trackpad pinch resumes after the touches are cancelled');
+   assert.ok((await taskCamera(explore)).scale>start.scale);
+  } finally {await explore.close();}
+ });
+
+ await test('Ctrl+wheel zoom at a section boundary does not request earlier source',async()=>{
+  const explore=await chrome.newPage({viewport:{width:900,height:700}});
+  try {
+   await explore.goto(host.url+'/explore');
+   const bubble=await addBubble('rust_entry',explore),code=bubble.locator('.code-pane');
+   await bubble.getByRole('button',{name:'Next section',exact:true}).click();
+   await code.locator('[data-line="97"]').waitFor();
+   assert.equal(await code.locator('.code-line').first().getAttribute('data-line'),'97');
+   assert.equal(await code.evaluate(element=>element.scrollTop),0);
+   const isEarlierWindow=request=>{
+    const url=new URL(request.url());
+    return url.pathname==='/api/window' && url.searchParams.get('line_start')==='1';
+   };
+   const earlier=[];
+   explore.on('request',request=>{if(isEarlierWindow(request))earlier.push(request);});
+   await code.hover();
+   const camera=await taskCamera(explore);
+   await explore.keyboard.down('Control');
+   await explore.mouse.wheel(0,-100);
+   await explore.keyboard.up('Control');
+   await paint(explore);
+   assert.ok((await taskCamera(explore)).scale>camera.scale);
+   assert.equal(earlier.length,0,'zooming at the top of the second section must leave source paging idle');
+
+   const requested=explore.waitForRequest(isEarlierWindow,{timeout:5000});
+   await explore.mouse.wheel(0,-100);
+   await requested;
+   await code.locator('[data-line="1"]').waitFor({state:'attached'});
+   assert.equal(earlier.length,1);
   } finally {await explore.close();}
  });
 }finally{await chrome?.close();await host?.close();await input.close();}
