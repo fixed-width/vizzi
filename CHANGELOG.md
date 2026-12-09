@@ -6,6 +6,11 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Added
+
+- Clear every bubble, result stack, group and call link from the current Explore task
+  with **Workspace → Clear task**, without creating or changing other saved tasks.
+
 ### Fixed
 
 - Keep call choices and zoom controls reachable after fitting in Explore, and keep

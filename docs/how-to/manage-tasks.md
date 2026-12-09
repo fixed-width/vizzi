@@ -49,6 +49,11 @@ Use **Workspace → Rename task** to name the current arrangement. **New task** 
 and opens an empty task. **Task shelf** switches tasks and offers Rename/Delete for saved
 entries. Open another task before deleting the current one.
 
+Use **Workspace → Clear task** to remove every bubble, caller/reference stack, group and
+call link from the current task at once. The task keeps its name, and other tasks on the
+shelf are unchanged. Clear still works when the discarded arrangement is too large to
+save; if the empty task cannot be written to browser storage, the arrangement stays open.
+
 Source bindings, groups, geometry, zoom and reading positions are saved locally. Reference
 stacks save their query and request fresh results when resumed. If storage fails, Vizzi
 keeps the working layout and shows an error; free storage or delete an unneeded saved

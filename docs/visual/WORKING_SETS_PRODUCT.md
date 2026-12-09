@@ -30,6 +30,10 @@ bindings, result queries, groups, layout, camera and reading positions. Switchin
 autosaves the current task first. Storage errors retain the working layout and show a
 dismissible error. Existing source-only browser layouts migrate on first use. Source
 capture expiry stays visible during resume. Referenced files are never guessed by name.
+Clearing the active task removes its complete working set while retaining its name and
+the other saved tasks. It does not serialize the discarded working set first, so an
+arrangement that exceeds persistence allowances can still be cleared. Failure to save
+the empty replacement retains the visible arrangement.
 
 The first implementation uses explicit group membership and a browser-local task shelf.
 It admits 12 tasks, four result stacks per task and eight task groups. The source working
