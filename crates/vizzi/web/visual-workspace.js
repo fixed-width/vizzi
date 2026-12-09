@@ -31,7 +31,7 @@ const definitionCapabilities=transport('/api/structure').then(c=>{
  definitionProvider=c.definition_provider===true;
  javaImportAvailable=c.java_project_import===true;
 }).catch(()=>{});
-let model,currentSnapshot,taskControls,board,editorName='editor',editorJavaArchives=false,busy=false,saveTimer,paletteTicket=0,jobs=Promise.resolve(),demoOpened=false,livePendingTimer;
+let model,currentSnapshot,taskControls,board,editorName='editor',editorJavaArchives=false,busy=false,saveTimer,paletteTicket=0,paletteTimer,jobs=Promise.resolve(),demoOpened=false,livePendingTimer;
 let revisionPicker,lineagePicker,crossFilePicker;
 const mounted=new Map();
 const returnPending=r=>r.liveReturn==='pending';
@@ -1047,6 +1047,7 @@ function receive(status){
  void editorCalls.resume();
 }
 function resetFragmentResults(){
+ clearTimeout(paletteTimer);paletteTimer=undefined;
  paletteTicket++;
  el('fragment-results').replaceChildren();
  el('fragment-search-status').textContent='';
@@ -1090,9 +1091,15 @@ async function findFragments(offset=0){
   const more=el('more-fragment-results');more.hidden=data.next===null;more.dataset.offset=String(data.next??0);
  }catch(e){if(ticket===paletteTicket)status.textContent=e.message;}
 }
+function scheduleFragmentSearch(){
+ resetFragmentResults();
+ const input=el('fragment-search').value,search=el('fragment-regex').checked?input:input.trim();
+ if(!search&&!el('fragment-path').value)return;
+ paletteTimer=setTimeout(()=>void findFragments(),160);
+}
 async function openMinitosis(){try{if(!model||model.stale)throw new Error('Wait for current source.');const data=await post('/api/structure',{snapshot:model.snapshot,query:{kind:'inventory',area:'minitosis/src/lib.rs',search:'process',offset:0}});const s=data.items.map(i=>i.symbol).find(s=>s.name==='process'&&s.kind==='function');if(!s)throw new Error('Minitosis example is not in this source workspace. Use Add bubble.');const id=model.openRoot(s,'minitosis/src');mount(id);focus([id]);save();}catch(e){fail(e);}}
 const openDialog=()=>{editorCalls.manual();el('fragment-dialog').showModal();el('fragment-search').focus();};el('add-fragment').onclick=openDialog;el('empty-add').onclick=openDialog;el('close-fragment-dialog').onclick=()=>el('fragment-dialog').close();el('fragment-form').onsubmit=e=>{e.preventDefault();void findFragments();};el('more-fragment-results').onclick=()=>void findFragments(Number(el('more-fragment-results').dataset.offset));
-el('fragment-form').addEventListener('input',resetFragmentResults);
+el('fragment-form').addEventListener('input',scheduleFragmentSearch);
 el('fragment-dialog').addEventListener('close',resetFragmentResults);
 const canvas = el('workspace-canvas');
 const zoomControls=installZoomControls(canvas,el('workspace-overview').parentElement,{

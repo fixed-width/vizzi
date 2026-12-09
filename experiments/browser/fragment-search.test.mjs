@@ -36,6 +36,10 @@ try{
   await page.waitForFunction(()=>document.querySelector('#fragment-search-status').textContent.includes('matching functions'));
   return response.json();
  };
+ const liveResult=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/structure'&&r.request().method()==='POST'&&r.request().postDataJSON().query.search==='process_sample');
+ await queryInput.fill('process_sample');
+ assert.equal((await liveResult).status(),200);
+ await page.locator('[data-add-symbol][data-name="process_sample"]').waitFor();
  await path.fill(scopedPath);
  const first=await search('omitted_start');
  assert.equal(first.coverage.indexed_files,1);
@@ -69,7 +73,11 @@ try{
  const global=await search('omitted_start');
  assert.equal(global.matching,0);
  assert.equal(global.coverage.omitted_files,2);
+ await queryInput.fill('');
+ const cppBrowse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/file-functions'&&r.request().method()==='POST'&&r.request().postDataJSON().path===cppPath&&r.request().postDataJSON().search==='');
  await path.fill(cppPath);
+ assert.equal((await cppBrowse).status(),200);
+ await page.locator('[data-add-symbol][data-name="another_omitted"]').waitFor();
  assert.equal((await search('another_omitted')).matching,1);
  const cppAbbreviation=await search('rf');
  assert.deepEqual(cppAbbreviation.items.map(item=>item.symbol.name),['Reader::read_file','before_read_file']);
@@ -109,5 +117,5 @@ try{
  await writeFile(join(input.root,scopedPath),scopedText.replace('omitted_finish();','let updated = 2; omitted_finish();'));
  await page.waitForFunction(()=>document.querySelector('[data-name="omitted_start"] .code-pane')?.textContent.includes('updated'));
  await page.waitForFunction(()=>document.querySelectorAll('#workspace-links path.link-stroke[data-state="current"]').length===2);
- console.log('fragment search: CamelHumps, regex, ranking, paging, scoped lookup, call navigation and live refresh');
+ console.log('fragment search: live Rust/C++ lookup, CamelHumps, regex, ranking, paging, calls and refresh');
 }finally{await chromium?.close();await host?.close();await input.close();}

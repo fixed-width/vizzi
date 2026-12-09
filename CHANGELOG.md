@@ -21,6 +21,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Search for functions in Explore's **Add bubble** chooser while the user types, without
+  requiring **Find functions**.
 - Zoom Explore around the pointer with trackpad pinch or Ctrl/Cmd + scroll over a bubble.
 - Share zoom controls and the Zoom to fit icon above the minimap in Browse and Explore.
   Fitted views reframe when resized, and both views use the same zoom limits.
