@@ -16,7 +16,7 @@
 <details id="source-matches" open hidden><summary>Matches <span id="match-count" role="status"></span></summary>
 <button id="retry-matches" type="button" hidden>Retry loading matches</button>
 <ul id="match-list" role="list" aria-label="Source matches" tabindex="0"></ul></details>
-<nav id="map-breadcrumbs" aria-label="Map location"></nav><nav id="map-pages" aria-label="Map pages" hidden><button id="map-page-previous" type="button">Previous page</button><span id="map-page-range" role="status"></span><button id="map-page-next" type="button">Next page</button></nav><div class="map-surface"><canvas id="map" tabindex="0" aria-label="Repository map. Use the directory controls and file list for keyboard navigation." aria-describedby="map-help"></canvas><div class="map-navigation"><canvas id="map-overview" class="map-minimap" tabindex="0" aria-label="Map overview navigator. Click or drag to jump; arrow keys move the viewport." hidden></canvas></div><div id="tooltip" hidden></div><div id="empty" hidden>No source files match this filter.</div></div>
+<div class="map-location"><nav id="map-breadcrumbs" aria-label="Map location"></nav><button id="reset-map" type="button" hidden>Reset map</button></div><nav id="map-pages" aria-label="Map pages" hidden><button id="map-page-previous" type="button">Previous page</button><span id="map-page-range" role="status"></span><button id="map-page-next" type="button">Next page</button></nav><div class="map-surface"><canvas id="map" tabindex="0" aria-label="Repository map. Use the Repository tree for keyboard navigation." aria-describedby="map-help"></canvas><div class="map-navigation"><canvas id="map-overview" class="map-minimap" tabindex="0" aria-label="Map overview navigator. Click or drag to jump; arrow keys move the viewport." hidden></canvas></div><div id="tooltip" hidden></div><div id="empty" hidden>No source files match this filter.</div></div>
 <div class="map-legend-controls" role="group" aria-label="Map filters and legend">
   <ul id="map-legend" role="list" aria-label="File type filters and map analysis status" hidden></ul>
   <button id="clear-filters" type="button" hidden>
@@ -28,12 +28,10 @@
   </button>
 </div>
 <div class="map-footer" id="map-help"><span>Drag background or Alt/Option + scroll to pan · scroll or pinch to zoom</span></div>
-<details id="map-directories" hidden>
-  <summary id="toggle-directories">Directories</summary>
-  <button id="reset-map" type="button">Reset map</button>
-  <div id="directory-tree" tabindex="0"></div>
-</details>
-<details><summary>Files</summary><nav id="file-list" aria-label="Files"></nav></details></section>
+<details id="repository">
+  <summary id="toggle-repository">Repository</summary>
+  <div id="repository-tree" role="tree" aria-label="Repository"></div>
+</details></section>
 <section class="inspector" aria-label="Captured source inspector">
   <div class="panel-heading">
     <div><h2 id="file-title">Choose a file</h2><p id="coverage"></p></div>

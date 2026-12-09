@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { buildHost, browser, workspace, startHost, openWorkspace, paint } from "./support.mjs";
+import { buildHost, browser, workspace, startHost, openWorkspace, paint, repositoryFile } from "./support.mjs";
 
 let chromium;
 before(() => { buildHost(); });
@@ -15,10 +15,8 @@ async function fixture() {
   const page = session.page;
   async function file(path) {
     await page.locator("#filter").fill(path);
-    await page.waitForFunction(path => document.querySelector("#counts").textContent.startsWith("1 of ") && document.querySelector("#filter").value === path, path);
-    const filesSummary = page.locator("summary").filter({ hasText: /^Files$/ });
-    if (!await filesSummary.evaluate(node => node.parentElement.open)) await filesSummary.click();
-    await page.locator("#file-list").getByRole("button", { name: path, exact: true }).click();
+    await page.locator("#match-list .match-slot button").filter({hasText:path}).first().waitFor();
+    await (await repositoryFile(page, path)).click();
     await page.waitForFunction(path => document.querySelector("#file-title").textContent === path, path);
   }
   async function anchor() {

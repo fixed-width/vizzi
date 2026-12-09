@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {buildHost, browser, paint, startHost, workspace} from './support.mjs';
+import {buildHost, browser, paint, startHost, workspace, openRepository} from './support.mjs';
 
 if (!process.argv.includes('--no-build')) buildHost();
 const files = {
@@ -45,8 +45,8 @@ try {
   page.setDefaultTimeout(10000);
   await page.goto(host.url);
   await page.locator('#file-title').getByText('engine/input.rs', {exact:true}).waitFor();
-  await page.getByText('Directories', {exact:true}).click();
-  await page.getByRole('button', {name:'Focus directory engine',exact:true}).click();
+  await openRepository(page);
+  await page.getByRole('button', {name:'Show engine on map',exact:true}).click();
   const search = page.getByRole('searchbox', {name:'Search',exact:true});
   const matches = page.getByRole('list', {name:'Source matches'});
   await search.fill('read_file');
@@ -486,14 +486,14 @@ try {
   }));
 
   await test('clearing a search revisited with Back restores the directory it started in', () => withSearch(async (page, search, matches) => {
-    await page.getByText('Directories', {exact:true}).click();
-    await page.getByRole('button', {name:'Focus directory engine',exact:true}).click();
+    await openRepository(page);
+    await page.getByRole('button', {name:'Show engine on map',exact:true}).click();
     await search.fill('read_file');
     await matches.getByRole('button', {name:/tools\/run\.py:1/}).click();
     await page.locator('#file-title').getByText('tools/run.py', {exact:true}).waitFor();
     await search.fill('');
     await page.locator('#source-matches').waitFor({state:'hidden'});
-    await page.getByRole('button', {name:'Focus directory tools',exact:true}).click();
+    await page.getByRole('button', {name:'Show tools on map',exact:true}).click();
     await page.getByRole('button', {name:'Back',exact:true}).click();
     await matches.getByText('reader::read_file', {exact:true}).waitFor();
     await search.fill('');

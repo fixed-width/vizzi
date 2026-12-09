@@ -14,7 +14,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::{Arc, OnceLock};
-use vizzi_core::query::{MatchPage, SourceView, View, ViewQuery};
+use vizzi_core::query::{MatchPage, RepositoryPage, RepositoryQuery, SourceView, View, ViewQuery};
 use vizzi_core::{
     model::SnapshotId,
     projection::{Window, WindowQuery},
@@ -105,6 +105,7 @@ pub fn router(application: Arc<Application>) -> Router {
     Router::new()
         .route("/api/status", get(status)).route("/api/view", get(view)).route("/api/source", get(source))
         .route("/api/matches", get(matches))
+        .route("/api/repository", get(repository))
         .route("/api/events", get(events)).route("/api/window",get(window))
         .route("/api/inspection", get(inspection))
         .route("/", get(source_browser))
@@ -287,7 +288,7 @@ async fn view(
 }
 
 #[derive(Deserialize)]
-struct MatchPin {
+struct SnapshotPin {
     snapshot: String,
 }
 
@@ -298,9 +299,23 @@ struct PinnedMatches {
     matches: MatchPage,
 }
 
+async fn repository(
+    State(app): State<Arc<Application>>,
+    Query(pin): Query<SnapshotPin>,
+    Query(query): Query<RepositoryQuery>,
+) -> Result<Json<RepositoryPage>, ApiError> {
+    let snapshot = app.pinned(&pin.snapshot).ok_or((
+        StatusCode::CONFLICT,
+        "Snapshot expired or unknown; resynchronise updates".into(),
+    ))?;
+    Ok(Json(
+        source_work(move || Ok(snapshot.repository_page(&query))).await?,
+    ))
+}
+
 async fn matches(
     State(app): State<Arc<Application>>,
-    Query(pin): Query<MatchPin>,
+    Query(pin): Query<SnapshotPin>,
     Query(query): Query<ViewQuery>,
 ) -> Result<Json<PinnedMatches>, ApiError> {
     let snapshot = app.pinned(&pin.snapshot).ok_or((

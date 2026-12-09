@@ -33,7 +33,8 @@ map and the Matches list show the same search at file and declaration granularit
    qualified name, path and line.
 4. Selecting a tile opens its file; selecting a row reveals its exact captured file
    or declaration with the file selected on the map. Both actions enter the reading
-   trail for a new location and keep the results available. If the selected tile is
+   trail for a new location and keep the results available. Selecting a match row
+   also reveals its file in the Repository tree. If the selected tile is
    below the map's visible depth, the map focuses its containing directory. A result
    superseded by a source publication cannot open a different declaration.
 5. Saved locations opens directly at `/investigate` and `/investigate#saved`. Its empty

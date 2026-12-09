@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {buildHost,browser,startHost,workspace,paint} from './support.mjs';
+import {buildHost,browser,startHost,workspace,paint,openRepository,repositoryFile} from './support.mjs';
 
 if(!process.argv.includes('--no-build'))buildHost();
 const overflowName=index=>`overflow_match_${String(index).padStart(3,'0')}`;
@@ -43,8 +43,8 @@ try {
  }
  await checkHeader('Browse');
  await page.locator('#status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
- await page.getByText('Directories',{exact:true}).click();
- await page.getByRole('button',{name:'Focus directory src',exact:true}).click();
+ await openRepository(page);
+ await page.getByRole('button',{name:'Show src on map',exact:true}).click();
  const search=page.getByRole('searchbox',{name:'Search',exact:true}), matches=page.getByRole('list',{name:'Source matches'});
  const matchCase=page.getByRole('checkbox',{name:'Match case',exact:true});
  const scope=page.getByRole('checkbox',{name:/In this directory/});
@@ -154,11 +154,8 @@ try {
  }
 
  await test('clearing a restored search keeps the browsing map revealed before search',()=>withSource(async (page,selectView,ready)=>{
-  await page.getByText('Directories',{exact:true}).click();
-  await page.getByRole('button',{name:'Collapse directory src',exact:true}).click();
-  await page.locator('summary').filter({hasText:/^Files$/}).click();
-  await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/reader.rs',exact:true}).click();
-  await page.getByRole('button',{name:'Collapse directory src',exact:true}).waitFor();
+  await (await repositoryFile(page,'src/reader.rs')).click();
+  await page.waitForFunction(()=>document.querySelector('#file-title').textContent==='src/reader.rs');
   const search=page.getByRole('searchbox',{name:'Search',exact:true});
   await search.fill('retained_match');
   await page.getByRole('list',{name:'Source matches'}).getByText('retained_match_00',{exact:true}).waitFor();

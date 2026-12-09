@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
-import {browser,buildHost,paint,startHost,workspace} from './support.mjs';
+import {browser,buildHost,paint,startHost,workspace,repositoryFile} from './support.mjs';
 
 if(!process.argv.includes('--no-build'))buildHost();
 const wrappedLine='    combine("🙂 one, two, three", first_argument, second_argument, third_argument, finish_wrap());';
@@ -43,8 +43,7 @@ try{
 
  async function browseCode(file='lib.rs'){
   await header.getByRole('link',{name:'Browse',exact:true}).click();
-  await page.locator('summary').filter({hasText:/^Files$/}).click();
-  await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:file,exact:true}).click();
+  await (await repositoryFile(page,file)).click();
   await page.waitForFunction(file=>document.querySelector('#navigation').getAttribute('aria-busy')==='false'&&document.querySelector('#file-title').textContent===file,file);
   await page.locator('#source .source-text').first().waitFor();
  }
@@ -151,7 +150,7 @@ try{
  assert.match(await tail.evaluate(node=>node.closest('.source-text').textContent),/^….*🙂\*\/ tail\(\); }$/s);
 
  const inspection=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inspection');
- await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'wrap.rs',exact:true}).click();
+ await (await repositoryFile(page,'wrap.rs')).click();
  assert.ok((await (await inspection).json()).window.lines[1].reflow.points.length>0);
  await source.evaluate(node=>node.style.width='350px');
  const wrapRow=source.locator('[data-line="2"]');
@@ -188,7 +187,7 @@ try{
  const topLine=()=>source.evaluate(node=>[...node.querySelectorAll('.code-line')].find(row=>row.offsetTop+row.offsetHeight>node.scrollTop)?.dataset.line);
  assert.equal(await topLine(),'194');
  assert.ok(await source.locator('.code-line').count()<=96);
- await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'lib.rs',exact:true}).click();
+ await (await repositoryFile(page,'lib.rs')).click();
  await source.getByText('retained',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Back',exact:true}).click();
  await distant.locator('.reflow-segment').nth(1).waitFor();

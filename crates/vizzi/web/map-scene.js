@@ -68,6 +68,9 @@ export function createMapModel(initialFiles,preferences={},initialPage=null) {
     const ranks=new Map((order.get(node.path) ?? []).map((p,i)=>[p,i]));
     const result=[...node.children].sort((a,b)=>(ranks.get(a.path) ?? Infinity)-(ranks.get(b.path) ?? Infinity) || alphabetic(a.path,b.path));ordered.set(node.path,result);return result;
   }
+  function resolveDirectory(path) {
+    return nodes.has(path) ? path : [...nodes.keys()].find(node=>within(node,path));
+  }
   function project() {
     if(cached)return cached;
     const focus=nodes.get(focusPath),groups=[],tiles=[],tree=[],breadcrumbs=[];
@@ -124,7 +127,14 @@ export function createMapModel(initialFiles,preferences={},initialPage=null) {
     },
     toggle(path){if(page || !nodes.has(path))return false;if(collapsed.has(path))collapsed.delete(path);else collapsed.add(path);invalidate();return true;},
     move(path,before){const node=nodes.get(path),target=before===null?null:nodes.get(before);if(page || !node || node.path===ROOT || (before!==null && (!target || target.parent!==node.parent)) || path===before)return false;const siblings=children(nodes.get(node.parent)).map(n=>n.path).filter(p=>p!==path);const index=before===null?siblings.length:siblings.indexOf(before);siblings.splice(index,0,path);order.set(node.parent,siblings);invalidate();return true;},
-    focus(path){if(page || !nodes.has(path))return false;if(path!==focusPath || collapsed.has(path)){focusPath=path;collapsed.delete(path);invalidate();}return true;},
+    resolveDirectory,
+    focus(path,{includeCompressed=false}={}){
+      if(page)return false;
+      const target=includeCompressed?resolveDirectory(path):path;
+      if(!nodes.has(target))return false;
+      if(target!==focusPath || collapsed.has(target)){focusPath=target;collapsed.delete(target);invalidate();}
+      return true;
+    },
     reveal(id,{focusDeep=false}={}){
       if(page)return;
       const file=files.find(f=>f.id===id);
