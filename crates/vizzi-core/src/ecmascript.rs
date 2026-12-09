@@ -75,10 +75,15 @@ impl LanguageAdapter for Dialect {
         use tree_sitter_javascript::{HIGHLIGHT_QUERY, JSX_HIGHLIGHT_QUERY};
         use tree_sitter_typescript::HIGHLIGHTS_QUERY;
 
+        const JSX_HIGHLIGHTS: &str = "
+            [(jsx_text) (html_character_reference)] @string
+            (jsx_opening_element name: (_) @type)
+            (jsx_closing_element name: (_) @type)
+            (jsx_self_closing_element name: (_) @type)";
         let (grammar, highlights) = match self {
             Self::JavaScript => (
                 tree_sitter_javascript::LANGUAGE,
-                [HIGHLIGHT_QUERY, JSX_HIGHLIGHT_QUERY].join("\n"),
+                [HIGHLIGHT_QUERY, JSX_HIGHLIGHT_QUERY, JSX_HIGHLIGHTS].join("\n"),
             ),
             Self::TypeScript => (
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
@@ -86,7 +91,13 @@ impl LanguageAdapter for Dialect {
             ),
             Self::Tsx => (
                 tree_sitter_typescript::LANGUAGE_TSX,
-                [HIGHLIGHTS_QUERY, HIGHLIGHT_QUERY, JSX_HIGHLIGHT_QUERY].join("\n"),
+                [
+                    HIGHLIGHTS_QUERY,
+                    HIGHLIGHT_QUERY,
+                    JSX_HIGHLIGHT_QUERY,
+                    JSX_HIGHLIGHTS,
+                ]
+                .join("\n"),
             ),
         };
         Ok(Box::new(

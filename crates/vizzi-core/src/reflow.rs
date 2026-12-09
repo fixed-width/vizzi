@@ -24,6 +24,51 @@ pub struct Hints {
     /// Unique ordered break positions, admitted atomically for this line.
     pub points: Vec<Point>,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum Syntax {
+    PythonOrRuby,
+    RustOrC,
+    Java,
+    CSharp,
+    EcmaScript,
+    Config,
+}
+
+impl Syntax {
+    pub(crate) fn for_language(language: &str) -> Option<Self> {
+        Some(match language {
+            "python" | "ruby" => Self::PythonOrRuby,
+            "rust" | "c" | "cpp" => Self::RustOrC,
+            "java" => Self::Java,
+            "csharp" => Self::CSharp,
+            "javascript" | "typescript" | "tsx" => Self::EcmaScript,
+            _ => return None,
+        })
+    }
+
+    fn operator(self, rest: &str) -> Option<&'static str> {
+        let additional: &[_] = match self {
+            Self::Java => &[">>>=", ">>>"],
+            Self::CSharp => &[">>>=", ">>>", "??=", "??", "?."],
+            Self::EcmaScript => &[
+                ">>>=", ">>>", "===", "!==", "&&=", "||=", "??=", "??", "?.", "</", "/>",
+            ],
+            _ => &[],
+        };
+        additional
+            .iter()
+            .copied()
+            .chain([
+                "<<=", ">>=", "**=", "//=", "->*", "<=>", "...", "..=", "&&", "||", "==", "!=",
+                "<=", ">=", "=>", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "//",
+                ":=", "<<", ">>", "++", "--", ".*", "..", ".", "=", "+", "-", "*", "/", "%", "<",
+                ">", "&", "|", "^", "!", "~",
+            ])
+            .find(|op| rest.starts_with(op))
+    }
+}
+
 fn space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
 }
@@ -53,19 +98,56 @@ fn point(
         });
     }
 }
-/// Requires complete, non-overlapping parser-derived styles for these UTF-8 bytes.
-/// Unknown languages and exceeded allowances return no hints, rather than partial ones.
+
+pub(crate) fn whitespace_hints(
+    text: &str,
+    protected: &[StyledSpan],
+    allowance: usize,
+) -> Option<Hints> {
+    let bytes = text.as_bytes();
+    let leading = after_space(bytes, 0);
+    let mut at = leading;
+    let mut protected = protected.iter().peekable();
+    let mut points = Vec::new();
+    let limit = allowance.min(LINE_POINTS);
+    while at < bytes.len() {
+        if let Some(span) = protected.peek() {
+            if span.end <= at {
+                protected.next();
+                continue;
+            }
+            if span.start <= at {
+                at = span.end;
+                continue;
+            }
+        }
+        if space(bytes[at]) {
+            let offset = after_space(bytes, at);
+            if offset < bytes.len() && protected.peek().is_none_or(|span| offset <= span.start) {
+                if points.len() == limit {
+                    return None;
+                }
+                points.push(Point {
+                    offset,
+                    anchor: None,
+                    priority: 8,
+                });
+            }
+            at = offset;
+        } else {
+            at += 1;
+        }
+    }
+    (!points.is_empty()).then_some(Hints { leading, points })
+}
+
+/// Uses complete, non-overlapping parser-derived styles to protect tokens.
 pub(crate) fn hints(
-    language: &str,
+    syntax: Syntax,
     text: &str,
     styles: &[StyledSpan],
     allowance: usize,
 ) -> Option<Hints> {
-    let python = match language {
-        "python" | "ruby" => true,
-        "rust" | "c" | "cpp" => false,
-        _ => return None,
-    };
     let bytes = text.as_bytes();
     let leading = after_space(bytes, 0);
     let mut at = leading;
@@ -77,7 +159,9 @@ pub(crate) fn hints(
             style += 1;
         }
         if let Some(span) = styles.get(style).filter(|s| s.start <= at) {
-            if !matches!(span.kind, Style::Keyword | Style::Comment) {
+            if !matches!(span.kind, Style::Keyword | Style::Comment)
+                || matches!((span.kind, syntax), (Style::Keyword, Syntax::Java))
+            {
                 at = span.end;
                 continue;
             }
@@ -104,7 +188,7 @@ pub(crate) fn hints(
             while at < bytes.len() && word(bytes[at]) {
                 at += 1;
             }
-            if python && matches!(&text[start..at], "and" | "or") {
+            if matches!(syntax, Syntax::PythonOrRuby) && matches!(&text[start..at], "and" | "or") {
                 point(&mut points, bytes, leading, start, anchor, 1);
             }
             continue;
@@ -142,17 +226,12 @@ pub(crate) fn hints(
             b':' if bytes.get(at + 1) == Some(&b':') => {
                 at += 2;
             }
+            b':' if matches!(syntax, Syntax::Config) => {
+                point(&mut points, bytes, leading, at + 1, anchor, 2);
+                at += 1;
+            }
             _ => {
-                let rest = &text[at..];
-                if let Some(op) = [
-                    "<<=", ">>=", "**=", "//=", "->*", "<=>", "...", "..=", "&&", "||", "==", "!=",
-                    "<=", ">=", "=>", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**",
-                    "//", ":=", "<<", ">>", "++", "--", ".*", "..", ".", "=", "+", "-", "*", "/",
-                    "%", "<", ">", "&", "|", "^", "!", "~",
-                ]
-                .into_iter()
-                .find(|op| !op.is_empty() && rest.starts_with(op))
-                {
+                if let Some(op) = syntax.operator(&text[at..]) {
                     point(
                         &mut points,
                         bytes,

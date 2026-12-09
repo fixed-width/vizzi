@@ -7,7 +7,7 @@ use crate::{
 };
 use jsonc_parser::{Scanner, ScannerOptions, errors::ParseErrorKind, tokens::Token};
 use pulldown_cmark::{Event as MarkdownEvent, Options, Parser, Tag};
-use std::sync::OnceLock;
+use std::{ops::Range, sync::OnceLock};
 use toml_parser::{
     Source,
     decoder::ScalarKind,
@@ -20,7 +20,19 @@ const MAX_TOML_DEPTH: u32 = 80;
 #[derive(Debug)]
 pub(crate) struct DocumentColoring {
     format: DocumentFormat,
-    index: OnceLock<Coloring>,
+    index: OnceLock<DocumentStyles>,
+}
+
+#[derive(Debug)]
+pub(crate) struct DocumentStyles {
+    pub coloring: Coloring,
+    pub reflow: Option<DocumentReflow>,
+}
+
+#[derive(Debug)]
+pub(crate) enum DocumentReflow {
+    Config,
+    Markdown(Coloring),
 }
 
 impl DocumentColoring {
@@ -43,7 +55,7 @@ impl DocumentColoring {
         })
     }
 
-    pub(crate) fn index(&self, source: &CapturedSource) -> Option<&Coloring> {
+    pub(crate) fn index(&self, source: &CapturedSource) -> Option<&DocumentStyles> {
         if let Some(index) = self.index.get() {
             return Some(index);
         }
@@ -52,23 +64,27 @@ impl DocumentColoring {
         }
         match source.read_text(MAX_COLORING_INPUT) {
             Ok(Some(text)) => Some(self.index.get_or_init(|| match self.format {
-                DocumentFormat::Toml => toml_coloring(&text),
-                DocumentFormat::Markdown => markdown_coloring(&text),
-                DocumentFormat::Json => json_coloring(&text),
+                DocumentFormat::Toml => toml_styles(&text),
+                DocumentFormat::Markdown => markdown_styles(&text),
+                DocumentFormat::Json => json_styles(&text),
             })),
-            Err(SourceReadError::Capacity) => Some(self.index.get_or_init(Coloring::limited)),
+            Err(SourceReadError::Capacity) => Some(self.index.get_or_init(|| DocumentStyles {
+                coloring: Coloring::limited(),
+                reflow: None,
+            })),
             _ => None,
         }
     }
 }
 
-fn toml_coloring(text: &str) -> Coloring {
+fn toml_styles(text: &str) -> DocumentStyles {
     let source = Source::new(text);
     let tokens = source.lex().into_vec();
     let mut spans = Vec::new();
     let mut in_table_header = false;
     let mut depth = 0;
     let mut depth_exhausted = false;
+    let mut scalar_error = None;
     let mut receive = |event: Event| {
         use EventKind::*;
         let style = match event.kind() {
@@ -96,7 +112,7 @@ fn toml_coloring(text: &str) -> Coloring {
             Scalar if event.encoding().is_some() => Style::String,
             Scalar => {
                 let Some(raw) = source.get(event) else { return };
-                match raw.decode_scalar(&mut (), &mut ()) {
+                match raw.decode_scalar(&mut (), &mut scalar_error) {
                     ScalarKind::Boolean(_) | ScalarKind::DateTime => Style::Constant,
                     ScalarKind::Float | ScalarKind::Integer(_) => Style::Number,
                     ScalarKind::String => return,
@@ -112,58 +128,128 @@ fn toml_coloring(text: &str) -> Coloring {
         spans.push((span.start()..span.end(), style));
     };
     let mut guard = RecursionGuard::new(&mut receive, MAX_TOML_DEPTH);
-    parse_document(&tokens, &mut guard, &mut ());
-    if depth_exhausted {
+    let mut parse_error = None;
+    parse_document(&tokens, &mut guard, &mut parse_error);
+    let coloring = if depth_exhausted {
         Coloring::limited()
     } else {
         Coloring::from_spans(spans, INDEX_BYTES)
+    };
+    DocumentStyles {
+        coloring,
+        reflow: (parse_error.is_none() && scalar_error.is_none()).then_some(DocumentReflow::Config),
     }
 }
 
-fn markdown_coloring(text: &str) -> Coloring {
+fn markdown_styles(text: &str) -> DocumentStyles {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    let spans = Parser::new_ext(text, options)
-        .into_offset_iter()
-        .filter_map(|(event, mut range)| {
-            let style = match event {
-                MarkdownEvent::Start(Tag::Heading { .. }) | MarkdownEvent::Rule => Style::Keyword,
-                MarkdownEvent::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
-                | MarkdownEvent::TaskListMarker(_) => Style::Attribute,
-                MarkdownEvent::Start(Tag::Link { .. } | Tag::Image { .. }) => Style::Function,
-                MarkdownEvent::Start(Tag::CodeBlock(_)) | MarkdownEvent::Code(_) => Style::String,
-                MarkdownEvent::Start(Tag::HtmlBlock) | MarkdownEvent::InlineHtml(_) => {
-                    let body = text.get(range.clone())?.strip_prefix("<!--")?;
-                    if let Some(end) = body.find("-->") {
-                        range.end = range.start + "<!--".len() + end + "-->".len();
-                    }
-                    Style::Comment
+    let parser = Parser::new_ext(text, options);
+    let mut ranges = Vec::<Range<usize>>::new();
+    let mut protection_limited = false;
+    let mut protect = |range| {
+        if ranges.len() < INDEX_BYTES / size_of::<Range<usize>>() {
+            ranges.push(range);
+        } else {
+            protection_limited = true;
+        }
+    };
+    for (_, definition) in parser.reference_definitions().iter() {
+        protect(definition.span.clone());
+    }
+    let spans = parser.into_offset_iter().filter_map(|(event, mut range)| {
+        use MarkdownEvent::*;
+        let style = match event {
+            Start(Tag::Heading { .. }) | Rule => Style::Keyword,
+            Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) | TaskListMarker(_) => {
+                Style::Attribute
+            }
+            Start(Tag::Link { .. } | Tag::Image { .. }) => {
+                protect(range.clone());
+                Style::Function
+            }
+            Start(Tag::CodeBlock(_)) => {
+                protect(physical_rows(text, &range));
+                Style::String
+            }
+            Code(_) => {
+                protect(range.clone());
+                Style::String
+            }
+            Start(Tag::Table(_)) => {
+                protect(physical_rows(text, &range));
+                return None;
+            }
+            Html(_) => {
+                protect(range);
+                return None;
+            }
+            Start(Tag::HtmlBlock) | InlineHtml(_) => {
+                protect(range.clone());
+                let body = text.get(range.clone())?.strip_prefix("<!--")?;
+                if let Some(end) = body.find("-->") {
+                    range.end = range.start + "<!--".len() + end + "-->".len();
                 }
-                _ => return None,
-            };
-            Some((range, style))
+                Style::Comment
+            }
+            _ => return None,
+        };
+        Some((range, style))
+    });
+    let coloring = Coloring::from_spans(spans, INDEX_BYTES);
+    let reflow = (coloring.available() && !protection_limited).then(|| {
+        ranges.sort_unstable_by_key(|range| range.start);
+        ranges.dedup_by(|next, current| {
+            if next.start <= current.end {
+                current.end = current.end.max(next.end);
+                true
+            } else {
+                false
+            }
         });
-    Coloring::from_spans(spans, INDEX_BYTES)
+        let spans = ranges.into_iter().map(|range| (range, Style::String));
+        DocumentReflow::Markdown(Coloring::from_spans(spans, INDEX_BYTES))
+    });
+    DocumentStyles { coloring, reflow }
 }
 
-fn json_coloring(text: &str) -> Coloring {
+fn physical_rows(text: &str, range: &Range<usize>) -> Range<usize> {
+    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = if text[..range.end].ends_with('\n') {
+        range.end
+    } else {
+        text[range.end..]
+            .find('\n')
+            .map_or(text.len(), |i| range.end + i)
+    };
+    start..end
+}
+
+fn json_styles(text: &str) -> DocumentStyles {
     let content = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut offset = text.len() - content.len();
     let options = ScannerOptions::default();
     let mut scanner = Scanner::new(content, &options);
+    let mut complete = false;
+    let mut recovered = false;
     let tokens = std::iter::from_fn(|| match scanner.scan() {
         Ok(Some(token)) => {
             let range = offset + scanner.token_start()..offset + scanner.token_end();
             Some((range, token))
         }
+        Ok(None) => {
+            complete = true;
+            None
+        }
         Err(error) if matches!(error.kind(), ParseErrorKind::String(_)) => {
+            recovered = true;
             let start = offset + scanner.token_start();
             let end = start + json_string_len(&text[start..])?;
             scanner = Scanner::new(&text[end..], &options);
             offset = end;
             Some((start..end, Token::String(text[start + 1..end - 1].into())))
         }
-        _ => None,
+        Err(_) => None,
     });
     let spans = tokens.filter_map(|(range, token)| {
         let style = match token {
@@ -178,7 +264,11 @@ fn json_coloring(text: &str) -> Coloring {
         };
         Some((range, style))
     });
-    Coloring::from_spans(spans, INDEX_BYTES)
+    let coloring = Coloring::from_spans(spans, INDEX_BYTES);
+    DocumentStyles {
+        coloring,
+        reflow: (complete && !recovered).then_some(DocumentReflow::Config),
+    }
 }
 
 fn json_string_len(text: &str) -> Option<usize> {

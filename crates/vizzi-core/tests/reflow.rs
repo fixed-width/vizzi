@@ -1,10 +1,10 @@
 //! Display hints preserve source and keep language rules outside the renderer.
 use vizzi_core::{
-    analysis::LanguageAdapter,
+    analysis::{LanguageAdapter, Languages},
     c_family::{CAdapter, CppAdapter},
     coloring::Style,
     model::{Document, WorkspaceId},
-    policy::{Classification, Provenance},
+    policy::{Classification, PolicyConfig, Provenance, SourcePolicy},
     projection::WindowQuery,
     python::PythonAdapter,
     ruby::RubyAdapter,
@@ -32,6 +32,335 @@ fn query() -> WindowQuery {
         reflow: Some(true),
         ..Default::default()
     }
+}
+
+#[test]
+fn java_csharp_and_ecmascript_keep_literals_and_compound_operators_intact() {
+    let languages = Languages::builtin_adapters();
+    for (language, text, operator, literal) in [
+        (
+            "java",
+            "class App { int value = combine(first >>> 2, \"one two\", last); }",
+            ">>>",
+            "\"one two\"",
+        ),
+        (
+            "csharp",
+            "class App { void Run() { value ??= Combine(first, $\"one {two, 2}\", last); } }",
+            "??=",
+            "$\"one {two, 2}\"",
+        ),
+        (
+            "javascript",
+            "const value = combine(first === other, /one two/, last);",
+            "===",
+            "/one two/",
+        ),
+        (
+            "typescript",
+            "const value: Result = combine(first?.value, `one ${two + 3}`, last);",
+            "?.",
+            "`one ${two + 3}`",
+        ),
+        (
+            "tsx",
+            "const value = combine(first ?? other, <Tag>one + two</Tag>, last);",
+            "??",
+            "one + two",
+        ),
+        (
+            "javascript",
+            "const value = combine(first !== other, <Tag>one + two</Tag>, last);",
+            "!==",
+            "one + two",
+        ),
+    ] {
+        let adapter = languages
+            .iter()
+            .find(|a| a.context().language == language)
+            .unwrap();
+        let window = document(adapter.as_ref(), text)
+            .window(&query(), None)
+            .unwrap();
+        let hints = window.lines[0].reflow.as_ref().expect(language);
+        let last = text.find("last").unwrap();
+        assert!(
+            hints
+                .points
+                .iter()
+                .any(|point| point.offset == last && point.priority == 0),
+            "{language}"
+        );
+        for token in [operator, literal] {
+            let start = text.find(token).unwrap();
+            assert!(
+                hints
+                    .points
+                    .iter()
+                    .all(|point| point.offset <= start || point.offset >= start + token.len()),
+                "{language}: {token}"
+            );
+        }
+    }
+}
+
+#[test]
+fn jsx_and_tsx_protect_hyphenated_opening_closing_and_self_closing_names() {
+    let text = "const view = render(<my-component><small-item /></my-component>, other);";
+    let languages = Languages::builtin_adapters();
+    for language in ["javascript", "tsx"] {
+        let adapter = languages
+            .iter()
+            .find(|a| a.context().language == language)
+            .unwrap();
+        let view = document(adapter.as_ref(), text)
+            .window(&query(), None)
+            .unwrap();
+        let hints = view.lines[0].reflow.as_ref().unwrap();
+        for (start, name) in text
+            .match_indices("my-component")
+            .chain(text.match_indices("small-item"))
+        {
+            assert!(
+                hints
+                    .points
+                    .iter()
+                    .all(|point| point.offset <= start || point.offset >= start + name.len()),
+                "{language}: {name} at {start}"
+            );
+        }
+        assert!(
+            hints
+                .points
+                .iter()
+                .any(|point| point.offset == text.find("other").unwrap())
+        );
+    }
+}
+
+#[test]
+fn java_keeps_non_sealed_indivisible() {
+    let text = "public non-sealed class Example extends BaseClass {}";
+    let languages = Languages::builtin_adapters();
+    let java = languages
+        .iter()
+        .find(|a| a.context().language == "java")
+        .unwrap();
+    let view = document(java.as_ref(), text)
+        .window(&query(), None)
+        .unwrap();
+    let hints = view.lines[0].reflow.as_ref().unwrap();
+    let start = text.find("non-sealed").unwrap();
+    assert!(
+        hints
+            .points
+            .iter()
+            .all(|point| point.offset <= start || point.offset >= start + "non-sealed".len())
+    );
+    assert!(hints.points.iter().any(|point| point.offset == start));
+}
+
+fn source_only(path: &str, text: &str) -> Document {
+    let policy = SourcePolicy::new(PolicyConfig::default(), []).unwrap();
+    Document::capture(
+        WorkspaceId::derive(&[b"source only reflow"]),
+        path.into(),
+        text.as_bytes(),
+        vec![],
+        policy.classify(path).unwrap().unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn plain_text_wraps_between_words_and_keeps_source_bytes() {
+    let text = "\t🙂 one   two\tthree https://example.test/some-long-path  \r\n";
+    for path in ["README", "kernels.cu", "header.h"] {
+        let doc = source_only(path, text);
+        let window = doc.window(&query(), None).unwrap();
+        let line = &window.lines[0];
+        assert_eq!(window.coloring, "unavailable", "{path}");
+        assert_eq!(line.text, text.trim_end_matches("\r\n"));
+        assert_eq!(line.ending, Some("\r\n"));
+        let hints = line.reflow.as_ref().expect(path);
+        assert_eq!(hints.leading, 1);
+        let breaks: Vec<_> = hints
+            .points
+            .iter()
+            .map(|point| &line.text[point.offset..])
+            .collect();
+        assert_eq!(
+            breaks,
+            [
+                "one   two\tthree https://example.test/some-long-path  ",
+                "two\tthree https://example.test/some-long-path  ",
+                "three https://example.test/some-long-path  ",
+                "https://example.test/some-long-path  "
+            ]
+        );
+        let clipped = doc
+            .window(
+                &WindowQuery {
+                    column_line: Some(1),
+                    column: Some(5),
+                    ..query()
+                },
+                None,
+            )
+            .unwrap();
+        assert!(clipped.lines[0].left && clipped.lines[0].reflow.is_none());
+    }
+}
+
+#[test]
+fn plain_text_keeps_original_lines_when_break_allowances_are_exhausted() {
+    let accepted = format!("{}last\n", "word ".repeat(256));
+    let text = format!("word {accepted}{}short line", accepted.repeat(4));
+    let doc = source_only("README", &text);
+    let view = doc.window(&query(), None).unwrap();
+
+    assert!(view.lines[0].reflow.is_none());
+    for line in &view.lines[1..5] {
+        assert_eq!(line.reflow.as_ref().unwrap().points.len(), 256);
+    }
+    assert!(view.lines[5].reflow.is_none());
+    assert_eq!(view.lines[5].text, "short line");
+}
+
+#[test]
+fn markdown_wraps_prose_around_markup_and_preserves_tables_and_fences() {
+    let text = "# Heading with `inline code` and some prose\n\nA **strong phrase with `more code`** and [one link](<two words>) after the markup.\n\n| left cell | right cell |\n| --- | --- |\n| one two | three four |\n\n```rust\nlet value = do_not_split_this();\n```\n";
+    let view = source_only("README.md", text)
+        .window(&query(), None)
+        .unwrap();
+    let offsets = |index: usize| {
+        view.lines[index]
+            .reflow
+            .as_ref()
+            .unwrap()
+            .points
+            .iter()
+            .map(|point| point.offset)
+            .collect::<Vec<_>>()
+    };
+    for (index, phrase, protected) in [
+        (0, "some", "`inline code`"),
+        (2, "phrase", "`more code`"),
+        (2, "after", "[one link](<two words>)"),
+    ] {
+        let line = &view.lines[index].text;
+        assert!(offsets(index).contains(&line.find(phrase).unwrap()));
+        let start = line.find(protected).unwrap();
+        assert!(
+            offsets(index)
+                .into_iter()
+                .all(|offset| offset <= start || offset >= start + protected.len())
+        );
+    }
+    for index in [4, 5, 6, 8, 9, 10] {
+        assert!(
+            view.lines[index].reflow.is_none(),
+            "{}",
+            view.lines[index].text
+        );
+    }
+    let fenced_line = source_only("README.md", text)
+        .window(
+            &WindowQuery {
+                line_start: Some(10),
+                line_count: Some(1),
+                ..query()
+            },
+            None,
+        )
+        .unwrap();
+    assert!(fenced_line.lines[0].reflow.is_none());
+}
+
+#[test]
+fn json_and_toml_wrap_at_collection_boundaries_and_protect_strings() {
+    for (path, text) in [
+        ("package.json", "{\"key one\":[\"one, two\", 123, true]}"),
+        ("Cargo.toml", "key = [\"one, two\", 123, true]"),
+    ] {
+        let view = source_only(path, text).window(&query(), None).unwrap();
+        let hints = view.lines[0].reflow.as_ref().expect(path);
+        let number = text.find("123").unwrap();
+        assert!(
+            hints
+                .points
+                .iter()
+                .any(|point| point.offset == number && point.priority == 0),
+            "{path}"
+        );
+        for literal in ["\"key one\"", "\"one, two\""] {
+            if let Some(start) = text.find(literal) {
+                assert!(hints.points.iter().all(|point| point.offset <= start || point.offset >= start + literal.len()), "{path}: {literal}");
+            }
+        }
+    }
+}
+
+#[test]
+fn incomplete_config_tokenization_keeps_original_lines_even_with_coloring() {
+    for (path, text) in [
+        (
+            "settings.json",
+            "{\n  \"earlier\": true,\n  \"editing\": broken,\n  \"later\": \"one two, three\"\n}",
+        ),
+        (
+            "settings.json",
+            "{\n  \"earlier\": true,\n  \"editing\": \"unfinished\n  \"later\": \"one two, three\"\n}",
+        ),
+        (
+            "settings.toml",
+            "earlier = true\nediting = invalid \"one two, three\"\nlater = \"four five\"",
+        ),
+        (
+            "settings.toml",
+            "earlier = true\nediting = invalid\nlater = \"four five\"",
+        ),
+    ] {
+        let doc = source_only(path, text);
+        let view = doc.window(&query(), None).unwrap();
+        assert_eq!(view.coloring, "ready");
+        assert!(
+            !view.lines.iter().all(|line| line.styles.is_empty()),
+            "{text}"
+        );
+        assert!(
+            view.lines.iter().all(|line| line.reflow.is_none()),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn markdown_keeps_container_markers_with_tables_and_fences() {
+    let text = "> | Column One | Column Two |\r\n> | --- | --- |\r\n> | one two | three four |\r\n\r\n- ```rust\r\n  let value = example();\r\n  ```\r\n\r\nA prose line can still wrap.";
+    let doc = source_only("README.md", text);
+    let view = doc.window(&query(), None).unwrap();
+    for row in [1, 2, 3, 5, 6, 7] {
+        let line = &view.lines[row - 1];
+        assert!(line.reflow.is_none(), "{}", line.text);
+    }
+    assert!(view.lines[8].reflow.is_some());
+}
+
+#[test]
+fn markdown_protects_link_reference_definitions_and_continued_titles() {
+    let text = "Text with [a link][long link name] and ordinary prose.\n\n[long link name]: /url \"a long title\nthat continues onto another line\"\n[another]: /path \"another title\"\n\nA final line of prose.";
+    let doc = source_only("README.md", text);
+    let view = doc.window(&query(), None).unwrap();
+    assert!(view.lines[0].reflow.is_some());
+    for index in [2, 3, 4] {
+        assert!(
+            view.lines[index].reflow.is_none(),
+            "{}",
+            view.lines[index].text
+        );
+    }
+    assert!(view.lines[6].reflow.is_some());
 }
 #[test]
 fn rust_argument_breaks_align_with_the_opening_delimiter_without_reformatting() {

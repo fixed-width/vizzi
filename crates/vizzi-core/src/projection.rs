@@ -1,7 +1,9 @@
 //! Finite source/outline projections over an immutable captured document.
 
 use crate::coloring::StyledSpan;
+use crate::document_coloring::DocumentReflow;
 use crate::model::{Document, DocumentVersion, EntityId, FileId, SourceEncoding, SourceReadError};
+use crate::reflow::{self, Syntax};
 use serde::{Deserialize, Serialize};
 
 /// Limits count as well as unescaped UTF-8 text; JSON escaping has a finite multiplier.
@@ -224,9 +226,16 @@ impl Document {
         let allowance = SOURCE_BYTES / count.max(1);
         let mut lines = Vec::new();
         let colored = self.analyses().iter().find(|a| a.coloring.is_some());
+        let document_styles = if colored.is_none() {
+            self.document_coloring
+                .as_ref()
+                .and_then(|styles| styles.index(self.captured()))
+        } else {
+            None
+        };
         let coloring = colored
             .and_then(|a| a.coloring.as_ref())
-            .or_else(|| self.document_coloring.as_ref()?.index(self.captured()));
+            .or(document_styles.map(|styles| &styles.coloring));
         let mut coloring_status = coloring.map_or("unavailable", |c| {
             if c.available() { "ready" } else { "limited" }
         });
@@ -302,20 +311,42 @@ impl Document {
                 line.styles.clear();
             }
         }
-        if query.reflow == Some(true) && coloring_status == "ready" {
-            let mut allowance = crate::reflow::WINDOW_POINTS;
+        if query.reflow == Some(true) {
+            let document_reflow = document_styles.and_then(|styles| styles.reflow.as_ref());
+            let syntax = colored
+                .and_then(|analysis| Syntax::for_language(&analysis.context.language))
+                .or_else(|| {
+                    matches!(document_reflow, Some(DocumentReflow::Config))
+                        .then_some(Syntax::Config)
+                });
+            let plain = self.analyses().is_empty()
+                && self.document_coloring.is_none()
+                && self.classification().assigned_language().is_none();
+            let mut allowance = reflow::WINDOW_POINTS;
             for line in &mut lines {
-                if !line.left {
-                    line.reflow = colored.and_then(|a| {
-                        crate::reflow::hints(
-                            &a.context.language,
-                            &line.text,
-                            &line.styles,
-                            allowance,
-                        )
-                    });
-                    allowance -= line.reflow.as_ref().map_or(0, |h| h.points.len());
+                if line.left {
+                    continue;
                 }
+                line.reflow = if plain {
+                    reflow::whitespace_hints(&line.text, &[], allowance)
+                } else if coloring_status != "ready" {
+                    None
+                } else if let Some(syntax) = syntax {
+                    reflow::hints(syntax, &line.text, &line.styles, allowance)
+                } else if let Some(DocumentReflow::Markdown(literals)) = document_reflow {
+                    self.captured()
+                        .line_range(line.number)
+                        .and_then(|range| {
+                            literals.spans(
+                                range.start..range.start + line.text.len(),
+                                reflow::LINE_POINTS,
+                            )
+                        })
+                        .and_then(|spans| reflow::whitespace_hints(&line.text, &spans, allowance))
+                } else {
+                    None
+                };
+                allowance -= line.reflow.as_ref().map_or(0, |h| h.points.len());
             }
         }
         let cursor = query
