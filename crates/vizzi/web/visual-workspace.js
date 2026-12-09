@@ -1046,12 +1046,18 @@ function receive(status){
  live.changed(currentSnapshot,model.views.some(v=>v.mode==='live'&&(!v.symbol.tracking||!Object.hasOwn(v.symbol,'module'))),!model.stale&&model.snapshot===currentSnapshot&&model.views.every(v=>v.mode==='pinned'||v.snapshot===currentSnapshot&&v.state==='current'&&v.symbol.tracking&&Object.hasOwn(v.symbol,'module')));
  void editorCalls.resume();
 }
-function resetFragmentResults(){
+function invalidateFragmentSearch(){
  clearTimeout(paletteTimer);paletteTimer=undefined;
- paletteTicket++;
+ return ++paletteTicket;
+}
+function clearFragmentResults(){
  el('fragment-results').replaceChildren();
  el('fragment-search-status').textContent='';
- el('more-fragment-results').hidden=true;
+ const more=el('more-fragment-results');more.hidden=true;more.disabled=false;
+}
+function resetFragmentResults(){
+ invalidateFragmentSearch();
+ clearFragmentResults();
 }
 function openFunction(symbol,prepared){
  const path=symbol.source.path,id=model.openRoot(symbol,path.split('/').slice(0,-1).join('/')||path);
@@ -1063,10 +1069,10 @@ function revealBubble(id,prepared){
  mount(id,prepared);focus([id]);
 }
 async function findFragments(offset=0){
- resetFragmentResults();
- const ticket=paletteTicket,snapshot=model?.snapshot;
+ const ticket=invalidateFragmentSearch(),snapshot=model?.snapshot;
  const status=el('fragment-search-status'),path=el('fragment-path').value,regex=el('fragment-regex').checked;
  const input=el('fragment-search').value,search=regex?input:input.trim();
+ const more=el('more-fragment-results');more.disabled=true;
  try{
   if(!snapshot||model.stale)throw new Error('Wait for current source or start a new workspace.');
   const data=path
@@ -1077,24 +1083,34 @@ async function findFragments(offset=0){
   const coverage=data.coverage;
   const detail=path?(coverage.omitted_symbols||coverage.partial_files?' File search has partial coverage.':'')
    :(coverage.omitted_files||coverage.omitted_symbols?' Repository search is limited. Enter a source file path to search that file.':'');
-  status.textContent=`${data.matching} matching functions.${detail}`;
+  const rows=[];
   for(const {symbol} of data.items){
    if(symbol.kind!=='function')continue;
    const b=button([...symbol.parents,symbol.name].join('::'),null,()=>{
-    if(model.stale||model.snapshot!==snapshot){resetFragmentResults();status.textContent='Source changed. Search again.';return;}
+    if(model.stale||model.snapshot!==snapshot){
+     if(ticket===paletteTicket){clearFragmentResults();status.textContent='Source changed. Search again.';}
+     return;
+    }
     editorCalls.manual();
     openFunction(symbol);el('fragment-dialog').close();
    });
    b.dataset.addSymbol=symbol.id;b.dataset.name=symbol.name;
-   b.append(node('small',`${symbol.source.path}:${symbol.source.line}`));el('fragment-results').append(b);
+   b.append(node('small',`${symbol.source.path}:${symbol.source.line}`));rows.push(b);
   }
-  const more=el('more-fragment-results');more.hidden=data.next===null;more.dataset.offset=String(data.next??0);
- }catch(e){if(ticket===paletteTicket)status.textContent=e.message;}
+  const results=el('fragment-results');
+  results.replaceChildren(...rows);results.scrollTop=0;
+  status.textContent=`${data.matching} matching functions.${detail}`;
+  more.hidden=data.next===null;more.dataset.offset=String(data.next??0);more.disabled=false;
+ }catch(e){
+  if(ticket!==paletteTicket)return;
+  clearFragmentResults();status.textContent=e.message;
+ }
 }
 function scheduleFragmentSearch(){
- resetFragmentResults();
+ invalidateFragmentSearch();
  const input=el('fragment-search').value,search=el('fragment-regex').checked?input:input.trim();
- if(!search&&!el('fragment-path').value)return;
+ if(!search&&!el('fragment-path').value){clearFragmentResults();return;}
+ el('more-fragment-results').disabled=true;
  paletteTimer=setTimeout(()=>void findFragments(),160);
 }
 async function openMinitosis(){try{if(!model||model.stale)throw new Error('Wait for current source.');const data=await post('/api/structure',{snapshot:model.snapshot,query:{kind:'inventory',area:'minitosis/src/lib.rs',search:'process',offset:0}});const s=data.items.map(i=>i.symbol).find(s=>s.name==='process'&&s.kind==='function');if(!s)throw new Error('Minitosis example is not in this source workspace. Use Add bubble.');const id=model.openRoot(s,'minitosis/src');mount(id);focus([id]);save();}catch(e){fail(e);}}

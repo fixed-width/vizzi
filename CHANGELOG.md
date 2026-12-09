@@ -13,6 +13,7 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Keep Explore's **Add bubble** results visible while an updated search is pending.
 - Keep call choices and zoom controls reachable after fitting in Explore, and keep
   Browse tiles selectable when a compact map pane first opens.
 - Rank compact CamelHumps matches ahead of scattered matches in Source browser search
@@ -23,6 +24,7 @@ remains in Git and the project documentation.
 
 - Search for functions in Explore's **Add bubble** chooser while the user types, without
   requiring **Find functions**.
+- Use the × icon to close Explore's **Add bubble** chooser and remove its inline CamelHumps hint.
 - Zoom Explore around the pointer with trackpad pinch or Ctrl/Cmd + scroll over a bubble.
 - Share zoom controls and the Zoom to fit icon above the minimap in Browse and Explore.
   Fitted views reframe when resized, and both views use the same zoom limits.
