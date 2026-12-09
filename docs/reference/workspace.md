@@ -44,6 +44,7 @@ source fragments can still require scrolling or paging.
 | ↔ Fit width / ↕ Fit height | Grow or shrink to fit the loaded section |
 | Background drag or Alt/Option + scroll over the map | Pan the call workspace |
 | Vertical scroll or pinch over the map | Zoom toward the pointer |
+| Trackpad pinch or Ctrl/Cmd + scroll over a bubble | Zoom toward the pointer |
 | + / − above the minimap | Zoom around the canvas center |
 | Zoom to fit icon / Home on the focused canvas | Frame the current working set |
 | Overview box | Return to a bubble; hover for its name/location |

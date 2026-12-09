@@ -25,7 +25,8 @@ to change zoom. Select the framed rectangle icon, **Zoom to fit**, to show the w
 Press **Home** while the canvas has focus to do the same with the keyboard. Select a box in the
 bottom-right overview to return to that bubble. Hover over a box for its name and location.
 
-Scroll inside source panes or caller/reference stacks to read their contents.
+Scroll inside source panes or caller/reference stacks to read their contents. To zoom the
+canvas from there, pinch on a trackpad or hold **Ctrl** (**Cmd** on macOS) while scrolling.
 
 ## Group related views
 

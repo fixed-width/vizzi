@@ -95,8 +95,9 @@ still exceeds these bounds remains scrollable. Manual resizing and section pagin
   pointer. Two fingers on the map background zoom around their midpoint on a touchscreen.
   Background drag and Alt/Option + scroll pan. The scroll modifier uses both axes when
   the device supplies them. A purely horizontal scroll without the modifier leaves the
-  camera steady. Code and results panes handle their own scrolling. The overview
-  provides direct navigation. Opening a destination reveals it with its parent where
+  camera steady. Code and reference panes handle ordinary scrolling. In Explore,
+  trackpad pinch and Ctrl/Cmd + scroll over those panes zoom the canvas at the pointer.
+  The overview provides direct navigation. Opening a destination reveals it with its parent where
   viewport size allows. Both views place the same zoom control above the lower-right
   overview, with the framed rectangle icon for Zoom to fit, a zoom percentage, and
   zoom buttons that multiply or divide by 1.2 around the canvas center. Home runs
