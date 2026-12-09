@@ -8,6 +8,8 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Smart reflow covers Java, C#, JavaScript and TypeScript (including JSX and TSX),
+  Markdown, TOML, and JSON. Plain text wraps at spaces and tabs.
 - Clear every bubble, result stack, group and call link from the current Explore task
   with **Workspace → Clear task**, without creating or changing other saved tasks.
 - Show which call Explore is opening while it finds a definition and loads source

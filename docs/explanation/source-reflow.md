@@ -19,8 +19,12 @@ languages retain their own token boundaries while using the same display and nav
 ## Separate syntax policy from display width
 
 The Rust engine projects optional break hints from an already captured source line and
-its parser-derived styling. The native module handles language profiles, longest compound
-operators, delimiter anchors, comment words, and protected tokens. Broad style captures,
+its parser-derived styling. The native module handles compound operators, delimiter
+anchors, comment words, and protected tokens for built-in programming languages, JSON
+and TOML. Incomplete configuration tokenization retains the original lines and any
+available coloring. Markdown protects links and their reference definitions, inline code,
+and whole source rows containing code blocks or tables while wrapping prose at whitespace.
+Unparsed source uses spaces and tabs as break points. Broad programming-language style captures,
 including attributes and types, remain indivisible so hidden nested literals cannot be
 split. This is a conservative lexical layout policy; it does not claim to reproduce a
 language formatter's complete grammar or style rules.
@@ -66,9 +70,10 @@ A window still contains at most 96 physical lines and 32 KiB of captured text. T
 projection admits at most 256 break points per line and 1,024 per window, atomically per
 line. The browser limits planning to 4 KiB per line, 64 display segments and 4,096 distinct
 font measurements. Exceeding an allowance retains the original line rather than dropping
-text. Unknown language profiles, unavailable/limited styling, left-clipped source and
-unavailable font measurement likewise retain original lines. Long protected tokens may
-still need horizontal scrolling. The existing source-window omission markers remain.
+text. Analyzed files with unknown profiles or unavailable or limited styling retain
+original lines, as do left-clipped source and lines without font measurements. Long
+protected tokens may still need horizontal scrolling. The existing source-window
+omission markers remain.
 
 These limits bound active work; they are not frame-time qualification. Correctness and
 mutation checks use small fixtures; representative optimised-host/browser measurements

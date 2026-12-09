@@ -19,6 +19,12 @@ and corner marks show syntax recovery and deferred or unavailable analysis.
 Selecting a declaration reveals its lines; kind badges distinguish types, functions and
 other declarations. **Line N** is the declaration's starting line.
 
+**Settings → Code layout → Smart reflow** wraps long lines in the source pane.
+It uses syntax in supported programming and configuration languages, wraps Markdown
+prose around inline code and links, and wraps plain text at spaces and tabs.
+Markdown tables and code blocks retain their original layout. To restore the layout
+for every file, choose **Original lines**.
+
 Use **Landmarks** to open the current directory's README or project manifests. Open the
 **Entry points** picker to find files with launch conventions anywhere under the current
 directory. Start at the repository root to see every captured entry-point file.
