@@ -9,7 +9,8 @@ Start Vizzi [on your project](run-workspace.md), or use the guided
 ## Open a function
 
 Choose **Explore** in the header, then select **Add bubble**, enter a function
-or qualified name, and select **Find functions**.
+or qualified name, and wait for the matches. Results update after a short pause while
+you type; press Enter or select **Find functions** to search immediately.
 Choose the result using its name and source path. Qualified Rust names such as
 `Greeter::greet` are accepted; supported separator forms are in the
 [workspace reference](../reference/workspace.md).
@@ -19,8 +20,8 @@ Enable **Regex** to use a pattern such as `^read_.*file$`. Regex ignores case by
 default and can match function names, displayed qualified names, and source paths.
 
 If repository search is limited, enter a workspace-relative path such as `src/lib.rs`
-in **Source file path (optional)**. Select **Find functions** with the name field empty
-to browse functions in that file.
+in **Source file path (optional)**. Leave the name field empty to browse functions in
+that file.
 
 ## Open a call beside its caller
 

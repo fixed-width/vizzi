@@ -65,6 +65,8 @@ source fragments can still require scrolling or paging.
 
 Function lookup accepts names and supported qualified forms, including `Type::method`,
 `Type.method`, `Type#method`, `Type method` and `Type/method`. It ignores case.
+The chooser refreshes after a short pause while the name, file path or Regex option changes;
+submitting it searches immediately.
 An unqualified abbreviation such as `rf` matches word prefixes in `read_file` or
 `ReadFile`. Exact names and function-name prefixes rank first, followed by CamelHumps
 and other partial matches. **Regex** searches unqualified function names, displayed

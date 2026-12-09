@@ -23,7 +23,7 @@ You do not need to build the example or install rust-analyzer.
 
 ## 2. Open the caller
 
-Choose **Add bubble**. Enter `Greeter::greet`, select **Find functions**, and choose the
+Choose **Add bubble**. Enter `Greeter::greet`, wait for the matches, and choose the
 matching function. A source bubble opens showing `greet`, which calls `prepare_name`
 and `message`. Its source lines keep their original numbers.
 

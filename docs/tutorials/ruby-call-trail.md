@@ -23,7 +23,7 @@ Ruby files are included by default. Vizzi reads `greeting.rb`; it does not run t
 
 ## 2. Open the caller
 
-Choose **Add bubble**, enter `Greetings::Greeter#greet`, select **Find functions**, and
+Choose **Add bubble**, enter `Greetings::Greeter#greet`, wait for the matches, and
 choose the matching method. A source bubble opens showing `greet`, which calls
 `prepare_name` and then `message`.
 
