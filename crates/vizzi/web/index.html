@@ -13,13 +13,9 @@
 </div>
 <p id="search-error" role="status"></p>
 <section id="map-landmarks" aria-label="Landmarks" hidden><strong>Landmarks</strong><select id="entry-point-landmarks" aria-label="Entry points" hidden></select><div id="landmark-files"></div></section>
-<section id="map-directories" aria-labelledby="toggle-directories" hidden>
-  <div class="directory-heading">
-    <button id="toggle-directories" type="button" aria-controls="directory-tree" aria-expanded="true"><span aria-hidden="true"></span>Directories</button>
-    <button id="reset-map" type="button">Reset map</button>
-  </div>
-  <div id="directory-tree" tabindex="0"></div>
-</section>
+<details id="source-matches" open hidden><summary>Matches <span id="match-count" role="status"></span></summary>
+<button id="retry-matches" type="button" hidden>Retry loading matches</button>
+<ul id="match-list" role="list" aria-label="Source matches" tabindex="0"></ul></details>
 <nav id="map-breadcrumbs" aria-label="Map location"></nav><nav id="map-pages" aria-label="Map pages" hidden><button id="map-page-previous" type="button">Previous page</button><span id="map-page-range" role="status"></span><button id="map-page-next" type="button">Next page</button></nav><div class="map-surface"><canvas id="map" tabindex="0" aria-label="Repository map. Use the directory controls and file list for keyboard navigation." aria-describedby="map-help"></canvas><div class="map-navigation"><canvas id="map-overview" class="map-minimap" tabindex="0" aria-label="Map overview navigator. Click or drag to jump; arrow keys move the viewport." hidden></canvas></div><div id="tooltip" hidden></div><div id="empty" hidden>No source files match this filter.</div></div>
 <div class="map-legend-controls" role="group" aria-label="Map filters and legend">
   <ul id="map-legend" role="list" aria-label="File type filters and map analysis status" hidden></ul>
@@ -32,9 +28,11 @@
   </button>
 </div>
 <div class="map-footer" id="map-help"><span>Drag background or Alt/Option + scroll to pan · scroll or pinch to zoom</span></div>
-<details id="source-matches" open hidden><summary>Matches <span id="match-count" role="status"></span></summary>
-<button id="retry-matches" type="button" hidden>Retry loading matches</button>
-<ul id="match-list" role="list" aria-label="Source matches" tabindex="0"></ul></details>
+<details id="map-directories" hidden>
+  <summary id="toggle-directories">Directories</summary>
+  <button id="reset-map" type="button">Reset map</button>
+  <div id="directory-tree" tabindex="0"></div>
+</details>
 <details><summary>Files</summary><nav id="file-list" aria-label="Files"></nav></details></section>
 <section class="inspector" aria-label="Captured source inspector">
   <div class="panel-heading">

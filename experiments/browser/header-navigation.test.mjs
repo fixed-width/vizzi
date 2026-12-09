@@ -43,6 +43,7 @@ try {
  }
  await checkHeader('Browse');
  await page.locator('#status').getByText('Ready',{exact:true}).waitFor({timeout:5000});
+ await page.getByText('Directories',{exact:true}).click();
  await page.getByRole('button',{name:'Focus directory src',exact:true}).click();
  const search=page.getByRole('searchbox',{name:'Search',exact:true}), matches=page.getByRole('list',{name:'Source matches'});
  const matchCase=page.getByRole('checkbox',{name:'Match case',exact:true});
@@ -62,12 +63,19 @@ try {
  await page.getByRole('button',{name:'Zoom in',exact:true}).click();
  await paint(page);
  const originalSnapshot=await page.locator('#snapshot').getAttribute('title');
- const sourcePosition=()=>page.evaluate(()=>({
-  source:document.querySelector('#source').scrollTop,
-  outline:document.querySelector('#outline').scrollTop,
-  matches:document.querySelector('#match-list').scrollTop,
-  camera:window.vizziMetrics.lastFrame.camera,
- }));
+ const sourcePosition=()=>page.evaluate(()=>{
+  const map=document.querySelector('#map'),{camera}=window.vizziMetrics.lastFrame;
+  return {
+   source:document.querySelector('#source').scrollTop,
+   outline:document.querySelector('#outline').scrollTop,
+   matches:document.querySelector('#match-list').scrollTop,
+   camera:{
+    x:(map.clientWidth/2-camera.x)/camera.scale,
+    y:(map.clientHeight/2-camera.y)/camera.scale,
+    scale:camera.scale,
+   },
+  };
+ });
  const reading=await sourcePosition();
  assert.ok(reading.source>0 && reading.outline>0 && reading.matches>0);
  await page.getByRole('navigation',{name:'View modes',exact:true}).getByRole('link',{name:'Explore',exact:true}).click();
@@ -146,6 +154,7 @@ try {
  }
 
  await test('clearing a restored search keeps the browsing map revealed before search',()=>withSource(async (page,selectView,ready)=>{
+  await page.getByText('Directories',{exact:true}).click();
   await page.getByRole('button',{name:'Collapse directory src',exact:true}).click();
   await page.locator('summary').filter({hasText:/^Files$/}).click();
   await page.getByRole('navigation',{name:'Files',exact:true}).getByRole('button',{name:'src/reader.rs',exact:true}).click();

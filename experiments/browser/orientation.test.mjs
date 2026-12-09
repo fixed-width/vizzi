@@ -52,6 +52,7 @@ try{
  const srcCollapsed=()=>page.getByRole('button',{name:'Expand directory src',exact:true}).count();
  const focus=()=>page.evaluate(()=>vizziMetrics.scene.focus);
  const tiles=()=>page.evaluate(()=>vizziMetrics.scene.files.map(file=>file.path).sort());
+ await page.getByText('Directories',{exact:true}).click();
  await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
  await clickHeader('src (3)','arrow');
  assert.equal(await srcCollapsed(),1);
@@ -81,6 +82,7 @@ try{
  await page.locator('[data-directory="src/compiler"]').dragTo(page.locator('[data-directory="src/runtime"]'));assert.ok(await page.evaluate(()=>{const g=window.vizziMetrics.scene.groups;return g.findIndex(d=>d.path==='src/compiler')<g.findIndex(d=>d.path==='src/runtime');}));
  await page.getByRole('button',{name:'Focus directory src/runtime',exact:true}).focus();await page.keyboard.press('Alt+ArrowUp');assert.ok(await page.evaluate(()=>{const g=window.vizziMetrics.scene.groups;return g.findIndex(d=>d.path==='src/runtime')<g.findIndex(d=>d.path==='src/compiler');}));
  await page.reload();await page.waitForFunction(()=>window.vizziMetrics?.scene);assert.ok(await page.evaluate(()=>{const groups=window.vizziMetrics.scene.groups;return groups.findIndex(g=>g.path==='src/runtime')<groups.findIndex(g=>g.path==='src/compiler');}));
+ await page.getByText('Directories',{exact:true}).click();
  await page.getByRole('button',{name:'Focus directory src/compiler',exact:true}).click();await paint(page);assert.ok(await page.evaluate(()=>window.vizziMetrics.scene.files.every(f=>f.path.startsWith('src/compiler/'))));await page.getByRole('button',{name:'Repository root',exact:true}).click();
  await page.goto(host.url+'/compare');await page.getByLabel('Comparison mode',{exact:true}).selectOption('commits');await page.getByLabel('Base revision',{exact:true}).fill('HEAD^^');await page.getByLabel('Target revision',{exact:true}).fill('HEAD~1');await page.getByRole('button',{name:'Compare commits',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#review-workspace').dataset.token);
  assert.match(await page.locator('#base-source').textContent(),/First/);assert.match(await page.locator('#working-source').textContent(),/Second/);

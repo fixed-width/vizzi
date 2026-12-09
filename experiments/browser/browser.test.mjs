@@ -47,21 +47,47 @@ test("opening a map tile keeps the cursor steady and fetches only the first sour
   } finally { await session.close(); }
 });
 
-test("collapsing the directory list gives its space to the map", async () => {
+test("Directories and Files have matching disclosures below the map", async () => {
   const session = await openWorkspace(chromium, host);
   try {
     const { page } = session;
-    const toggle = page.getByRole("button", { name: "Directories", exact: true });
+    const toggle = page.getByText("Directories", { exact: true });
+    const files = page.locator("summary").filter({ hasText: /^Files$/ });
     const tree = page.getByRole("tree", { name: "Map directories" });
     const map = page.locator("#map");
+    const reset = page.getByRole("button", { name: "Reset map", exact: true });
     await toggle.waitFor({ timeout: 2000 });
+    assert.equal(await tree.isVisible(), false);
+    assert.equal(await reset.isVisible(), false);
+    assert.equal(await page.getByRole("navigation", { name: "Files", exact: true }).isVisible(), false);
+    const mapBounds = await map.boundingBox();
+    const directoryBounds = await toggle.boundingBox();
+    const fileBounds = await files.boundingBox();
+    assert.ok(directoryBounds.y >= mapBounds.y + mapBounds.height);
+    assert.ok(fileBounds.y >= directoryBounds.y + directoryBounds.height);
+    assert.equal(directoryBounds.x, fileBounds.x);
+    assert.equal(directoryBounds.width, fileBounds.width);
+    assert.equal(directoryBounds.height, fileBounds.height);
+    const headerStyle = header => header.evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.font, style.color, style.backgroundColor, style.listStyleType];
+    });
+    assert.deepEqual(await headerStyle(toggle), await headerStyle(files));
+
+    await files.press("Enter");
+    await page.locator("#file-list").getByRole("button", { name: "src/b.rs", exact: true }).waitFor();
+    assert.equal(await tree.isVisible(), false);
+    await files.press("Enter");
+
+    await toggle.press("Enter");
+    await tree.getByRole("treeitem").first().waitFor();
+    await reset.waitFor();
+    await paint(page);
     const expandedHeight = await map.evaluate(canvas => canvas.clientHeight);
     const rows = await tree.getByRole("treeitem").count();
     assert.ok(rows > 0);
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
 
     await toggle.press("Space");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     assert.equal(await tree.isVisible(), false);
     assert.ok(await map.evaluate(canvas => canvas.clientHeight) > expandedHeight);
     await page.getByRole("button", { name: "Repository root", exact: true }).waitFor();
@@ -70,14 +96,13 @@ test("collapsing the directory list gives its space to the map", async () => {
     await search.fill("definitely_missing_source_file");
     await page.getByText("No source files match this filter.", { exact: true }).waitFor();
     assert.equal(await toggle.isVisible(), false);
-    assert.equal(await page.getByRole("button", { name: "Reset map", exact: true }).isVisible(), false);
+    assert.equal(await reset.isVisible(), false);
     await search.fill("");
     await toggle.waitFor();
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await tree.isVisible(), false);
 
     await toggle.press("Enter");
     await paint(page);
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     assert.equal(await tree.getByRole("treeitem").count(), rows);
     assert.equal(await map.evaluate(canvas => canvas.clientHeight), expandedHeight);
     assert.deepEqual(session.errors, []);
@@ -95,10 +120,12 @@ test("reopening the directory list resets scroll only after paging", async () =>
     live = await startHost(fixture);
     session = await openWorkspace(chromium, live);
     const { page } = session;
-    const toggle = page.getByRole("button", { name: "Directories", exact: true });
+    const toggle = page.getByText("Directories", { exact: true });
     const tree = page.getByRole("tree", { name: "Map directories" });
     const scrollTop = () => tree.evaluate(element => element.scrollTop);
     await page.getByText("1–100 of 140 entries", { exact: true }).waitFor();
+    await toggle.click();
+    await paint(page);
     await tree.evaluate(element => { element.scrollTop = 400; });
     await toggle.click();
     await toggle.click();
@@ -460,6 +487,7 @@ test("a large repository exposes every directory, file page and local landmark",
     await page.locator("#map-landmarks").getByRole("button", { name: "README.md" }).click({ timeout: 5000 });
     await page.locator("#source .syntax-keyword").getByText("# Project orientation", { exact: true }).waitFor();
     assert.equal(await page.locator("#coverage").textContent(), "Markdown: source only · README");
+    await page.getByText("Directories", { exact: true }).click();
     const late = page.getByRole("button", { name: "Open directory z-late, 5 files", exact: true });
     await late.focus();
     await page.keyboard.press("Enter");

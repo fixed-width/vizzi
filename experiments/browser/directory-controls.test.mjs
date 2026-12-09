@@ -8,10 +8,10 @@ async function fixture(){
   const path=new URL(route.request().url()).pathname;
   if(path==='/')return route.fulfill({contentType:'text/html',body:`
    <meta charset="utf-8"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css">
-   <section id="map-directories" hidden>
-    <button id="toggle-directories" type="button" aria-expanded="true" aria-controls="directory-tree">Directories</button>
+   <details id="map-directories" open hidden>
+    <summary id="toggle-directories">Directories</summary>
     <div id="directory-tree" style="width:500px"></div>
-   </section><nav id="breadcrumbs"></nav>`});
+   </details><nav id="breadcrumbs"></nav>`});
   return route.fulfill({
    contentType:path.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8',
    body:await readFile(resolve('crates/vizzi/web'+path),'utf8'),
@@ -31,14 +31,14 @@ async function fixture(){
   window.scene=model.project();
  });
  await paint(page);
- assert.equal(await page.getByRole('button',{name:'Directories',exact:true}).isVisible(),true);
+ assert.equal(await page.getByText('Directories',{exact:true}).isVisible(),true);
  const states=await page.locator('[data-directory]').evaluateAll(rows=>rows.map(r=>({path:r.dataset.directory,buttons:[...r.querySelectorAll('button')].map(b=>[b.getAttribute('aria-label'),b.disabled])})));
  assert.equal(states.length,4);for(const row of states){assert.deepEqual(row.buttons.map(b=>b[0]),[`Collapse directory ${row.path}`,`Focus directory ${row.path}`,`Move ${row.path} earlier`,`Move ${row.path} later`]);}return page;
 }
 test('directory disclosure preserves focus and scroll as the rows change',async()=>{
  const page=await fixture();
  try {
-  const toggle=page.getByRole('button',{name:'Directories',exact:true});
+  const toggle=page.getByText('Directories',{exact:true});
   const tree=page.getByRole('tree',{name:'Map directories'});
   await page.getByRole('button',{name:'Focus directory src',exact:true}).focus();
   await page.evaluate(()=>{
@@ -49,7 +49,6 @@ test('directory disclosure preserves focus and scroll as the rows change',async(
   await toggle.evaluate(button=>button.click());
   assert.equal(await toggle.evaluate(button=>document.activeElement===button),true);
   assert.equal(await page.evaluate(()=>window.scrollY),600);
-  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   assert.equal(await tree.isVisible(),false);
 
   await page.evaluate(()=>{model.setFiles(files(['src/a.rs']));controls.apply(model);});
@@ -65,10 +64,41 @@ test('directory disclosure preserves focus and scroll as the rows change',async(
   assert.equal(await tree.isVisible(),false);
   await toggle.evaluate(button=>button.click());
   await tree.getByRole('treeitem',{name:'src'}).waitFor();
-  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  assert.equal(await root.evaluate(button=>document.activeElement===button),true);
+  await toggle.evaluate(button=>button.click());
   assert.equal(await root.evaluate(button=>document.activeElement===button),true);
   assert.deepEqual(page.errors,[]);
  }finally{await page.close();}
+});
+
+test('a new directory page resets the list when the disclosure opens', async () => {
+ const page = await fixture();
+ try {
+  const toggle = page.getByText('Directories', { exact:true });
+  const tree = page.locator('#directory-tree');
+  const showPage = offset => page.evaluate(offset => {
+   const directories = Array.from({length:32}, (_, index) => ({path:`dir-${offset + index}`, files:1}));
+   model.setFiles([], {directory:'.', files:32, offset, directories});
+   controls.apply(model);
+  }, offset);
+  const scrollTop = () => tree.evaluate(node => node.scrollTop);
+  await showPage(0);
+  await tree.evaluate(node => { node.scrollTop = 400; });
+  await tree.getByRole('treeitem', {name:'dir-19', exact:true}).waitFor();
+  await toggle.click();
+  await toggle.click();
+  await paint(page);
+  assert.equal(await scrollTop(), 400);
+
+  await toggle.click();
+  await showPage(32);
+  await toggle.click();
+  await tree.getByRole('treeitem', {name:'dir-32', exact:true}).waitFor();
+  assert.equal(await scrollTop(), 0);
+  assert.deepEqual(page.errors, []);
+ } finally {
+  await page.close();
+ }
 });
 
 test('directory buttons collapse, expand, focus and reorder the displayed model',async()=>{const page=await fixture();try{
@@ -87,7 +117,16 @@ test('remote directory navigation virtualises thousands of controls and metadata
  await page.evaluate(()=>{const {createMapModel}=window;});
  await page.evaluate(async()=>{const {createMapModel}=await import('/map-scene.js');model=createMapModel(files(Array.from({length:2000},(_,i)=>`dir${String(i).padStart(4,'0')}/a.rs`)));controls.apply(model);});
  assert.ok(await page.getByRole('treeitem').count()<=64);await page.getByRole('button',{name:'Focus directory dir0000',exact:true}).focus();await page.keyboard.press('End');await paint(page);assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir1999');assert.ok(await page.getByRole('treeitem').count()<=64);await page.keyboard.press('ArrowUp');assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir1998');
- await page.evaluate(()=>{model.setFiles(files(Array.from({length:2000},(_,i)=>`dir${String(i).padStart(4,'0')}/a.rs`)).map(f=>({...f,bytes:99})));controls.apply(model);});assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir1998');await page.keyboard.press('Home');assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir0000');assert.deepEqual(page.errors,[]);
+ await page.evaluate(()=>{model.setFiles(files(Array.from({length:2000},(_,i)=>`dir${String(i).padStart(4,'0')}/a.rs`)).map(f=>({...f,bytes:99})));controls.apply(model);});assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir1998');
+ const tree = page.getByRole('tree', {name:'Map directories'});
+ const scroll = await tree.evaluate(node => node.scrollTop);
+ await page.evaluate(()=>{
+  model.setFiles(files(Array.from({length:1999}, (_, i) => `dir${String(i + 1).padStart(4,'0')}/a.rs`).concat('new/a.rs')));
+  controls.apply(model);
+ });
+ assert.equal(await tree.evaluate(node => node.scrollTop), scroll);
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir1998');
+ await page.keyboard.press('Home');assert.equal(await page.evaluate(()=>document.activeElement.dataset.focusDirectory),'dir0001');assert.deepEqual(page.errors,[]);
 }finally{await page.close();}});
 
 test('boundary and unrelated keys are harmless; repeated collapse/expand is idempotent',async()=>{const page=await fixture();try{

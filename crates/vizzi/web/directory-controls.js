@@ -10,7 +10,7 @@ export function createDirectoryControls({section,toggle,tree,breadcrumbs,onChang
     const hadFocus=tree.contains(activeElement),breadcrumbFocus=activeElement?.dataset.breadcrumb;
     rows=scene.tree;space.style.height=`${rows.length*ROW}px`;
     section.hidden=!rows.length;
-    if(!section.hidden && !tree.hidden && lastVisibleRows!==rows){
+    if(!section.hidden && section.open && lastVisibleRows!==rows){
       if(scene.paged)tree.scrollTop=0;
       lastVisibleRows=rows;
     }
@@ -52,11 +52,9 @@ export function createDirectoryControls({section,toggle,tree,breadcrumbs,onChang
     else if(hadFocus){const node=[...space.querySelectorAll('[data-focus-directory]')].find(b=>b.dataset.focusDirectory===active);(node ?? breadcrumbs.lastElementChild)?.focus({preventScroll:true});}
   }
   toggle.addEventListener('click',()=>{
-    if(tree.contains(document.activeElement))toggle.focus({preventScroll:true});
-    tree.hidden=!tree.hidden;
-    toggle.setAttribute('aria-expanded',String(!tree.hidden));
-    if(!tree.hidden)render();
+    if(section.open && section.contains(document.activeElement))toggle.focus({preventScroll:true});
   });
+  section.addEventListener('toggle',()=>{if(section.open)render();});
   tree.addEventListener('scroll',render,{passive:true});new ResizeObserver(render).observe(tree);
   tree.addEventListener('dragstart',event=>{const row=event.target.closest('[data-directory]');if(!row)return;dragging=row.dataset.directory;event.dataTransfer.setData('text/plain',dragging);event.dataTransfer.effectAllowed='move';});
   tree.addEventListener('dragover',event=>{const row=event.target.closest('[data-directory]');if(row && dragging && rows.find(r=>r.path===dragging)?.parent===rows.find(r=>r.path===row.dataset.directory)?.parent)event.preventDefault();});

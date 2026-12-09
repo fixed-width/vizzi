@@ -45,11 +45,17 @@ try {
   page.setDefaultTimeout(10000);
   await page.goto(host.url);
   await page.locator('#file-title').getByText('engine/input.rs', {exact:true}).waitFor();
+  await page.getByText('Directories', {exact:true}).click();
   await page.getByRole('button', {name:'Focus directory engine',exact:true}).click();
   const search = page.getByRole('searchbox', {name:'Search',exact:true});
   const matches = page.getByRole('list', {name:'Source matches'});
   await search.fill('read_file');
   await matches.getByText('reader::read_file', {exact:true}).waitFor();
+  const searchOptions = await page.getByRole('group', {name:'Search options'}).boundingBox();
+  const matchPanel = await page.locator('#source-matches').boundingBox();
+  const map = await page.locator('#map').boundingBox();
+  assert.ok(matchPanel.y >= searchOptions.y + searchOptions.height, 'matches follow the search options');
+  assert.ok(matchPanel.y + matchPanel.height <= map.y, 'matches sit above the map');
   assert.equal(await matches.getByRole('button').count(), 3);
   assert.deepEqual(await page.evaluate(() => window.vizziMetrics.scene.files.map(file => file.path).sort()),
     ['engine/input.rs', 'tools/run.py']);
@@ -480,6 +486,7 @@ try {
   }));
 
   await test('clearing a search revisited with Back restores the directory it started in', () => withSearch(async (page, search, matches) => {
+    await page.getByText('Directories', {exact:true}).click();
     await page.getByRole('button', {name:'Focus directory engine',exact:true}).click();
     await search.fill('read_file');
     await matches.getByRole('button', {name:/tools\/run\.py:1/}).click();
