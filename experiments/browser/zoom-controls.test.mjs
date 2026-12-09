@@ -80,11 +80,13 @@ try {
    return !element.dispatchEvent(event);
   });
  },pointer);
- await page.getByText('Keep the caller in view.').waitFor();
+ await canvas.getByRole('heading',{name:'Explore your code.',exact:true}).waitFor();
+ await canvas.getByText('Start at any function, and track its call paths in one place.',{exact:true}).waitFor();
  assert.equal(await fit.isDisabled(),true);
- async function addBubble(name,target=page) {
+ async function addBubble(name,target=page,region='banner') {
   await target.locator('#visual-source-status').getByText('Ready',{exact:true}).waitFor();
-  await target.getByRole('button',{name:'Add bubble',exact:true}).click();
+  await target.getByRole(region).getByRole('button',{name:'Add function',exact:true}).click();
+  await target.getByRole('heading',{name:'Add a function',exact:true}).waitFor();
   await target.getByLabel('Find a function',{exact:true}).fill(name);
   await target.getByRole('button',{name:'Find functions',exact:true}).click();
   await target.locator(`[data-add-symbol][data-name="${name}"]`).click();
@@ -92,7 +94,7 @@ try {
   await bubble.locator('.code-line').first().waitFor();
   return bubble;
  }
- await addBubble('rust_entry');
+ await addBubble('rust_entry',page,'main');
  await checkWidget(canvas,page.locator('#workspace-overview'));
  await checkZoom(canvas,taskCamera);
  await canvas.press('Home');

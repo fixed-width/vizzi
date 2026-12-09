@@ -22,7 +22,7 @@ async function shrink(view){
 try{
  git('init','-q');const old=await commit(before),newer=await commit(after);
  host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1500,height:1100},hasTouch:true}),errors=[];page.on('pageerror',error=>errors.push(error.message));await page.goto(host.url+'/explore');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill('target');await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator('[data-add-symbol][data-name="target"]').click();const root=page.locator('[data-view][data-name="target"]');await root.locator('.code-line').first().waitFor();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill('target');await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator('[data-add-symbol][data-name="target"]').click();const root=page.locator('[data-view][data-name="target"]');await root.locator('.code-line').first().waitFor();
  assert.equal(await root.getByRole('button',{name:'Compare with previous version',exact:true}).count(),1);
  await root.getByRole('button',{name:'Actions for other',exact:true}).click({modifiers:['Control']});const other=page.locator('[data-view][data-name="other"]');await other.locator('.code-line').first().waitFor();const otherNode=await other.locator('.code-text').elementHandle();
  const geometry=view=>view.evaluate(node=>({id:node.dataset.view,x:node.style.left,y:node.style.top,w:node.style.width,h:node.style.height})),original=await geometry(root),otherGeometry=await geometry(other);
@@ -145,7 +145,7 @@ try{
  await commit(future+deletionSource);
  await commit(future.replace('live_later','deletion_ready')+deletionSource.replace(removed,''));
  await page.waitForFunction(()=>document.querySelector('[data-name="other"] .code-pane').textContent.includes('deletion_ready'));
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('deletion_case');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="deletion_case"]').click();

@@ -8,7 +8,7 @@ Start Vizzi [on your project](run-workspace.md), or use the guided
 
 ## Open a function
 
-Choose **Explore** in the header, then select **Add bubble**, enter a function
+Choose **Explore** in the header, then select **Add function**, enter a function
 or qualified name, and wait for the matches. Results update after a short pause while
 you type; press Enter or select **Find functions** to search immediately.
 Choose the result using its name and source path. Qualified Rust names such as

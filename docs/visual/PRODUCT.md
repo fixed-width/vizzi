@@ -32,7 +32,7 @@ bubble stays anchored. Compute the complete bounded change before applying it; f
 leaves the layout intact. Width caps at 1,600 and height at 2,400 canvas pixels; code that
 still exceeds these bounds remains scrollable. Manual resizing and section paging remain.
 
-- `/explore` opens the canvas. **Add bubble** reveals a function chooser supporting
+- `/explore` opens the canvas. **Add function** reveals a function chooser supporting
   captured qualified names with `::` or `.`. Rust method searches can omit the impl
   target's generic arguments while results display the captured name. Search after a
   short typing pause when the function name, file path or Regex option changes; submitting

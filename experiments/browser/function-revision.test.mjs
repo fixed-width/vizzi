@@ -40,7 +40,7 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(host.url+'/explore');
  await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('target');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="target"]').click();

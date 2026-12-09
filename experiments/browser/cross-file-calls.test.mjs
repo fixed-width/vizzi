@@ -42,7 +42,7 @@ try{
  await page.goto(host.url+'/explore');
  await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
  async function add(name,path){
-  await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+  await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
   await page.getByLabel('Find a function',{exact:true}).fill(name);
   await page.getByLabel('Source file path (optional)',{exact:true}).fill(path);
   await page.getByRole('button',{name:'Find functions',exact:true}).click();

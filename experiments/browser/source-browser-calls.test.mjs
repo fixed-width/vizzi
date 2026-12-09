@@ -31,7 +31,7 @@ try{
  const header=page.getByRole('navigation',{name:'View modes'});
  await page.goto(host.url+'/explore');
  await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('retained');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="retained"]').click();
@@ -180,7 +180,7 @@ try{
  await source.locator('.syntax-keyword').getByText('namespace',{exact:true}).waitFor();
  await action('call','Next').click({modifiers:['Control']});
  await bubble('Next').locator('.code-line').getByText('42',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('Main');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="Main"]').click();

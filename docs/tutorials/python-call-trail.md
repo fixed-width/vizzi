@@ -23,7 +23,7 @@ Vizzi reads `greeting.py`; it does not run the program or install its dependenci
 
 ## 2. Open the caller
 
-Choose **Add bubble**, enter `greet`, wait for the matches, and choose the matching
+Choose **Add function**, enter `greet`, wait for the matches, and choose the matching
 function from `greeting.py`. A source bubble opens. It shows a call to `prepare_name`
 followed by a call to `message`.
 

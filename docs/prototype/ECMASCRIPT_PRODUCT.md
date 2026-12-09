@@ -20,7 +20,7 @@ the existing call workspace without installing project dependencies.
    exact saved text, including a variable's name and initializer when it supplies
    the function name. Nested names are qualified by the enclosing declarations in
    the outline.
-3. **Add bubble** can find those functions. **Calls** records explicit call and
+3. **Add function** can find those functions. **Calls** records explicit call and
    constructor expressions and the written identifier on simple or dotted
    callees, including through parentheses and TypeScript's type-only wrappers.
    Computed callees stay unnamed, and JSX tags alone create no call

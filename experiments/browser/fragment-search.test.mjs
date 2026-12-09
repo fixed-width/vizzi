@@ -13,7 +13,7 @@ const input=await workspace({files:{
  'z.rs':'fn process() {}',[scopedPath]:scopedText,[cppPath]:'void another_omitted() {}\nvoid Reader::read_file() {}\nvoid before_read_file() {}\n',
 }});let host,chromium;
 try{
- host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/explore');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage();await page.goto(host.url+'/explore');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  const path=page.getByLabel('Source file path (optional)',{exact:true});
  const queryInput=page.getByLabel('Find a function',{exact:true});
  const regex=page.getByRole('checkbox',{name:'Regex',exact:true});
@@ -118,7 +118,7 @@ try{
  await regex.uncheck();
  const qualified=await search('LufsMeter::process_sample');assert.equal(qualified.matching,1);await page.waitForFunction(()=>document.querySelectorAll('[data-add-symbol]').length===1);assert.equal(await page.getByRole('button',{name:'Next results',exact:true}).isVisible(),false);await page.locator('[data-add-symbol][data-name="process_sample"]').click();await page.locator('[data-view][data-name="process_sample"] .code-line').first().waitFor();assert.match(await page.locator('.fragment-heading strong').textContent(),/LufsMeter::process_sample/);
 
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  const global=await search('omitted_start');
  assert.equal(global.matching,0);
  assert.equal(global.coverage.omitted_files,2);
@@ -162,7 +162,7 @@ try{
  await page.locator('[data-add-symbol][data-name="omitted_start"]').click();
  const start=page.locator('[data-view][data-name="omitted_start"]');
  await start.getByRole('button',{name:'Actions for omitted_finish',exact:true}).waitFor();
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await path.fill(cppPath);
  const cpp=await search('^read_file$');
  assert.equal(cpp.matching,1);
@@ -184,7 +184,7 @@ try{
  await references.getByRole('status').filter({hasText:'Name-based candidates'}).waitFor();
  assert.equal(await references.locator('[data-reference-row]').count(),1);
  assert.match(await references.locator('[data-reference-row]').textContent(),/omitted_start/);
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await path.fill(scopedPath);
  const prior=await search('omitted_start');
  const refreshedName='added_after_refresh';

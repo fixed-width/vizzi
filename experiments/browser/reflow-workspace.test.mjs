@@ -8,7 +8,7 @@ const input=await workspace({files:{'lib.rs':source,'draw.py':'def draw():\n    
 try {
  host=await startHost(input,1);chromium=await browser({desktopBus:false});const page=await chromium.newPage({viewport:{width:1600,height:1100}}),errors=[],requests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(new URL(r.url()).pathname==='/api/window')requests.push(r.url());});
  await page.goto(host.url+'/explore');await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
- for(const name of ['start','draw','setup']){await page.getByRole('button',{name:'Add bubble',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill(name);await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator(`[data-add-symbol][data-name="${name}"]`).click();await page.locator(`[data-view][data-name="${name}"] .code-line`).first().waitFor();}
+ for(const name of ['start','draw','setup']){await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();await page.getByLabel('Find a function',{exact:true}).fill(name);await page.getByRole('button',{name:'Find functions',exact:true}).click();await page.locator(`[data-add-symbol][data-name="${name}"]`).click();await page.locator(`[data-view][data-name="${name}"] .code-line`).first().waitFor();}
  const root=page.locator('[data-view][data-name="start"]');
  for(const name of ['start','draw','setup']){const view=page.locator(`[data-view][data-name="${name}"]`);assert.ok(await view.locator('.reflow-segment').count()>await view.locator('.code-line').count(),name+' reflows');}
  assert.ok(requests.every(url=>new URL(url).searchParams.get('reflow')==='true'));

@@ -149,7 +149,7 @@ try {
  const manual=await page();let manualRelease,manualStarted;const waiting=new Promise(r=>{manualStarted=r;});
  await manual.route('**/api/editor/call',async route=>{await new Promise(r=>{manualRelease=r;manualStarted();});await route.fulfill({status:500,body:'cancelled lookup failed'}).catch(()=>{});});
  await manual.evaluate(hash=>{location.hash=hash;},link(first));await waiting;
- await manual.getByRole('button',{name:'Add bubble',exact:true}).click();await manual.getByLabel('Find a function',{exact:true}).fill('second');await manual.getByRole('button',{name:'Find functions',exact:true}).click();await manual.locator('[data-add-symbol][data-name="second"]').click();manualRelease();
+ await manual.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();await manual.getByLabel('Find a function',{exact:true}).fill('second');await manual.getByRole('button',{name:'Find functions',exact:true}).click();await manual.locator('[data-add-symbol][data-name="second"]').click();manualRelease();
  await manual.locator('[data-name="second"] .code-line').first().waitFor();await manual.waitForTimeout(100);assert.equal(await manual.locator('[data-name="first"]').count(),0);assert.equal(await manual.locator('#visual-error').isVisible(),false);assert.deepEqual(manual.errors,[]);await manual.close();
  console.log('browser delivery: shallow editor reveal, matrix evidence and editor routing, newest legacy action and manual navigation cancellation');
 } finally {await chrome?.close();await host?.close();await input.close();}

@@ -30,7 +30,7 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(host.url+'/explore');
  await page.waitForFunction(()=>document.querySelector('#visual-source-status').textContent === 'Ready');
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('after');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="after"]').click();
@@ -91,7 +91,7 @@ try{
  assert.match(await after.locator('.fragment-history span').getAttribute('title'),new RegExp(newer));
  assert.match(await before.locator('.fragment-heading small').textContent(),/earlier\.rs/);
  assert.match(await after.locator('.fragment-heading small').textContent(),/current\.rs/);
- await page.getByRole('button',{name:'Add bubble',exact:true}).click();
+ await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();
  await page.getByLabel('Find a function',{exact:true}).fill('helper');
  await page.getByRole('button',{name:'Find functions',exact:true}).click();
  await page.locator('[data-add-symbol][data-name="helper"]').click();
