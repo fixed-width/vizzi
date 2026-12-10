@@ -93,7 +93,7 @@ async function checkpoint(name,intent) {
 }
 async function filter(path) {
   const response=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname.endsWith("/files") && u.searchParams.get("filter")===path && r.status()===200;});
-  await page.getByLabel("Filter paths",{exact:true}).fill(path);await response;await ready();
+  await page.getByLabel("Filter files",{exact:true}).fill(path);await response;await ready();
 }
 async function choose(path) {
   const button=page.locator("#review-file-list button").filter({hasText:path});assert.equal(await button.count(),1,"Unambiguous rendered file choice");
@@ -174,7 +174,7 @@ try {
   assert.ok(policy.panes.base.rows.some(row=>row.text.includes("ErrorKind::NotFound")));assert.ok(policy.panes.working.rows.some(row=>row.text.includes("ErrorKind::NotFound")));
   report.lookupRegressionObserved=policy.panes.working.rows.some(row=>row.text.includes("ErrorKind::PermissionDenied"));assert.equal(report.lookupRegressionObserved,oracle.variants[manifest.variant].verdict==="lookup_regression");
   await panSource("base");await panSource("working");const reading=await checkpoint("read-policy-horizontal","Pan the two source panes horizontally to expose the clipped condition; retain independent reading positions.");
-  await page.getByLabel("Include unchanged context").check();await ready();await filter("source_reader.rs");await choose("src/compiler/source_reader.rs");await seek("working","SourceReader");await checkpoint("reader-contract","Follow unchanged source and its raw-byte reader contract on the selected side.");
+  await page.getByLabel("Show unchanged files").check();await ready();await filter("source_reader.rs");await choose("src/compiler/source_reader.rs");await seek("working","SourceReader");await checkpoint("reader-contract","Follow unchanged source and its raw-byte reader contract on the selected side.");
   await backTo(policy.history);const returned=await checkpoint("review-return","Restore the compiler policy and both captured reading positions.");
   assert.equal(returned.panes.base.declaration,policy.panes.base.declaration);assert.equal(returned.panes.base.sourceTop,policy.panes.base.sourceTop);assert.equal(returned.panes.working.sourceTop,policy.panes.working.sourceTop);
   assert.equal(returned.panes.base.sourceLeft,reading.panes.base.sourceLeft);assert.equal(returned.panes.working.sourceLeft,reading.panes.working.sourceLeft);
@@ -184,10 +184,10 @@ try {
   const cases=await checkpoint("permission-error-case","Read the existing permission-error read-attempt expectation.");assert.ok(cases.panes.working.rows.some(row=>row.text.includes("PermissionDenied")));
   await filter(oracle.untracked_path);await choose(oracle.untracked_path);const document=await checkpoint("untracked-document","Account for the added Markdown document without requiring an analyser.");assert.equal(document.panes.base.renderedRows,0);assert.ok(document.panes.working.rows.length>0);
   await page.goBack();await page.waitForFunction(path=>document.querySelector("#review-file-title").textContent===path,oracle.source_path);const nativeReturn=await checkpoint("browser-back","Use native browser history to return to the regression-test evidence.");assert.equal(nativeReturn.panes.working.sourceTop,cases.panes.working.sourceTop);
-  plannedExpiryToken=nativeReturn.token;expectedToken=undefined;await page.getByRole("button",{name:"Refresh working",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,plannedExpiryToken);const refreshed=await checkpoint("refresh","Refresh the same baseline while preserving the selected file and unchanged reading positions.");expectedToken=refreshed.token;assert.equal(refreshed.comparison,nativeReturn.comparison);
+  plannedExpiryToken=nativeReturn.token;expectedToken=undefined;await page.getByRole("button",{name:"Refresh from disk",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,plannedExpiryToken);const refreshed=await checkpoint("refresh","Refresh the same baseline while preserving the selected file and unchanged reading positions.");expectedToken=refreshed.token;assert.equal(refreshed.comparison,nativeReturn.comparison);
   assert.equal(refreshed.path,nativeReturn.path);assert.equal(refreshed.filter,nativeReturn.filter);assert.equal(refreshed.side,nativeReturn.side);
   for(const side of ["base","working"])for(const key of ["version","sourceTop","sourceLeft","outlineTop","declaration"])assert.equal(refreshed.panes[side][key],nativeReturn.panes[side][key],`Unchanged ${side} ${key} survives refresh`);
-  await page.getByRole("button",{name:"Back",exact:true}).click();await page.waitForFunction(()=>!document.querySelector("#review-notice").hidden && document.querySelector("#review-notice").textContent.includes("expired"));const expired=await checkpoint("expired-return","Keep the fresh view while explaining that the old comparison visit expired.");assert.equal(expired.token,refreshed.token);
+  await page.getByRole("button",{name:"Back",exact:true}).click();await page.waitForFunction(()=>!document.querySelector("#review-notice").hidden && document.querySelector("#review-notice").textContent.includes("The comparison for that location is no longer available."));const expired=await checkpoint("expired-return","Keep the fresh view while explaining that the old comparison visit expired.");assert.equal(expired.token,refreshed.token);
   assert.equal(await page.getByRole("button",{name:"Open current comparison",exact:true}).count(),0);
   await page.getByRole("button",{name:"Dismiss review notice",exact:true}).click();await checkpoint("recovery","Dismiss the expiry notice and continue in the current comparison.");
   await page.getByRole("button",{name:"Close comparison",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token==="");const closed=await checkpoint("closed","Retire the pair without displaying old source under an empty selection.");for(const pane of Object.values(closed.panes))assert.equal(pane.renderedRows,0);

@@ -60,8 +60,8 @@ test("failed navigation and mismatched windows cannot replace the coherent view"
   });
   f.controller.updates().receive(change());await flush();const original=f.views[0];
   mismatch=true;assert.equal(await f.controller.navigate({side:"base"}),false);assert.equal(f.views.length,1);
-  assert.match(f.notices.at(-1),/window|Keeping/);
-  assert.equal(f.actions.at(-1)?.label,"Retry inspection");
+  assert.match(f.notices.at(-1),/previous view is still open/);
+  assert.equal(f.actions.at(-1)?.label,"Try again");
   mismatch=false;fail=true;assert.equal(await f.controller.navigate({filter:"new"}),false);
   assert.equal(f.views[0],original);assert.equal(f.state().count,1);
 });
@@ -77,7 +77,7 @@ test("retry inspection opens the requested file after its first load fails",asyn
   assert.equal(await f.controller.navigate({file:row("b.py")}),false);
   assert.equal(f.views.at(-1).file.path,"a.rs");
   const retry=f.actions.at(-1);
-  assert.equal(retry?.label,"Retry inspection");
+  assert.equal(retry?.label,"Try again");
   f.setPositions({base:{sourceTop:3300,outlineTop:0},working:{sourceTop:5500,outlineTop:0}});
   unavailable=false;
   assert.equal(await retry.run(),true);
@@ -101,8 +101,8 @@ test("unavailable comparison details offer a retry only for a temporary failure"
   assert.equal(await f.controller.navigate({file:row("b.py")}),true);
   assert.equal(f.views.at(-1).file.path,"b.py");
   assert.equal(f.views.at(-1).diffError,"diff unavailable");
-  assert.match(f.notices.at(-1),/comparison details could not be loaded/);
-  assert.equal(f.actions.at(-1)?.label,"Retry inspection");
+  assert.match(f.notices.at(-1),/changes or source code couldn’t be loaded/);
+  assert.equal(f.actions.at(-1)?.label,"Try again");
   const marker=f.markers.at(-1);
   assert.equal(f.state().count,2);
   status=undefined;
@@ -122,12 +122,29 @@ test("temporary inventory failures can be retried but expired comparisons cannot
   f.controller.updates().receive(change());await flush();
   assert.equal(f.views.length,0);
   const retry=f.actions.at(-1);
-  assert.equal(retry?.label,"Retry inspection");
+  assert.equal(retry?.label,"Try again");
   status=409;
   assert.equal(await retry.run(),false);
   assert.equal(f.views.length,0);
-  assert.match(f.notices.at(-1),/no file list/);
+  assert.match(f.notices.at(-1),/Couldn’t open the comparison/);
   assert.equal(f.actions.at(-1),undefined);
+});
+
+test("an oversized file filter shows how to fix it and keeps the current file open",async()=>{
+  const filter="é".repeat(129);
+  const message="The file filter is too long. Shorten it to 256 bytes or fewer.";
+  const f=fixture((uri,options,response)=>{
+    if(new URL(uri,"http://local").searchParams.get("filter")===filter)throw Object.assign(new Error(message),{status:400});
+    return response(uri);
+  });
+  f.controller.updates().receive(change());await flush();
+  const current=f.views.at(-1);
+  assert.equal(await f.controller.navigate({filter,offset:0}),false);
+  assert.equal(f.notices.at(-1),message);
+  assert.equal(f.actions.at(-1),undefined);
+  assert.equal(f.views.at(-1),current);
+  assert.equal(await f.controller.navigate({filter:"a.rs",offset:0}),true);
+  assert.equal(f.notices.at(-1),null);
 });
 
 test("a filter retry restores the selected hunk within the same history visit",async()=>{
@@ -168,14 +185,14 @@ test("an expired history entry offers to open current only when the displayed pa
   const shown=f.views.at(-1);
   assert.equal(await f.controller.traverse(original),false);
   assert.equal(f.actions.at(-1),undefined);
-  assert.match(f.notices.at(-1),/already viewing the current comparison/);
+  assert.equal(f.notices.at(-1),"The comparison for that location is no longer available.");
   assert.equal(f.views.at(-1),shown);
 });
 
 test("an expired visit before comparison status arrives needs no recovery action",async()=>{
   const f=fixture();
   assert.equal(await f.controller.traverse({vizziReview:{schema:1,session:"prior-tab",key:"old"}}),false);
-  assert.match(f.notices.at(-1),/expired/);
+  assert.equal(f.notices.at(-1),"That location is no longer in this tab’s history. Choose revisions to start a comparison.");
   assert.equal(f.actions.at(-1),undefined);
 });
 
@@ -199,7 +216,7 @@ test("history restores only the exact pair and preserves independent pane positi
   assert.equal(f.views.at(-1).selection.side,"working");assert.equal(f.views.at(-1).windows.base.position.sourceTop,44);assert.equal(f.views.at(-1).windows.working.position.sourceTop,88);
   const count=f.state().count;await f.controller.navigate({filter:"path"});assert.equal(f.state().count,count);
   s.receive(change("replacement","2"));await flush();const shown=f.views.at(-1);
-  assert.equal(await f.controller.traverse(original),false);assert.equal(f.views.at(-1),shown);assert.match(f.notices.at(-1),/expired/);
+  assert.equal(await f.controller.traverse(original),false);assert.equal(f.views.at(-1),shown);assert.match(f.notices.at(-1),/no longer (?:available|in this tab’s history)/);
   assert.equal(f.state().canBack,false);
   assert.equal(await f.controller.openCurrent(),true);assert.equal(f.views.at(-1).metadata.token,"replacement");
   const marker=JSON.stringify(f.markers[0]);assert.ok(!marker.includes("v-base"));assert.ok(!marker.includes("window"));
@@ -213,7 +230,7 @@ test("bounded review history branches after a failed return and ignores foreign 
   const previous=f.markers.at(-2);assert.equal(await f.controller.traverse(previous),true);
   await f.controller.navigate({side:"base",filter:"branch"});assert.equal(f.state().canForward,false);
   f.controller.move(0);f.controller.move(9);assert.ok(!f.moves.length);
-  assert.equal(await f.controller.traverse(old),false);assert.match(f.notices.at(-1),/expired/);
+  assert.equal(await f.controller.traverse(old),false);assert.match(f.notices.at(-1),/no longer (?:available|in this tab’s history)/);
 });
 
 test("a discarded marker starts a fresh metadata trail on explicit recovery",async()=>{
@@ -270,7 +287,7 @@ test("independent notification fields reject malformed values while exact bounds
   assert.equal(f.controller.updates().receive({...change(null,"0",{ticket:null}),stream:"x".repeat(256)}),true);await flush();assert.equal(f.views.length,0);
   for(const key of ["token","comparison"])for(const value of ["","x".repeat(257)])assert.throws(()=>f.controller.updates().receive(change("pair","0",{active:{...metadata(),[key]:value}})),/review/);
   assert.equal(f.controller.updates().receive(change("pair","18446744073709551615",{active:{...metadata(),working_started_ms:0,working_finished_ms:0}})),true);await flush();assert.equal(f.views.length,1);
-  const current=f.views[0];f.controller.updates().receive(change(null,"0",{ticket:null}));assert.equal(f.views[0],current);assert.match(f.notices.at(-1),/expired|closed/);
+  const current=f.views[0];f.controller.updates().receive(change(null,"0",{ticket:null}));assert.equal(f.views[0],current);assert.match(f.notices.at(-1),/comparison has ended/);
 });
 
 test("malformed pair, file, diff and source responses cannot publish a partial comparison",async()=>{
@@ -301,7 +318,7 @@ test("empty projections, absent sides and per-side failures have explicit bounde
   }
   for(const status of [404,422,503]) {
     const f=fixture(async(uri,options,response)=>{if(uri.includes("/window?") && uri.includes("side=base"))throw Object.assign(new Error("unreadable"),{status});return response(uri);});f.controller.updates().receive(change());await flush();assert.equal(f.views[0].windows.base.error,"unreadable");assert.ok(f.views[0].windows.working.window);
-    assert.equal(f.actions.at(-1)?.label,status===503?"Retry inspection":undefined);
+    assert.equal(f.actions.at(-1)?.label,status===503?"Try again":undefined);
   }
   const refused=fixture(async(uri,options,response)=>{if(uri.includes("/window?"))throw Object.assign(new Error("occupied"),{status:429});return response(uri);});refused.controller.updates().receive(change());await flush();assert.equal(refused.views.length,0);
 });
@@ -320,7 +337,7 @@ test("hunk and edit pages stay independent and reveal the selected ranges with f
   assert.equal(f.views.at(-1).query.edit_start,0);
   assert.equal(await f.controller.navigate({side:"working",hunk:"h200"}),true);
   assert.equal(f.views.at(-1).query.edit_start,200);
-  const count=f.views.length;assert.equal(await f.controller.navigate({hunk:"missing"}),false);assert.equal(f.views.length,count);assert.match(f.notices.at(-1),/hunk/);
+  const count=f.views.length;assert.equal(await f.controller.navigate({hunk:"missing"}),false);assert.equal(f.views.length,count);assert.match(f.notices.at(-1),/requested view/);
 });
 
 test("change navigation selects the requested index across hunk pages",async()=>{
@@ -488,7 +505,7 @@ test("replacement and closed subscriptions cancel pending work, and repeated act
   s=f.controller.updates();s.receive(change());assert.equal(requests.length,2);
   f.controller.updates();assert.equal(requests[1].options.signal.aborted,true);assert.equal(f.state().pending,false);
   hold=false;s=f.controller.updates();s.receive(change());await flush();assert.equal(f.views.length,1);
-  s.receive(change("replacement","2"));await flush();assert.match(f.notices.at(-1),/positions reset/);assert.equal(f.state().count,2);
+  s.receive(change("replacement","2"));await flush();assert.equal(f.notices.at(-1),null);assert.equal(f.state().count,2);
 });
 
 test("default callback/position/history adapters support standalone native clients",async()=>{
@@ -584,7 +601,7 @@ test("a same-origin refresh keeps an off-page file, side, projection and unchang
   assert.equal(v.query.filter,"narrow");assert.equal(v.query.unchanged,true);assert.equal(v.query.offset,200);assert.equal(v.selection.hunk,null);assert.equal(v.query.hunk_start,0);assert.equal(v.query.edit_start,0);
   assert.deepEqual(v.windows.base.position,positions.base);assert.deepEqual(v.windows.working.position,positions.working);
   const lookup=f.requests.find(r=>r.uri.startsWith("/api/comparisons/next/files?"));assert.equal(new URL(lookup.uri,"http://local").searchParams.get("file"),"z.rs");
-  const before=f.views.length;assert.equal(await f.controller.traverse(old),false);assert.equal(f.views.length,before);assert.match(f.notices.at(-1),/expired/);
+  const before=f.views.length;assert.equal(await f.controller.traverse(old),false);assert.equal(f.views.length,before);assert.match(f.notices.at(-1),/no longer (?:available|in this tab’s history)/);
 });
 
 test("changed selected declarations use current identity locations while unchanged opposite panes keep their positions",async()=>{
@@ -605,7 +622,7 @@ test("changed selected declarations use current identity locations while unchang
   const requests=f.requests.filter(r=>r.uri.startsWith("/api/comparisons/next/window?") && new URL(r.uri,"http://local").searchParams.get("side")==="working").map(r=>new URL(r.uri,"http://local").searchParams);
   assert.ok(requests.some(q=>q.get("line_start")==="101"));
   for(const q of requests){assert.equal(q.get("version"),"next-working");assert.notEqual(q.get("cursor_index"),"8");assert.equal(q.has("column_line"),false);}
-  assert.match(f.notices.at(-1),/working source changed.*current declaration/);assert.doesNotMatch(f.notices.at(-1),/file start|Hunk/);
+  assert.match(f.notices.at(-1),/selected declaration in the updated working version/);assert.doesNotMatch(f.notices.at(-1),/from the top|Jump to change/);
 });
 
 test("refresh page shrink is bounded and selections survive becoming unchanged or disappearing from the filter",async()=>{
@@ -629,8 +646,8 @@ test("missing files choose a fresh visible row or explicit empty projection with
     const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?"))Object.assign(b,{selected:null,files,total:files.length});}return b;});
     const s=f.controller.updates();s.receive(change());await flush();f.setPositions({working:{sourceTop:9000,outlineTop:480,columnLine:44,column:65536}});
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);
-    assert.equal(v.metadata.token,"next");assert.equal(v.file?.file,files[0]?.file);assert.equal(v.selection.entity,null);assert.equal(v.selection.hunk,null);assert.equal(v.query.hunk_start,0);assert.equal(v.windows.working?.position.sourceTop,files.length?0:undefined);assert.match(f.notices.at(-1),/absent/);
-    if(!files.length)assert.match(f.notices.at(-1),/No file/);
+    assert.equal(v.metadata.token,"next");assert.equal(v.file?.file,files[0]?.file);assert.equal(v.selection.entity,null);assert.equal(v.selection.hunk,null);assert.equal(v.query.hunk_start,0);assert.equal(v.windows.working?.position.sourceTop,files.length?0:undefined);assert.match(f.notices.at(-1),/selected file is no longer in this comparison/);
+    if(!files.length)assert.match(f.notices.at(-1),/no files to show/);
   }
 });
 
@@ -640,7 +657,7 @@ test("a removed side switches explicitly while unretained source keeps its selec
       const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?")){b.selected=row("a.rs","v-base",null);if(kind==="unavailable")b.selected.working={state:"unobserved",unavailable:"unreadable"};}}return b;
     });
     const s=f.controller.updates();s.receive(change());await flush();s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);
-    assert.equal(v.selection.side,kind==="absent"?"base":"working");assert.equal(v.windows.working,null);assert.ok(v.windows.base);if(kind==="absent")assert.match(f.notices.at(-1),/side is absent/);
+    assert.equal(v.selection.side,kind==="absent"?"base":"working");assert.equal(v.windows.working,null);assert.ok(v.windows.base);if(kind==="absent")assert.match(f.notices.at(-1),/absent from the working version/);
   }
 });
 
@@ -658,7 +675,7 @@ test("failed fresh declaration reads keep the coherent pair and retry resolves a
   const e={id:"kept",index:0,analysis:0,name:"one",kind:"fn",name_truncated:false,kind_truncated:false,start_line:1,end_line:1};let fail=true;
   const f=fixture(async(uri,options,response)=>{const b=await response(uri),fresh=b.token==="next";if(fresh){b.origin="pair";if(uri.includes("/files?"))b.selected=row("a.rs","v-base","fresh");if(fail && uri.includes("/window?"))throw Object.assign(new Error("backing temporarily unavailable"),{status:503});}if(b.window)Object.assign(b.window,{outline_total:1,outline:[e],cursor:e});return b;});
   const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({entity:{id:e.id,index:0,start_line:1}});const old=f.views.at(-1);
-  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();assert.equal(f.views.at(-1),old);assert.equal(f.state().pending,false);assert.match(f.notices.at(-1),/Keeping/);
+  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();assert.equal(f.views.at(-1),old);assert.equal(f.state().pending,false);assert.match(f.notices.at(-1),/previous view is still open/);
   fail=false;assert.equal(await f.controller.navigate(),true);assert.equal(f.views.at(-1).metadata.token,"next");assert.equal(f.views.at(-1).selection.entity,e.id);assert.equal(f.views.at(-1).file.working_version,"fresh");assert.equal(f.views.at(-1).windows.working.window.version,"fresh");
 });
 
@@ -676,7 +693,7 @@ test("invalid origins and inconsistent refreshed file pins never replace accepte
   for(const origin of [null,"",1,"x".repeat(257)])assert.throws(()=>s.receive(change("next","2",{active:{...metadata("next"),origin}})),/origin/);
   for(const selected of [undefined,row("wrong.rs"),{...row(),working_version:1}]) {
     const g=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?"))b.selected=selected;}return b;});const events=g.controller.updates();events.receive(change());await flush();const old=g.views.at(-1);
-    events.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();assert.equal(g.views.at(-1),old);assert.ok(g.errors.length);assert.match(g.notices.at(-1),/Invalid/);
+    events.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();assert.equal(g.views.at(-1),old);assert.ok(g.errors.length);assert.match(g.notices.at(-1),/previous view is still open/);
   }
 });
 
@@ -686,10 +703,21 @@ test("refresh notices distinguish preserved context, changed source and cleared 
     const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({side:"base",entity:null});
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();
     assert.equal(f.views.at(-1).metadata.token,"next");
-    assert.equal(f.notices.at(-1),changed?"working source changed; showing file start.":"Refreshed comparison; file and reading positions kept.");
+    assert.equal(f.notices.at(-1),changed?"The working version changed. Showing it from the top.":"Refreshed from disk.");
   }
-  const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next")b.origin="pair";return b;});const s=f.controller.updates();s.receive(change());await flush();
-  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();assert.equal(f.notices.at(-1),"Hunk selection cleared for the new comparison.");
+  for(const hasChanges of [true,false]) {
+    const f=fixture(async(uri,options,response)=>{
+      const b=await response(uri);
+      if(b.token==="next") {
+        b.origin="pair";
+        if(!hasChanges && uri.includes("/diff?"))Object.assign(b,{hunks:[],edits:[],hunk_total:0,edit_total:0});
+      }
+      return b;
+    });
+    const s=f.controller.updates();s.receive(change());await flush();
+    s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();
+    assert.equal(f.notices.at(-1),hasChanges?"Use Jump to change to select a change again.":"Refreshed from disk.");
+  }
 });
 
 test("refresh of an empty comparison can select a newly added or removed file without old reading coordinates",async()=>{
@@ -697,7 +725,7 @@ test("refresh of an empty comparison can select a newly added or removed file wi
     const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(uri.includes("/files?")){b.files=b.token==="pair" || !current?[]:[current];b.total=b.files.length;if(b.token==="next")b.selected=null;}if(b.token==="next")b.origin="pair";return b;});
     const s=f.controller.updates();s.receive(change());await flush();assert.equal(f.views.at(-1).file,null);
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.metadata.token,"next");assert.equal(v.file?.file,current?.file);
-    if(current){const side=current.working?"working":"base";assert.equal(v.selection.side,side);assert.equal(v.windows[side].position.sourceTop,0);}assert.equal(v.selection.entity,null);assert.equal(v.selection.hunk,null);assert.doesNotMatch(f.notices.at(-1),/Selected file is absent/);
+    if(current){const side=current.working?"working":"base";assert.equal(v.selection.side,side);assert.equal(v.windows[side].position.sourceTop,0);}assert.equal(v.selection.entity,null);assert.equal(v.selection.hunk,null);assert.doesNotMatch(f.notices.at(-1),/selected file is no longer in this comparison/);
   }
 });
 
@@ -705,7 +733,7 @@ test("file loss explains the chosen fallback or absence of matching rows",async(
   for(const current of [row("removed.rs","old-base",null),null]) {
     const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?"))Object.assign(b,{selected:null,files:current?[current]:[],total:current?1:0});}return b;});const s=f.controller.updates();s.receive(change());await flush();
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();assert.equal(f.views.at(-1).metadata.token,"next");
-    assert.equal(f.notices.at(-1),current?"Selected file is absent from the refreshed inventory. Showing the first available file.":"Selected file is absent from the refreshed inventory. No file matches the current view.");if(current)assert.equal(f.views.at(-1).selection.side,"base");
+    assert.equal(f.notices.at(-1),current?"The selected file is no longer in this comparison. Showing the first file in the list.":"The selected file is no longer in this comparison. There are no files to show.");if(current)assert.equal(f.views.at(-1).selection.side,"base");
   }
 });
 
@@ -715,7 +743,7 @@ test("a selected declaration is never transferred to another side or an unavaila
     const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?")){b.selected=row("a.rs","v-base",null);if(!absent)b.selected.working={state:"unobserved",unavailable:"unreadable"};}}if(b.window)Object.assign(b.window,{outline_total:1,outline:[e],cursor:e});return b;});
     const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({side:"working",entity:{id:e.id,index:0,start_line:1}});
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.metadata.token,"next");assert.equal(v.selection.entity,null);assert.equal(v.selection.side,absent?"base":"working");
-    assert.equal(f.notices.at(-1),absent?"working side is absent; showing base. working source changed; showing file start.":"Saved declaration source is unavailable in the refreshed capture. working source changed; showing file start.");
+    assert.equal(f.notices.at(-1),absent?"This file is absent from the working version. Showing the base version.":"The selected declaration can’t be opened because the file is unavailable.");
   }
 });
 
@@ -725,7 +753,7 @@ test("changed base versions are handled conservatively and unchanged declaration
     const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?"))b.selected=row("a.rs",changed?"new-base":"v-base","v-working");}if(b.window)Object.assign(b.window,{outline_total:1,outline:[e],cursor:e});return b;});
     const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({side:"base",entity:{id:e.id,index:0,start_line:1}});const positions={base:{sourceTop:1000,outlineTop:480},working:{sourceTop:2200,outlineTop:960}};f.setPositions(positions);
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.metadata.token,"next");assert.equal(v.selection.entity,e.id);assert.deepEqual(v.windows.working.position,positions.working);
-    assert.equal(v.windows.base.position.sourceTop,changed?0:1000);assert.equal(f.notices.at(-1),changed?"base source changed; showing the current declaration.":"Refreshed comparison; file and reading positions kept.");
+    assert.equal(v.windows.base.position.sourceTop,changed?0:1000);assert.equal(f.notices.at(-1),changed?"Showing the selected declaration in the updated base version.":"Refreshed from disk.");
   }
 });
 
@@ -749,7 +777,7 @@ test("navigation after external closure or replacement failure cannot query a re
   for(const closed of [true,false]) {
     let fail=false;const f=fixture((uri,options,response)=>fail?Promise.reject(new Error("unavailable")):response(uri));const s=f.controller.updates();s.receive(change());await flush();fail=true;
     s.receive(closed?change(null,"2",{ticket:null}):change("new-create","2"));await flush();const count=f.requests.length;
-    assert.equal(await f.controller.navigate(),false);assert.equal(f.requests.length,count);assert.match(f.notices.at(-1),/expired/);
+    assert.equal(await f.controller.navigate(),false);assert.equal(f.requests.length,count);assert.match(f.notices.at(-1),/no longer (?:available|in this tab’s history)/);
     assert.equal(f.actions.at(-1)?.label,closed?undefined:"Open current comparison");
   }
 });
@@ -770,7 +798,7 @@ test("hunk navigation fetches new edit metadata at a page boundary and avoids re
 
 test("an explicitly selected absent base falls back to working without transferring declaration state",async()=>{
   const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(uri.includes("/files?")){b.files=[row("a.rs",null,"v-working")];if(b.token==="next")b.selected=b.files[0];}if(b.token==="next")b.origin="pair";return b;});const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({side:"base",entity:null});
-  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.metadata.token,"next");assert.equal(v.selection.side,"working");assert.equal(v.selection.entity,null);assert.equal(f.notices.at(-1),"base side is absent; showing working.");
+  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.metadata.token,"next");assert.equal(v.selection.side,"working");assert.equal(v.selection.entity,null);assert.equal(f.notices.at(-1),"This file is absent from the base version. Showing the working version.");
 });
 
 test("a selected declaration survives successive working refreshes rather than only the first replacement",async()=>{
@@ -782,7 +810,7 @@ test("a selected declaration survives successive working refreshes rather than o
 test("changed nonselected source reports its own fresh position while a selected declaration remains on its side",async()=>{
   const e={id:"kept",index:0,analysis:0,name:"one",kind:"fn",name_truncated:false,kind_truncated:false,start_line:1,end_line:1};
   const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(b.token==="next"){b.origin="pair";if(uri.includes("/files?"))b.selected=row("a.rs","changed-base","v-working");}if(b.window)Object.assign(b.window,{outline_total:1,outline:[e],cursor:e});return b;});const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({side:"working",entity:{id:e.id,index:0,start_line:1}});f.setPositions({base:{sourceTop:4400,outlineTop:960},working:{sourceTop:2200,outlineTop:480}});
-  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.selection.entity,e.id);assert.equal(v.windows.base.position.sourceTop,0);assert.equal(v.windows.working.position.sourceTop,2200);assert.equal(f.notices.at(-1),"base source changed; showing file start.");
+  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);assert.equal(v.selection.entity,e.id);assert.equal(v.windows.base.position.sourceTop,0);assert.equal(v.windows.working.position.sourceTop,2200);assert.equal(f.notices.at(-1),"The base version changed. Showing it from the top.");
 });
 
 test("a return marker before initial inspection completes safely cancels the pending first view",async()=>{
@@ -797,7 +825,7 @@ test("missing or ambiguous refreshed declarations clear selection and reset only
     const f=fixture(async(uri,options,response)=>{const b=await response(uri),fresh=b.token==="next";if(fresh){b.origin="pair";if(uri.includes("/files?"))b.selected=row("a.rs","v-base","changed");}if(b.window){const current=fresh?replacement:e;Object.assign(b.window,{outline_total:current?1:0,outline:current?[current]:[],cursor:current});}return b;});
     const s=f.controller.updates();s.receive(change());await flush();await f.controller.navigate({entity:{id:"kept",index:0,start_line:1}});const base={sourceTop:44,outlineTop:0};f.setPositions({base,working:{sourceTop:8800,sourceLeft:99,outlineTop:480,columnLine:1,column:65536}});
     s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();const v=f.views.at(-1);
-    assert.equal(v.metadata.token,"next");assert.equal(v.selection.entity,null);assert.equal(v.selection.hunk,null);assert.equal(v.windows.working.position.sourceTop,0);assert.equal(v.windows.working.position.sourceLeft,0);assert.deepEqual(v.windows.base.position,base);assert.match(f.notices.at(-1),/declaration.*(?:unavailable|available)/);
+    assert.equal(v.metadata.token,"next");assert.equal(v.selection.entity,null);assert.equal(v.selection.hunk,null);assert.equal(v.windows.working.position.sourceTop,0);assert.equal(v.windows.working.position.sourceLeft,0);assert.deepEqual(v.windows.base.position,base);assert.match(f.notices.at(-1),/Couldn’t find the selected declaration/);
   }
 });
 

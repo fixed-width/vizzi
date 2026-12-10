@@ -55,7 +55,7 @@ try {
   assert.ok(connectionAttempts>=2);
   await page.unroute(eventsPath,interruptUpdates);
   await page.waitForFunction(()=>document.getElementById("baseline").value==="refs/heads/main");
-  assert.match(await page.locator("#base-suggestion-hint").textContent(),/Inferred/);
+  assert.match(await page.locator("#base-suggestion-hint").textContent(),/Suggested from a common default branch name/);
   const settings=page.locator("#workspace-settings > summary"),codeLayout=page.getByLabel("Code layout",{exact:true});
   const setCodeLayout=async value=>{
     await settings.click();
@@ -79,6 +79,16 @@ try {
   await page.unroute(diffPath,transient);
   assert.match(await page.locator("#base-source").textContent(),/def before/);
   assert.match(await page.locator("#working-source").textContent(),/def after/);
+  const fileFilter=page.getByLabel("Filter files",{exact:true});
+  await fileFilter.fill("é".repeat(129));
+  const filterError=page.getByText("The file filter is too long. Shorten it to 256 bytes or fewer.",{exact:true});
+  await filterError.waitFor();
+  assert.equal(await page.locator("#review-file-title").textContent(),"a.py");
+  await fileFilter.fill("a.py");
+  await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1);
+  assert.equal(await filterError.isVisible(),false);
+  await fileFilter.clear();
+  await page.locator("#review-file-list button").filter({hasText:"a.rs"}).waitFor();
   await editComparison.click();
   const scope=page.getByLabel("Repository path",{exact:true});
   await scope.fill("../src");
@@ -91,7 +101,7 @@ try {
   assert.match(scopeError,/path|scope/i);
   await page.route(diffPath,busy);
   await page.locator("#review-file-list button").filter({hasText:"a.rs"}).click();
-  const retry=page.getByRole("button",{name:"Retry inspection",exact:true});
+  const retry=page.getByRole("button",{name:"Try again",exact:true});
   await retry.waitFor();
   assert.equal(await page.locator("#review-file-title").textContent(),"a.py");
   assert.equal(await page.getByRole("button",{name:"Open current comparison",exact:true}).count(),0);
@@ -160,12 +170,19 @@ try {
   assert.equal(await page.locator("#review-file-list").isVisible(),false);
   assert.ok((await page.locator("#base-source").boundingBox()).width>baseBox.width);
   await filesToggle.click();
-  await page.getByText("Capture details",{exact:true}).click();
-  assert.match(await page.locator("#comparison-labels").innerText(),/Working tree observed/);
+  await page.getByText("Comparison details",{exact:true}).click();
+  assert.match(await page.locator("#comparison-labels").innerText(),/Files read from disk/);
   await page.keyboard.press("Escape");
   await page.getByText("File details",{exact:true}).click();
-  assert.match(await page.locator("#edit-ranges").innerText(),/bytes \[/);
+  assert.match(await page.locator("#edit-ranges").innerText(),/Base · line 1, bytes \[.*\nWorking · line 1, bytes \[/);
   await page.keyboard.press("Escape");
+  for(const [path,language] of [["a.rs","Rust"],["a.py","Python"]]){
+    await choose(path);
+    await page.locator("#working-pane").getByText("Source details",{exact:true}).click();
+    assert.match(await page.locator("#working-contexts").innerText(),new RegExp(`${language} · Syntax parsed`));
+    await page.keyboard.press("Escape");
+  }
+  await choose("a.rs");
   if(screenshots)await page.screenshot({path:join(screenshots,"desktop.png"),fullPage:true});
   await page.setViewportSize({width:1440,height:1000});
   assert.equal(await page.locator("#working-outline").isVisible(),false);
@@ -173,14 +190,14 @@ try {
   await page.locator("#working-outline button").filter({hasText:"after"}).click();
   await page.waitForFunction(()=>document.querySelector('#working-outline [aria-current="true"]'));
   assert.equal(await page.locator("#select-working").getAttribute("aria-pressed"),"true");
-  await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("reader.rs");
+  await page.getByLabel("Show unchanged files").check();await page.getByLabel("Filter files",{exact:true}).fill("reader.rs");
   await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("reader.rs"));await choose("reader.rs");
   assert.match(await page.locator("#working-source").textContent(),/Reader/);
   await page.getByRole("button",{name:"Back",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("#review-file-title").textContent==="a.rs");
   assert.ok(await page.locator('#working-outline [aria-current="true"]').count());
   await page.goForward();await page.waitForFunction(()=>document.querySelector("#review-file-title").textContent==="reader.rs");
-  await page.getByLabel("Filter paths",{exact:true}).fill("");await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("removed.txt"));
+  await page.getByLabel("Filter files",{exact:true}).fill("");await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("removed.txt"));
   await choose("declarations.py");
   await page.setViewportSize({width:580,height:360});await paint(page);
   const workingOutline=page.locator("#toggle-working-outline");
@@ -200,15 +217,15 @@ try {
     const pane=row.closest(".review-source");return pane.scrollWidth===pane.clientWidth;
   }),true,"whitespace at a wrap point fits the pane");
   assert.equal(await copyLine(spacedRow),`${spacedLine}\n`);
-  await choose("removed.txt");assert.match(await page.locator("#base-source").textContent(),/before/);assert.match(await page.locator("#working-evidence").textContent(),/Absent/);
+  await choose("removed.txt");assert.match(await page.locator("#base-source").textContent(),/before/);assert.match(await page.locator("#working-evidence").textContent(),/absent from the working version/);
   await choose("notes.md");assert.equal(await page.locator("#base-source .code-line").count(),0);assert.match(await page.locator("#working-source").textContent(),/<img/);assert.equal(await page.locator("#working-source img").count(),0);assert.equal(await page.evaluate(()=>window.injected),undefined);
   assert.equal(await page.locator("#working-source .syntax-keyword").textContent(),"# Notes");
   assert.equal(await page.locator("#working-source .syntax-comment").textContent(),"<!-- note -->");
   assert.match(await page.locator("#working-source").textContent(),/<!-- note --> visible text/);
   await choose("binary.bin");assert.match(await page.locator("#diff-note").textContent(),/unavailable/i);assert.match(await page.locator("#working-evidence").textContent(),/binary|unsupported/);
-  await page.getByRole("button",{name:"Refresh working",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,token);
+  await page.getByRole("button",{name:"Refresh from disk",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,token);
   const replacement=await page.locator("#review-workspace").getAttribute("data-token");
-  await page.getByRole("button",{name:"Back",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#review-notice").textContent.includes("expired"));assert.equal(await page.locator("#review-workspace").getAttribute("data-token"),replacement);
+  await page.getByRole("button",{name:"Back",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#review-notice").textContent.includes("The comparison for that location is no longer available."));assert.equal(await page.locator("#review-workspace").getAttribute("data-token"),replacement);
   assert.equal(await page.locator("#review-file-title").textContent(),"binary.bin");
   assert.equal(await page.getByRole("button",{name:"Open current comparison",exact:true}).count(),0);
   await page.getByRole("button",{name:"Dismiss review notice",exact:true}).click();
@@ -322,22 +339,23 @@ try {
     await delayed;
     await route.continue();
   });
+  await Promise.all(windows);
   await page.reload();
   assert.equal(await codeLayout.inputValue(),"original");
   const baseRevision = page.getByLabel("Base revision", {exact:true});
   await baseRevision.fill("topic");
   releaseSuggestion();
-  const remoteDefaults = page.getByLabel("Cached remote defaults");
+  const remoteDefaults = page.getByLabel("Remote default branches");
   await remoteDefaults.waitFor();
   assert.equal(await baseRevision.inputValue(),"topic");
   await remoteDefaults.selectOption("refs/remotes/upstream/main");
   assert.equal(await baseRevision.inputValue(),"refs/remotes/upstream/main");
-  assert.match(await page.locator("#base-suggestion-hint").textContent(),/Cached remote default/);
+  assert.match(await page.locator("#base-suggestion-hint").textContent(),/default branch as recorded/);
   await baseRevision.fill("HEAD");
   await page.getByLabel("Comparison mode").selectOption("commits");
   await page.getByRole("button",{name:"Compare commits",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("#comparison-labels").textContent.includes("Base HEAD"));
-  assert.match(await page.locator("#review-counts").textContent(),/No changes/);
+  assert.match(await page.locator("#review-file-list").textContent(),/No changed files/);
 
   await dormant();
   await host.close();
@@ -347,7 +365,7 @@ try {
   await page.goto(`${host.url}/compare`);
   await page.waitForFunction(() => document.getElementById("baseline").value === "missing");
   assert.equal(await baseRevision.getAttribute("aria-invalid"),"true");
-  assert.match(await page.locator("#base-suggestion-hint").textContent(),/configured base revision is unavailable/);
+  assert.match(await page.locator("#base-suggestion-hint").textContent(),/base revision in your Vizzi configuration is unavailable/);
   await baseRevision.fill("main");
   assert.equal(await baseRevision.getAttribute("aria-invalid"),"false");
   await Promise.all(windows);for(const w of await Promise.all(windows)){assert.ok(w.window.lines.length<=96);assert.ok(w.window.outline.length<=200);assert.ok(["base","working"].includes(w.side));}

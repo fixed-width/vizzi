@@ -27,7 +27,7 @@ try {
   const state=()=>page.evaluate(()=>({token:document.querySelector("#review-workspace").dataset.token,file:document.querySelector("#review-file-title").textContent,filter:document.querySelector("#review-filter").value,unchanged:document.querySelector("#include-unchanged").checked,panes:Object.fromEntries(["base","working"].map(side=>{const source=document.getElementById(`${side}-source`),outline=document.getElementById(`${side}-outline`),active=outline.querySelector('[aria-current="true"]');return [side,{version:document.getElementById(`${side}-pane`).dataset.version,sourceTop:source.scrollTop,sourceLeft:source.scrollLeft,outlineTop:outline.scrollTop,active:active?.dataset.declaration ?? null,title:active?.title ?? null,selected:document.getElementById(`select-${side}`).getAttribute("aria-pressed")}];}))}));
   const checkpoint=async name=>{await ready();const current=await state();report.steps.push({name,...current});if(output)await page.screenshot({path:join(output,`${name}.png`),fullPage:true});return current;};
   const choose=async path=>{await page.locator("#review-file-list button").filter({hasText:path}).click();await page.waitForFunction(path=>document.querySelector("#review-file-title").textContent===path && document.querySelector("#review-navigation").getAttribute("aria-busy")==="false",path);await paint(page);};
-  const refresh=async()=>{const token=(await state()).token;await page.getByRole("button",{name:"Refresh working",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,token);await ready();};
+  const refresh=async()=>{const token=(await state()).token;await page.getByRole("button",{name:"Refresh from disk",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,token);await ready();};
   const setCodeLayout=async value=>{
     await page.locator("#workspace-settings > summary").click();
     await page.getByLabel("Code layout",{exact:true}).selectOption(value);
@@ -35,7 +35,7 @@ try {
   };
   await page.goto(host.url+"/compare");await setCodeLayout("original");
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await ready();
-  await choose("z.rs");await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("z.rs");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1);await ready();
+  await choose("z.rs");await page.getByLabel("Show unchanged files").check();await page.getByLabel("Filter files",{exact:true}).fill("z.rs");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1);await ready();
   await page.locator("#toggle-base-outline").click();
   await page.locator("#toggle-working-outline").click();
   await page.locator("#working-outline button").first().focus();await page.keyboard.press("End");await page.keyboard.press("Enter");await page.waitForFunction(()=>document.querySelector('#working-outline [aria-current="true"]')?.textContent.includes("keep_119"));await ready();
@@ -51,12 +51,19 @@ try {
   assert.equal(moved.file,"z.rs");assert.equal(moved.panes.working.active,selected);assert.notEqual(moved.panes.working.version,before.panes.working.version);assert.match(moved.panes.working.title,/Line 389$/);assert.equal(moved.panes.working.sourceLeft,0);assert.deepEqual(moved.panes.base,before.panes.base);
   assert.equal(await page.locator("#working-source").evaluate(n=>[...n.querySelectorAll(".code-line")].some(row=>{const b=row.getBoundingClientRect(),p=n.getBoundingClientRect();return row.textContent.includes("fn keep_119") && b.bottom>p.top && b.top<p.bottom;})),true);
   working=working.replace("fn keep_119()", "fn renamed_119()");await writeFile(join(input.root,"z.rs"),working);await refresh();const missing=await checkpoint("missing-declaration");
-  assert.equal(missing.panes.working.active,null);assert.equal(missing.panes.working.sourceTop,0);assert.match(await page.locator("#review-notice").textContent(),/declaration.*available/);assert.deepEqual(missing.panes.base,before.panes.base);
-  await rm(join(input.root,"z.rs"));await refresh();const removed=await checkpoint("removed-side");assert.equal(removed.file,"z.rs");assert.equal(removed.panes.base.selected,"true");assert.equal(removed.panes.working.version,"");assert.match(await page.locator("#working-evidence").textContent(),/Absent/);
+  assert.equal(missing.panes.working.active,null);assert.equal(missing.panes.working.sourceTop,0);assert.match(await page.locator("#review-notice").textContent(),/Couldn’t find the selected declaration/);assert.deepEqual(missing.panes.base,before.panes.base);
+  await rm(join(input.root,"z.rs"));await refresh();const removed=await checkpoint("removed-side");assert.equal(removed.file,"z.rs");assert.equal(removed.panes.base.selected,"true");assert.equal(removed.panes.working.version,"");assert.match(await page.locator("#working-evidence").textContent(),/absent from the working version/);
   await page.getByRole("button",{name:"Edit comparison",exact:true}).click();
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,removed.token);await ready();const created=await checkpoint("new-capture");assert.equal(created.file,"a.rs");assert.equal(created.filter,"");assert.equal(created.unchanged,false);
+  assert.equal(await page.locator("#review-notice").isVisible(),false);
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByText("The comparison for that location is no longer available.",{exact:true}).waitFor();
+  const afterBack=await state();
+  assert.equal(afterBack.token,created.token);
+  assert.equal(afterBack.file,created.file);
+  await page.getByRole("button",{name:"Dismiss review notice",exact:true}).click();
   await setCodeLayout("smart");
-  await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("note.txt");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1 && document.querySelector("#review-file-list").textContent.includes("note.txt"));await choose("note.txt");
+  await page.getByLabel("Show unchanged files").check();await page.getByLabel("Filter files",{exact:true}).fill("note.txt");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1 && document.querySelector("#review-file-list").textContent.includes("note.txt"));await choose("note.txt");
   const anchor=page.locator('#working-source [data-line="2"]');
   await anchor.evaluate(row=>{row.closest(".review-source").scrollTop=row.offsetTop;});
   await paint(page);
@@ -64,7 +71,7 @@ try {
   const refuseFragment=route=>route.fulfill({status:503,json:{message:"Source fragment unavailable"}});
   await page.route(fragmentPath,refuseFragment);
   await page.locator("#working-source").getByRole("button",{name:"Last text on line 3",exact:true}).click();
-  const retry=page.getByRole("button",{name:"Retry inspection",exact:true});
+  const retry=page.getByRole("button",{name:"Try again",exact:true});
   await retry.waitFor();
   const readingTop=await anchor.evaluate(row=>row.offsetTop);
   await page.setViewportSize({width:1040,height:950});await paint(page);
@@ -83,7 +90,15 @@ try {
   await page.waitForFunction(()=>document.querySelector("#working-source").textContent.includes("TAIL-END"));await paint(page);const fragment=await checkpoint("expanded-fragment");
   await page.unroute(fragmentPath,holdFragment);
   assert.ok(fragment.panes.working.sourceLeft>0);await refresh();const retained=await checkpoint("retained-fragment");assert.equal(retained.file,"note.txt");assert.equal(retained.panes.working.sourceLeft,fragment.panes.working.sourceLeft);assert.equal((await page.locator("#working-source").textContent()).includes("TAIL-END"),true);
-  await page.getByLabel("Filter paths",{exact:true}).fill("gone.txt");await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("gone.txt"));await choose("gone.txt");await rm(join(input.root,"gone.txt"));await refresh();await page.waitForFunction(()=>document.querySelector("#review-file-title").textContent==="No file selected");await checkpoint("missing-file");assert.match(await page.locator("#review-notice").textContent(),/absent/);
+  await page.getByLabel("Filter files",{exact:true}).fill("gone.txt");
+  await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("gone.txt"));
+  await choose("gone.txt");
+  await writeFile(join(input.root,".gitignore"),"gone.txt\n");
+  await refresh();
+  await page.waitForFunction(()=>document.querySelector("#review-file-title").textContent==="No file selected");
+  await checkpoint("missing-file");
+  assert.equal(await readFile(join(input.root,"gone.txt"),"utf8"),"temporary addition\n");
+  assert.match(await page.locator("#review-notice").textContent(),/selected file is no longer in this comparison/);
   const live=await (await page.request.get(host.url+"/api/status")).json();assert.equal(live.readiness,"not_started");assert.equal(live.snapshot,null);
   for(const b of await Promise.all(bodies)){assert.ok(b.window.lines.length<=96);assert.ok(b.window.outline.length<=200);assert.ok(b.window.lines.reduce((n,l)=>n+new TextEncoder().encode(l.text).length,0)<=32768);report.windows++;}
   assert.deepEqual(report.pageErrors,[]);report.binarySha256=createHash("sha256").update(await readFile("target/release/vizzi")).digest("hex");report.completed=true;

@@ -31,9 +31,9 @@ Choose **Working tree**, check the **Base revision** and **Repository path**, th
 **Compare with working tree**. Use `.` or blank for the repository root. The path is a
 literal file/directory under that root, not a revision.
 
-The working side includes staged, unstaged and non-ignored untracked source observed on
-disk. Unsaved editor buffers are not included. Open **Capture details** to check the
-resolved baseline, scope and working observation interval.
+The working side shows files as they were saved on disk. It includes staged and unstaged
+changes and untracked files that Git hasn’t ignored. Open **Comparison details** to
+check the base commit, repository path, and when Vizzi read the files.
 
 ## Compare existing commits
 
@@ -51,11 +51,11 @@ fetches. Invalid revisions or paths show an error while retaining the previous c
 Choose a file from **Files**. Use **Previous change**, **Next change**, or **Jump to
 change** to reveal the corresponding ranges on each side. On a narrow screen, switch
 between **Base** and **Working** or **Target**. Each side keeps its reading position.
-Open **Declarations** in a pane to jump to a declaration in that version. Use **Include
-unchanged context** and the path filter to inspect related source in the captured scope.
+Open **Declarations** in a pane to jump to a declaration in that version. Use **Show
+unchanged files** and **Filter files** to find related code in the comparison.
 
-Back/Forward, including browser history, returns to accepted locations and reading
-positions in the same comparison. Drag dividers to resize the file list, paired panes
+Use **Back** and **Forward**, or the browser’s history buttons, to return to a file or
+change in the current comparison. Drag dividers to resize the file list, paired panes
 or declaration lists. Focus a divider and use Left/Right, Shift for a larger step,
 or Home/End for its limits.
 
@@ -70,19 +70,20 @@ labels. An unavailable hunk is not evidence of equality.
 
 ## Refresh or replace a comparison
 
-**Refresh** captures disk changes against the pinned baseline. It retains the
-selected file, side, filter and unchanged-context setting. Unchanged source keeps its
-reading position; surviving declarations in changed source open at their current location.
-Other changed source returns to file start with a notice. Hunk selection clears.
+**Refresh** reads files from disk again and compares them with the same base commit.
+It keeps the file selection and filters where possible. You stay at the same position
+in unchanged files. In a changed file, Vizzi takes you to the selected declaration if
+it’s still there, or to the top of the file. Use **Jump to change** to select a change
+again.
 
 Open **Edit comparison** and submit another pair to change either revision or the
-repository path. **Close** retires the active capture. A history visit to an expired
-comparison keeps the displayed view. Choose **Open current comparison** when a different
-comparison is available to open.
+repository path. **Close** ends the comparison. Refreshing or replacing a comparison
+also makes its old Back and Forward locations unavailable. If another comparison is
+ready, **Open current comparison** takes you there.
 
-Compare reconnects to updates and retries temporary inspection failures automatically. If
-loading still fails and **Retry inspection** appears, it retries the failed request. Failed
-capture retains the previous coherent view. After a server restart, open the desired
+Compare reconnects and retries temporary loading failures automatically. If loading
+still fails, use **Try again** when it appears. If a new comparison fails to open,
+you can keep reading the previous one. After a server restart, open the desired
 revisions again. See [storage](../reference/storage.md).
 
 **Settings → Theme** is shared with the other views. Dismiss transient error/notice

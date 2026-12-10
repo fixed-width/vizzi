@@ -215,7 +215,9 @@ impl ComparisonQuery {
     pub fn files(&self, query: &ReviewPageQuery) -> Result<ReviewFiles, ReviewApiError> {
         let filter = query.filter.as_deref().unwrap_or("");
         if filter.len() > 256 {
-            return Err(ReviewApiError::Invalid("filter exceeds 256 bytes".into()));
+            return Err(ReviewApiError::Invalid(
+                "The file filter is too long. Shorten it to 256 bytes or fewer.".into(),
+            ));
         }
         let filter = filter.to_lowercase();
         let offset = query.offset.unwrap_or(0);

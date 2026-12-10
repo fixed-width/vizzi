@@ -18,6 +18,7 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Compare explains how to shorten a file filter that exceeds its length limit.
 - Apply **Smart reflow** to plain-text excerpts in Saved locations when the source capture matches.
 - Compare retries temporary inspection failures and reconnects to updates automatically.
   When a retry is needed, it repeats the failed inspection. History expiry offers to
@@ -31,6 +32,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Simplify Compare’s setup, file labels, and refresh messages. Explain unavailable Back
+  and Forward locations when you try to open them.
 - Give Compare more source space with collapsible setup, files and declaration outlines.
   Jump between changes from one toolbar, and switch versions in place on narrow screens.
   Captured source stays readable during setup errors and reconnects.
