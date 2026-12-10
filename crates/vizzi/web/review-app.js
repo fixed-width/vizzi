@@ -10,16 +10,19 @@ import {createReviewController} from "/review-controller.js";
 import {createReviewWindowReader} from "/review-windows.js";
 import {createInspector} from "/inspector.js";
 import {followChanges} from "/updates.js";
+import {fetchRead} from "/read-retry.js";
 
 installAppHeader(document.querySelector('body > header'));
 const element=id=>document.getElementById(id);
 const node=(tag,text)=>{const value=document.createElement(tag);value.textContent=text;return value;};
 const sides=["base","working"],inspectors={};
-let view,updates,filterTimer,deliveryStatus,editorDelivery;
+let view,filterTimer,deliveryStatus,editorDelivery,recoveryAction;
+let noticeRevision=0;
 const deliveryStatusWatchers=new Set();
 installAppearance(element("theme"));
 const dismissible=new Set(["comparison-error","review-notice"]);
 const messages=Object.fromEntries([["review-status","review status"],["comparison-error","comparison error"],["comparison-labels","comparison details"],["review-notice","review notice"],["file-change","file status"],["diff-note","diff note"],["base-evidence","base availability"],["working-evidence","working availability"]].map(([id,label])=>[id,dismissible.has(id)?createMessage(element(id),{label:`Dismiss ${label}`,...(id==="review-notice"?{content:element(id).querySelector("span")}:{})}):textRow(element(id))]));
+const recoveryButton=element("review-recovery");
 installSplitter(element("review-workspace"),{key:"review-files",label:"Review files and source widths",initial:.21,minBefore:170,minAfter:400});
 installSplitter(document.querySelector(".review-pair"),{key:"review-pair",label:"Base and target source widths",initial:.5,minBefore:220,minAfter:220});
 for(const side of sides)installSplitter(element(`${side}-outline`).closest(".source-layout"),{key:`review-${side}-outline`,label:`${side} declarations and source widths`,initial:.3,minBefore:90,minAfter:130});
@@ -28,7 +31,7 @@ function comparisonMode(){const commits=element("comparison-mode").value==="comm
 element("comparison-mode").addEventListener("change",comparisonMode);
 function cancelFilter(){clearTimeout(filterTimer);filterTimer=undefined;}
 const transport=async(uri,options)=>{
-  const response=await fetch(uri,options);
+  const response=await fetchRead(uri,options);
   if(!response.ok){let message=await response.text();try{message=JSON.parse(message).message ?? message;}catch{}throw Object.assign(new Error(message.slice(0,512)),{status:response.status});}
   return response.status===204?null:response.json();
 };
@@ -87,12 +90,23 @@ async function loadBaseSuggestion() {
   element("compare").disabled = false;
 }
 
-function notice(message) {messages["review-notice"].show(message);}
+function notice(message,action) {
+  const revision=++noticeRevision;
+  recoveryAction=action;
+  recoveryButton.hidden=!action;
+  recoveryButton.textContent=action?.label ?? "";
+  messages["review-notice"].show(message,action?.label ? `${message}\n${action.label}` : message);
+  return ()=>{if(revision===noticeRevision)notice(null);};
+}
 for(const side of sides) {
   inspectors[side]=createInspector({source:element(`${side}-source`),space:element(`${side}-space`),outline:element(`${side}-outline`),transport,makeReader:createReviewWindowReader,
     emptyText:"No retained text on this side. Inspect the availability description above.",
     select:entity=>controller.navigate({side,entity:{id:entity.id,index:entity.index,start_line:entity.start_line}}),
-    onError:error=>notice(`${error.message}. The displayed capture is kept; retry inspection or open the current comparison.`),
+    onError:(error,retry,review)=>{
+      if(deliveryStatus?.active?.token!==review.token)return;
+      const action=error.status===409?undefined:{label:"Retry inspection",run:retry};
+      return notice(error.message,action);
+    },
     decorateLine:(row,number)=>{
       const changed=Boolean(view?.diff?.edits.some(edit=>number-1>=edit[side].lines.start && number-1<edit[side].lines.end));
       row.classList.toggle("review-removed",changed && side==="base");row.classList.toggle("review-added",changed && side==="working");
@@ -101,14 +115,15 @@ for(const side of sides) {
   element(`select-${side}`).addEventListener("click",()=>controller.navigate({side,entity:null}));
 }
 const capture=()=>Object.fromEntries(sides.map(side=>[side,inspectors[side].position()]));
-const controller=createReviewController({transport,capture,onView:render,onNotice:notice,onError:error=>captureError(error.message),
+const controller=createReviewController({transport,capture,onView:render,onNotice:notice,
+  onMutationError:error=>captureError(error.message),
+  onDisconnect:()=>messages["review-status"].show("Reconnecting to comparison updates…"),
   onStatus:status=>{
+    if(status.ticket!==deliveryStatus?.ticket || status.error?.message!==deliveryStatus?.error?.message)captureError(status.error?.message,status.ticket);
     deliveryStatus=status;for(const watch of [...deliveryStatusWatchers])watch();void editorDelivery?.resume();
-    captureError(status.error?.message,status.ticket);
     messages["review-status"].show(reviewLabel(status));
     element("review-workspace").setAttribute("aria-busy",String(status.pending));
     element("refresh-working").disabled=!status.active || status.pending || Boolean(status.active.target);element("refresh-working").hidden=Boolean(status.active?.target);element("close-comparison").disabled=!status.active;
-    element("open-current").disabled=!status.active;
   },
   onHistory:state=>{element("review-back").disabled=!state.canBack;element("review-forward").disabled=!state.canForward;element("review-navigation").setAttribute("aria-busy",String(state.pending));},
   history:{push:state=>history.pushState(state,""),replace:state=>history.replaceState(state,""),go:delta=>history.go(delta)},
@@ -119,7 +134,7 @@ editorDelivery=installWorkspaceDelivery({mode:'review',
   subscribe:watch=>{deliveryStatusWatchers.add(watch);return()=>deliveryStatusWatchers.delete(watch);},
   status:signal=>transport('/api/comparisons/status',{signal})})
  });
-document.addEventListener('click',event=>{if(event.target.closest?.('#review-file-list button,#review-hunks button,#review-navigation button,#close-comparison,#refresh-working,#open-current,[data-declaration]'))editorDelivery.manual();},true);
+document.addEventListener('click',event=>{if(event.target.closest?.('#review-file-list button,#review-hunks button,#review-navigation button,#close-comparison,#refresh-working,#review-recovery,[data-declaration]'))editorDelivery.manual();},true);
 function rangeLabel(range) {const count=range.end-range.start;return `${count?range.start+1:range.start},${count}`;}
 function header(hunk) {return `@@ -${rangeLabel(hunk.base.lines)} +${rangeLabel(hunk.working.lines)} @@`;}
 function pager(previous,next,start,following,action) {
@@ -209,8 +224,6 @@ element("include-unchanged").addEventListener("change",()=>{cancelFilter();void 
 element("review-back").addEventListener("click",()=>{cancelFilter();controller.move(-1);});
 element("review-forward").addEventListener("click",()=>{cancelFilter();controller.move(1);});
 window.addEventListener("popstate",event=>{editorDelivery.manual();cancelFilter();void controller.traverse(event.state);});
-element("open-current").addEventListener("click",()=>{cancelFilter();void controller.openCurrent();});
-element("retry-review").addEventListener("click",()=>controller.navigate());
-element("reconnect-review").addEventListener("click",()=>updates.restart());
-updates=followChanges({url:"/api/comparisons/events",eventName:"comparison",session:()=>controller.updates()});
+recoveryButton.addEventListener("click",()=>{cancelFilter();void recoveryAction?.run();});
+followChanges({url:"/api/comparisons/events",eventName:"comparison",session:()=>controller.updates()});
 void loadBaseSuggestion();

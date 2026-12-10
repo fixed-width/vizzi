@@ -11,7 +11,7 @@ const change = (token="pair",revision="1",patch={}) => ({schema:1,stream:"stream
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{resolve,reject,promise};};
 const flush=()=>new Promise(setImmediate);
 function fixture(override) {
-  const views=[],notices=[],requests=[],markers=[],moves=[],statuses=[],errors=[],pushes=[],replacements=[];
+  const views=[],notices=[],actions=[],requests=[],markers=[],moves=[],statuses=[],disconnects=[],errors=[],pushes=[],replacements=[];
   let state,positions={base:{sourceTop:44,outlineTop:0},working:{sourceTop:88,outlineTop:0}};
   const response=async uri=>{
     const url=new URL(uri,"http://local"), token=url.pathname.split("/")[3],meta=metadata(token);
@@ -20,8 +20,8 @@ function fixture(override) {
     if(url.pathname.endsWith("/window")){const side=url.searchParams.get("side");return {schema:1,token,comparison:meta.comparison,side,window:window(url.searchParams.get("file"),url.searchParams.get("version")),classification:{kind:"assigned",language:"rust",provenance:{kind:"extension",extension:"rs"}},classification_truncated:false,contexts:[],hidden_contexts:0};}
     return {schema:1,ticket:"accepted"};
   };
-  const controller=createReviewController({transport:async(uri,options)=>{requests.push({uri,options});return override?override(uri,options,response):response(uri);},onView:v=>views.push(v),onStatus:s=>statuses.push(s),onNotice:n=>notices.push(n),onError:e=>errors.push(e),onHistory:s=>{state=s;},capture:()=>structuredClone(positions),history:{push:m=>{markers.push(m);pushes.push(m);},replace:m=>{markers.push(m);replacements.push(m);},go:d=>moves.push(d)}});
-  return {controller,views,notices,requests,markers,moves,statuses,errors,pushes,replacements,setPositions:value=>{positions=value;},state:()=>state,response};
+  const controller=createReviewController({transport:async(uri,options)=>{requests.push({uri,options});return override?override(uri,options,response):response(uri);},onView:v=>views.push(v),onStatus:s=>statuses.push(s),onDisconnect:e=>disconnects.push(e),onNotice:(notice,action)=>{notices.push(notice);actions.push(action);},onError:e=>errors.push(e),onHistory:s=>{state=s;},capture:()=>structuredClone(positions),history:{push:m=>{markers.push(m);pushes.push(m);},replace:m=>{markers.push(m);replacements.push(m);},go:d=>moves.push(d)}});
+  return {controller,views,notices,actions,requests,markers,moves,statuses,disconnects,errors,pushes,replacements,setPositions:value=>{positions=value;},state:()=>state,response};
 }
 
 test("review delivery assembles bounded views using exact tokens and side versions",async()=>{
@@ -59,8 +59,122 @@ test("failed navigation and mismatched windows cannot replace the coherent view"
   f.controller.updates().receive(change());await flush();const original=f.views[0];
   mismatch=true;assert.equal(await f.controller.navigate({side:"base"}),false);assert.equal(f.views.length,1);
   assert.match(f.notices.at(-1),/window|Keeping/);
+  assert.equal(f.actions.at(-1)?.label,"Retry inspection");
   mismatch=false;fail=true;assert.equal(await f.controller.navigate({filter:"new"}),false);
   assert.equal(f.views[0],original);assert.equal(f.state().count,1);
+});
+
+test("retry inspection opens the requested file after its first load fails",async()=>{
+  let unavailable=true;
+  const f=fixture(async(uri,options,response)=>{
+    if(unavailable && uri.includes("/diff?file=b.py"))throw Object.assign(new Error("occupied"),{status:429});
+    return response(uri);
+  });
+  f.controller.updates().receive(change());await flush();
+  const original=f.markers[0];
+  assert.equal(await f.controller.navigate({file:row("b.py")}),false);
+  assert.equal(f.views.at(-1).file.path,"a.rs");
+  const retry=f.actions.at(-1);
+  assert.equal(retry?.label,"Retry inspection");
+  f.setPositions({base:{sourceTop:3300,outlineTop:0},working:{sourceTop:5500,outlineTop:0}});
+  unavailable=false;
+  assert.equal(await retry.run(),true);
+  assert.equal(f.views.at(-1).file.path,"b.py");
+  assert.equal(f.actions.at(-1),undefined);
+  assert.equal(await retry.run(),false);
+  assert.equal(await f.controller.traverse(original),true);
+  assert.equal(f.views.at(-1).windows.working.position.sourceTop,5500);
+});
+
+test("unavailable comparison details offer a retry only for a temporary failure",async()=>{
+  let status=422;
+  const f=fixture((uri,options,response)=>{
+    if(status && uri.includes("/diff?"))throw Object.assign(new Error("diff unavailable"),{status});
+    return response(uri);
+  });
+  f.controller.updates().receive(change());await flush();
+  assert.equal(f.views.at(-1).diffError,"diff unavailable");
+  assert.equal(f.actions.at(-1),undefined);
+  status=503;
+  assert.equal(await f.controller.navigate({file:row("b.py")}),true);
+  assert.equal(f.views.at(-1).file.path,"b.py");
+  assert.equal(f.views.at(-1).diffError,"diff unavailable");
+  assert.match(f.notices.at(-1),/comparison details could not be loaded/);
+  assert.equal(f.actions.at(-1)?.label,"Retry inspection");
+  const marker=f.markers.at(-1);
+  assert.equal(f.state().count,2);
+  status=undefined;
+  assert.equal(await f.actions.at(-1).run(),true);
+  assert.equal(f.views.at(-1).file.path,"b.py");
+  assert.equal(f.views.at(-1).diffError,null);
+  assert.equal(f.state().count,2);
+  assert.equal(f.markers.at(-1),marker);
+});
+
+test("temporary inventory failures can be retried but expired comparisons cannot",async()=>{
+  let status=503;
+  const f=fixture((uri,options,response)=>{
+    if(status && uri.includes("/files?"))throw Object.assign(new Error("no file list"),{status});
+    return response(uri);
+  });
+  f.controller.updates().receive(change());await flush();
+  assert.equal(f.views.length,0);
+  const retry=f.actions.at(-1);
+  assert.equal(retry?.label,"Retry inspection");
+  status=409;
+  assert.equal(await retry.run(),false);
+  assert.equal(f.views.length,0);
+  assert.match(f.notices.at(-1),/no file list/);
+  assert.equal(f.actions.at(-1),undefined);
+});
+
+test("a filter retry restores the selected hunk within the same history visit",async()=>{
+  let unavailable=false;
+  const f=fixture((uri,options,response)=>{
+    if(unavailable && uri.includes("/diff?"))throw Object.assign(new Error("diff unavailable"),{status:503});
+    return response(uri);
+  });
+  f.controller.updates().receive(change());await flush();
+  const marker=f.markers[0];
+  assert.equal(f.views.at(-1).selection.hunk,"h0");
+  unavailable=true;
+  assert.equal(await f.controller.navigate({filter:"a.rs",offset:0}),true);
+  assert.equal(f.views.at(-1).selection.hunk,null);
+  assert.equal(f.state().count,1);
+  unavailable=false;
+  assert.equal(await f.actions.at(-1).run(),true);
+  assert.equal(f.views.at(-1).selection.hunk,"h0");
+  assert.deepEqual(f.markers,[marker]);
+  assert.equal(await f.controller.traverse(marker),true);
+  assert.equal(f.views.at(-1).query.filter,"a.rs");
+});
+
+test("an expired history entry offers to open current only when the displayed pair differs",async()=>{
+  let unavailable=false;
+  const f=fixture((uri,options,response)=>{
+    if(unavailable && uri.includes("/next/"))throw new Error("unavailable");
+    return response(uri);
+  });
+  const events=f.controller.updates();events.receive(change());await flush();
+  const original=f.markers[0];
+  unavailable=true;events.receive(change("next","2"));await flush();
+  assert.equal(await f.controller.traverse(original),false);
+  assert.equal(f.actions.at(-1)?.label,"Open current comparison");
+  unavailable=false;
+  assert.equal(await f.actions.at(-1).run(),true);
+  await f.controller.navigate({file:row("b.py")});
+  const shown=f.views.at(-1);
+  assert.equal(await f.controller.traverse(original),false);
+  assert.equal(f.actions.at(-1),undefined);
+  assert.match(f.notices.at(-1),/already viewing the current comparison/);
+  assert.equal(f.views.at(-1),shown);
+});
+
+test("an expired visit before comparison status arrives needs no recovery action",async()=>{
+  const f=fixture();
+  assert.equal(await f.controller.traverse({vizziReview:{schema:1,session:"prior-tab",key:"old"}}),false);
+  assert.match(f.notices.at(-1),/expired/);
+  assert.equal(f.actions.at(-1),undefined);
 });
 
 test("read-only mutations use explicit JSON and errors preserve the displayed pair",async()=>{
@@ -127,9 +241,22 @@ test("review streams validate revisions and do not accept stale or replaced subs
   assert.throws(()=>s.receive({...change("pair","2"),stream:"other"}),/stream/);
   const previous=s;s=f.controller.updates();assert.equal(previous.receive(change("old","9")),false);
   s.receive({...change(),stream:"new"});await flush();assert.equal(f.views.length,1);
-  s.close(new Error("disconnected"));assert.match(f.notices.at(-1),/disconnected/);
-  assert.equal(f.errors.at(-1).message,"disconnected");
-  previous.close(new Error("late"));assert.ok(!f.errors.some(e=>e.message==="late"));
+  s.close(new Error("disconnected"));assert.equal(f.notices.at(-1),null);
+  previous.close(new Error("late"));assert.deepEqual(f.disconnects.map(e=>e.message),["disconnected"]);
+});
+
+test("reconnecting to the same comparison lets a pending inspection finish",async()=>{
+  const held=deferred();
+  const f=fixture((uri,options,response)=>uri.includes("/diff?file=b.py")?held.promise:response(uri));
+  const events=f.controller.updates();events.receive(change());await flush();
+  const pending=f.controller.navigate({file:row("b.py")});await flush();
+  events.close(new Error("disconnected"));
+  assert.equal(f.controller.updates().receive({...change(),stream:"reconnected"}),true);
+  const {uri,options}=f.requests.at(-1);
+  assert.equal(options.signal.aborted,false);
+  held.resolve(await f.response(uri));
+  assert.equal(await pending,true);
+  assert.equal(f.views.at(-1).file.path,"b.py");
 });
 
 test("independent notification fields reject malformed values while exact bounds and null states work",async()=>{
@@ -172,6 +299,7 @@ test("empty projections, absent sides and per-side failures have explicit bounde
   }
   for(const status of [404,422,503]) {
     const f=fixture(async(uri,options,response)=>{if(uri.includes("/window?") && uri.includes("side=base"))throw Object.assign(new Error("unreadable"),{status});return response(uri);});f.controller.updates().receive(change());await flush();assert.equal(f.views[0].windows.base.error,"unreadable");assert.ok(f.views[0].windows.working.window);
+    assert.equal(f.actions.at(-1)?.label,status===503?"Retry inspection":undefined);
   }
   const refused=fixture(async(uri,options,response)=>{if(uri.includes("/window?"))throw Object.assign(new Error("occupied"),{status:429});return response(uri);});refused.controller.updates().receive(change());await flush();assert.equal(refused.views.length,0);
 });
@@ -221,7 +349,7 @@ test("known history ends and foreign session/schema markers cannot issue source 
 
 test("no textual hunks remains a normal inspectable file and failed lifecycle requests report errors",async()=>{
   const f=fixture(async(uri,options,response)=>{const b=await response(uri);if(uri.includes("/diff?"))Object.assign(b,{hunks:[],edits:[],hunk_total:0,edit_total:0});return b;});f.controller.updates().receive(change());await flush();assert.equal(f.views[0].selection.hunk,null);assert.equal(f.views[0].diffError,null);
-  const failed=fixture(()=>{throw new Error("request refused");});assert.equal(await failed.controller.create({revision:"HEAD"}),false);assert.equal(failed.errors[0].message,"request refused");assert.equal(failed.notices.at(-1),"request refused");
+  const failed=fixture(()=>{throw new Error("request refused");});assert.equal(await failed.controller.create({revision:"HEAD"}),false);assert.equal(failed.errors[0].message,"request refused");assert.equal(failed.notices.length,0);
 });
 
 test("same-pair obsolete selections and shutdown cannot revive a superseded view",async()=>{
@@ -455,7 +583,8 @@ test("failed fresh declaration reads keep the coherent pair and retry resolves a
 test("old navigation and history cannot cancel a pending replacement, and late refreshes cannot overwrite a newer capture",async()=>{
   const held=deferred();let signal;
   const f=fixture((uri,options,response)=>{if(uri.includes("/next/files?")){signal=options.signal;return held.promise;}return response(uri);});const s=f.controller.updates();s.receive(change());await flush();const marker=f.markers[0];
-  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));assert.equal(await f.controller.navigate({filter:"old"}),false);assert.equal(await f.controller.traverse(marker),false);assert.equal(signal.aborted,false);assert.equal(f.state().pending,true);
+  s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));assert.equal(await f.controller.navigate({filter:"old"}),false);assert.equal(await f.controller.traverse(marker),false);assert.equal(signal.aborted,false);assert.equal(f.state().pending,true);assert.equal(f.actions.at(-1),undefined);
+  assert.match(f.notices.at(-1),/current comparison is loading/);
   s.receive(change("latest","3"));await flush();assert.equal(signal.aborted,true);assert.equal(f.views.at(-1).metadata.token,"latest");const count=f.views.length;
   const old=await f.response("/api/comparisons/next/files?file=a.rs");old.origin="pair";held.resolve(old);await flush();assert.equal(f.views.length,count);
 });
@@ -538,7 +667,8 @@ test("navigation after external closure or replacement failure cannot query a re
   for(const closed of [true,false]) {
     let fail=false;const f=fixture((uri,options,response)=>fail?Promise.reject(new Error("unavailable")):response(uri));const s=f.controller.updates();s.receive(change());await flush();fail=true;
     s.receive(closed?change(null,"2",{ticket:null}):change("new-create","2"));await flush();const count=f.requests.length;
-    assert.equal(await f.controller.navigate(),false);assert.equal(f.requests.length,count);assert.match(f.notices.at(-1),/expired.*current comparison/);
+    assert.equal(await f.controller.navigate(),false);assert.equal(f.requests.length,count);assert.match(f.notices.at(-1),/expired/);
+    assert.equal(f.actions.at(-1)?.label,closed?undefined:"Open current comparison");
   }
 });
 

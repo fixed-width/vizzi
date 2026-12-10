@@ -17,6 +17,9 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Compare retries temporary inspection failures and reconnects to updates automatically.
+  When a retry is needed, it repeats the failed inspection. History expiry offers to
+  open the current comparison only when it differs from the displayed comparison.
 - Keep Explore's **Add function** results visible while an updated search is pending.
 - Keep call choices and zoom controls reachable after fitting in Explore, and keep
   Browse tiles selectable when a compact map pane first opens.

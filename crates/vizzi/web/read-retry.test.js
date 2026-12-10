@@ -1,6 +1,22 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
 import {fetchRead} from './read-retry.js';
+
+test('comparison inspection retries only reads and stops on an expired comparison',async()=>{
+ for(const endpoint of ['files','diff','window']){
+  let attempts=0;const delays=[];
+  const path=`/api/comparisons/pair/${endpoint}?file=x`;
+  const response=await fetchRead(path,{},async()=>new Response(null,{status:[429,503,409][attempts++]}),async delay=>delays.push(delay));
+  assert.equal(response.status,409);assert.equal(attempts,3);assert.deepEqual(delays,[50,100]);
+ }
+ for(const [path,method] of [
+  ['/api/comparisons','POST'],['/api/comparisons/pair/refresh','POST'],['/api/comparisons/pair','DELETE'],
+  ['/api/comparisons/pair/files','POST'],['/api/comparisons/pair/files-extra','GET'],['/other/api/comparisons/pair/window','GET'],
+ ]){
+  const response=await fetchRead(path,{method},async()=>new Response(null,{status:429}),()=>assert.fail('Only comparison inspection reads should retry'));
+  assert.equal(response.status,429);
+ }
+});
 test('historical window reads recover from busy admission without retrying history navigation',async()=>{
  for(const status of [429,503]){
   let attempts=0;const delays=[];

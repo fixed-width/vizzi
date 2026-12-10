@@ -8,7 +8,7 @@ export function validateReviewWindow(binding, body) {
 }
 
 export function createReviewWindowReader({transport,onWindow=()=>{},onError=()=>{}}) {
-  let binding,current,fetch;
+  let binding,current,fetch,clearFailure,fragment;
   async function prepare(view,query,options={}) {
     if(!view.source)return null;
     const {token,side}=view.review;
@@ -16,14 +16,28 @@ export function createReviewWindowReader({transport,onWindow=()=>{},onError=()=>
     const body=await transport(`/api/comparisons/${encodeURIComponent(token)}/window?${parameters}`,options);
     return validateReviewWindow(view,body);
   }
+  function reset() {
+    fetch?.abort();fetch=undefined;
+    if(typeof clearFailure==="function")clearFailure();
+    clearFailure=undefined;
+    fragment=false;
+  }
+  async function request(query,intent) {
+    reset();
+    const view=binding,token=current={},abort=fetch=new AbortController();
+    fragment=intent?.fragment;
+    try {const window=await prepare(view,query,{signal:abort.signal});if(token!==current)return false;onWindow(window,query,intent);return true;}
+    catch(error){
+      if(token===current)clearFailure=onError(error,()=>token===current && request(query,intent),view.review);
+      return false;
+    }
+    finally {if(token===current)fetch=undefined;}
+  }
   return {
-    prepare,
-    activate(view) {fetch?.abort();fetch=undefined;binding=view;current={};},
-    async request(query,intent) {
-      const view=binding,token=current={};fetch?.abort();const abort=fetch=new AbortController();
-      try {const window=await prepare(view,query,{signal:abort.signal});if(token!==current)return false;onWindow(window,query,intent);return true;}
-      catch(error){if(token===current)onError(error);return false;}
-      finally {if(token===current)fetch=undefined;}
+    prepare,request,
+    activate(view,{layoutOnly=false}={}) {
+      if(layoutOnly && view===binding && fragment && (fetch || clearFailure))return false;
+      reset();binding=view;current={};
     },
   };
 }

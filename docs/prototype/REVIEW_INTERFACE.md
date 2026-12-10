@@ -53,6 +53,8 @@ uses the live workspace endpoint or snapshot history to satisfy a review request
 Diff queries finish before the two side windows are loaded. Source scrolling retains
 at most one active request per inspector. Obsolete completions cannot publish after
 a newer intent or capture. A failed navigation keeps the coherent previous view.
+Layout changes preserve a pending fragment read and its retry action. Capture errors
+stay beside the form while inspection continues in the displayed comparison.
 Unavailable diff/source is described explicitly; absent, empty, binary, literal
 symlink/reference, executable and unobserved evidence remain distinct.
 
@@ -61,8 +63,9 @@ polling. Failed/refused refresh keeps the old pair. Working refresh follows the
 [context-preservation contract](REVIEW_REFRESH.md): file/side/filter remain selected,
 unchanged versions retain their positions, and changed source requires a fresh reveal.
 An explicit new baseline capture resets context. No old hunk coordinates cross into
-new bytes. Close retires the pair. Disconnection preserves the displayed source and
-offers reconnection/inspection recovery rather than inventing an empty result.
+new bytes. Close retires the pair. The browser reconnects automatically and keeps
+the displayed source available. Temporary inspection failures are retried automatically.
+A manual retry repeats the inspection that failed.
 
 ## History
 
@@ -72,9 +75,10 @@ windows, declaration arrays, diff arrays or source owners are retained. Browser
 history contains only a session marker and visit key.
 
 Back/Forward requires the exact token and comparison. A superseded, closed or
-host-expired target keeps the displayed view and gives an explicit **Open current
-comparison** recovery action. Fresh navigation branches from the requested history
-position. Filters and scrolling update the visit without adding duplicate locations.
+host-expired target keeps the displayed view. **Open current comparison** appears
+when a different active comparison is available to open. Fresh navigation branches
+from the requested history position. Filters, scrolling and retries of partially
+loaded views update the existing visit.
 Keyboard controls, focus and native browser history work within each mode.
 
 ## Validation

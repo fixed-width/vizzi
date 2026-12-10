@@ -74,11 +74,13 @@ Other changed source returns to file start with a notice. Hunk selection clears.
 
 Two-commit comparisons have no working refresh. Submit another pair to change either
 revision. **Close comparison** retires the active capture. A history visit to an expired
-comparison offers **Open current comparison** rather than silently reusing another pair.
+comparison keeps the displayed view. Choose **Open current comparison** when a different
+comparison is available to open.
 
-Use **Retry inspection** for temporary query refusal and **Reconnect** after a lost review
-stream. Failed capture retains the previous coherent view. Server restart does not persist
-a review capture; reopen the desired revisions. See [storage](../reference/storage.md).
+Compare reconnects to updates and retries temporary inspection failures automatically. If
+loading still fails and **Retry inspection** appears, it retries the failed request. Failed
+capture retains the previous coherent view. After a server restart, open the desired
+revisions again. See [storage](../reference/storage.md).
 
 **Settings → Theme** is shared with the other views. Dismiss transient error/notice
 banners with their × controls; this does not close the comparison.
