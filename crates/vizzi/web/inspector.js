@@ -107,7 +107,7 @@ export function createInspector({ source, space, outline, transport, select, onE
   function focusCursor() { const row=entries.get(cursor); if(row)outlineNodes.get(row.id)?.button.focus({preventScroll:true}); }
   function renderSource(reading) {
     if(!view?.source || !view.source.summary.lines) {
-      wrappedRows=[];sourceNodes.clear();space.replaceChildren(emptyNote);emptyNote.textContent=view?.source?"Source encoding is unavailable in this inspector.":emptyText;return;
+      wrappedRows=[];sourceNodes.clear();space.replaceChildren(emptyNote);emptyNote.textContent=view?.emptyText ?? (view?.source?"Source encoding is unavailable in this inspector.":emptyText);return;
     }
     if(layout?.defer(()=>{
       if(reading)return false;
@@ -239,6 +239,13 @@ export function createInspector({ source, space, outline, transport, select, onE
   const resize=new ResizeObserver(schedule);resize.observe(source);resize.observe(outline);
   return {
     setReflow(enabled) {smartReflow=enabled;renderSource();},
+    clearDeclaration() {
+      if(!view?.selection.entity)return;
+      view.selection.entity=null;
+      view.source.summary.active=null;
+      renderSource();
+      renderOutline();
+    },
     position() {
       return { ...sourceReading(), sourceLeft:source.scrollLeft, outlineTop:outline.scrollTop,
         cursorIndex:cursor, columnLine, column };

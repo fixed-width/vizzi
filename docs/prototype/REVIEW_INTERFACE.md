@@ -65,7 +65,8 @@ unchanged versions retain their positions, and changed source requires a fresh r
 An explicit new baseline capture resets context. No old hunk coordinates cross into
 new bytes. Close retires the pair. The browser reconnects automatically and keeps
 the displayed source available. Temporary inspection failures are retried automatically.
-A manual retry repeats the inspection that failed.
+A manual retry repeats the inspection that failed. Switching sides reuses the displayed
+source windows and reading positions while inspection or a replacement capture is pending.
 
 ## History
 

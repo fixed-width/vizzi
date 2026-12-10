@@ -313,7 +313,32 @@ test("hunk and edit pages stay independent and reveal the selected ranges with f
   f.controller.updates().receive(change());await flush();assert.equal(await f.controller.navigate({hunk_start:200}),true);let v=f.views.at(-1);assert.equal(v.selection.hunk,"h200");assert.equal(v.query.edit_start,200);assert.equal(v.windows.base.position.sourceTop,9*22);assert.equal(v.windows.working.position.sourceTop,19*22);
   assert.ok(f.requests.some(r=>r.uri.includes("edit_start=200")));
   assert.equal(await f.controller.navigate({edit_start:0}),true);assert.equal(f.views.at(-1).query.edit_start,0);
+  assert.equal(await f.controller.navigate({side:"base"}),true);
+  assert.deepEqual(f.views.at(-1).selection,{side:"base",entity:null,hunk:"h200"});
+  assert.equal(f.views.at(-1).query.edit_start,0);
+  assert.equal(await f.controller.navigate({side:"working",hunk:"h200"}),true);
+  assert.equal(f.views.at(-1).query.edit_start,200);
   const count=f.views.length;assert.equal(await f.controller.navigate({hunk:"missing"}),false);assert.equal(f.views.length,count);assert.match(f.notices.at(-1),/hunk/);
+});
+
+test("change navigation selects the requested index across hunk pages",async()=>{
+  const f=fixture(async(uri,options,response)=>{
+    const body=await response(uri),query=new URL(uri,"http://local").searchParams;
+    if(!uri.includes("/diff?"))return body;
+    const start=Number(query.get("hunk_start"));
+    assert.equal(query.get("hunk_count"),"200");
+    body.hunks=Array.from({length:Math.min(200,201-start)},(_,offset)=>hunk(`h${start+offset}`));
+    body.hunk_total=201;
+    return body;
+  });
+  f.controller.updates().receive(change());await flush();
+  for(const [index,page] of [[199,0],[200,200],[199,0]]) {
+    assert.equal(await f.controller.navigate({hunkIndex:index}),true);
+    assert.equal(f.views.at(-1).query.hunk_start,page);
+    assert.equal(f.views.at(-1).selection.hunk,`h${index}`);
+  }
+  assert.equal(await f.controller.navigate({hunkIndex:201}),false);
+  assert.equal(f.views.at(-1).selection.hunk,"h199");
 });
 
 test("declaration selection is side-specific and carries no hunk into its new reveal",async()=>{
@@ -323,6 +348,58 @@ test("declaration selection is side-specific and carries no hunk into its new re
   assert.equal(await f.controller.navigate({side:"base",entity:{id:entry.id,index:0,start_line:1}}),true);const v=f.views.at(-1);assert.equal(v.selection.entity,entry.id);assert.equal(v.selection.side,"base");assert.equal(v.selection.hunk,null);assert.equal(v.query.mode,"declaration");
   const uri=f.requests.filter(r=>r.uri.includes("/window?") && r.uri.includes("side=base")).at(-1).uri;assert.equal(new URL(uri,"http://local").searchParams.get("cursor"),entry.id);
   const count=f.views.length;assert.equal(await f.controller.navigate({entity:{id:"missing",index:0,start_line:1}}),false);assert.equal(f.views.length,count);
+});
+
+test("switching source versions preserves reading positions and clears the other side's declaration",async()=>{
+  const entry={id:"base-declaration",index:0,analysis:0,name:"one",kind:"fn",name_truncated:false,kind_truncated:false,start_line:1,end_line:1};
+  const f=fixture(async(uri,options,response)=>{
+    const body=await response(uri);
+    if(body.window && body.side==="base")Object.assign(body.window,{outline_total:1,outline:[entry],cursor:entry});
+    return body;
+  });
+  f.controller.updates().receive(change());await flush();
+  await f.controller.navigate({side:"base",entity:{id:entry.id,index:0,start_line:1}});
+  const before=f.views.at(-1),requests=f.requests.length;
+  const positions={base:{sourceTop:22,sourceLeft:12,outlineTop:0},working:{sourceTop:44,sourceLeft:24,outlineTop:0}};
+  f.setPositions(positions);
+  assert.equal(f.controller.selectSide("base"),false);
+  assert.equal(f.views.at(-1).selection.entity,entry.id);
+  assert.equal(f.controller.selectSide("working"),true);
+  const view=f.views.at(-1);
+  assert.deepEqual(view.selection,{side:"working",entity:null,hunk:null});
+  assert.equal(view.query.mode,"file");
+  assert.strictEqual(view.windows,before.windows);
+  assert.equal(f.requests.length,requests);
+  assert.equal(await f.controller.traverse(f.markers.at(-2)),true);
+  assert.deepEqual(f.views.at(-1).windows.base.position,positions.base);
+  assert.deepEqual(f.views.at(-1).windows.working.position,positions.working);
+  assert.equal(await f.controller.navigate({side:"working",filter:"one"}),true);
+  assert.deepEqual(f.views.at(-1).selection,{side:"working",entity:null,hunk:null});
+  assert.equal(f.views.at(-1).query.mode,"file");
+});
+
+test("local side selection keeps the displayed windows readable while a replacement loads",async()=>{
+  const replacement=deferred();
+  const f=fixture((uri,options,response)=>uri.includes("/next/files?")?replacement.promise:response(uri));
+  assert.equal(f.controller.selectSide("base"),false);
+  const stream=f.controller.updates();
+  stream.receive(change());await flush();
+  const original=f.views.at(-1);
+  stream.receive(change("next","2"));await flush();
+  const requests=f.requests.length,pending=f.requests.at(-1);
+  assert.equal(f.state().pending,true);
+  assert.equal(f.controller.selectSide("base"),true);
+  const selected=f.views.at(-1);
+  assert.equal(selected.metadata.token,"pair");
+  assert.equal(selected.query.side,"base");
+  assert.equal(selected.query.mode,"hunk");
+  assert.deepEqual(selected.selection,{side:"base",entity:null,hunk:"h0"});
+  assert.strictEqual(selected.windows,original.windows);
+  assert.equal(f.requests.length,requests);
+  assert.equal(pending.options.signal.aborted,false);
+  replacement.resolve(await f.response(pending.uri));await flush();
+  assert.equal(f.views.at(-1).metadata.token,"next");
+  assert.equal(f.views.at(-1).selection.side,"working");
 });
 
 test("history records user scrolling at departure and duplicate selections update its metadata",async()=>{

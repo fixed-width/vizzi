@@ -25,11 +25,19 @@ try{
  const pair=await page.locator('#review-workspace').getAttribute('data-token');
  assert.equal(await page.locator('#comparison-error').isVisible(),false);assert.match(await page.locator('#comparison-labels').textContent(),new RegExp(target));
  assert.match(await page.locator('#base-source').textContent(),/Before/);assert.match(await page.locator('#working-source').textContent(),/After/);assert.doesNotMatch(await page.locator('#working-source').textContent(),/dirty_working/);assert.equal(await page.locator('#select-working').textContent(),'Target');assert.equal(await page.locator('#refresh-working').isVisible(),false);
+ await page.setViewportSize({width:600,height:900});
+ await page.getByRole('button',{name:'Base',exact:true}).click();
+ await page.locator('#base-source').waitFor();
+ await page.getByRole('button',{name:'Target',exact:true}).click();
+ await page.locator('#working-source').waitFor();
+ await page.setViewportSize({width:1600,height:1000});await paint(page);
+ await page.locator('#toggle-base-outline').click();await page.locator('#toggle-working-outline').click();
  assert.ok(await page.locator('#base-source .syntax-keyword').count());assert.ok(await page.locator('#working-source .syntax-string').count());assert.equal(await page.locator('#working-source img').count(),0);assert.ok(await page.locator('#working-outline .kind-type').count());assert.match(await page.locator('#working-outline').textContent(),/Line 2/);assert.match(await page.locator('#working-outline button').first().getAttribute('aria-label'),/^Reveal struct After starting at Line 2$/);assert.equal(await page.locator('footer').count(),0);assert.equal(await page.locator('#file-page-label').textContent(),'1 file');
  const splitters=page.getByRole('separator');assert.equal(await splitters.count(),4);
  for(let i=0;i<4;i++){const h=splitters.nth(i),old=Number(await h.getAttribute('aria-valuenow'));await h.focus();await page.keyboard.press('ArrowRight');await paint(page);assert.ok(Number(await h.getAttribute('aria-valuenow'))>old);}
  const handle=splitters.first(),box=await handle.boundingBox(),old=Number(await handle.getAttribute('aria-valuenow'));await page.mouse.move(box.x+4,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+80,box.y+box.height/2,{steps:5});await page.mouse.up();assert.ok(Number(await handle.getAttribute('aria-valuenow'))>old);
  const saved=await handle.getAttribute('aria-valuenow');await page.reload();await page.waitForFunction(()=>document.querySelector('#review-workspace').dataset.token);await paint(page);assert.equal(await page.getByRole('separator').first().getAttribute('aria-valuenow'),saved);
+ await page.getByRole('button',{name:'Edit comparison',exact:true}).click();
  await page.getByLabel('Comparison mode',{exact:true}).selectOption('commits');await page.getByLabel('Target revision',{exact:true}).fill('another-missing');await submit();await page.waitForFunction(()=>document.querySelector('#comparison-error').textContent.includes('Target revision'));assert.equal(await page.locator('#review-workspace').getAttribute('data-token'),pair);
  await page.getByLabel('Comparison mode',{exact:true}).selectOption('working');await page.getByLabel('Base revision',{exact:true}).fill(target);await submit();await page.waitForFunction(pair=>document.querySelector('#review-workspace').dataset.token!==pair,pair);assert.match(await page.locator('#working-source').textContent(),/dirty_working/);assert.equal(await page.locator('#refresh-working').isVisible(),true);
  await page.goto(host.url+"/browse");await page.waitForFunction(()=>document.querySelector('#snapshot').textContent.length===8);await paint(page);

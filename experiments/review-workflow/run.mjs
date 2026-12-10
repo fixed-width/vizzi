@@ -66,12 +66,14 @@ async function state() {
         rows:[...source.querySelectorAll(".code-line")].filter(row=>{const b=row.getBoundingClientRect();return b.bottom>bounds.top && b.top<bounds.bottom;}).map(row=>({number:Number(row.querySelector(".line-no").textContent),text:row.querySelector(".source-text").textContent}))};
     }
     const selectedSides=["base","working"].filter(side=>element(`select-${side}`).getAttribute("aria-pressed")==="true");
+    const hunks=[...element("review-hunks").options].filter(option=>option.value && option.dataset.index===undefined)
+      .map(option=>({id:option.value,label:option.textContent,selected:option.selected}));
     return {token:element("review-workspace").dataset.token,comparison:element("review-workspace").dataset.comparison,
       path:element("review-file-title").textContent,side:selectedSides[0],selectedSides,panes,
       labels:element("comparison-labels").textContent,counts:element("review-counts").textContent,filter:element("review-filter").value,
       notice:element("review-notice").hidden?null:element("review-notice").querySelector("span").textContent,
-      fileButtons:element("review-file-list").querySelectorAll("button").length,hunkButtons:element("review-hunks").querySelectorAll("button").length,
-      hunks:[...element("review-hunks").querySelectorAll("button")].map(button=>({id:button.dataset.hunk,label:button.textContent,selected:button.getAttribute("aria-current")==="true"})),history:history.state?.vizziReview?.key};
+      fileButtons:element("review-file-list").querySelectorAll("button").length,hunkButtons:hunks.length,
+      hunks,history:history.state?.vizziReview?.key};
   });
 }
 async function ready() {await page.waitForFunction(()=>document.querySelector("#review-navigation").getAttribute("aria-busy")==="false");await paint(page);await drain();}
@@ -112,6 +114,8 @@ async function backTo(key) {
   throw new Error("History return exceeded visit bound");
 }
 async function seek(side,name,fromEnd=false) {
+  const toggle=page.locator(`#toggle-${side}-outline`);
+  if(await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
   const outline=page.locator(`#${side}-outline`),scan={side,name,fromEnd,pages:[]};report.outlineScans.push(scan);
   await outline.locator("button").first().focus();await page.keyboard.press(fromEnd?"End":"Home");const seen=new Set();
   for(let attempt=0;attempt<100;attempt++) {
@@ -155,8 +159,17 @@ try {
   started=performance.now();await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(()=>Boolean(document.querySelector("#review-workspace").dataset.token));await ready();report.firstCaptureReadyMs=performance.now()-started;
   const initial=await checkpoint("comparison","Observe the frozen baseline, root scope and two changed paths.");expectedToken=initial.token;assert.equal(initial.fileButtons,oracle.changed_paths.length);
   await choose(oracle.source_path);const changed=await checkpoint("compiler-changes","Select the changed Rust source and inspect its textual hunks.");
-  const headers=changed.hunks.map(h=>h.label.replace(/^\d+: /,""));assert.deepEqual(headers,oracle.variants[manifest.variant].base_to_working_hunks);
-  for(let i=0;i<changed.hunks.length;i++) {const h=changed.hunks[i];await page.locator(`#review-hunks button[data-hunk="${h.id}"]`).click();await page.waitForFunction(id=>document.querySelector('#review-hunks [aria-current="true"]')?.dataset.hunk===id,h.id);await checkpoint(`hunk-${i+1}`,"Reveal the corresponding base and working ranges through the hunk control.");}
+  const expected=oracle.variants[manifest.variant].base_to_working_hunks.map((header,index,all)=>{
+    const [,baseStart,baseCount,workingStart,workingCount]=header.match(/^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/).map(Number);
+    const span=(start,count)=>count===1?String(start):`${start}–${start+count-1}`;
+    return `Change ${index+1} of ${all.length} · −${span(baseStart,baseCount)} / +${span(workingStart,workingCount)}`;
+  });
+  assert.deepEqual(changed.hunks.map(h=>h.label),expected);
+  for(const [index,hunk] of changed.hunks.entries()) {
+    await page.getByLabel("Jump to change",{exact:true}).selectOption(hunk.id);
+    await page.waitForFunction(id=>document.querySelector("#review-hunks").value===id,hunk.id);
+    await checkpoint(`hunk-${index+1}`,"Reveal the corresponding base and working ranges through the change picker.");
+  }
   await seek("working","read_file");await seek("base","read_file");const policy=await checkpoint("read-policy","Inspect both source-read policies without inferring semantic equivalence.");
   assert.ok(policy.panes.base.rows.some(row=>row.text.includes("ErrorKind::NotFound")));assert.ok(policy.panes.working.rows.some(row=>row.text.includes("ErrorKind::NotFound")));
   report.lookupRegressionObserved=policy.panes.working.rows.some(row=>row.text.includes("ErrorKind::PermissionDenied"));assert.equal(report.lookupRegressionObserved,oracle.variants[manifest.variant].verdict==="lookup_regression");

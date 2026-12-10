@@ -30,6 +30,8 @@ try {
   const refresh=async()=>{const token=(await state()).token;await page.getByRole("button",{name:"Refresh working",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,token);await ready();};
   await page.goto(host.url+"/compare");await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await ready();
   await choose("z.rs");await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("z.rs");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1);await ready();
+  await page.locator("#toggle-base-outline").click();
+  await page.locator("#toggle-working-outline").click();
   await page.locator("#working-outline button").first().focus();await page.keyboard.press("End");await page.keyboard.press("Enter");await page.waitForFunction(()=>document.querySelector('#working-outline [aria-current="true"]')?.textContent.includes("keep_119"));await ready();
   await page.evaluate(()=>{for(const [side,top] of [["base",2200],["working",4400]]){document.getElementById(`${side}-source`).scrollTop=top;document.getElementById(`${side}-outline`).scrollTop=480;}});
   await page.waitForFunction(()=>[...document.querySelectorAll("#base-source .line-no")].some(n=>n.textContent==="101") && [...document.querySelectorAll("#working-source .line-no")].some(n=>n.textContent==="201"));
@@ -45,6 +47,7 @@ try {
   working=working.replace("fn keep_119()", "fn renamed_119()");await writeFile(join(input.root,"z.rs"),working);await refresh();const missing=await checkpoint("missing-declaration");
   assert.equal(missing.panes.working.active,null);assert.equal(missing.panes.working.sourceTop,0);assert.match(await page.locator("#review-notice").textContent(),/declaration.*available/);assert.deepEqual(missing.panes.base,before.panes.base);
   await rm(join(input.root,"z.rs"));await refresh();const removed=await checkpoint("removed-side");assert.equal(removed.file,"z.rs");assert.equal(removed.panes.base.selected,"true");assert.equal(removed.panes.working.version,"");assert.match(await page.locator("#working-evidence").textContent(),/Absent/);
+  await page.getByRole("button",{name:"Edit comparison",exact:true}).click();
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,removed.token);await ready();const created=await checkpoint("new-capture");assert.equal(created.file,"a.rs");assert.equal(created.filter,"");assert.equal(created.unchanged,false);
   await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("note.txt");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1 && document.querySelector("#review-file-list").textContent.includes("note.txt"));await choose("note.txt");
   const fragmentPath=url=>url.pathname.endsWith("/window") && url.searchParams.get("side")==="working" && url.searchParams.get("line_count")==="1" && Number(url.searchParams.get("column"))>0;
