@@ -3,7 +3,8 @@ import {buildHost,browser,startHost,workspace,paint,repositoryFile} from './supp
 if(!process.argv.includes('--no-build'))buildHost();
 const callNamespace='call_namespace_'.repeat(8)+'test';
 const entrySource='\uFEFFpub fn entry() { call(first_argument, second_argument, third_argument, fourth_argument, fifth_argument); let html = "<img src=x>"; }\n// Short line\n';
-const input=await workspace({files:{'src/entry.rs':entrySource,'src/reader.rs':'pub trait Reader { fn read(&self); }\n','src/target.rs':'\n'.repeat(119)+`mod ${callNamespace} {\n    pub fn resume_here() {}\n}\n`}});const record=join(input.cache,'editor-arguments'),editor=join(input.cache,'record-editor'),state=join(input.cache,'..','investigation.json');await mkdir(input.cache,{recursive:true});
+const plainSource=`A café${' \t'.repeat(64)}ending words stay visible.\r\nA second plain line.\r\n`;
+const input=await workspace({files:{README:plainSource,'src/entry.rs':entrySource,'src/reader.rs':'pub trait Reader { fn read(&self); }\n','src/target.rs':'\n'.repeat(119)+`mod ${callNamespace} {\n    pub fn resume_here() {}\n}\n`}});const record=join(input.cache,'editor-arguments'),editor=join(input.cache,'record-editor'),state=join(input.cache,'..','investigation.json');await mkdir(input.cache,{recursive:true});
 await writeFile(editor,`#!/bin/sh\nprintf '%s\\n' "$@" >> '${record}'\n`);await chmod(editor,0o700);input.sourceArguments=['--editor-code',editor,'--state-file',state];
 const bad=spawnSync('target/release/vizzi',['--root',input.root,'--cache',input.cache,'--state-file',join(input.cache,'investigation.json'),'--port','0'],{encoding:'utf8',timeout:1500});assert.match(bad.stderr,/State file must be outside the analysis cache/);
 let host,chromium;
@@ -259,6 +260,26 @@ try{
  await page.keyboard.press('Escape');
  await close.click();
  assert.equal(await inspector.isVisible(),false);
+ await add('README','Plain text');
+ const plainExcerpt=JSON.parse(await readFile(state,'utf8')).evidence
+  .find(evidence=>evidence.source.path==='README').source.excerpt;
+ const plainCard=page.locator('.evidence-card').filter({has:page.getByRole('heading',{name:'Plain text',exact:true})});
+ await plainCard.getByRole('button',{name:'Inspect location',exact:true}).click();
+ const savedSource=page.locator('#captured-evidence');
+ if(!await savedSource.evaluate(details=>details.open))await savedSource.locator('summary').click();
+ await excerpt.locator('.reflow-marker').first().waitFor({state:'attached',timeout:3000});
+ assert.equal(await excerpt.locator('[class^="syntax-"]').count(),0);
+ assert.equal(await excerpt.evaluate(code=>code.scrollWidth<=code.clientWidth),true);
+ assert.equal(await copyExcerpt(),plainExcerpt);
+ await page.locator('#workspace-settings > summary').click();
+ await codeLayout.selectOption('original');
+ await excerpt.locator('.reflow-marker').first().waitFor({state:'detached'});
+ assert.equal(await excerpt.evaluate(code=>code.scrollWidth>code.clientWidth),true);
+ assert.equal(await copyExcerpt(),plainExcerpt);
+ await codeLayout.selectOption('smart');
+ await excerpt.locator('.reflow-marker').first().waitFor({state:'attached'});
+ await page.keyboard.press('Escape');
+ await close.click();
  assert.deepEqual(errors,[]);
  if(process.argv.includes('--screenshots')){const dir=process.argv[process.argv.indexOf('--screenshots')+1];await mkdir(dir,{recursive:true});await page.setViewportSize({width:1600,height:1000});await callCard.getByRole('button',{name:'Inspect location',exact:true}).click();await page.screenshot({path:join(dir,'investigation.png'),fullPage:true});}
  console.log('companion browser: saved source colors, smart wrapping and exact copying, inspector controls, saved locations, and verified editor handoff passed');
