@@ -502,13 +502,17 @@ async fn base_suggestion_counts_undisplayable_remote_names_and_preserves_local_f
         OsStr::from_bytes(b"mirror-\xff"),
         OsStr::new("https://example.invalid/mirror"),
     ]);
-    let tracking = OsStr::from_bytes(b"refs/remotes/mirror-\xff/main");
-    repo.git(&[OsStr::new("update-ref"), tracking, OsStr::new("HEAD")]);
-    repo.git(&[
-        OsStr::new("symbolic-ref"),
-        OsStr::from_bytes(b"refs/remotes/mirror-\xff/HEAD"),
-        tracking,
-    ]);
+    // APFS rejects non-UTF-8 ref filenames.
+    #[cfg(target_os = "linux")]
+    {
+        let tracking = OsStr::from_bytes(b"refs/remotes/mirror-\xff/main");
+        repo.git(&[OsStr::new("update-ref"), tracking, OsStr::new("HEAD")]);
+        repo.git(&[
+            OsStr::new("symbolic-ref"),
+            OsStr::from_bytes(b"refs/remotes/mirror-\xff/HEAD"),
+            tracking,
+        ]);
+    }
     repo.git(&["remote", "add", "origin", "https://example.invalid/origin"]);
     repo.git(&["update-ref", "refs/remotes/origin/release", "HEAD"]);
     repo.git(&["remote", "set-head", "origin", "release"]);
