@@ -105,11 +105,7 @@ a { color:var(--link); }
 .evidence-line.reference-line { background:var(--selected-bg); }
 .evidence-line-number { position:absolute; left:6px; width:calc(var(--evidence-line-digits) * 1ch); text-align:right; color:var(--gutter); user-select:none; }
 .reference-line .evidence-line-number { color:var(--selected-text); }
-.evidence-line .reflow-segment { display:block; position:relative; min-height:1lh; white-space:pre; }
-.evidence-line .reflow-wrap-space { display:inline-block; width:0; height:0; overflow:hidden; }
-.evidence-line .reflow-marker { position:absolute; left:-13px; color:var(--gutter); user-select:none; }
-.evidence-line .reflow-marker::before { content:'↪'; }
-.evidence-line .source-clip { color:var(--warning-text); }
+.evidence-line .reflow-marker { left:-13px; font-size:inherit; }
 @media(max-width:780px) {
   main { padding:18px 12px 24px; }
   .matrix-scroll { max-height:58vh; }

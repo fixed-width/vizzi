@@ -54,7 +54,9 @@ The shared source layout module coalesces resize work, defers layout during sele
 reuses wrap plans, and renders and copies mounted rows. Browse, Compare, Explore,
 Dependencies and Saved locations supply the rows and retain their own geometry, reading
 positions, source requests and decorations. Styled segments retain their captured byte
-coordinates. Copying preserves captured characters and line endings, excluding decorative
+coordinates. Browser views load `reflow-text.css` with the renderer for continuation marks,
+omission marks and copyable hidden whitespace. Each view defines its row height, gutter and
+typography. Copying preserves captured characters and line endings, excluding decorative
 indentation and continuation marks. The file inspector and fragment panes preserve the
 visible source line and segment on width changes. Camera transforms leave the layout width
 fixed. The Code Bubbles papers are the interaction reference.

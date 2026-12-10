@@ -5,7 +5,7 @@ const chromium=await browser({desktopBus:false});
 try {
  const page=await chromium.newPage({viewport:{width:1200,height:900}});
  page.setDefaultTimeout(5000);
- await page.route('http://fixture/**',async route=>{const path=new URL(route.request().url()).pathname;if(path==='/')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="/visual.css"><div id="code" class="code-pane" style="flex:none;width:260px;height:220px"></div>'});return route.fulfill({contentType:path.endsWith('.css')?'text/css':'text/javascript',body:await readFile('crates/vizzi/web'+path,'utf8')});});
+ await page.route('http://fixture/**',async route=>{const path=new URL(route.request().url()).pathname;if(path==='/')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="/reflow-text.css"><link rel="stylesheet" href="/visual.css"><div id="code" class="code-pane" style="flex:none;width:260px;height:220px"></div>'});return route.fulfill({contentType:path.endsWith('.css')?'text/css':'text/javascript',body:await readFile('crates/vizzi/web'+path,'utf8')});});
  await page.goto('http://fixture/');
  await page.evaluate(async()=>{
   const {SourcePane}=await import('/source-pane.js'),{decorateSourceActions}=await import('/call-actions.js');
@@ -58,5 +58,34 @@ try {
  await page.evaluate(()=>window.pane.setReflow(false));assert.equal(await page.locator('.reflow-segment').count(),60);assert.ok(await page.locator('#code').evaluate(n=>n.scrollWidth>n.clientWidth));
  await page.evaluate(()=>window.pane.setReflow(true));assert.ok(await page.locator('.reflow-segment').count()>60);assert.equal(await page.locator('.code-text').first().textContent(),await page.evaluate(()=>window.lines[0].text));await page.evaluate(()=>{window.savedReading=window.pane.reading();window.pane.dispose();});
  await page.evaluate(async()=>{const {SourcePane}=await import('/source-pane.js');const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=()=>null;window.pane=new SourcePane(document.querySelector('#code'));HTMLCanvasElement.prototype.getContext=original;window.pane.set(window.lines,window.savedReading);});assert.equal(await page.evaluate(()=>window.pane.reading().anchor.line),await page.evaluate(()=>window.savedReading.anchor.line));assert.equal(await page.locator('.reflow-segment').count(),60);await page.evaluate(()=>window.pane.dispose());
+ await page.setContent('<div id="source" style="font:12px/20px monospace;--warning-text:rgb(128, 0, 0)"></div>');
+ await page.addStyleTag({content:await readFile('crates/vizzi/web/reflow-text.css','utf8')});
+ const standalone=await page.locator('#source').evaluate(async source=>{
+  const {renderReflowText}=await import('/reflow-text.js');
+  const line={text:'  let   value',right:true};
+  const plan=[{start:0,end:8,indent:0},{start:8,end:13,indent:0}];
+  renderReflowText(source,line,plan,{bytes:2,columns:1,collapseWrapSpace:true});
+  const [first,second]=source.children;
+  const marker=second.querySelector('.reflow-marker');
+  const space=first.querySelector('.reflow-wrap-space');
+  return {
+   continuationOnNextRow:second.offsetTop===first.offsetTop+first.offsetHeight,
+   marker:getComputedStyle(marker,'::before').content,
+   wrapSpaceWidth:space.offsetWidth,
+   wrapSpaceText:space.textContent,
+   margin:getComputedStyle(first.querySelector('.source-margin')).display,
+   marginWidth:first.querySelector('.source-margin-remainder').offsetWidth,
+   clipColor:getComputedStyle(second.querySelector('.source-clip')).color,
+   text:source.textContent,
+  };
+ });
+ assert.equal(standalone.continuationOnNextRow,true);
+ assert.equal(standalone.marker,'"↪"');
+ assert.equal(standalone.wrapSpaceWidth,0);
+ assert.equal(standalone.wrapSpaceText,'   ');
+ assert.equal(standalone.margin,'none');
+ assert.ok(standalone.marginWidth>0);
+ assert.equal(standalone.clipColor,'rgb(128, 0, 0)');
+ assert.equal(standalone.text,'  let   value…');
  console.log('source reflow DOM: readable narrow panes, exact CRLF copy, live calls, selection deferral, original mode and source reading anchor');
 } finally {await chromium.close();}

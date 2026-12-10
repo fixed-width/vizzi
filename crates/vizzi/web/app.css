@@ -112,11 +112,7 @@ footer { min-height: 36px; padding: 10px 24px; border-top: 1px solid var(--borde
 .source-reflow .code-line { position: relative; display: grid; grid-template-columns: var(--source-gutter) auto minmax(0, 1fr); height: auto; }
 .source-reflow .line-no, .source-reflow .fragment-controls { align-self: start; }
 .source-reflow .source-text { grid-column: 3; min-width: 0; }
-.source-reflow .reflow-segment { display: block; position: relative; height: 22px; }
-.source-reflow .reflow-wrap-space { display: inline-block; width: 0; height: 0; overflow: hidden; }
-.source-reflow .reflow-marker { position: absolute; left: -30px; color: var(--gutter); font-size: 10px; }
-.source-reflow .reflow-marker::before { content: '↪'; }
-.source-reflow .source-clip { color: var(--warning-text); }
+.source-reflow .reflow-segment { height: 22px; min-height: 0; }
 
 .resizable { grid-template-columns:minmax(0,var(--split-first,1fr)) 8px minmax(0,var(--split-second,1fr)); }
 .source-layout:has(> .outline[hidden]) { grid-template-columns: minmax(0, 1fr); }
