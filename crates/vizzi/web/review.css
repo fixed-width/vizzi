@@ -17,9 +17,9 @@
 #compare:hover:enabled { filter:brightness(1.14); }
 #comparison-form select,#review-hunks { border:1px solid var(--border);border-radius:4px;padding:7px;color:var(--text);background:var(--paper);font:inherit; }
 #comparison-form select { font-size:13px;max-width:100%; }
-#comparison-error,#review-notice { padding:8px 22px;overflow-wrap:anywhere; }
+#comparison-error,#review-notice,#code-layout-warning { padding:8px 22px;overflow-wrap:anywhere; }
 #comparison-error { margin:0;background:var(--error-bg);color:var(--error-text);border-bottom:1px solid var(--error-border); }
-#review-notice { display:flex;gap:8px;align-items:center;background:var(--warning-bg);color:var(--warning-text);font-size:12px;flex-wrap:wrap; }
+#review-notice,#code-layout-warning { display:flex;gap:8px;align-items:center;background:var(--warning-bg);color:var(--warning-text);font-size:12px;flex-wrap:wrap; }
 #review-notice span { flex:1;min-width:0; }
 .review-page button:disabled { opacity:.45;cursor:default; }
 
@@ -88,12 +88,12 @@
 .review-pane .source-layout:not(.show-outline) > :is(.outline,.splitter) { visibility:hidden; }
 .review-pane .outline { padding:4px 2px; }
 .review-outline { flex:1;min-height:0;overflow:auto;position:relative; }
-.review-source { position:relative;overflow:auto;min-height:0;font:12px/22px "DejaVu Sans Mono",monospace;tab-size:4; }
+.review-source { --source-gutter:45px;position:relative;overflow:auto;min-height:0;font:12px/22px "DejaVu Sans Mono",monospace;tab-size:4; }
 .review-source:focus-visible { outline-offset:-3px; }
 .review-source .source-empty { white-space:normal;overflow-wrap:anywhere; }
 .review-space { position:relative;min-width:100%;width:max-content; }
 .review-space:has(.source-empty) { width:100%; }
-.review-source .line-no { width:45px;padding-right:10px; }
+.review-source .line-no { width:var(--source-gutter);padding-right:10px; }
 .review-source .code-line.review-removed { background:var(--removed-bg);box-shadow:inset 3px 0 var(--removed); }
 .review-source .code-line.review-added { background:var(--added-bg);box-shadow:inset 3px 0 var(--added); }
 .review-source .review-removed .line-no::before { content:"− ";color:var(--removed); }

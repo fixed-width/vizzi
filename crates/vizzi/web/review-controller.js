@@ -140,7 +140,7 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
         const hunk=diff?.hunks.find(h=>h.id===query.hunk);
         const readWindow=async(side,arguments_)=>{
           const version=file[`${side}_version`];
-          const body=await read("window",{...arguments_,file:file.file,side,version});
+          const body=await read("window",{...arguments_,file:file.file,side,version,reflow:true});
           const summary={lines:body.window?.line_total,declarations:body.window?.outline_total};
           if(!integer(summary.lines) || !integer(summary.declarations))throw new Error("Invalid review window totals");
           validateReviewWindow({review:{...metadata,side},source:{id:file.file,version,summary}},body);
@@ -167,7 +167,7 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
           try {
             const body=await readWindow(side,arguments_);
             if(entity && body.window.cursor?.id!==entity.id)throw new Error("Saved declaration is unavailable");
-            windows[side]={...body,position:position ?? {sourceTop,sourceLeft:0,outlineTop:entity?Math.max(0,entity.index-3)*48:0,cursorIndex:entity?.index ?? 0,column:0}};
+            windows[side]={...body,position:position ?? {sourceTop,sourceLine:entity?.start_line,sourceLeft:0,outlineTop:entity?Math.max(0,entity.index-3)*48:0,cursorIndex:entity?.index ?? 0,column:0}};
           } catch(error) {
             alive();if(![404,422,503].includes(error.status))throw error;
             if(error.status===503)temporaryFailure??=error;

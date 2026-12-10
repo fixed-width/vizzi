@@ -16,9 +16,9 @@ at `/investigate?trial=structure`.
 
 ## Settings
 
-**Theme** is available in every view. **Code layout** is shared by Browse,
-Explore, Dependencies source previews and the Saved source section of
-the Saved locations inspector.
+**Theme** is available in every view. **Code layout** is shared by Browse, Explore,
+both Compare source panes, Dependencies source previews and the Saved source section
+of the Saved locations inspector.
 **Smart reflow** wraps at syntax-aware break points where available. **Original lines**
 displays each captured line on a single row. Saved excerpts use plain text when a
 matching source capture is unavailable. **Module outlines** is available in Explore.

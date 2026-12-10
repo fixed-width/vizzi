@@ -30,7 +30,9 @@ test("review delivery assembles bounded views using exact tokens and side versio
   assert.equal(v.metadata.token,"pair");assert.equal(v.file.path,"a.rs");
   assert.equal(v.windows.base.window.version,"v-base");assert.equal(v.windows.working.window.version,"v-working");
   assert.equal(v.selection.hunk,"h0");assert.equal(v.selection.side,"working");
-  assert.equal(f.requests.filter(r=>r.uri.includes("/window?")).length,2);
+  const windows=f.requests.filter(r=>r.uri.includes("/window?"));
+  assert.equal(windows.length,2);
+  assert.ok(windows.every(r=>new URL(r.uri,"http://local").searchParams.get("reflow")==="true"));
   assert.ok(f.requests.every(r=>r.uri.startsWith("/api/comparisons/pair/")));
   const query=new URL(f.requests[0].uri,"http://local").searchParams;assert.equal(query.get("filter"),"");assert.equal(query.get("unchanged"),"false");assert.equal(query.get("offset"),"0");assert.equal(query.get("count"),"200");
   assert.equal(f.state().count,1);
@@ -451,6 +453,8 @@ test("declaration reveals use nonzero ordinals and no hunk coordinates are reuse
   f.controller.updates().receive(change());await flush();
   await f.controller.navigate({side:"base",entity:{id:entry.id,index:8,start_line:90}});
   let v=f.views.at(-1);assert.equal(v.windows.base.position.sourceTop,86*22);assert.equal(v.windows.base.position.outlineTop,5*48);assert.equal(v.windows.base.position.cursorIndex,8);
+  assert.equal(v.windows.base.position.sourceLine,entry.start_line);
+  assert.equal(v.windows.working.position.sourceLine,undefined);
   let request=f.requests.filter(r=>r.uri.includes("/window?") && r.uri.includes("side=base")).at(-1);assert.equal(new URL(request.uri,"http://local").searchParams.get("outline_start"),"5");
   await f.controller.navigate({file:row("other.rs")});v=f.views.at(-1);assert.equal(v.selection.entity,null);assert.equal(v.selection.side,"working");assert.equal(v.query.hunk_start,0);assert.equal(v.query.edit_start,0);assert.equal(v.query.mode,"hunk");assert.equal(v.windows.base.position.sourceTop,0);
 });
@@ -597,6 +601,7 @@ test("changed selected declarations use current identity locations while unchang
   s.receive(change("next","2",{active:{...metadata("next"),origin:"pair"}}));await flush();
   const v=f.views.at(-1);assert.equal(v.metadata.token,"next");assert.equal(v.file.working_version,"next-working");assert.equal(v.selection.entity,"kept");assert.equal(v.query.entity.start_line,120);assert.equal(v.query.entity.index,12);
   assert.deepEqual(v.windows.base.position,base);assert.equal(v.windows.working.position.sourceTop,116*22);assert.equal(v.windows.working.position.outlineTop,9*48);assert.equal(v.windows.working.position.sourceLeft,0);assert.equal(v.windows.working.position.column,0);
+  assert.equal(v.windows.working.position.sourceLine,entry(true).start_line);
   const requests=f.requests.filter(r=>r.uri.startsWith("/api/comparisons/next/window?") && new URL(r.uri,"http://local").searchParams.get("side")==="working").map(r=>new URL(r.uri,"http://local").searchParams);
   assert.ok(requests.some(q=>q.get("line_start")==="101"));
   for(const q of requests){assert.equal(q.get("version"),"next-working");assert.notEqual(q.get("cursor_index"),"8");assert.equal(q.has("column_line"),false);}

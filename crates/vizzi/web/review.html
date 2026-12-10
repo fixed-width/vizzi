@@ -22,6 +22,9 @@
     </div>
     <span id="review-status" data-header-status role="status" aria-live="polite">Choose a base revision to begin</span>
   </div>
+  <template data-header-settings>
+    <label>Code layout<select id="code-layout" aria-label="Code layout"><option value="smart">Smart reflow</option><option value="original">Original lines</option></select></label>
+  </template>
 </header>
 <form id="comparison-form" aria-label="Comparison setup">
   <label>Compare<select id="comparison-mode" name="mode" aria-label="Comparison mode"><option value="working">Working tree</option><option value="commits">Two commits</option></select></label>
@@ -39,6 +42,7 @@
 </form>
 <p id="comparison-error" role="alert" hidden></p>
 <div id="review-notice" role="status" aria-live="polite" hidden><span></span><button id="review-recovery" type="button" hidden></button></div>
+<div id="code-layout-warning" role="status" hidden></div>
 <main id="review-workspace" data-token="" data-comparison="" hidden>
   <section class="review-files" id="review-files" aria-label="Review files">
     <div class="review-files-heading">
