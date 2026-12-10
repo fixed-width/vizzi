@@ -19,7 +19,7 @@ const readmeFormats = new Map([
   ["adoc", "AsciiDoc"],
 ]);
 
-function languageName(language) {
+export function languageName(language) {
   return Object.hasOwn(languageNames, language)
     ? languageNames[language]
     : language.charAt(0).toUpperCase() + language.slice(1);

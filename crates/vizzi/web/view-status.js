@@ -5,6 +5,5 @@ export function workspaceLabel(status) {
 }
 export function reviewLabel(status) {
  if(status.error)return 'Comparison failed';
- if(status.active)return 'Comparison ready';
- return status.pending?'Capturing comparison…':'Choose a base revision to begin';
+ return status.pending && !status.active?'Preparing comparison…':null;
 }

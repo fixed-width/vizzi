@@ -112,10 +112,10 @@ try {
       await page.goto(host.url+"/compare");await page.bringToFront();await page.getByLabel("Base revision",{exact:true}).fill(manifest.revision);await page.getByLabel("Repository path",{exact:true}).fill(manifest.scope);
       result.startupStatus=await (await page.request.get(host.url+"/api/status")).json();
       assert.equal(result.startupStatus.readiness,"not_started");assert.equal(result.startupStatus.snapshot,null);assert.equal(result.startupStatus.measurements,null);
-      started=performance.now();await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(()=>Boolean(document.getElementById("review-workspace").dataset.token) || document.getElementById("review-status").textContent.startsWith("Capture failed"));assert.ok(await page.locator("#review-workspace").getAttribute("data-token"),await page.locator("#review-status").textContent());await ready(page);result.firstComparisonCommandMs=performance.now()-started;result.firstComparisonMs=await inputAge(page);
+      started=performance.now();await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(()=>Boolean(document.getElementById("review-workspace").dataset.token) || !document.getElementById("comparison-error").hidden);assert.ok(await page.locator("#review-workspace").getAttribute("data-token"),await page.locator("#comparison-error").textContent());await ready(page);result.firstComparisonCommandMs=performance.now()-started;result.firstComparisonMs=await inputAge(page);
       result.firstReviewReadySinceSpawnMs=performance.now()-hostStarted;
       const initial=await page.evaluate(()=>({token:document.getElementById("review-workspace").dataset.token,labels:document.getElementById("comparison-labels").textContent}));assert.ok(initial.labels.includes(manifest.revision));result.afterCaptureMemory=await nativeMemory(host.pid);
-      await page.getByLabel("Include unchanged context").check();await ready(page);
+      await page.getByLabel("Show unchanged files").check();await ready(page);
       for(const file of manifest.files)result.proofs.push(await verify(page,host,file.path));
       const cdp=await context.newCDPSession(page);result.heapBefore=await cdp.send("Runtime.getHeapUsage");
       await begin(page);
@@ -139,14 +139,14 @@ try {
         const old=await page.locator("#review-workspace").getAttribute("data-token"),oldVersion=await page.locator("#working-pane").getAttribute("data-version"),marker=`${file.prefix} vizzi-review-scale ${id} edit-${edit}`;
         await writeFile(join(root,file.path),Buffer.concat([Buffer.from(marker+"\n"),originals.get(file.path)]));await paint(page);
         assert.equal(await page.locator("#review-workspace").getAttribute("data-token"),old);assert.equal(await page.locator("#working-pane").getAttribute("data-version"),oldVersion);await markerVisible(page,file.path);
-        retired.add(old);current.set(file.path,marker);started=performance.now();await page.getByRole("button",{name:"Refresh working",exact:true}).click();
+        retired.add(old);current.set(file.path,marker);started=performance.now();await page.getByRole("button",{name:"Refresh from disk",exact:true}).click();
         const clickAt=await page.evaluate(()=>window.vizziReviewInputAt);
         let scrolling=true,scrollInputs=0;await page.locator("#working-source").hover();
         const scroll=(async()=>{while(scrolling && await page.locator("#review-workspace").getAttribute("data-token")===old){await page.mouse.wheel(0,44);scrollInputs++;await delay(16);}})();
         try {await page.waitForFunction(old=>document.getElementById("review-workspace").dataset.token!==old,old);await ready(page);}finally {scrolling=false;await scroll;}
         const captureCommandMs=performance.now()-started,captureMs=await inputAge(page,clickAt),selected=await page.locator("#review-file-title").textContent();
         assert.equal(selected,file.path,"Working refresh keeps the edited file selected");
-        assert.equal(await page.getByLabel("Include unchanged context").isChecked(),true,"Refresh keeps context projection settings");
+        assert.equal(await page.getByLabel("Show unchanged files").isChecked(),true,"Refresh keeps context projection settings");
         await markerVisible(page,file.path);await paint(page);
         result.refreshes.push({edit,path:file.path,captureMs,captureCommandMs,editedSourceReadyMs:await inputAge(page,clickAt),editedSourceCommandMs:performance.now()-started,selectionReset:selected!==file.path,scrollInputs,oldToken:old,newToken:await page.locator("#review-workspace").getAttribute("data-token"),oldVersion,newVersion:await page.locator("#working-pane").getAttribute("data-version"),baseVersion:await page.locator("#base-pane").getAttribute("data-version")});
       }

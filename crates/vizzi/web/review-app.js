@@ -5,6 +5,7 @@ import {reviewLabel} from "/view-status.js";
 import {createMessage,textRow} from "/messages.js";
 import {installAppearance,installCodeLayout} from "/appearance.js";
 import {pageCount} from "/presentation.js";
+import {languageName} from "/source-description.js";
 import {installSplitter} from "/splitter.js";
 import {createReviewController} from "/review-controller.js";
 import {createReviewWindowReader} from "/review-windows.js";
@@ -17,6 +18,18 @@ const element=id=>document.getElementById(id);
 const node=(tag,text)=>{const value=document.createElement(tag);value.textContent=text;return value;};
 const sides=["base","working"],inspectors={};
 const fileChangeMarks={added:"+",removed:"−",modified:"M",unchanged:"=",unassessed:"?"};
+const fileChangeLabels={unassessed:"couldn’t compare",unavailable:"with unavailable source"};
+const entryKinds={regular:"File",symlink:"Symbolic link",reference:"Git submodule",special:"Special file"};
+const unavailableReasons={
+  excluded:"The file was excluded.",
+  unreadable:"The file couldn’t be read.",
+  sparse:"The file is outside the sparse checkout.",
+  unsupported_path:"The file path is unsupported.",
+  unsupported_kind:"The file type is unsupported.",
+  changing:"The file changed while Vizzi was reading it.",
+};
+const analysisCoverage={syntax:"Syntax parsed",partial:"Syntax partly parsed",deferred:"Analysis deferred",unavailable:"Analysis unavailable"};
+const diskTime=new Intl.DateTimeFormat(undefined,{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit",timeZoneName:"short"});
 const form=element("comparison-form"),editComparison=element("edit-comparison");
 const workspace=element("review-workspace"),reviewPair=document.querySelector(".review-pair");
 const filesPanel=element("review-files"),toggleFiles=element("toggle-review-files");
@@ -96,12 +109,12 @@ function showBaseReason() {
   const reason = baseRevision.value === revision ? source
     : alternatives.includes(baseRevision.value) ? "cached_remote_default" : null;
   const hints = {
-    configured: "Configured in Vizzi TOML",
-    configured_unavailable: "The configured base revision is unavailable. Enter a local revision.",
-    cached_remote_default: "Cached remote default",
-    local_convention: "Inferred from the local branch name",
-    head_fallback: alternatives.length ? "HEAD fallback. Choose a remote default or enter a revision." : "HEAD fallback. No clear default branch.",
-    lookup_failed: "HEAD fallback. Could not look up a suggested base.",
+    configured: "From your Vizzi configuration.",
+    configured_unavailable: "The base revision in your Vizzi configuration is unavailable. Enter a local branch, tag, or commit.",
+    cached_remote_default: "The remote’s default branch as recorded by your local Git repository.",
+    local_convention: "Suggested from a common default branch name.",
+    head_fallback: "Using HEAD, the checked-out commit.",
+    lookup_failed: "Couldn’t suggest a base. Using HEAD, the checked-out commit.",
   };
   baseHint.textContent = hints[reason] ?? "";
   baseRevision.setAttribute("aria-invalid", String(reason === "configured_unavailable"));
@@ -153,8 +166,8 @@ for(const side of sides) {
     select:entity=>controller.navigate({side,entity:{id:entity.id,index:entity.index,start_line:entity.start_line}}),
     onError:(error,retry,review)=>{
       if(deliveryStatus?.active?.token!==review.token)return;
-      const action=error.status===409?undefined:{label:"Retry inspection",run:retry};
-      return notice(error.message,action);
+      const action=error.status===409?undefined:{label:"Try again",run:retry};
+      return notice(action?"Couldn’t load more of this file.":"This file version is no longer available.",action);
     },
     decorateLine:(row,number)=>{
       const changed=Boolean(view?.diff?.edits.some(edit=>number-1>=edit[side].lines.start && number-1<edit[side].lines.end));
@@ -182,11 +195,11 @@ const controller=createReviewController({transport,capture,onView:render,onNotic
     renderSide(next.selection.side);
   },
   onMutationError:error=>captureError(error.message),
-  onDisconnect:()=>messages["review-status"].show("Reconnecting to comparison updates…"),
+  onDisconnect:()=>messages["review-status"].show("Reconnecting…"),
   onStatus:status=>{
     if(status.ticket!==deliveryStatus?.ticket || status.error?.message!==deliveryStatus?.error?.message)captureError(status.error?.message,status.ticket);
     deliveryStatus=status;for(const watch of [...deliveryStatusWatchers])watch();void editorDelivery?.resume();
-    messages["review-status"].show(status.active && !status.error?null:reviewLabel(status));
+    messages["review-status"].show(reviewLabel(status));
     workspace.setAttribute("aria-busy",String(status.pending));
     element("refresh-working").disabled=!status.active || status.pending || Boolean(status.active.target);element("refresh-working").hidden=Boolean(status.active?.target);element("close-comparison").disabled=!status.active;
   },
@@ -200,10 +213,9 @@ editorDelivery=installWorkspaceDelivery({mode:'review',
   status:signal=>transport('/api/comparisons/status',{signal})})
  });
 document.addEventListener('click',event=>{if(event.target.closest?.('#review-file-list button,#change-navigation button,#review-side-switch button,.pane-select,#review-navigation button,#close-comparison,#refresh-working,#review-recovery,[data-declaration]'))editorDelivery.manual();},true);
-function rangeLabel(range) {const count=range.end-range.start;return `${count?range.start+1:range.start},${count}`;}
 function lineSpan({start,end}) {
-  if(start===end)return `at ${start}`;
-  return end===start+1?String(end):`${start+1}–${end}`;
+  if(start===end)return start===0?"before line 1":`after line ${start}`;
+  return end===start+1?`line ${end}`:`lines ${start+1}–${end}`;
 }
 const changePicker=element("review-hunks");
 changePicker.addEventListener("change",()=>{
@@ -229,7 +241,7 @@ function renderChangeNavigation(diff,query,selection) {
   }
   if(start>0)addJump("Earlier changes…",start-1);
   for(const [index,hunk] of hunks.entries()) {
-    const option=node("option",`Change ${start+index+1} of ${total} · −${lineSpan(hunk.base.lines)} / +${lineSpan(hunk.working.lines)}`);
+    const option=node("option",`Change ${start+index+1} of ${total} · ${lineSpan(hunk.base.lines)} → ${lineSpan(hunk.working.lines)}`);
     option.value=hunk.id;changePicker.append(option);
   }
   if(following!=null)addJump("Later changes…",following);
@@ -254,15 +266,16 @@ function pager(previous,next,start,following,action) {
   element(previous).onclick=()=>action(Math.max(0,start-200));element(next).onclick=()=>action(following);
 }
 function evidence(entry,body,side) {
-  if(!entry)return `Absent from ${side}`;
-  if(entry.state==="unobserved")return `Not observed: ${entry.unavailable}`;
-  const parts=[entry.kind];
+  if(!entry)return `This file is absent from the ${side.toLowerCase()} version.`;
+  const reason=unavailableReasons[entry.unavailable] ?? "The file contents are unavailable.";
+  if(entry.state==="unobserved")return `Couldn’t check this file. ${reason}`;
+  const parts=[entryKinds[entry.kind] ?? entry.kind];
   if(entry.bytes!=null)parts.push(entry.bytes===0?"Empty file (0 bytes)":`${entry.bytes.toLocaleString()} bytes`);
-  if(entry.executable!=null)parts.push(entry.executable?"executable":"not executable");
-  if(entry.literal!=null)parts.push(`literal ${entry.kind==="symlink"?"target":"reference"}: ${entry.literal}${entry.literal_truncated?"… (truncated)":""}`);
-  if(entry.unavailable)parts.push(`content unavailable: ${entry.unavailable}`);
-  if(body?.error)parts.push(`source unavailable: ${body.error}`);
-  if(body?.window && body.window.line_total===0 && entry.bytes>0)parts.push("binary or unsupported text encoding");
+  if(entry.executable!=null)parts.push(entry.executable?"Executable":"Non-executable");
+  if(entry.literal!=null)parts.push(`${entry.kind==="symlink"?"Link points to":"Submodule commit"} ${entry.literal}${entry.literal_truncated?"…":""}`);
+  if(entry.unavailable)parts.push(reason);
+  if(body?.error)parts.push(`Couldn’t load this file version. ${body.error}`);
+  if(body?.window && body.window.line_total===0 && entry.bytes>0)parts.push("Binary file or unsupported text encoding");
   return parts.join(" · ");
 }
 function shortRevision(revision) {
@@ -297,18 +310,23 @@ function render(next) {
   const summary=`${shortRevision(metadata.revision)} → ${committed?shortRevision(metadata.target.revision):"Working tree"}`;
   element("comparison-summary").textContent=summary;
   element("comparison-summary").title=summary;
-  messages["comparison-labels"].show(`Base ${metadata.revision} → ${metadata.resolved}\n${committed?`Target ${metadata.target.revision} → ${metadata.target.resolved}`:`Working tree observed ${new Date(metadata.working_started_ms).toISOString()} to ${new Date(metadata.working_finished_ms).toISOString()}. Includes staged, unstaged and non-ignored untracked source on disk.`}\nRepository path ${metadata.scope}`);
+  const targetDetails=committed
+    ?`Target ${metadata.target.revision} resolves to ${metadata.target.resolved}`
+    :`Files read from disk on ${diskTime.formatRange(metadata.working_started_ms,metadata.working_finished_ms)}\nIncludes staged and unstaged changes and untracked files that Git hasn’t ignored.`;
+  messages["comparison-labels"].show(`Base ${metadata.revision} resolves to ${metadata.resolved}\n${targetDetails}\n${metadata.scope==="."?"Entire repository":`Repository path ${metadata.scope}`}`);
   element("select-working").textContent=right;
   element("show-working").textContent=right;
   element("working-pane").setAttribute("aria-label",`${right} source pane`);
   element("working-declarations").setAttribute("aria-label",`${right} declarations`);
-  element("working-source").setAttribute("aria-label",`${right} captured source`);
+  element("working-source").setAttribute("aria-label",`${right} source`);
   if(filterTimer===undefined)element("review-filter").value=query.filter;element("include-unchanged").checked=query.unchanged;
   const files=element("review-file-list");files.replaceChildren();
   const totals=next.files.totals;
   const counts=["added","removed","modified","unassessed","unavailable"];
   if(query.unchanged)counts.push("unchanged");
-  element("review-counts").textContent=counts.filter(change=>totals[change]>0).map(change=>`${totals[change].toLocaleString()} ${change}`).join(" · ") || "No changes";
+  const countSummary=counts.filter(change=>totals[change]>0).map(change=>`${totals[change].toLocaleString()} ${fileChangeLabels[change] ?? change}`).join(" · ");
+  element("review-counts").textContent=countSummary;
+  element("review-counts").hidden=!countSummary;
   element("file-page-label").textContent=pageCount(next.files.offset,next.files.files.length,next.files.total);
   element("file-pager").hidden=!next.files.offset && next.files.next==null;
   for(const row of next.files.files) {
@@ -324,29 +342,32 @@ function render(next) {
     change.setAttribute("aria-hidden","true");
     button.type="button";button.dataset.file=row.file;button.title=path;button.translate=false;
     button.append(label,change);
-    button.setAttribute("aria-label",`${path}, ${row.change}`);
+    button.setAttribute("aria-label",`${path}, ${fileChangeLabels[row.change] ?? row.change}`);
     button.setAttribute("aria-current",String(file?.file===row.file));
     button.addEventListener("click",async()=>{
       if(await controller.navigate({file:row}) && narrow.matches)setFilePanel(false);
     });
     files.append(button);
   }
-  if(!next.files.files.length)files.append(node("p",query.filter?"No paths match the filter.":"No files to show. Try including unchanged context."));
+  if(!next.files.files.length) {
+    const empty=query.filter?"No files match this filter.":query.unchanged?"No files to show.":"No changed files. To browse the rest, turn on Show unchanged files.";
+    files.append(node("p",empty));
+  }
   pager("files-previous","files-next",next.files.offset,next.files.next,offset=>controller.navigate({offset}));
   const title=element("review-file-title");
-  title.textContent=file?.path ?? "No file selected";
-  title.title=file?`${file.path}${file.path_truncated?"…":""}`:"";
+  title.textContent=file?`${file.path}${file.path_truncated?"…":""}`:"No file selected";
+  title.title=file?title.textContent:"";
   reviewPair.hidden=element("review-side-switch").hidden=!file;
   renderSide(selection.side);
-  messages["file-change"].show(file?`${file.change}${file.path_truncated?" · path label truncated":""}`:null);
+  messages["file-change"].show(file?file.change==="unassessed"?"Couldn’t compare this file.":`File ${file.change}.`:null);
   renderChangeNavigation(diff,query,selection);
   element("reveal-change").hidden=!selection.hunk;
-  messages["diff-note"].show(next.diffError?`Textual changes unavailable. ${next.diffError}`:diff?.hunk_total===0?"No textual changes.":null);
+  messages["diff-note"].show(next.diffError?`Line changes are unavailable. ${next.diffError}`:diff?.hunk_total===0?"No changes to the file text.":null);
   element("edit-details").hidden=!file;
   element("edit-ranges-section").hidden=!diff?.edit_total;
-  element("edit-page-label").textContent=diff?`Change ranges ${diff.edits.length?query.edit_start+1:0}–${query.edit_start+(diff?.edits.length ?? 0)} / ${diff.edit_total}`:"";
+  element("edit-page-label").textContent=diff?`Ranges ${diff.edits.length?query.edit_start+1:0}–${query.edit_start+diff.edits.length} of ${diff.edit_total}`:"";
   pager("edits-previous","edits-next",query.edit_start,diff?.next_edit,start=>controller.navigate({edit_start:start}));
-  element("edit-ranges").textContent=(diff?.edits ?? []).map(edit=>`− lines ${rangeLabel(edit.base.lines)}, bytes [${edit.base.bytes.start}, ${edit.base.bytes.end})\n+ lines ${rangeLabel(edit.working.lines)}, bytes [${edit.working.bytes.start}, ${edit.working.bytes.end})`).join("\n\n");
+  element("edit-ranges").textContent=(diff?.edits ?? []).map(edit=>`Base · ${lineSpan(edit.base.lines)}, bytes [${edit.base.bytes.start}, ${edit.base.bytes.end})\n${right} · ${lineSpan(edit.working.lines)}, bytes [${edit.working.bytes.start}, ${edit.working.bytes.end})`).join("\n\n");
   for(const side of sides) {
     const body=windows[side],window=body?.window,version=file?.[`${side}_version`];
     element(`${side}-pane`).dataset.version=version ?? "";
@@ -357,7 +378,14 @@ function render(next) {
     if(button.hidden)layout.classList.remove("show-outline");
     button.setAttribute("aria-expanded",String(layout.classList.contains("show-outline")));
     const contexts=body?.contexts ?? [];
-    element(`${side}-contexts`).textContent=window?[body.classification.kind==="source_only"?"Source only; no declaration analysis assigned.":"Raw syntax; build configuration unknown.",...contexts.map(c=>`${c.language}: ${c.coverage} · ${c.declarations} declarations\n${c.description}${c.truncated?" (truncated)":""}\n${c.diagnostics.join("\n")}${c.hidden_diagnostics?`\n${c.hidden_diagnostics} more diagnostics`:""}`),body.hidden_contexts?`${body.hidden_contexts} more analysis contexts`:""].filter(Boolean).join("\n"):"No retained textual analysis for this side.";
+    const contextDetails=contexts.map(c=>[
+      `${languageName(c.language)} · ${analysisCoverage[c.coverage] ?? c.coverage} · ${c.declarations} ${c.declarations===1?"declaration":"declarations"}`,
+      `${c.description}${c.truncated?"…":""}`,
+      ...c.diagnostics,
+      c.hidden_diagnostics?`${c.hidden_diagnostics} more diagnostics`:"",
+    ].filter(Boolean).join("\n"));
+    const outlineNote=body?.classification?.kind==="source_only"?"No declaration outline is available for this file.":"Declarations come from parsing the source text.";
+    element(`${side}-contexts`).textContent=window?[outlineNote,...contextDetails,body.hidden_contexts?`${body.hidden_contexts} more analysis contexts`:""].filter(Boolean).join("\n"):"";
     const active=selection.side===side && selection.entity?window?.cursor:null;
     inspectors[side].apply({review:{token:metadata.token,comparison:metadata.comparison,side},selection:{file:file?.file,entity:active?.id ?? null},source:window?{id:file.file,path:file.path,version,summary:{lines:window.line_total,declarations:window.outline_total,active}}:null,inspection:window,inspectionPosition:body?.position,emptyText:availability});
   }

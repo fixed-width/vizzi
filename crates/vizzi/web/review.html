@@ -11,16 +11,16 @@
     <div id="comparison-identity" hidden>
       <span id="comparison-summary" translate="no"></span>
       <details class="review-disclosure">
-        <summary>Capture details</summary>
+        <summary>Comparison details</summary>
         <div id="comparison-labels" class="review-popup" translate="no"></div>
       </details>
     </div>
     <div id="comparison-actions" hidden>
       <button id="edit-comparison" type="button" aria-controls="comparison-form" aria-expanded="false">Edit comparison</button>
-      <button id="refresh-working" type="button" disabled aria-label="Refresh working">Refresh</button>
+      <button id="refresh-working" type="button" disabled aria-label="Refresh from disk" title="Refresh from disk">Refresh</button>
       <button id="close-comparison" type="button" disabled aria-label="Close comparison">Close</button>
     </div>
-    <span id="review-status" data-header-status role="status" aria-live="polite">Choose a base revision to begin</span>
+    <span id="review-status" data-header-status role="status" aria-live="polite" hidden></span>
   </div>
   <template data-header-settings>
     <label>Code layout<select id="code-layout" aria-label="Code layout"><option value="smart">Smart reflow</option><option value="original">Original lines</option></select></label>
@@ -35,23 +35,23 @@
   <div id="comparison-setup-hints">
     <div id="base-suggestion">
       <span id="base-suggestion-hint" role="status">Finding a base revision…</span>
-      <select id="base-suggestion-choices" aria-label="Cached remote defaults" hidden><option value="">Choose a cached remote default</option></select>
+      <select id="base-suggestion-choices" aria-label="Remote default branches" hidden><option value="">Choose a remote default branch</option></select>
     </div>
-    <span id="scope-hint">Enter a file or directory, or use “.” for the entire repository.</span>
+    <span id="scope-hint">Use a file or folder path from the repository root. Use “.” for the whole repository.</span>
   </div>
 </form>
 <p id="comparison-error" role="alert" hidden></p>
 <div id="review-notice" role="status" aria-live="polite" hidden><span></span><button id="review-recovery" type="button" hidden></button></div>
 <div id="code-layout-warning" role="status" hidden></div>
 <main id="review-workspace" data-token="" data-comparison="" hidden>
-  <section class="review-files" id="review-files" aria-label="Review files">
+  <section class="review-files" id="review-files" aria-label="Files">
     <div class="review-files-heading">
       <h2>Files</h2>
       <button id="close-review-files" type="button" aria-label="Close files" title="Close files">×</button>
     </div>
     <p id="review-counts"></p>
-    <label class="review-filter">Filter paths<input id="review-filter" name="filter" type="search" autocomplete="off" spellcheck="false"></label>
-    <label class="context-toggle"><input id="include-unchanged" type="checkbox"> Include unchanged context</label>
+    <label class="review-filter">Filter files<input id="review-filter" name="filter" type="search" autocomplete="off" spellcheck="false"></label>
+    <label class="context-toggle"><input id="include-unchanged" type="checkbox"> Show unchanged files</label>
     <nav id="review-file-list" aria-label="Comparison files"></nav>
     <nav class="review-pager" id="file-pager" aria-label="File pages" hidden><span id="file-page-label"></span><button id="files-previous" type="button" disabled aria-label="Previous files">←</button><button id="files-next" type="button" disabled aria-label="Next files">→</button></nav>
   </section>
@@ -89,13 +89,13 @@
           <button id="select-base" class="pane-select" type="button" aria-controls="base-source" aria-pressed="false">Base</button>
           <button id="toggle-base-outline" type="button" aria-controls="base-declarations" aria-expanded="false">Declarations</button>
           <details class="review-disclosure">
-            <summary>Analysis</summary>
+            <summary>Source details</summary>
             <div class="review-popup"><p id="base-evidence"></p><p id="base-contexts"></p></div>
           </details>
         </div>
         <div class="source-layout">
           <nav class="outline" id="base-declarations" aria-label="Base declarations"><div class="review-outline" id="base-outline"></div></nav>
-          <div class="review-source" id="base-source" tabindex="0" role="region" aria-label="Base captured source" translate="no"><div class="review-space" id="base-space"></div></div>
+          <div class="review-source" id="base-source" tabindex="0" role="region" aria-label="Base source" translate="no"><div class="review-space" id="base-space"></div></div>
         </div>
       </section>
       <section class="review-pane" id="working-pane" aria-label="Working source pane">
@@ -103,13 +103,13 @@
           <button id="select-working" class="pane-select" type="button" aria-controls="working-source" aria-pressed="true">Working</button>
           <button id="toggle-working-outline" type="button" aria-controls="working-declarations" aria-expanded="false">Declarations</button>
           <details class="review-disclosure">
-            <summary>Analysis</summary>
+            <summary>Source details</summary>
             <div class="review-popup"><p id="working-evidence"></p><p id="working-contexts"></p></div>
           </details>
         </div>
         <div class="source-layout">
           <nav class="outline" id="working-declarations" aria-label="Working declarations"><div class="review-outline" id="working-outline"></div></nav>
-          <div class="review-source" id="working-source" tabindex="0" role="region" aria-label="Working captured source" translate="no"><div class="review-space" id="working-space"></div></div>
+          <div class="review-source" id="working-source" tabindex="0" role="region" aria-label="Working source" translate="no"><div class="review-space" id="working-space"></div></div>
         </div>
       </section>
     </div>

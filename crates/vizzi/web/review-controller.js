@@ -18,12 +18,15 @@ function refreshSelection(input,files,previous,saved) {
   const query={...input,file,entity:null,hunk:null,hunk_start:0,edit_start:0,mode:"file"},positions={},notices=[];
   if(!previous || file?.file!==previous.file) {
     query.side=file?.working?"working":"base";
-    if(previous)notices.push(file?"Selected file is absent from the refreshed inventory. Showing the first available file.":"Selected file is absent from the refreshed inventory. No file matches the current view.");
+    if(previous) {
+      const fallback=file?"Showing the first file in the list.":"There are no files to show.";
+      notices.push(`The selected file is no longer in this comparison. ${fallback}`);
+    }
     return {query,file,positions,notices};
   }
   const other=query.side==="base"?"working":"base";
   if(!file[query.side] && file[other]) {
-    notices.push(`${query.side} side is absent; showing ${other}.`);query.side=other;
+    notices.push(`This file is absent from the ${query.side} version. Showing the ${other} version.`);query.side=other;
   }
   for(const side of ["base","working"]) {
     const version=file[`${side}_version`];
@@ -31,10 +34,8 @@ function refreshSelection(input,files,previous,saved) {
   }
   if(input.mode==="declaration" && input.entity && query.side===input.side) {
     if(opaque(file[`${query.side}_version`])){query.entity=copy(input.entity);query.mode="declaration";}
-    else notices.push("Saved declaration source is unavailable in the refreshed capture.");
+    else notices.push("The selected declaration can’t be opened because the file is unavailable.");
   }
-  for(const side of ["base","working"])if(file[`${side}_version`]!==previous[`${side}_version`] && !(query.entity && query.side===side))notices.push(`${side} source changed; showing file start.`);
-  if(input.hunk)notices.push("Hunk selection cleared for the new comparison.");
   return {query,file,positions,notices};
 }
 function validateDiff(file,diff) {
@@ -64,7 +65,7 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
   function expiredNotice(message) {
     const active=latest?.active;
     if(!active)onNotice(`${message} Choose revisions to start a comparison.`);
-    else if(active.token===view?.metadata.token)onNotice(`${message} You’re already viewing the current comparison.`);
+    else if(active.token===view?.metadata.token)onNotice(message);
     else if(active.token===loading)onNotice(`${message} The current comparison is loading.`);
     else onNotice(message,{label:"Open current comparison",run:openCurrent});
   }
@@ -89,9 +90,9 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
     const current={};invalidate();request=current;const abort=fetch=new AbortController();loading=metadata.token;historyState();
     onNotice(null);
     let query=copy(input),positions=options.positions;
-    let temporaryFailure,retryVisit=options.returning;
+    let temporaryFailure=false,retryVisit=options.returning;
     const notices=[];
-    const retry={label:"Retry inspection",run:()=>{
+    const retry={label:"Try again",run:()=>{
       if(request!==current || latest?.active?.token!==metadata.token)return false;
       save();return load(metadata,input,{...options,returning:retryVisit});
     }};
@@ -133,7 +134,7 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
           }
         } catch(error) {
           alive();if(![404,413,422,503].includes(error.status))throw error;
-          if(error.status===503)temporaryFailure=error;
+          if(error.status===503)temporaryFailure=true;
           else query.hunk=null;
           diffError=error.message;
         }
@@ -151,10 +152,10 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
           const entry=body.window.cursor;
           if(entry?.id===query.entity.id) {
             query.entity={id:entry.id,index:entry.index,start_line:entry.start_line};
-            notices.push(`${query.side} source changed; showing the current declaration.`);
+            notices.push(`Showing the selected declaration in the updated ${query.side} version.`);
           } else {
             query.entity=null;query.mode="file";
-            notices.push("Saved declaration is no longer available in this capture; showing file start.");
+            notices.push(`Couldn’t find the selected declaration. Showing the top of the ${query.side} version.`);
           }
         }
         for(const side of ["base","working"]) {
@@ -170,9 +171,18 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
             windows[side]={...body,position:position ?? {sourceTop,sourceLine:entity?.start_line,sourceLeft:0,outlineTop:entity?Math.max(0,entity.index-3)*48:0,cursorIndex:entity?.index ?? 0,column:0}};
           } catch(error) {
             alive();if(![404,422,503].includes(error.status))throw error;
-            if(error.status===503)temporaryFailure??=error;
+            if(error.status===503)temporaryFailure=true;
             windows[side]={error:error.message};
           }
+        }
+        if(options.refresh && file.file===options.previous?.file) {
+          for(const side of ["base","working"]) {
+            const version=`${side}_version`;
+            if(windows[side]?.window?.line_total>0 && file[version]!==options.previous[version] && !(input.entity && side===input.side)) {
+              notices.push(`The ${side} version changed. Showing it from the top.`);
+            }
+          }
+          if(input.hunk && diff?.hunk_total)notices.push("Use Jump to change to select a change again.");
         }
       }
       alive();if(latest && latest.active?.token!==metadata.token)throw new Error("Comparison expired; open the current comparison");
@@ -180,15 +190,16 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
       onView(view);record(options.returning);
       if(temporaryFailure){
         retryVisit=shown;
-        onNotice(`Some comparison details could not be loaded. ${temporaryFailure.message}`,retry);
+        onNotice("Some changes or source code couldn’t be loaded.",retry);
       }
-      else onNotice(options.refresh?notices.join(" ") || "Refreshed comparison; file and reading positions kept.":options.notice ?? null);
+      else onNotice(options.refresh?notices.join(" ") || "Refreshed from disk.":null);
       return true;
     } catch(error) {
       if(request===current){
         onError(error);
         const action=error.status===undefined || error.status===429 || error.status===503?retry:undefined;
-        onNotice(view?`Keeping the displayed comparison. ${error.message}`:error.message,action);
+        const fallback=view?"Couldn’t load the requested view. The previous view is still open.":"Couldn’t open the comparison.";
+        onNotice(error.status===400?error.message:fallback,action);
       }
       return false;
     } finally {if(request===current){fetch=undefined;loading=undefined;historyState();}}
@@ -210,7 +221,7 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
   function navigate({hunkIndex,...patch}={}) {
     if(!view)return Promise.resolve(false);
     if(latest && latest.active?.token!==view.metadata.token && loading) {
-      onNotice("The new comparison is loading. Keeping the displayed capture until it is ready.");return Promise.resolve(false);
+      onNotice("Wait for the updated comparison to finish loading.");return Promise.resolve(false);
     }
     if(hunkIndex!==undefined)patch.hunk_start=Math.floor(hunkIndex/HUNK_PAGE_SIZE)*HUNK_PAGE_SIZE;
     save();const query={...view.query,...patch},positions=copy(capture());
@@ -226,7 +237,7 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
     else if(query.side!==view.selection.side && query.entity) {query.entity=null;query.mode="file";}
     if(latest && latest.active?.token!==view.metadata.token) {
       if(sameOrigin(view.metadata,latest.active))return load(latest.active,query,{positions,refresh:true,previous:copy(query.file)});
-      expiredNotice("This comparison expired.");return Promise.resolve(false);
+      expiredNotice("This comparison is no longer available.");return Promise.resolve(false);
     }
     return load(view.metadata,query,{positions,hunkIndex,keepEditPage:"edit_start" in patch || ("side" in patch && !changesHunk)});
   }
@@ -241,11 +252,11 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
         if(value<=revision)return false;
         stream=change.stream;revision=value;latest=change.status;onStatus(latest);
         const metadata=latest.active;
-        if(!metadata){invalidate();historyState();if(view)onNotice("This comparison expired or was closed. The displayed capture is kept.");}
+        if(!metadata){invalidate();historyState();if(view)onNotice("This comparison has ended. You can still read the code on screen.");}
         else if(metadata.token!==view?.metadata.token && loading!==metadata.token) {
           save();
           if(sameOrigin(view?.metadata,metadata))void load(metadata,view.query,{refresh:true,previous:copy(view.file),positions:copy(capture())});
-          else void load(metadata,defaults(),{notice:view?"New comparison capture. Reading positions reset; previous visits require their original comparison.":null});
+          else void load(metadata);
         }
         return true;
       },
@@ -268,9 +279,9 @@ export function createReviewController({transport,onView=()=>{},onSide=onView,on
       const m=state?.vizziReview;if(!m)return false;save();
       if(!(view && loading && latest?.active?.token!==view.metadata.token))invalidate();
       const index=m.schema===1 && m.session===session?visits.findIndex(v=>v.key===m.key):-1;
-      if(index<0){visits=[];cursor=0;shown=undefined;historyState();expiredNotice("This saved review location expired.");return false;}
+      if(index<0){visits=[];cursor=0;shown=undefined;historyState();expiredNotice("That location is no longer in this tab’s history.");return false;}
       cursor=index;historyState();const target=visits[index];
-      if(target.metadata.token!==latest?.active?.token || target.metadata.comparison!==latest.active.comparison){expiredNotice("This saved comparison expired.");return false;}
+      if(target.metadata.token!==latest?.active?.token || target.metadata.comparison!==latest.active.comparison){expiredNotice("The comparison for that location is no longer available.");return false;}
       return load(target.metadata,target.query,{positions:target.positions,returning:target.key,keepEditPage:true});
     },
   };
