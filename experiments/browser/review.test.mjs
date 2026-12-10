@@ -32,9 +32,20 @@ try {
   await writeFile(join(input.root,"spaced.txt"),`${spacedLine}\nnext line\n`);
   await writeFile(join(input.root,"notes.md"),"# Notes\n\n<!-- note --> visible text\n\n<img src=x onerror=window.injected=true>\n");
   await writeFile(join(input.root,"binary.bin"),Buffer.from([0,255]));await rm(join(input.root,"removed.txt"));
-  host=await startHost(input,1);chromium=await browser({desktopBus:false});context=await chromium.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage(),errors=[],windows=[];
+  host=await startHost(input,1);chromium=await browser({desktopBus:false});context=await chromium.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage(),errors=[];
   page.on("pageerror",error=>errors.push(error.message));
-  page.on("response",response=>{const u=new URL(response.url());if(u.pathname.endsWith("/window") && response.status()===200)windows.push(response.json());});
+  let windowResponses=0;
+  await page.route(/\/api\/comparisons\/[^/]+\/window\?/,async route=>{
+    const response=await route.fetch();
+    if(response.status()===200){
+      const {window,side}=await response.json();
+      assert.ok(window.lines.length<=96);
+      assert.ok(window.outline.length<=200);
+      assert.ok(["base","working"].includes(side));
+      windowResponses++;
+    }
+    await route.fulfill({response});
+  });
   const dormant=async()=>{const response=await fetch(`${host.url}/api/status`);assert.equal(response.status,200);const status=await response.json();assert.equal(status.readiness,"not_started");assert.equal(status.snapshot,null);assert.equal(status.measurements,null);};
   await dormant();
   const eventsPath="**/api/comparisons/events";
@@ -339,7 +350,6 @@ try {
     await delayed;
     await route.continue();
   });
-  await Promise.all(windows);
   await page.reload();
   assert.equal(await codeLayout.inputValue(),"original");
   const baseRevision = page.getByLabel("Base revision", {exact:true});
@@ -368,7 +378,7 @@ try {
   assert.match(await page.locator("#base-suggestion-hint").textContent(),/base revision in your Vizzi configuration is unavailable/);
   await baseRevision.fill("main");
   assert.equal(await baseRevision.getAttribute("aria-invalid"),"false");
-  await Promise.all(windows);for(const w of await Promise.all(windows)){assert.ok(w.window.lines.length<=96);assert.ok(w.window.outline.length<=200);assert.ok(["base","working"].includes(w.side));}
+  assert.ok(windowResponses>0,"captured comparison window responses");
   assert.deepEqual(errors,[]);console.log("review browser: automatic reconnect, inspection retries, linked source, history, refresh expiry and narrow layout passed");
   await dormant();
 } finally {await context?.close();await chromium?.close();await host?.close();await input.close();}
