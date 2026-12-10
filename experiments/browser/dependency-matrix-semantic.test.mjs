@@ -119,6 +119,11 @@ try {
   await matrixTable.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).waitFor();
   const coverageInspector = page.getByRole('complementary', { name: 'Coverage details' });
   await page.getByRole('button', { name: 'Coverage details', exact: true }).click();
+  const coverageNotice = page.getByRole('status').filter({ hasText: 'Incomplete coverage' });
+  const warning = await coverageNotice.textContent();
+  for (const label of await coverageInspector.locator('option').allTextContents()) {
+    assert.ok(warning.includes(label), `Missing reason in the coverage warning: ${label}`);
+  }
   await coverageInspector.getByLabel('Reason', { exact: true }).selectOption('semantic_unmatched');
   for (const first of [17, 33, 49]) {
     await coverageInspector.getByRole('button', { name: 'Next', exact: true }).click();
@@ -216,19 +221,19 @@ try {
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
-  const coverageNotice = page.getByRole('status').filter({ hasText: 'Incomplete coverage' });
   await page.getByText('49 of 49 selected positions checked (100%)').waitFor();
-  await coverageNotice.getByText(/language-server position cap per file \(1 file\)/i).waitFor();
-  assert.equal(await coverageNotice.getByText(/deferred lookup|lookup cap per language/i).count(), 0);
+  await coverageNotice.getByText('Language-server position cap per file reached (1)').waitFor();
+  assert.equal(await coverageNotice.getByText(/lookup (cap|time allowance|deferred|interrupted)/i).count(), 0);
   await page.locator('#matrix-no-matches').waitFor();
 
   const wide = matrixResponse('stream');
   await go('wide');
   await page.getByText('wide · 1–2 of 2 items', { exact: true }).waitFor();
   const wideCoverage = (await readStream((await wide).url())).coverage.csharp;
-  await coverageNotice.getByText(/language-server position size cap \(1 position\)/i).waitFor();
+  const spanLimit = 'Language-server position size cap reached (1)';
+  await coverageNotice.getByText(spanLimit).waitFor();
   await page.getByRole('button', { name: 'Coverage details', exact: true }).click();
-  await coverageInspector.getByLabel('Reason', { exact: true }).selectOption('semantic_span_limit');
+  await coverageInspector.getByLabel('Reason', { exact: true }).selectOption({ label: spanLimit });
   await coverageInspector.getByRole('button', { name: 'wide/Caller.cs:1', exact: true }).waitFor();
   await coverageInspector.getByRole('button', { name: 'Close coverage details' }).click();
   assert.equal(wideCoverage.partial, 1);
@@ -276,7 +281,7 @@ try {
   configured.setDefaultTimeout(10000);
   await configured.goto(host.url + '/dependencies?scope=.');
   await configured.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
-  await configured.getByText(/external column cap \(2 references\)/i).waitFor();
+  await configured.getByText('External column cap reached (2)').waitFor();
   assert.equal(await configured.getByText(/^Saved scan · /).count(), 0);
   assert.equal(await configured.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).count(), 0);
   await configured.getByLabel('Directory', { exact: true }).fill('dense');
@@ -318,7 +323,7 @@ try {
   await zero.goto(host.url + '/dependencies?scope=app');
   const limitedSummary = 'No positions selected because of the per-file language-server limit';
   await zero.getByText(limitedSummary, { exact: true }).waitFor();
-  await zero.getByText(/language-server position cap per file \(2 files\)/i).waitFor();
+  await zero.getByText('Language-server position cap per file reached (2)').waitFor();
   await zero.getByLabel('Directory', { exact: true }).fill('empty');
   await zero.getByRole('button', { name: 'Go', exact: true }).click();
   await zero.getByText('No language-server positions found on this page', { exact: true }).waitFor();

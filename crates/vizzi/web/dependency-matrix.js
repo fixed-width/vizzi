@@ -161,29 +161,6 @@ const coverageLabels = {
   deferred: 'Deferred lookups',
   outside: 'Matches outside view',
 };
-const coverageOmissions = [
-  ['partial', 'partially scanned file'],
-  ['skipped', 'skipped file'],
-  ['unsupported', 'unsupported source file'],
-  ['deferred', 'deferred lookup'],
-  ['unavailable', 'unavailable provider lookup'],
-  ['unmatched', 'unmatched written reference'],
-  ['semantic_unmatched', 'unresolved provider lookup'],
-  ['ambiguous', 'ambiguous reference'],
-  ['external', 'unplaced external reference'],
-];
-const coverageLimits = [
-  ['file_size_limited', 'file size cap'],
-  ['syntax_scan_limited', 'page syntax scan budget'],
-  ['semantic_scan_limited', 'page language-server scan budget'],
-  ['syntax_reference_limited', 'syntax reference cap per file'],
-  ['semantic_position_limited', 'language-server position cap per file'],
-  ['semantic_span_limited', 'language-server position size cap', 'position'],
-  ['language_lookup_limited', 'lookup cap per language', 'lookup'],
-  ['page_lookup_limited', 'lookup cap per page', 'lookup'],
-  ['lookup_time_limited', 'lookup time allowance', 'lookup'],
-  ['external_column_limited', 'external column cap', 'reference'],
-];
 
 function node(tag, text) {
   const result = document.createElement(tag);
@@ -488,7 +465,7 @@ function showMatrix(matrix, resume) {
   history.replaceState({ ...history.state, matrixLocation: true }, '', url);
   const restoreFocus = region.contains(document.activeElement);
   renderMatrix();
-  renderCoverage(data.coverage, data.semantic_errors);
+  renderCoverage(data);
   showAnalysisSummary(data);
   element('matrix-view').hidden = false;
   renderEvidence(resume?.preview, resume?.evidence);
@@ -997,6 +974,10 @@ function quantity(count, singular) {
   return `${count} ${singular}${count === 1 ? '' : 's'}`;
 }
 
+function coverageReasonLabel({ label, count }) {
+  return `${label} (${lookupNumber.format(count)})`;
+}
+
 function coverageReading() {
   if (!coveragePanel.hidden) return { reason: coverageReason.value, offset: coverageOffset };
 }
@@ -1007,9 +988,9 @@ function openCoverage(reading, focus = true, evidenceScroll = evidenceList.scrol
   coveragePanel.hidden = false;
   coverageAction.setAttribute('aria-expanded', 'true');
   const groups = shown.data.coverage_groups ?? [];
-  coverageReason.replaceChildren(...groups.map(({ label, count, reason }) => {
-    const option = node('option', `${label} (${lookupNumber.format(count)})`);
-    option.value = reason;
+  coverageReason.replaceChildren(...groups.map(group => {
+    const option = node('option', coverageReasonLabel(group));
+    option.value = group.reason;
     return option;
   }));
   element('coverage-reason-label').hidden = !groups.length;
@@ -1149,7 +1130,7 @@ coveragePrevious.addEventListener('click', () => void loadCoverage(coveragePage.
 coverageNext.addEventListener('click', () => void loadCoverage(coveragePage.next, true));
 retryCoverage.addEventListener('click', () => void loadCoverage(coverageOffset));
 
-function renderCoverage(coverage, errors = {}) {
+function renderCoverage({ coverage, coverage_groups: groups = [], semantic_errors: errors = {} }) {
   const table = node('table');
   table.setAttribute('aria-label', 'Evidence coverage by language');
   const headings = table.createTHead().insertRow();
@@ -1159,27 +1140,21 @@ function renderCoverage(coverage, errors = {}) {
     headings.append(th);
   }
   const body = table.createTBody();
-  const totals = {};
+  let outsideCount = 0;
   for (const [language, counts] of Object.entries(coverage)) {
     const row = body.insertRow();
     const label = node('th', mapFileTypes[language] ?? language);
     label.scope = 'row';
     row.append(label);
     for (const key of Object.keys(coverageLabels)) row.insertCell().textContent = counts[key] ?? 0;
-    for (const [key, count] of Object.entries(counts)) totals[key] = (totals[key] ?? 0) + count;
+    outsideCount += counts.outside ?? 0;
   }
-  const omissions = coverageOmissions.filter(([key]) => totals[key])
-    .map(([key, label]) => quantity(totals[key], label));
-  const limits = coverageLimits.filter(([key]) => totals[key])
-    .map(([key, label, unit = 'file']) => `${label} (${quantity(totals[key], unit)})`);
-  element('coverage-omissions').textContent = omissions.length ? omissions.join(', ') + '.' : '';
-  const limitNote = element('coverage-limits');
-  limitNote.textContent = limits.length ? `Limits hit on this page include the ${limits.join(', ')}.` : '';
-  limitNote.hidden = limits.length === 0;
-  element('coverage-warning').hidden = omissions.length === 0 && limits.length === 0;
+  const reasons = groups.map(coverageReasonLabel);
+  element('coverage-reasons').textContent = reasons.length ? reasons.join(', ') + '.' : '';
+  element('coverage-warning').hidden = reasons.length === 0;
   const outside = element('coverage-outside');
-  outside.textContent = totals.outside ? `${quantity(totals.outside, 'match')} outside this view` : '';
-  outside.hidden = !totals.outside;
+  outside.textContent = outsideCount ? `${quantity(outsideCount, 'match')} outside this view` : '';
+  outside.hidden = !outsideCount;
   const details = Object.entries(errors).map(([language, error]) => node('p',
     (mapFileTypes[language] ?? language) + ': ' + error));
   element('coverage-table').replaceChildren(table, ...details);
