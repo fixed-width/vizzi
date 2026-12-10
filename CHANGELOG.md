@@ -32,6 +32,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Use the same reason labels and affected-location counts in the Dependency matrix's
+  **Incomplete coverage** warning and **Coverage details** selector.
 - Simplify Compare’s setup, file labels, and refresh messages. Explain unavailable Back
   and Forward locations when you try to open them.
 - Give Compare more source space with collapsible setup, files and declaration outlines.

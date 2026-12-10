@@ -66,8 +66,7 @@ try {
   assert.equal(startRequests, 2);
   const coverageStatus = page.locator('#matrix-coverage-status');
   const coverageNotice = coverageStatus.getByText('Incomplete coverage', { exact: true });
-  await coverageStatus.getByText(/syntax reference cap per file \(1 file\)/i).waitFor();
-  await coverageStatus.getByText(/file size cap \(1 file\)/i).waitFor();
+  await coverageNotice.waitFor();
   assert.equal(await page.locator('#matrix-coverage').getAttribute('open'), null);
   const coverageButton = page.getByRole('button', { name: 'Coverage details', exact: true });
   const coverageInspector = page.getByRole('complementary', { name: 'Coverage details' });
@@ -76,7 +75,12 @@ try {
   assert.equal(await coverageInspector.isVisible(), false);
   await coverageButton.click();
   const reason = coverageInspector.getByLabel('Reason', { exact: true });
-  await reason.selectOption('file_size');
+  const warning = await coverageStatus.textContent();
+  for (const label of await reason.locator('option').allTextContents()) {
+    assert.ok(warning.includes(label), `Missing reason in the coverage warning: ${label}`);
+  }
+  await coverageStatus.getByText('Syntax reference cap per file reached (1)').waitFor();
+  await reason.selectOption({ label: 'File size cap reached (1)' });
   await coverageInspector.getByRole('button', { name: 'samples00/oversized.ts', exact: true }).waitFor();
   await reason.selectOption('unmatched');
   await coverageInspector.getByRole('button', { name: 'samples00/gaps.ts:1', exact: true }).waitFor();
@@ -408,7 +412,7 @@ try {
   const longFileLink = rowHeaders.getByRole('link', { name: 'Open ' + longFilename + ' in Browse' });
   assert.equal(await longFileLink.evaluate(link => link.closest('th').getBoundingClientRect().width), headerWidth);
   await coverageNotice.waitFor();
-  await coverageStatus.getByText('1 unsupported source file.', { exact: true }).waitFor();
+  await coverageStatus.getByText('Files outside matrix analysis support (1).', { exact: true }).waitFor();
   await coverageButton.click();
   await coverageInspector.getByRole('button', { name: 'other/' + longFilename, exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
