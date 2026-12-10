@@ -15,7 +15,7 @@ async function fixture(initial="a",{reflow=false}={}) {
   },{namespace:stryker.NAMESPACE,field:stryker.ACTIVE_MUTANT,active:process.env[stryker.ACTIVE_MUTANT_ENV_VARIABLE],hitCount:stryker.HIT_COUNT,hitLimit:stryker.HIT_LIMIT});
   await page.route("http://fixture/**",async route=>{
     const path=new URL(route.request().url()).pathname;
-    if(path==="/")return route.fulfill({contentType:"text/html",body:'<link rel="stylesheet" href="/app.css"><div style="display:flex"><div id="outline" style="height:240px;width:200px;flex:none"></div><div id="source" style="height:220px;width:420px"><div id="source-space"></div></div></div><button id="outside">Outside</button>'});
+    if(path==="/")return route.fulfill({contentType:"text/html",body:'<link rel="stylesheet" href="/reflow-text.css"><link rel="stylesheet" href="/app.css"><div style="display:flex"><div id="outline" style="height:240px;width:200px;flex:none"></div><div id="source" style="height:220px;width:420px"><div id="source-space"></div></div></div><button id="outside">Outside</button>'});
     return route.fulfill({contentType:path.endsWith(".css")?"text/css":"text/javascript",body:await readFile(resolve("crates/vizzi/web"+path),"utf8")});
   });
   await page.goto("http://fixture/");

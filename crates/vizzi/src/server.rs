@@ -122,6 +122,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/visual.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/visual.css")) }))
         .route("/reflow.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/reflow.js")) }))
         .route("/reflow-text.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/reflow-text.js")) }))
+        .route("/reflow-text.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/reflow-text.css")) }))
         .route("/source-layout.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/source-layout.js")) }))
         .route("/source-margin.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/source-margin.js")) }))
         .route("/source-pane.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/source-pane.js")) }))

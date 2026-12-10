@@ -1,0 +1,20 @@
+.reflow-segment {
+  display: block;
+  position: relative;
+  min-height: 1lh;
+  white-space: pre;
+}
+
+.reflow-marker {
+  position: absolute;
+  left: -30px;
+  color: var(--gutter);
+  font-size: 10px;
+  user-select: none;
+}
+
+.reflow-marker::before { content: '↪'; }
+.source-clip { color: var(--warning-text); }
+.reflow-wrap-space { display: inline-block; width: 0; height: 0; overflow: hidden; }
+.source-margin { display: none; }
+.source-margin-remainder { display: inline-block; height: 0; }
