@@ -1,7 +1,6 @@
 import {kindGroup} from "/presentation.js";
 import { createWindowReader } from "/windows.js";
 import { decorateSourceActions } from "/call-actions.js";
-import {copySourceSelection,renderReflowText,renderStyledText} from "/reflow-text.js";
 import {SourceLayout} from "/source-layout.js";
 
 const SOURCE_ROW = 22, OUTLINE_ROW = 48, SOURCE_PADDING = 22;
@@ -14,17 +13,22 @@ export function createInspector({ source, space, outline, transport, select, onE
   const outlineSpace = outline.ownerDocument.createElement("div"); outline.replaceChildren(outlineSpace);
   outline.setAttribute("role","list"); outline.setAttribute("aria-label","Declarations");
   outline.style.maxHeight = `${180 * OUTLINE_ROW}px`; source.style.maxHeight = `${64 * SOURCE_ROW}px`;
-  let view, outlineRows, sourceRows = new Map(), entries = new Map(), cursor = 0, scheduled = false, scrolled = false, queuedActivation = false;
+  let view, outlineRows, sourceRows = new Map(), entries = new Map(), cursor = 0, scrolled = false, queuedActivation = false;
   let columnLine, column = 0;
   let actionsByLine = new Map(), actionRequest;
   const sourceNodes = new Map(), outlineNodes = new Map();
-  const layout=reflow?new SourceLayout(source,schedule):null;
-  let smartReflow=reflow, wrappedRows=[];
+  const layout=new SourceLayout(source,{
+    rows:()=>[...sourceNodes.values()].sort((a,b)=>a.line.number-b.line.number),
+    update, reflow, collapseWrapSpace:true, observe:[outline],
+    decorate(text,line,actions){
+      if(!activateAction||!actions?.length)return;
+      const captured=view;
+      decorateSourceActions(text,line,actions,(...args)=>activateAction(captured,...args),"Ctrl/⌘-click opens in Explore");
+    },
+  });
+  let wrappedRows=[];
   let lastSourceScrollTop=source.scrollTop;
-  if(reflow){
-    source.classList.add("source-reflow");
-    document.addEventListener("copy",event=>copySourceSelection(source,[...sourceNodes.values()].sort((a,b)=>a.line.number-b.line.number),event));
-  }
+  if(reflow)source.classList.add("source-reflow");
   const emptyNote=document.createElement("p");emptyNote.className="source-empty";
   const emptyOutline=document.createElement("p");emptyOutline.className="outline-empty";
   const focused = () => outline.contains(document.activeElement) ? document.activeElement.closest("button[data-declaration]")?.dataset.declaration : undefined;
@@ -110,7 +114,7 @@ export function createInspector({ source, space, outline, transport, select, onE
     if(!view?.source || !view.source.summary.lines) {
       wrappedRows=[];sourceNodes.clear();space.replaceChildren(emptyNote);emptyNote.textContent=view?.emptyText ?? (view?.source?"Source encoding is unavailable in this inspector.":emptyText);return;
     }
-    if(layout?.defer(()=>{
+    if(layout.defer(()=>{
       if(reading)return false;
       const firstVisible=Math.floor(sourceReading().sourceTop/SOURCE_ROW)+1;
       const bottom=source.scrollTop+Math.max(0,source.clientHeight-1);
@@ -125,11 +129,8 @@ export function createInspector({ source, space, outline, transport, select, onE
     for(const [number,node] of sourceNodes)if(!wanted.has(number)){node.row.remove();sourceNodes.delete(number);}
     const style=getComputedStyle(source);
     const width=source.clientWidth-parseFloat(style.getPropertyValue("--source-gutter"))-SOURCE_PADDING;
-    const planFor=layout?.planRows(width,smartReflow,{style,
-      endInsetFor:node=>node.controls.offsetWidth+parseFloat(getComputedStyle(node.controls).marginRight),
-    });
-    wrappedRows=[];
-    let added=0,previousRow=null,previousNumber=0;
+    const rows=[];
+    let previousRow=null,previousNumber=0;
     for(const number of numbers) {
       const line=sourceRows.get(number);
       let node=sourceNodes.get(number);
@@ -147,27 +148,25 @@ export function createInspector({ source, space, outline, transport, select, onE
       previousRow=node.row;
       for(const [action,button] of node.buttons)button.hidden=action==="first" || action==="previous" ? !line.left : !line.right;
       if(reflow)node.controls.hidden=!line.left&&!line.right;
-      const changedLine=node.line!==line;
-      const plan=planFor?.(node,line)??null;
-      const top=(number-1)*SOURCE_ROW+added;
       if(reflow)node.row.style.marginTop=`${(number-previousNumber-1)*SOURCE_ROW}px`;
-      else node.row.style.top=`${top}px`;
+      else node.row.style.top=`${(number-1)*SOURCE_ROW}px`;
       previousNumber=number;
+      node.line=line;
+      node.decoration=actionsByLine.get(number);
+      rows.push(node);
+    }
+    layout.render(rows,{style,width,
+      endInsetFor:node=>node.controls.offsetWidth+parseFloat(getComputedStyle(node.controls).marginRight),
+    });
+    wrappedRows=[];
+    let added=0;
+    for(const node of rows){
+      const number=node.line.number;
+      const plan=layout.plan(node);
       if(plan){
-        wrappedRows.push({number,top,plan});
+        wrappedRows.push({number,top:(number-1)*SOURCE_ROW+added,plan});
         added+=(plan.length-1)*SOURCE_ROW;
       }
-      const actions=actionsByLine.get(number);
-      if(changedLine||node.actions!==actions||node.plan!==plan){
-        if(reflow)renderReflowText(node.text,line,plan,{collapseWrapSpace:true});
-        else if(changedLine||node.actions?.length)renderStyledText(node.text,line);
-        if(activateAction&&actions?.length){
-          const captured=view;
-          decorateSourceActions(node.text,line,actions,(...args)=>activateAction(captured,...args),"Ctrl/⌘-click opens in Explore");
-        }
-        node.line=line;node.actions=actions;
-      }
-      node.plan=plan;
       const active=view.source.summary.active;node.row.classList.toggle("active",Boolean(active && number>=active.start_line && number<=active.end_line));
       decorateLine(node.row,number,view);
     }
@@ -208,20 +207,16 @@ export function createInspector({ source, space, outline, transport, select, onE
     for(let i=query.outline_start;i<lastEntry;i++)if(!entries.has(i))return false;
     return !decls || entries.has(cursor);
   }
-  function schedule() {
-    if(scheduled)return;scheduled=true;
-    requestAnimationFrame(()=>{
-      scheduled=false;
-      const layoutOnly=!scrolled;
-      scrolled=false;
-      if(!view?.source)return;
-      renderSource();renderOutline();
-      if(reader.activate(view,{layoutOnly})===false)return;
-      const query=ranges();
-      if(!covered(query))void reader.request(query,{focus:false});
-    });
+  function update() {
+    const layoutOnly=!scrolled;
+    scrolled=false;
+    if(!view?.source)return;
+    renderSource();renderOutline();
+    if(reader.activate(view,{layoutOnly})===false)return;
+    const query=ranges();
+    if(!covered(query))void reader.request(query,{focus:false});
   }
-  function scheduleScroll() {scrolled=true;schedule();}
+  function scheduleScroll() {scrolled=true;layout.schedule();}
   async function fragment(number,action) {
     const row=sourceRows.get(number);if(!row)return;
     // Leave room for UTF-8 boundary rounding so the final fragment includes the end.
@@ -245,15 +240,14 @@ export function createInspector({ source, space, outline, transport, select, onE
     scheduleScroll();
   },{passive:true});
   source.addEventListener("keydown",event=>{
-    if(!smartReflow || event.key!=="End" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || source.scrollHeight<=source.clientHeight)return;
+    if(!layout.reflowEnabled || event.key!=="End" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || source.scrollHeight<=source.clientHeight)return;
     // The native smooth scroll can target the old height while the final window is loading.
     event.preventDefault();
     source.scrollTop=source.scrollHeight;
   });
   outline.addEventListener("scroll",scheduleScroll,{passive:true});
-  const resize=new ResizeObserver(schedule);resize.observe(source);resize.observe(outline);
   return {
-    setReflow(enabled) {smartReflow=enabled;renderSource();},
+    setReflow(enabled) {layout.setReflow(enabled);renderSource();},
     clearDeclaration() {
       if(!view?.selection.entity)return;
       view.selection.entity=null;
@@ -313,7 +307,7 @@ export function createInspector({ source, space, outline, transport, select, onE
         columnLine=position.columnLine;column=position.column;
         accept(next.inspection, {}, {}, retainedFragment, reflow ? position : undefined, preserveOutline);
         source.scrollLeft=position.sourceLeft;
-        if (reflow || preserveOutline) schedule();
+        if (reflow || preserveOutline) layout.schedule();
       }
       else {refreshActions();outlineRows=undefined;sourceRows=new Map();entries=new Map();cursor=0;columnLine=undefined;column=0;renderSource();renderOutline();}
       if(hadFocus && !view.source?.summary.declarations)outline.focus({preventScroll:true});

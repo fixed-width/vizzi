@@ -36,7 +36,7 @@ test('styled fragments preserve exact Unicode and literal markup through DOM rep
 test('wrapped syntax retains captured spans and encodes a line once',()=>withSourcePage(async page=>{
  const result=await page.evaluate(async()=>{
   const {copySourceSelection,renderReflowText}=await import('/reflow-text.js');
-  const {renderCallText}=await import('/call-actions.js');
+  const {decorateSourceActions}=await import('/call-actions.js');
   const root=document.createElement('div'), first=document.createElement('div'), last=document.createElement('div');
   root.append(first,last);document.body.append(root);
   const prefix='\t  ';
@@ -61,7 +61,10 @@ test('wrapped syntax retains captured spans and encodes a line once',()=>withSou
   }
   const encodes=countEncodes(()=>renderReflowText(first,line,plan,margin));
   const withoutActions=document.createElement('div');
-  const encodesWithoutActions=countEncodes(()=>renderCallText(withoutActions,line,[],undefined,plan,margin));
+  const encodesWithoutActions=countEncodes(()=>{
+   renderReflowText(withoutActions,line,plan,margin);
+   decorateSourceActions(withoutActions,line,[]);
+  });
 
   const tail={text:'tail',ending:''};
   renderReflowText(last,tail);
@@ -99,4 +102,27 @@ test('wrapped syntax retains captured spans and encodes a line once',()=>withSou
  assert.equal(result.clipMarks,2);
  assert.equal(result.encodes,1,'the rendered line is encoded once across all four segments');
  assert.equal(result.encodesWithoutActions,1,'the call adapter skips decoration when there are no actions');
+}));
+
+test('mounted rows update their display margin in Original lines',()=>withSourcePage(async page=>{
+ const result=await page.evaluate(async()=>{
+  const {SourceLayout}=await import('/source-layout.js');
+  const root=document.createElement('div'),text=document.createElement('span');
+  root.append(text);document.body.append(root);
+  const row={text,line:{text:'    code',ending:'\r\n'}},rows=[row];
+  const layout=new SourceLayout(root,{rows:()=>rows,update:()=>layout.render(rows)});
+  try {
+   layout.setReflow(false);
+   layout.render(rows);
+   row.margin={bytes:4,columns:0};
+   layout.render(rows);
+   const hidden=text.querySelector('.source-margin')?.textContent;
+   row.margin={bytes:4,columns:2};
+   layout.render(rows);
+   return {text:text.textContent,hidden,remainder:text.querySelector('.source-margin-remainder')?.style.width};
+  } finally {
+   layout.dispose();
+  }
+ });
+ assert.deepEqual(result,{text:'    code',hidden:'    ',remainder:'2ch'});
 }));

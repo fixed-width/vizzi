@@ -8,12 +8,12 @@ try {
  await page.route('http://fixture/**',async route=>{const path=new URL(route.request().url()).pathname;if(path==='/')return route.fulfill({contentType:'text/html',body:'<link rel="stylesheet" href="/visual.css"><div id="code" class="code-pane" style="flex:none;width:260px;height:220px"></div>'});return route.fulfill({contentType:path.endsWith('.css')?'text/css':'text/javascript',body:await readFile('crates/vizzi/web'+path,'utf8')});});
  await page.goto('http://fixture/');
  await page.evaluate(async()=>{
-  const {SourcePane}=await import('/source-pane.js'),{renderCallText}=await import('/call-actions.js');
+  const {SourcePane}=await import('/source-pane.js'),{decorateSourceActions}=await import('/call-actions.js');
   const text='    let value = self.run(first_argument, second_argument, third_argument);';
   const at=s=>new TextEncoder().encode(text.slice(0,text.indexOf(s))).length;
   const line={number:1,text,ending:'\r\n',styles:[],left:false,right:false,reflow:{leading:4,points:[{offset:at('first_argument'),anchor:at('first_argument'),priority:1},{offset:at('second_argument'),anchor:at('first_argument'),priority:0},{offset:at('third_argument'),anchor:at('first_argument'),priority:0}]}};
   const actions=[{id:'a'.repeat(64),name:'run',position:{line:1,start:at('run('),end:at('run(')+3}}];
-  window.events=[];window.lines=Array.from({length:60},(_,i)=>({...line,number:i+1}));window.pane=new SourcePane(document.querySelector('#code'),(node,line,plan)=>renderCallText(node,line,actions,(site,element,direct)=>window.events.push([site.id,direct]),plan));window.pane.set(window.lines,{top:0,left:0});
+  window.events=[];window.lines=Array.from({length:60},(_,i)=>({...line,number:i+1}));window.pane=new SourcePane(document.querySelector('#code'),(node,line)=>decorateSourceActions(node,line,actions,(site,element,direct)=>window.events.push([site.id,direct])));window.pane.set(window.lines,{top:0,left:0});
  });
  await page.waitForFunction(()=>document.querySelectorAll('.reflow-segment').length>60);
  await paint(page);
@@ -57,6 +57,6 @@ try {
  await page.locator('#code').evaluate(n=>{n.scrollTop=n.querySelector('[data-line="20"]').offsetTop;});await page.locator('#code').evaluate(n=>n.style.width='220px');await page.waitForFunction(()=>document.querySelectorAll('.reflow-segment').length>60);const anchor=await page.locator('#code').evaluate(n=>[...n.children].find(r=>r.offsetTop+r.offsetHeight>n.scrollTop)?.dataset.line);assert.equal(anchor,'20');
  await page.evaluate(()=>window.pane.setReflow(false));assert.equal(await page.locator('.reflow-segment').count(),60);assert.ok(await page.locator('#code').evaluate(n=>n.scrollWidth>n.clientWidth));
  await page.evaluate(()=>window.pane.setReflow(true));assert.ok(await page.locator('.reflow-segment').count()>60);assert.equal(await page.locator('.code-text').first().textContent(),await page.evaluate(()=>window.lines[0].text));await page.evaluate(()=>{window.savedReading=window.pane.reading();window.pane.dispose();});
- await page.evaluate(async()=>{const {SourcePane}=await import('/source-pane.js'),{renderCallText}=await import('/call-actions.js');const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=()=>null;window.pane=new SourcePane(document.querySelector('#code'),(node,line,plan)=>renderCallText(node,line,[],()=>{},plan));HTMLCanvasElement.prototype.getContext=original;window.pane.set(window.lines,window.savedReading);});assert.equal(await page.evaluate(()=>window.pane.reading().anchor.line),await page.evaluate(()=>window.savedReading.anchor.line));assert.equal(await page.locator('.reflow-segment').count(),60);await page.evaluate(()=>window.pane.dispose());
+ await page.evaluate(async()=>{const {SourcePane}=await import('/source-pane.js');const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=()=>null;window.pane=new SourcePane(document.querySelector('#code'));HTMLCanvasElement.prototype.getContext=original;window.pane.set(window.lines,window.savedReading);});assert.equal(await page.evaluate(()=>window.pane.reading().anchor.line),await page.evaluate(()=>window.savedReading.anchor.line));assert.equal(await page.locator('.reflow-segment').count(),60);await page.evaluate(()=>window.pane.dispose());
  console.log('source reflow DOM: readable narrow panes, exact CRLF copy, live calls, selection deferral, original mode and source reading anchor');
 } finally {await chromium.close();}

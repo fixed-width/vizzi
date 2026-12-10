@@ -1,6 +1,5 @@
 import { installAppHeader } from '/app-header.js';
 import { installAppearance, installCodeLayout, mapFileTypes } from '/appearance.js';
-import { copySourceSelection, renderReflowText } from '/reflow-text.js';
 import { SourceLayout } from '/source-layout.js';
 import { followChanges } from '/updates.js';
 import { createStartup } from '/startup.js';
@@ -140,13 +139,11 @@ window.addEventListener('pagehide', () => {
   }
 });
 
-let smartReflow = true;
 const evidenceExcerpt = sourceExcerpt();
 const coverageExcerpt = sourceExcerpt();
 installCodeLayout(element('code-layout'), enabled => {
-  smartReflow = enabled;
-  evidenceExcerpt.reflow();
-  coverageExcerpt.reflow();
+  evidenceExcerpt.setReflow(enabled);
+  coverageExcerpt.setReflow(enabled);
 }, message => report(new Error(message)));
 
 const kindLabel = kind => shown.data.kind_labels?.[kind] ?? kind;
@@ -958,26 +955,19 @@ function sourceExcerpt() {
   const code = node('pre');
   code.setAttribute('aria-label', 'Captured source excerpt');
   code.tabIndex = 0;
-  const layout = new SourceLayout(code, reflow);
   let rows = [];
-  new ResizeObserver(reflow).observe(code);
-  code.addEventListener('copy', event => copySourceSelection(code, rows, event));
+  const layout = new SourceLayout(code, { rows: () => rows, update: reflow, collapseWrapSpace: true });
 
   function reflow() {
     if (!rows.length || !code.clientWidth || layout.defer()) return;
-    const style = getComputedStyle(rows[0].row);
-    const width = code.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const planFor = layout.planRows(width, smartReflow, { style, endInsetFor: () => 0 });
-    for (const row of rows) {
-      const plan = planFor(row, row.line);
-      if (plan === row.plan) continue;
-      renderReflowText(row.text, row.line, plan, { collapseWrapSpace: true });
-      row.plan = plan;
-    }
+    layout.render(rows, { style: getComputedStyle(rows[0].row), endInsetFor: () => 0 });
   }
 
   return {
-    reflow,
+    setReflow(enabled) {
+      layout.setReflow(enabled);
+      reflow();
+    },
     show(preview, source, snapshot, item) {
       code.style.setProperty('--evidence-line-digits', String(source.lines.at(-1)?.number ?? 1).length);
       rows = source.lines.map(line => {

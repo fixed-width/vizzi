@@ -1,15 +1,14 @@
-import {copySourceSelection} from './reflow-text.js';
 import {SourceLayout} from './source-layout.js';
 import {sourceMargin} from './source-margin.js';
 
-// Owns mounted fragment rows, source copying and reading anchors.
+// Owns mounted fragment rows and reading anchors.
 export class SourcePane {
-    constructor(element,render) {
-        this.element=element;this.render=render;this.rows=[];this.enabled=true;this.frame=null;this.closed=false;
+    constructor(element,decorate) {
+        this.element=element;this.rows=[];this.closed=false;
         const document=element.ownerDocument;this.document=document;this.view=document.defaultView;
-        this.layout=new SourceLayout(element,()=>this.schedule());
-        this.resize=new ResizeObserver(()=>this.schedule());this.resize.observe(element);
-        this.copy=event=>copySourceSelection(element,this.rows,event);document.addEventListener('copy',this.copy);
+        this.layout=new SourceLayout(element,{
+            rows:()=>this.rows,update:()=>this.update(true),decorate,
+        });
     }
     makeRows(lines,baseline) {
         return lines.map(line=>{
@@ -43,10 +42,9 @@ export class SourcePane {
         this.renderRows(added);
         if(anchor?.isConnected)this.element.scrollTop=top+anchor.offsetTop-offset;
     }
-    rerender(){for(const row of this.rows)row.dirty=true;this.update(true);}
-    setReflow(enabled){if(this.enabled===enabled)return;this.enabled=enabled;this.update(true);}
+    rerender(){this.layout.invalidate();this.update(true);}
+    setReflow(enabled){if(this.layout.setReflow(enabled))this.update(true);}
     selected(){return this.layout.selected();}
-    schedule(){if(this.closed||this.frame!==null)return;this.frame=this.view.requestAnimationFrame(()=>{this.frame=null;this.update(true);});}
     anchor(){
         const top=this.element.scrollTop;
         const row=this.rows.find(r=>r.row.offsetTop+r.row.offsetHeight>top);if(!row)return null;
@@ -84,19 +82,9 @@ export class SourcePane {
         this.renderRows(this.rows,preserve?()=>{anchor=this.anchor();}:undefined);
         if(anchor)this.restore(anchor);
     }
-    renderRows(rows,beforeRender){
+    renderRows(rows,beforeChange){
         const width=this.element.clientWidth-63;if(width<=0)return;
-        const planFor=this.layout.planRows(width,this.enabled);
-        let changed=false;
-        for(const row of rows){
-            const plan=planFor(row,row.line,row.margin);
-            if(plan===row.plan&&!row.dirty)continue;
-            if(!changed)beforeRender?.();
-            this.render(row.text,row.line,plan,row.margin);
-            row.plan=plan;
-            row.dirty=false;
-            changed=true;
-        }
+        this.layout.render(rows,{width,beforeChange});
     }
-    dispose(){this.closed=true;this.resize.disconnect();if(this.frame!==null)this.view.cancelAnimationFrame(this.frame);this.layout.dispose();this.document.removeEventListener('copy',this.copy);}
+    dispose(){this.closed=true;this.layout.dispose();}
 }
