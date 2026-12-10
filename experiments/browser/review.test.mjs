@@ -8,11 +8,14 @@ if(!process.argv.includes("--no-build"))buildHost();
 const screenshots=process.argv.includes("--screenshots")?process.argv[process.argv.indexOf("--screenshots")+1]:null;
 if(process.argv.includes("--screenshots"))assert.ok(screenshots && !screenshots.startsWith("--"),"--screenshots needs a fresh directory");
 if(screenshots)await mkdir(screenshots);
-const input=await workspace({files:{"a.rs":"fn before() {}\nfn context() {}\n","reader.rs":"pub trait Reader { fn read(&self); }\n","removed.txt":"before\n"}});
+const input=await workspace({files:{"a.rs":"fn before() {}\nfn context() {}\n","a.py":"def before():\n    pass\n","reader.rs":"pub trait Reader { fn read(&self); }\n","removed.txt":"before\n"}});
 const git=(...args)=>{const r=spawnSync("git",["-C",input.root,"-c","core.hooksPath=/dev/null","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",...args],{encoding:"utf8",env:{...process.env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
 let chromium,host,context;
 try {
   git("init","--quiet","--initial-branch=main","--template=");git("add",".");git("commit","--quiet","-m","base");
+  git("switch","--quiet","-c","topic");
+  await writeFile(join(input.root,"a.py"),"def after():\n    pass\n");
+  git("add","a.py");git("commit","--quiet","-m","topic");
   await writeFile(join(input.root,"a.rs"),"fn after() {}\nfn context() {}\n");
   await writeFile(join(input.root,"notes.md"),"# Notes\n\n<!-- note --> visible text\n\n<img src=x onerror=window.injected=true>\n");
   await writeFile(join(input.root,"binary.bin"),Buffer.from([0,255]));await rm(join(input.root,"removed.txt"));
@@ -22,10 +25,15 @@ try {
   const dormant=async()=>{const response=await fetch(`${host.url}/api/status`);assert.equal(response.status,200);const status=await response.json();assert.equal(status.readiness,"not_started");assert.equal(status.snapshot,null);assert.equal(status.measurements,null);};
   await dormant();
   await page.goto(`${host.url}/compare`);
+  await page.waitForFunction(()=>document.getElementById("baseline").value==="refs/heads/main");
+  assert.match(await page.locator("#base-suggestion-hint").textContent(),/Inferred/);
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token);
   const token=await page.locator("#review-workspace").getAttribute("data-token");
   const choose=async path=>{await page.locator("#review-file-list button").filter({hasText:path}).click();await page.waitForFunction(path=>document.querySelector("#review-file-title").textContent===path && document.querySelector("#review-navigation").getAttribute("aria-busy")==="false",path);await paint(page);};
+  await choose("a.py");
+  assert.match(await page.locator("#base-source").textContent(),/def before/);
+  assert.match(await page.locator("#working-source").textContent(),/def after/);
   await choose("a.rs");
   assert.match(await page.locator("#base-source").textContent(),/before/);assert.match(await page.locator("#working-source").textContent(),/after/);
   assert.equal(await page.locator("#base-source .review-removed").count(),1);assert.equal(await page.locator("#working-source .review-added").count(),1);
@@ -55,6 +63,44 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,"narrow layout stays within the viewport");
   if(screenshots)await page.screenshot({path:join(screenshots,"narrow.png"),fullPage:true});
   await page.getByRole("button",{name:"Close comparison",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token==="");
+  for (const remote of ["origin", "upstream"]) {
+    git("remote","add",remote,`https://example.invalid/${remote}`);
+    git("update-ref",`refs/remotes/${remote}/main`,"main");
+    git("remote","set-head",remote,"main");
+  }
+  let releaseSuggestion;
+  const delayed = new Promise(resolve => { releaseSuggestion = resolve; });
+  await page.route("**/api/comparisons/base-suggestion", async route => {
+    await delayed;
+    await route.continue();
+  });
+  await page.reload();
+  const baseRevision = page.getByLabel("Base revision", {exact:true});
+  await baseRevision.fill("topic");
+  releaseSuggestion();
+  const remoteDefaults = page.getByLabel("Cached remote defaults");
+  await remoteDefaults.waitFor();
+  assert.equal(await baseRevision.inputValue(),"topic");
+  await remoteDefaults.selectOption("refs/remotes/upstream/main");
+  assert.equal(await baseRevision.inputValue(),"refs/remotes/upstream/main");
+  assert.match(await page.locator("#base-suggestion-hint").textContent(),/Cached remote default/);
+  await baseRevision.fill("HEAD");
+  await page.getByLabel("Comparison mode").selectOption("commits");
+  await page.getByRole("button",{name:"Compare commits",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector("#comparison-labels").textContent.includes("Base HEAD"));
+  assert.match(await page.locator("#review-counts").textContent(),/0 modified/);
+
+  await dormant();
+  await host.close();
+  const config = join(input.root, "..", "compare.toml");
+  await writeFile(config, '[compare]\nbase = "missing"\n');
+  host = await startHost({...input, sourceArguments:["--config",config]},1);
+  await page.goto(`${host.url}/compare`);
+  await page.waitForFunction(() => document.getElementById("baseline").value === "missing");
+  assert.equal(await baseRevision.getAttribute("aria-invalid"),"true");
+  assert.match(await page.locator("#base-suggestion-hint").textContent(),/configured base revision is unavailable/);
+  await baseRevision.fill("main");
+  assert.equal(await baseRevision.getAttribute("aria-invalid"),"false");
   await Promise.all(windows);for(const w of await Promise.all(windows)){assert.ok(w.window.lines.length<=96);assert.ok(w.window.outline.length<=200);assert.ok(["base","working"].includes(w.side));}
   assert.deepEqual(errors,[]);console.log("review browser: linked source, context, history, unavailable content, refresh expiry and narrow layout passed");
   await dormant();

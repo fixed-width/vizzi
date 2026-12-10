@@ -46,6 +46,64 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
+#[test]
+fn compare_config_overrides_branch_evidence_and_keeps_an_unavailable_revision_editable() {
+    use std::{io::Write, process::Stdio};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let config = temp.path().join("compare.toml");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "--initial-branch=main", "--template="]);
+    for dir in ["folder^{tree}", "valid-folder^{}"] {
+        fs::create_dir(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("fixture.py"), "pass\n").unwrap();
+    }
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "initial"]);
+    git(&root, &["tag", "v1"]);
+
+    for (revision, displayed, source) in [
+        ("v1", "v1", "configured"),
+        ("missing", "missing", "configured_unavailable"),
+        ("HEAD:folder", "HEAD:folder", "configured_unavailable"),
+        ("HEAD:valid-folder", "HEAD:valid-folder", "configured"),
+        ("main\n", "", "configured_unavailable"),
+    ] {
+        let literal = serde_json::to_string(revision).unwrap();
+        fs::write(&config, format!("[compare]\nbase = {literal}\n")).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+            .current_dir(&root)
+            .arg("--config")
+            .arg(&config)
+            .args(["--stdio", "--cache"])
+            .arg(temp.path().join("cache"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"{\"id\":1,\"uri\":\"/api/comparisons/base-suggestion\"}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["status"], 200, "{}", response["body"]);
+        let suggestion: serde_json::Value =
+            serde_json::from_str(response["body"].as_str().unwrap()).unwrap();
+        assert_eq!(suggestion["revision"], displayed);
+        assert_eq!(suggestion["source"], source);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn discovered_config_is_applied_as_a_unit_after_trust() {

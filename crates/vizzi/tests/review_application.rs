@@ -1,6 +1,6 @@
 //! Native review application lifecycle and bounded immutable query contracts.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{ffi::OsStr, path::Path, sync::Arc, time::Duration};
 use vizzi::{
     cache::Cache,
     engine::Engine,
@@ -27,7 +27,7 @@ impl Repo {
     fn path(&self) -> &Path {
         self.root.path()
     }
-    fn git(&self, args: &[&str]) -> Vec<u8> {
+    fn git(&self, args: &[impl AsRef<OsStr>]) -> Vec<u8> {
         let result = std::process::Command::new("git")
             .arg("-C")
             .arg(self.path())
@@ -417,6 +417,115 @@ async fn diff_pages_and_source_windows_require_exact_side_versions() {
             .sum::<usize>()
             <= 32768
     );
+}
+
+#[tokio::test]
+async fn base_suggestion_uses_local_evidence_across_checkouts() {
+    use serde_json::{Value, json};
+    use vizzi::server::{diagnostic, router_with_reviews};
+
+    let repo = Repo::new();
+    repo.write("a.rs", "fn base() {}\n");
+    repo.write("a.py", "def base():\n    pass\n");
+    repo.commit();
+    repo.git(&["switch", "--quiet", "-c", "topic"]);
+    let host = repo.host();
+    let router = router_with_reviews(host.application(), Arc::new(repo.app()));
+    let suggest = || async {
+        let response = diagnostic(router.clone(), json!(1), "/api/comparisons/base-suggestion")
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200, "{}", response.body);
+        serde_json::from_str::<Value>(&response.body).unwrap()
+    };
+    let local = suggest().await;
+    assert_eq!(local["revision"], "refs/heads/main");
+    assert_eq!(local["source"], "local_convention");
+
+    repo.git(&["switch", "--quiet", "--detach"]);
+    assert_eq!(suggest().await, local);
+    repo.git(&["branch", "master"]);
+    let fallback = suggest().await;
+    assert_eq!(fallback["revision"], "HEAD");
+    assert_eq!(fallback["source"], "head_fallback");
+
+    repo.git(&["remote", "add", "origin", "https://example.invalid/origin"]);
+    repo.git(&["update-ref", "refs/remotes/origin/release", "HEAD"]);
+    repo.git(&["remote", "set-head", "origin", "release"]);
+    let remote = suggest().await;
+    assert_eq!(remote["revision"], "refs/remotes/origin/release");
+    assert_eq!(remote["source"], "cached_remote_default");
+
+    repo.git(&["remote", "add", "fork", "https://example.invalid/fork"]);
+    assert_eq!(suggest().await, fallback);
+    repo.git(&["update-ref", "refs/remotes/fork/main", "HEAD"]);
+    repo.git(&["remote", "set-head", "fork", "main"]);
+    let competing = suggest().await;
+    assert_eq!(competing["revision"], "HEAD");
+    assert_eq!(competing["source"], "head_fallback");
+    assert_eq!(
+        competing["alternatives"],
+        json!(["refs/remotes/fork/main", "refs/remotes/origin/release"])
+    );
+
+    repo.git(&["remote", "remove", "fork"]);
+    repo.git(&["update-ref", "-d", "refs/remotes/origin/release"]);
+    assert_eq!(suggest().await, fallback);
+    repo.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/heads/main",
+    ]);
+    assert_eq!(suggest().await, fallback);
+
+    for index in 0..48 {
+        let name = format!("team-{index:02}-integration-mirror");
+        repo.git(&["remote", "add", &name, "https://example.invalid/mirror"]);
+    }
+    assert_eq!(suggest().await, fallback);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn base_suggestion_counts_undisplayable_remote_names_and_preserves_local_fallback() {
+    use serde_json::{Value, json};
+    use std::os::unix::ffi::OsStrExt;
+    use vizzi::server::{diagnostic, router_with_reviews};
+
+    let repo = Repo::new();
+    repo.write("a.rs", "fn base() {}\n");
+    repo.commit();
+    repo.git(&["switch", "--quiet", "-c", "topic"]);
+    repo.git(&[
+        OsStr::new("remote"),
+        OsStr::new("add"),
+        OsStr::from_bytes(b"mirror-\xff"),
+        OsStr::new("https://example.invalid/mirror"),
+    ]);
+    let tracking = OsStr::from_bytes(b"refs/remotes/mirror-\xff/main");
+    repo.git(&[OsStr::new("update-ref"), tracking, OsStr::new("HEAD")]);
+    repo.git(&[
+        OsStr::new("symbolic-ref"),
+        OsStr::from_bytes(b"refs/remotes/mirror-\xff/HEAD"),
+        tracking,
+    ]);
+    repo.git(&["remote", "add", "origin", "https://example.invalid/origin"]);
+    repo.git(&["update-ref", "refs/remotes/origin/release", "HEAD"]);
+    repo.git(&["remote", "set-head", "origin", "release"]);
+
+    let host = repo.host();
+    let app = Arc::new(ReviewApplication::start(host.clone(), CaptureLimits::default()).unwrap());
+    let response = diagnostic(
+        router_with_reviews(host.application(), app),
+        json!(1),
+        "/api/comparisons/base-suggestion",
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status, 200, "{}", response.body);
+    let suggestion: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(suggestion["revision"], "refs/heads/main");
+    assert_eq!(suggestion["source"], "local_convention");
 }
 
 #[tokio::test]

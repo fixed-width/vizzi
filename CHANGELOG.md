@@ -26,6 +26,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Compare suggests an editable base from local Git branch evidence. Set `[compare].base`
+  in Vizzi's TOML configuration to override the suggestion.
 - Update the Explore introduction and label its function chooser buttons **Add function**.
 - Search for functions in Explore's **Add function** chooser while the user types, without
   requiring **Find functions**.

@@ -1,7 +1,8 @@
 //! Thin HTTP/stdio adapter for native comparison operations.
 
 use crate::review_application::{
-    CreateComparison, ReviewApiError, ReviewApplication, ReviewDiffQuery, ReviewPageQuery,
+    BaseSuggestion, CreateComparison, ReviewApiError, ReviewApplication, ReviewDiffQuery,
+    ReviewPageQuery,
 };
 use axum::{
     Json, Router,
@@ -20,6 +21,7 @@ use vizzi_core::{comparison::Side, projection::WindowQuery};
 pub(super) fn router(app: Arc<ReviewApplication>) -> Router {
     Router::new()
         .route("/api/comparisons", axum::routing::post(create))
+        .route("/api/comparisons/base-suggestion", get(base_suggestion))
         .route("/api/comparisons/status", get(status))
         .route("/api/comparisons/events", get(events))
         .route("/api/comparisons/{token}", get(metadata).delete(close))
@@ -50,6 +52,12 @@ pub(super) fn router(app: Arc<ReviewApplication>) -> Router {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
+async fn base_suggestion(
+    State(app): State<Arc<ReviewApplication>>,
+) -> Result<Json<BaseSuggestion>, HttpError> {
+    work(Work::BaseSuggestion, move || app.suggest_base()).await
+}
+
 async fn create(
     State(app): State<Arc<ReviewApplication>>,
     Json(request): Json<CreateComparison>,
@@ -68,7 +76,7 @@ async fn close(
     Path(token): Path<String>,
     Json(_): Json<Empty>,
 ) -> Result<StatusCode, HttpError> {
-    let _ = work(false, move || {
+    let _ = work(Work::Query, move || {
         app.close(&token)?;
         Ok(())
     })
@@ -95,16 +103,27 @@ async fn metadata(
     State(app): State<Arc<ReviewApplication>>,
     Path(token): Path<String>,
 ) -> Result<Json<crate::review_application::ComparisonMetadata>, HttpError> {
-    work(false, move || Ok(app.query(&token)?.metadata().clone())).await
+    work(Work::Query, move || {
+        Ok(app.query(&token)?.metadata().clone())
+    })
+    .await
 }
 
 static QUERIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 static DIFFS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static BASE_SUGGESTIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+enum Work {
+    Query,
+    Diff,
+    BaseSuggestion,
+}
+
 async fn work<T: Send + 'static>(
-    diff: bool,
+    kind: Work,
     operation: impl FnOnce() -> Result<T, ReviewApiError> + Send + 'static,
 ) -> Result<Json<T>, HttpError> {
-    let diff_permit = if diff {
+    let diff_permit = if matches!(kind, Work::Diff) {
         Some(
             DIFFS
                 .try_acquire()
@@ -113,7 +132,11 @@ async fn work<T: Send + 'static>(
     } else {
         None
     };
-    let permit = QUERIES
+    let limit = match kind {
+        Work::BaseSuggestion => &BASE_SUGGESTIONS,
+        Work::Query | Work::Diff => &QUERIES,
+    };
+    let permit = limit
         .try_acquire()
         .map_err(|_| ReviewApiError::QueryCapacity)?;
     let result = tokio::task::spawn_blocking(move || {
@@ -130,7 +153,7 @@ async fn files(
     Path(token): Path<String>,
     Query(page): Query<ReviewPageQuery>,
 ) -> Result<Json<crate::review_application::ReviewFiles>, HttpError> {
-    work(false, move || app.query(&token)?.files(&page)).await
+    work(Work::Query, move || app.query(&token)?.files(&page)).await
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,7 +181,7 @@ async fn window(
     Query(pin): Query<WindowPin>,
     Query(page): Query<WindowQuery>,
 ) -> Result<Json<crate::review_application::ReviewWindow>, HttpError> {
-    work(false, move || {
+    work(Work::Query, move || {
         app.query(&token)?
             .window(&pin.file, pin.side.into(), &pin.version, &page)
     })
@@ -176,7 +199,7 @@ async fn diff(
     Query(pin): Query<DiffPin>,
     Query(page): Query<ReviewDiffQuery>,
 ) -> Result<Json<crate::review_application::ReviewDiff>, HttpError> {
-    work(true, move || {
+    work(Work::Diff, move || {
         app.query(&token)?.diff(
             &pin.file,
             pin.base_version.as_deref(),
@@ -233,29 +256,63 @@ impl IntoResponse for HttpError {
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn occupied_query_or_diff_capacity_refuses_work_without_running_it() {
+    async fn review_work_respects_separate_query_diff_and_base_suggestion_capacity() {
+        use crate::{cache::Cache, engine::Engine, host::Host, source::Directory};
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let outcome = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(["init", "--quiet", "--template="])
+            .output()
+            .unwrap();
+        assert!(outcome.status.success());
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().into()),
+            1,
+        )
+        .unwrap();
+        let app = Arc::new(
+            ReviewApplication::start(Arc::new(Host::prepare(engine).unwrap()), Default::default())
+                .unwrap(),
+        );
         let held = QUERIES.acquire_many(2).await.unwrap();
-        let result = work(false, || Ok::<_, ReviewApiError>(1)).await;
+        let result = work(Work::Query, || Ok::<_, ReviewApiError>(1)).await;
         assert!(matches!(
             result,
             Err(HttpError(ReviewApiError::QueryCapacity))
         ));
+        let router = router(app);
+        let response = crate::server::diagnostic(
+            router.clone(),
+            serde_json::json!(1),
+            "/api/comparisons/base-suggestion",
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status, 200, "{}", response.body);
+        drop(held);
+        let held = BASE_SUGGESTIONS.acquire_many(2).await.unwrap();
+        let response = crate::server::diagnostic(
+            router,
+            serde_json::json!(2),
+            "/api/comparisons/base-suggestion",
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status, 429, "{}", response.body);
+        assert_eq!(work(Work::Query, || Ok(1)).await.unwrap().0, 1);
         drop(held);
         let held = DIFFS.acquire().await.unwrap();
-        let result = work(true, || Ok::<_, ReviewApiError>(1)).await;
+        let result = work(Work::Diff, || Ok::<_, ReviewApiError>(1)).await;
         assert!(matches!(
             result,
             Err(HttpError(ReviewApiError::QueryCapacity))
         ));
-        assert_eq!(
-            work(false, || Ok::<_, ReviewApiError>(2)).await.unwrap().0,
-            2
-        );
+        assert_eq!(work(Work::Query, || Ok(2)).await.unwrap().0, 2);
         drop(held);
-        assert_eq!(
-            work(true, || Ok::<_, ReviewApiError>(3)).await.unwrap().0,
-            3
-        );
+        assert_eq!(work(Work::Diff, || Ok(3)).await.unwrap().0, 3);
     }
     #[test]
     fn error_responses_preserve_distinct_recovery_statuses() {
