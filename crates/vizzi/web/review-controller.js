@@ -1,5 +1,6 @@
 import { validateReviewWindow } from "./review-windows.js";
 
+const HUNK_PAGE_SIZE = 200;
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const opaque = value => typeof value === "string" && value.length > 0 && value.length <= 256;
 const copy = value => structuredClone(value);
@@ -51,7 +52,7 @@ function notification(change) {
   return BigInt(change.revision);
 }
 
-export function createReviewController({transport,onView=()=>{},onStatus=()=>{},onDisconnect=()=>{},onNotice=()=>{},onError=()=>{},onMutationError=onError,onHistory=()=>{},capture=()=>({}),history={push(){},replace(){},go(){}}}) {
+export function createReviewController({transport,onView=()=>{},onSide=onView,onStatus=()=>{},onDisconnect=()=>{},onNotice=()=>{},onError=()=>{},onMutationError=onError,onHistory=()=>{},capture=()=>({}),history={push(){},replace(){},go(){}}}) {
   const session=crypto.randomUUID();
   let latest,view,request,fetch,subscription,loading;
   let visits=[],cursor=0,shown;
@@ -118,12 +119,13 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
         query.file=file;
         if(!opaque(file.file) || ![file.base_version,file.working_version].every(v=>v===null || opaque(v)))throw new Error("Invalid review file anchors");
         if(!file.working_version && file.base_version && !input.file)query.side="base";
-        const getDiff=async()=>validateDiff(file,await read("diff",{file:file.file,base_version:file.base_version,working_version:file.working_version,hunk_start:query.hunk_start,hunk_count:200,edit_start:query.edit_start,edit_count:200}));
+        const getDiff=async()=>validateDiff(file,await read("diff",{file:file.file,base_version:file.base_version,working_version:file.working_version,hunk_start:query.hunk_start,hunk_count:HUNK_PAGE_SIZE,edit_start:query.edit_start,edit_count:200}));
         try {
           diff=await getDiff();
           if(query.mode==="hunk") {
-            const selected=query.hunk?diff.hunks.find(h=>h.id===query.hunk):diff.hunks[0];
-            if(query.hunk && !selected)throw new Error("Saved hunk is unavailable");
+            const index=options.hunkIndex===undefined?0:options.hunkIndex-query.hunk_start;
+            const selected=query.hunk?diff.hunks.find(h=>h.id===query.hunk):diff.hunks[index];
+            if(!selected && (query.hunk || options.hunkIndex!==undefined))throw new Error("Saved hunk is unavailable");
             query.hunk=selected?.id ?? null;
             if(selected && !options.keepEditPage && (selected.edits.start<query.edit_start || selected.edits.start>=query.edit_start+diff.edits.length)) {
               query.edit_start=selected.edits.start;diff=await getDiff();
@@ -195,25 +197,38 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
     try {await transport(uri,{method,body:JSON.stringify(body),headers:{"Content-Type":"application/json"}});return true;}
     catch(error){onMutationError(error);return false;}
   }
-  function navigate(patch={}) {
+  function selectSide(side) {
+    if(!view?.file || view.selection.side===side)return false;
+    save();
+    const query={...view.query,side,entity:null};
+    if(query.mode==="declaration")query.mode="file";
+    view={...view,query,selection:{...view.selection,side,entity:null}};
+    onSide(view);
+    record();
+    return true;
+  }
+  function navigate({hunkIndex,...patch}={}) {
     if(!view)return Promise.resolve(false);
     if(latest && latest.active?.token!==view.metadata.token && loading) {
       onNotice("The new comparison is loading. Keeping the displayed capture until it is ready.");return Promise.resolve(false);
     }
+    if(hunkIndex!==undefined)patch.hunk_start=Math.floor(hunkIndex/HUNK_PAGE_SIZE)*HUNK_PAGE_SIZE;
     save();const query={...view.query,...patch},positions=copy(capture());
     if(patch.file && patch.file.file!==view.file?.file) {
       Object.assign(query,{entity:null,hunk:null,hunk_start:0,edit_start:0,mode:"hunk",side:patch.file.working_version?"working":"base"});delete positions.base;delete positions.working;
     }
-    if("hunk" in patch || "hunk_start" in patch) {
+    const changesHunk="hunk" in patch || "hunk_start" in patch;
+    if(changesHunk) {
       Object.assign(query,{entity:null,mode:"hunk"});if("hunk_start" in patch)query.hunk=null;
       delete positions.base;delete positions.working;
     }
     if("entity" in patch) {query.mode="declaration";query.hunk=null;delete positions[query.side];}
+    else if(query.side!==view.selection.side && query.entity) {query.entity=null;query.mode="file";}
     if(latest && latest.active?.token!==view.metadata.token) {
       if(sameOrigin(view.metadata,latest.active))return load(latest.active,query,{positions,refresh:true,previous:copy(query.file)});
       expiredNotice("This comparison expired.");return Promise.resolve(false);
     }
-    return load(view.metadata,query,{positions,keepEditPage:"edit_start" in patch});
+    return load(view.metadata,query,{positions,hunkIndex,keepEditPage:"edit_start" in patch || ("side" in patch && !changesHunk)});
   }
   function updates() {
     if(subscription){invalidate();historyState();}
@@ -243,7 +258,7 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
     };
   }
   return {
-    updates,navigate,
+    updates,navigate,selectSide,
     create:({revision,scope,target_revision})=>mutate("/api/comparisons",{provider:"git",revision,scope,...(target_revision===undefined?{}:{target_revision})}),
     refresh:()=>latest?.active?mutate(`/api/comparisons/${encodeURIComponent(latest.active.token)}/refresh`,{}):Promise.resolve(false),
     async close() {if(!latest?.active)return false;if(!await mutate(`/api/comparisons/${encodeURIComponent(latest.active.token)}`,{},"DELETE"))return false;invalidate();view=null;onView(null);onNotice(null);historyState();return true;},

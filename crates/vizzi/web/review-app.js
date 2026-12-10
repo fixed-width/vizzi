@@ -16,6 +16,12 @@ installAppHeader(document.querySelector('body > header'));
 const element=id=>document.getElementById(id);
 const node=(tag,text)=>{const value=document.createElement(tag);value.textContent=text;return value;};
 const sides=["base","working"],inspectors={};
+const fileChangeMarks={added:"+",removed:"−",modified:"M",unchanged:"=",unassessed:"?"};
+const form=element("comparison-form"),editComparison=element("edit-comparison");
+const workspace=element("review-workspace"),reviewPair=document.querySelector(".review-pair");
+const filesPanel=element("review-files"),toggleFiles=element("toggle-review-files");
+const narrow=matchMedia("(max-width:800px)"),filePanelOpen={wide:true,narrow:false};
+const disclosures=[...document.querySelectorAll(".review-disclosure")];
 let view,filterTimer,deliveryStatus,editorDelivery,recoveryAction;
 let noticeRevision=0;
 const deliveryStatusWatchers=new Set();
@@ -23,9 +29,53 @@ installAppearance(element("theme"));
 const dismissible=new Set(["comparison-error","review-notice"]);
 const messages=Object.fromEntries([["review-status","review status"],["comparison-error","comparison error"],["comparison-labels","comparison details"],["review-notice","review notice"],["file-change","file status"],["diff-note","diff note"],["base-evidence","base availability"],["working-evidence","working availability"]].map(([id,label])=>[id,dismissible.has(id)?createMessage(element(id),{label:`Dismiss ${label}`,...(id==="review-notice"?{content:element(id).querySelector("span")}:{})}):textRow(element(id))]));
 const recoveryButton=element("review-recovery");
-installSplitter(element("review-workspace"),{key:"review-files",label:"Review files and source widths",initial:.21,minBefore:170,minAfter:400});
-installSplitter(document.querySelector(".review-pair"),{key:"review-pair",label:"Base and target source widths",initial:.5,minBefore:220,minAfter:220});
-for(const side of sides)installSplitter(element(`${side}-outline`).closest(".source-layout"),{key:`review-${side}-outline`,label:`${side} declarations and source widths`,initial:.3,minBefore:90,minAfter:130});
+installSplitter(workspace,{key:"review-files",label:"Review files and source widths",initial:width=>Math.min(230,width*.18)/width,minBefore:170,minAfter:400});
+installSplitter(reviewPair,{key:"review-pair",label:"Base and target source widths",initial:.5,minBefore:220,minAfter:220});
+const outlines=Object.fromEntries(sides.map(side=>{
+  const button=element(`toggle-${side}-outline`),layout=element(`${side}-declarations`).parentElement;
+  installSplitter(layout,{key:`review-${side}-outline`,label:`${side} declarations and source widths`,initial:width=>Math.min(170,width*.3)/width,minBefore:90,minAfter:130});
+  button.addEventListener("click",()=>button.setAttribute("aria-expanded",String(layout.classList.toggle("show-outline"))));
+  return [side,{button,layout}];
+}));
+function updateFilePanel() {
+  const open=filePanelOpen[narrow.matches?"narrow":"wide"];
+  const returnFocus=!open && filesPanel.contains(document.activeElement);
+  filesPanel.hidden=!open;
+  toggleFiles.setAttribute("aria-expanded",String(open));
+  if(returnFocus)toggleFiles.focus({preventScroll:true});
+}
+function setFilePanel(open) {
+  filePanelOpen[narrow.matches?"narrow":"wide"]=open;
+  updateFilePanel();
+  if(open)element(narrow.matches?"close-review-files":"review-filter").focus({preventScroll:true});
+}
+toggleFiles.addEventListener("click",()=>setFilePanel(filesPanel.hidden));
+element("close-review-files").addEventListener("click",()=>setFilePanel(false));
+narrow.addEventListener("change",updateFilePanel);
+updateFilePanel();
+function drawerOpen() {return narrow.matches && !filesPanel.hidden;}
+document.addEventListener("focusin",event=>{
+  if(drawerOpen() && !filesPanel.contains(event.target))setFilePanel(false);
+});
+function showSetup(open,focus=false) {
+  form.hidden=!open;
+  editComparison.setAttribute("aria-expanded",String(open));
+  editComparison.textContent=open?"Hide setup":"Edit comparison";
+  if(focus)(open?element("baseline"):editComparison).focus({preventScroll:true});
+}
+editComparison.addEventListener("click",()=>showSetup(form.hidden,true));
+document.addEventListener("pointerdown",event=>{
+  for(const details of disclosures)if(details.open && !details.contains(event.target))details.open=false;
+  if(drawerOpen() && !filesPanel.contains(event.target) && !toggleFiles.contains(event.target))setFilePanel(false);
+});
+document.addEventListener("keydown",event=>{
+  if(event.key!=="Escape")return;
+  const disclosure=disclosures.find(details=>details.open && details.contains(document.activeElement));
+  if(disclosure) {
+    disclosure.open=false;
+    disclosure.querySelector("summary").focus();
+  } else if(drawerOpen())setFilePanel(false);
+});
 function captureError(message,key){messages["comparison-error"].show(message,key);}
 function comparisonMode(){const commits=element("comparison-mode").value==="commits";element("target-field").hidden=!commits;element("target-revision").required=commits;element("compare").textContent=commits?"Compare commits":"Compare with working tree";}
 element("comparison-mode").addEventListener("change",comparisonMode);
@@ -100,7 +150,6 @@ function notice(message,action) {
 }
 for(const side of sides) {
   inspectors[side]=createInspector({source:element(`${side}-source`),space:element(`${side}-space`),outline:element(`${side}-outline`),transport,makeReader:createReviewWindowReader,
-    emptyText:"No retained text on this side. Inspect the availability description above.",
     select:entity=>controller.navigate({side,entity:{id:entity.id,index:entity.index,start_line:entity.start_line}}),
     onError:(error,retry,review)=>{
       if(deliveryStatus?.active?.token!==review.token)return;
@@ -112,17 +161,28 @@ for(const side of sides) {
       row.classList.toggle("review-removed",changed && side==="base");row.classList.toggle("review-added",changed && side==="working");
     },
   });
-  element(`select-${side}`).addEventListener("click",()=>controller.navigate({side,entity:null}));
+  for(const id of [`select-${side}`,`show-${side}`])element(id).addEventListener("click",()=>controller.selectSide(side));
+}
+function renderSide(side) {
+  reviewPair.dataset.side=side;
+  for(const version of sides)for(const id of [`select-${version}`,`show-${version}`]) {
+    element(id).setAttribute("aria-pressed",String(version===side));
+  }
 }
 const capture=()=>Object.fromEntries(sides.map(side=>[side,inspectors[side].position()]));
 const controller=createReviewController({transport,capture,onView:render,onNotice:notice,
+  onSide:next=>{
+    inspectors[view.selection.side].clearDeclaration();
+    view=next;
+    renderSide(next.selection.side);
+  },
   onMutationError:error=>captureError(error.message),
   onDisconnect:()=>messages["review-status"].show("Reconnecting to comparison updates…"),
   onStatus:status=>{
     if(status.ticket!==deliveryStatus?.ticket || status.error?.message!==deliveryStatus?.error?.message)captureError(status.error?.message,status.ticket);
     deliveryStatus=status;for(const watch of [...deliveryStatusWatchers])watch();void editorDelivery?.resume();
-    messages["review-status"].show(reviewLabel(status));
-    element("review-workspace").setAttribute("aria-busy",String(status.pending));
+    messages["review-status"].show(status.active && !status.error?null:reviewLabel(status));
+    workspace.setAttribute("aria-busy",String(status.pending));
     element("refresh-working").disabled=!status.active || status.pending || Boolean(status.active.target);element("refresh-working").hidden=Boolean(status.active?.target);element("close-comparison").disabled=!status.active;
   },
   onHistory:state=>{element("review-back").disabled=!state.canBack;element("review-forward").disabled=!state.canForward;element("review-navigation").setAttribute("aria-busy",String(state.pending));},
@@ -134,9 +194,56 @@ editorDelivery=installWorkspaceDelivery({mode:'review',
   subscribe:watch=>{deliveryStatusWatchers.add(watch);return()=>deliveryStatusWatchers.delete(watch);},
   status:signal=>transport('/api/comparisons/status',{signal})})
  });
-document.addEventListener('click',event=>{if(event.target.closest?.('#review-file-list button,#review-hunks button,#review-navigation button,#close-comparison,#refresh-working,#review-recovery,[data-declaration]'))editorDelivery.manual();},true);
+document.addEventListener('click',event=>{if(event.target.closest?.('#review-file-list button,#change-navigation button,#review-side-switch button,.pane-select,#review-navigation button,#close-comparison,#refresh-working,#review-recovery,[data-declaration]'))editorDelivery.manual();},true);
 function rangeLabel(range) {const count=range.end-range.start;return `${count?range.start+1:range.start},${count}`;}
-function header(hunk) {return `@@ -${rangeLabel(hunk.base.lines)} +${rangeLabel(hunk.working.lines)} @@`;}
+function lineSpan({start,end}) {
+  if(start===end)return `at ${start}`;
+  return end===start+1?String(end):`${start+1}–${end}`;
+}
+const changePicker=element("review-hunks");
+changePicker.addEventListener("change",()=>{
+  const option=changePicker.selectedOptions[0];
+  changePicker.value=view?.selection.hunk ?? "";
+  if(!option?.value)return;
+  editorDelivery.manual();
+  void controller.navigate(option.dataset.index===undefined?{hunk:option.value}:{hunkIndex:Number(option.dataset.index)});
+});
+function renderChangeNavigation(diff,query,selection) {
+  const previous=element("hunks-previous"),next=element("hunks-next");
+  changePicker.replaceChildren();
+  element("change-navigation").hidden=!diff?.hunk_total;
+  if(!diff?.hunk_total)return;
+  const {hunk_start:start}=query,{hunks,hunk_total:total,next_hunk:following}=diff;
+  if(!selection.hunk) {
+    const placeholder=node("option","Jump to change");
+    placeholder.value="";placeholder.disabled=true;changePicker.append(placeholder);
+  }
+  function addJump(label,index) {
+    const option=node("option",label);
+    option.value=`page-${index}`;option.dataset.index=index;changePicker.append(option);
+  }
+  if(start>0)addJump("Earlier changes…",start-1);
+  for(const [index,hunk] of hunks.entries()) {
+    const option=node("option",`Change ${start+index+1} of ${total} · −${lineSpan(hunk.base.lines)} / +${lineSpan(hunk.working.lines)}`);
+    option.value=hunk.id;changePicker.append(option);
+  }
+  if(following!=null)addJump("Later changes…",following);
+  changePicker.value=selection.hunk ?? "";
+  const index=hunks.findIndex(hunk=>hunk.id===selection.hunk);
+  const current=start+index;
+  previous.disabled=index<0 || current===0;
+  next.disabled=current+1>=total;
+  previous.onclick=()=>controller.navigate({hunkIndex:current-1});
+  next.onclick=()=>controller.navigate({hunkIndex:current+1});
+}
+element("reveal-change").addEventListener("click",()=>{
+  if(!view?.selection.hunk)return;
+  const details=element("edit-details");
+  details.open=false;
+  details.querySelector("summary").focus();
+  editorDelivery.manual();
+  void controller.navigate({hunk:view.selection.hunk});
+});
 function pager(previous,next,start,following,action) {
   element(previous).disabled=start===0;element(next).disabled=following==null;
   element(previous).onclick=()=>action(Math.max(0,start-200));element(next).onclick=()=>action(following);
@@ -153,70 +260,105 @@ function evidence(entry,body,side) {
   if(body?.window && body.window.line_total===0 && entry.bytes>0)parts.push("binary or unsupported text encoding");
   return parts.join(" · ");
 }
+function shortRevision(revision) {
+  return /^[0-9a-f]{40,64}$/.test(revision)?revision.slice(0,8):revision.replace(/^refs\/(heads\/|remotes\/|tags\/)/,"");
+}
 function render(next) {
   const fileFocus=document.activeElement.closest?.("#review-file-list button")?.dataset.file;
-  const hunkFocus=document.activeElement.closest?.("#review-hunks button")?.dataset.hunk;
-  const changed=next && next.metadata.origin!==view?.metadata.origin;
+  const changed=next && (!view || next.metadata.origin!==view.metadata.origin);
   view=next;
+  const focusSetup=!next && element("close-comparison")===document.activeElement;
+  for(const id of ["comparison-identity","comparison-actions","review-navigation"])element(id).hidden=!next;
+  workspace.hidden=!next;
+  workspace.dataset.token=next?.metadata.token ?? "";
+  workspace.dataset.comparison=next?.metadata.comparison ?? "";
+  if(!next) {
+    messages["review-status"].show("Comparison closed");
+    showSetup(true,focusSetup);
+    for(const details of disclosures)details.open=false;
+    for(const side of sides)inspectors[side].apply({source:null,selection:{}});
+    return;
+  }
   if(changed) {
     element("comparison-mode").value=next.metadata.target?"commits":"working";
     setBaseRevision(next.metadata.revision);
     element("target-revision").value=next.metadata.target?.revision ?? "HEAD";
     element("scope").value=next.metadata.scope;
     comparisonMode();
-  }
-  const workspace=element("review-workspace");workspace.dataset.token=next?.metadata.token ?? "";workspace.dataset.comparison=next?.metadata.comparison ?? "";
-  const files=element("review-file-list"),hunks=element("review-hunks");files.replaceChildren();hunks.replaceChildren();
-  if(!next) {
-    messages["comparison-labels"].show("Comparison closed. Choose a baseline to capture another review.");
-    element("review-file-title").textContent="Choose a baseline";messages["file-change"].show("No comparison selected");
-    element("review-counts").textContent="No comparison captured";
-    messages["review-status"].show("Comparison closed");element("file-page-label").textContent="";element("hunk-page-label").textContent="";messages["diff-note"].show(null);element("edit-details").hidden=true;
-    for(const id of ["files-previous","files-next","hunks-previous","hunks-next","edits-previous","edits-next"])element(id).disabled=true;
-    for(const side of sides){inspectors[side].apply({source:null,selection:{}});messages[`${side}-evidence`].show("No source selected");element(`${side}-contexts`).textContent="";element(`${side}-pane`).dataset.version="";}
-    return;
+    showSetup(false,form.contains(document.activeElement));
   }
   const {metadata,query,file,diff,windows,selection}=next;
   const committed=Boolean(metadata.target),right=committed?"Target":"Working";
-  messages["comparison-labels"].show(`Base ${metadata.revision} → ${metadata.resolved} · ${committed?`Target ${metadata.target.revision} → ${metadata.target.resolved}`:`Working tree observed ${new Date(metadata.working_started_ms).toISOString()} to ${new Date(metadata.working_finished_ms).toISOString()}`} · repository path ${metadata.scope}`);
-  element("select-working").textContent=right;element("working-pane").setAttribute("aria-label",`${right} source pane`);element("working-outline").previousElementSibling.textContent=`${right} declarations`;element("working-source").setAttribute("aria-label",`${right} captured source`);
-  element("refresh-working").hidden=committed;element("refresh-working").disabled=committed;
+  const summary=`${shortRevision(metadata.revision)} → ${committed?shortRevision(metadata.target.revision):"Working tree"}`;
+  element("comparison-summary").textContent=summary;
+  element("comparison-summary").title=summary;
+  messages["comparison-labels"].show(`Base ${metadata.revision} → ${metadata.resolved}\n${committed?`Target ${metadata.target.revision} → ${metadata.target.resolved}`:`Working tree observed ${new Date(metadata.working_started_ms).toISOString()} to ${new Date(metadata.working_finished_ms).toISOString()}. Includes staged, unstaged and non-ignored untracked source on disk.`}\nRepository path ${metadata.scope}`);
+  element("select-working").textContent=right;
+  element("show-working").textContent=right;
+  element("working-pane").setAttribute("aria-label",`${right} source pane`);
+  element("working-declarations").setAttribute("aria-label",`${right} declarations`);
+  element("working-source").setAttribute("aria-label",`${right} captured source`);
   if(filterTimer===undefined)element("review-filter").value=query.filter;element("include-unchanged").checked=query.unchanged;
+  const files=element("review-file-list");files.replaceChildren();
   const totals=next.files.totals;
-  element("review-counts").textContent=`${totals.paths} paths · ${totals.added} added · ${totals.removed} removed · ${totals.modified} modified · ${totals.unchanged} unchanged · ${totals.unassessed} unassessed · ${totals.unavailable} unavailable`;
+  const counts=["added","removed","modified","unassessed","unavailable"];
+  if(query.unchanged)counts.push("unchanged");
+  element("review-counts").textContent=counts.filter(change=>totals[change]>0).map(change=>`${totals[change].toLocaleString()} ${change}`).join(" · ") || "No changes";
   element("file-page-label").textContent=pageCount(next.files.offset,next.files.files.length,next.files.total);
+  element("file-pager").hidden=!next.files.offset && next.files.next==null;
   for(const row of next.files.files) {
-    const button=node("button",`${row.path}${row.path_truncated?"…":""}`);button.type="button";button.dataset.file=row.file;
-    button.append(node("small",row.change));button.setAttribute("aria-current",String(file?.file===row.file));button.addEventListener("click",()=>controller.navigate({file:row}));files.append(button);
+    const path=`${row.path}${row.path_truncated?"…":""}`,button=node("button","");
+    const split=path.lastIndexOf("/")+1;
+    const label=node("span",""),directory=node("span",path.slice(0,split)),name=node("span",path.slice(split));
+    const change=node("small",fileChangeMarks[row.change] ?? row.change);
+    label.className="review-path";
+    directory.className="review-directory";
+    name.className="review-filename";
+    label.append(directory,name);
+    change.dataset.change=row.change;
+    change.setAttribute("aria-hidden","true");
+    button.type="button";button.dataset.file=row.file;button.title=path;button.translate=false;
+    button.append(label,change);
+    button.setAttribute("aria-label",`${path}, ${row.change}`);
+    button.setAttribute("aria-current",String(file?.file===row.file));
+    button.addEventListener("click",async()=>{
+      if(await controller.navigate({file:row}) && narrow.matches)setFilePanel(false);
+    });
+    files.append(button);
   }
-  if(!next.files.files.length)files.append(node("p","No paths match. Clear the filter or include unchanged context."));
+  if(!next.files.files.length)files.append(node("p",query.filter?"No paths match the filter.":"No files to show. Try including unchanged context."));
   pager("files-previous","files-next",next.files.offset,next.files.next,offset=>controller.navigate({offset}));
-  element("review-file-title").textContent=file?.path ?? "No file selected";
-  messages["file-change"].show(file?`${file.change}${file.path_truncated?" · path label truncated":""} · ${selection.side} side selected${selection.entity?" · lexical declaration selected":""}`:"Select a file to inspect source");
-  element("hunk-page-label").textContent=diff?`${diff.hunks.length} of ${diff.hunk_total} hunks · ${diff.remaining_hunks} after this page`:"Textual changes unavailable";
-  for(const [index,hunk] of (diff?.hunks ?? []).entries()) {
-    const button=node("button",`${query.hunk_start+index+1}: ${header(hunk)}`);button.type="button";button.dataset.hunk=hunk.id;button.setAttribute("aria-current",String(selection.hunk===hunk.id));button.addEventListener("click",()=>controller.navigate({hunk:hunk.id}));hunks.append(button);
-  }
-  pager("hunks-previous","hunks-next",query.hunk_start,diff?.next_hunk,start=>controller.navigate({hunk_start:start}));
-  messages["diff-note"].show(next.diffError?`Textual changes unavailable: ${next.diffError}`:diff?.hunk_total===0?"No textual changes. File type or executable status can still differ.":"Choose a hunk to reveal both ranges, or a declaration to inspect its side. Only loaded change ranges receive diff backgrounds. Line-ending edits can look equal in the preview; exact byte ranges are available below.");
-  element("edit-details").hidden=!diff;
+  const title=element("review-file-title");
+  title.textContent=file?.path ?? "No file selected";
+  title.title=file?`${file.path}${file.path_truncated?"…":""}`:"";
+  reviewPair.hidden=element("review-side-switch").hidden=!file;
+  renderSide(selection.side);
+  messages["file-change"].show(file?`${file.change}${file.path_truncated?" · path label truncated":""}`:null);
+  renderChangeNavigation(diff,query,selection);
+  element("reveal-change").hidden=!selection.hunk;
+  messages["diff-note"].show(next.diffError?`Textual changes unavailable. ${next.diffError}`:diff?.hunk_total===0?"No textual changes.":null);
+  element("edit-details").hidden=!file;
+  element("edit-ranges-section").hidden=!diff?.edit_total;
   element("edit-page-label").textContent=diff?`Change ranges ${diff.edits.length?query.edit_start+1:0}–${query.edit_start+(diff?.edits.length ?? 0)} / ${diff.edit_total}`:"";
   pager("edits-previous","edits-next",query.edit_start,diff?.next_edit,start=>controller.navigate({edit_start:start}));
   element("edit-ranges").textContent=(diff?.edits ?? []).map(edit=>`− lines ${rangeLabel(edit.base.lines)}, bytes [${edit.base.bytes.start}, ${edit.base.bytes.end})\n+ lines ${rangeLabel(edit.working.lines)}, bytes [${edit.working.bytes.start}, ${edit.working.bytes.end})`).join("\n\n");
   for(const side of sides) {
     const body=windows[side],window=body?.window,version=file?.[`${side}_version`];
-    element(`select-${side}`).setAttribute("aria-pressed",String(selection.side===side));
     element(`${side}-pane`).dataset.version=version ?? "";
-    messages[`${side}-evidence`].show(evidence(file?.[side],body,side),version);
+    const availability=evidence(file?.[side],body,side==="base"?"Base":right);
+    messages[`${side}-evidence`].show(availability);
+    const {button,layout}=outlines[side];
+    button.hidden=!window?.outline_total;
+    if(button.hidden)layout.classList.remove("show-outline");
+    button.setAttribute("aria-expanded",String(layout.classList.contains("show-outline")));
     const contexts=body?.contexts ?? [];
     element(`${side}-contexts`).textContent=window?[body.classification.kind==="source_only"?"Source only; no declaration analysis assigned.":"Raw syntax; build configuration unknown.",...contexts.map(c=>`${c.language}: ${c.coverage} · ${c.declarations} declarations\n${c.description}${c.truncated?" (truncated)":""}\n${c.diagnostics.join("\n")}${c.hidden_diagnostics?`\n${c.hidden_diagnostics} more diagnostics`:""}`),body.hidden_contexts?`${body.hidden_contexts} more analysis contexts`:""].filter(Boolean).join("\n"):"No retained textual analysis for this side.";
     const active=selection.side===side && selection.entity?window?.cursor:null;
-    inspectors[side].apply({review:{token:metadata.token,comparison:metadata.comparison,side},selection:{file:file?.file,entity:active?.id ?? null},source:window?{id:file.file,path:file.path,version,summary:{lines:window.line_total,declarations:window.outline_total,active}}:null,inspection:window,inspectionPosition:body?.position});
+    inspectors[side].apply({review:{token:metadata.token,comparison:metadata.comparison,side},selection:{file:file?.file,entity:active?.id ?? null},source:window?{id:file.file,path:file.path,version,summary:{lines:window.line_total,declarations:window.outline_total,active}}:null,inspection:window,inspectionPosition:body?.position,emptyText:availability});
   }
   if(fileFocus)[...files.querySelectorAll("button")].find(button=>button.dataset.file===fileFocus)?.focus({preventScroll:true});
-  if(hunkFocus)[...hunks.querySelectorAll("button")].find(button=>button.dataset.hunk===hunkFocus)?.focus({preventScroll:true});
 }
-element("comparison-form").addEventListener("submit",async event=>{event.preventDefault();cancelFilter();element("compare").disabled=true;try{const commits=element("comparison-mode").value==="commits";captureError(null);await controller.create({revision:baseRevision.value,scope:element("scope").value || ".",...(commits?{target_revision:element("target-revision").value}:{})});}finally{element("compare").disabled=false;}});
+form.addEventListener("submit",async event=>{event.preventDefault();cancelFilter();element("compare").disabled=true;try{const commits=element("comparison-mode").value==="commits";captureError(null);await controller.create({revision:baseRevision.value,scope:element("scope").value || ".",...(commits?{target_revision:element("target-revision").value}:{})});}finally{element("compare").disabled=false;}});
 element("refresh-working").addEventListener("click",()=>controller.refresh());
 element("close-comparison").addEventListener("click",()=>{cancelFilter();void controller.close();});
 element("review-filter").addEventListener("input",()=>{cancelFilter();filterTimer=setTimeout(()=>{filterTimer=undefined;void controller.navigate({filter:element("review-filter").value,offset:0});},160);});

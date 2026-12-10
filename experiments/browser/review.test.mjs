@@ -8,7 +8,11 @@ if(!process.argv.includes("--no-build"))buildHost();
 const screenshots=process.argv.includes("--screenshots")?process.argv[process.argv.indexOf("--screenshots")+1]:null;
 if(process.argv.includes("--screenshots"))assert.ok(screenshots && !screenshots.startsWith("--"),"--screenshots needs a fresh directory");
 if(screenshots)await mkdir(screenshots);
-const input=await workspace({files:{"a.rs":"fn before() {}\nfn context() {}\n","a.py":"def before():\n    pass\n","reader.rs":"pub trait Reader { fn read(&self); }\n","removed.txt":"before\n"}});
+const manyChanges=marker=>Array.from({length:201},(_,index)=>[
+  `value_${index} = "${marker}_${index}"`,
+  ...Array.from({length:8},(_,line)=>`# context ${index} ${line}`),
+].join("\n")).join("\n")+"\n";
+const input=await workspace({files:{"a.rs":"fn before() {}\nfn context() {}\n","a.py":"def before():\n    pass\n","many.py":manyChanges("before"),"reader.rs":"pub trait Reader { fn read(&self); }\n","removed.txt":"before\n"}});
 const git=(...args)=>{const r=spawnSync("git",["-C",input.root,"-c","core.hooksPath=/dev/null","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",...args],{encoding:"utf8",env:{...process.env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
 let chromium,host,context;
 try {
@@ -17,6 +21,7 @@ try {
   await writeFile(join(input.root,"a.py"),"def after():\n    pass\n");
   git("add","a.py");git("commit","--quiet","-m","topic");
   await writeFile(join(input.root,"a.rs"),"fn after() {}\nfn context() {}\n");
+  await writeFile(join(input.root,"many.py"),manyChanges("after"));
   await writeFile(join(input.root,"notes.md"),"# Notes\n\n<!-- note --> visible text\n\n<img src=x onerror=window.injected=true>\n");
   await writeFile(join(input.root,"binary.bin"),Buffer.from([0,255]));await rm(join(input.root,"removed.txt"));
   host=await startHost(input,1);chromium=await browser({desktopBus:false});context=await chromium.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage(),errors=[],windows=[];
@@ -46,6 +51,9 @@ try {
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token);
   const token=await page.locator("#review-workspace").getAttribute("data-token");
+  const editComparison=page.getByRole("button",{name:"Edit comparison",exact:true});
+  assert.equal(await page.locator("#comparison-form").isVisible(),false,"captured comparison frees the setup space");
+  assert.equal(await editComparison.isVisible(),true);
   const choose=async path=>{await page.locator("#review-file-list button").filter({hasText:path}).click();await page.waitForFunction(path=>document.querySelector("#review-file-title").textContent===path && document.querySelector("#review-navigation").getAttribute("aria-busy")==="false",path);await paint(page);};
   const diffPath=/\/api\/comparisons\/[^/]+\/diff\?/;
   const busy=route=>route.fulfill({status:429,json:{message:"Comparison inspection is busy"}});
@@ -57,6 +65,7 @@ try {
   await page.unroute(diffPath,transient);
   assert.match(await page.locator("#base-source").textContent(),/def before/);
   assert.match(await page.locator("#working-source").textContent(),/def after/);
+  await editComparison.click();
   const scope=page.getByLabel("Repository path",{exact:true});
   await scope.fill("../src");
   const invalidScopeResponse=page.waitForResponse(response=>response.url().endsWith("/api/comparisons") && response.status()===400);
@@ -79,10 +88,35 @@ try {
   assert.equal(await scope.inputValue(),"../src");
   assert.equal(await captureError.isVisible(),true);
   assert.equal(await captureError.textContent(),scopeError);
+  await page.setViewportSize({width:568,height:260});await paint(page);
+  const shortPane=page.locator("#working-source");
+  assert.ok((await shortPane.boundingBox()).height>=80,"retained source has a readable viewport below the setup error");
+  await shortPane.scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(()=>scrollY>0),"short viewports scroll to retained source");
+  await page.setViewportSize({width:1440,height:1000});await paint(page);
   await scope.fill(".");
+  await page.getByRole("button",{name:"Hide setup",exact:true}).click();
+  await page.getByRole("button",{name:"Dismiss comparison error",exact:true}).click();
   assert.match(await page.locator("#base-source").textContent(),/before/);assert.match(await page.locator("#working-source").textContent(),/after/);
   assert.equal(await page.locator("#base-source .review-removed").count(),1);assert.equal(await page.locator("#working-source .review-added").count(),1);
+  await page.setViewportSize({width:1280,height:720});await paint(page);
+  const baseBox=await page.locator("#base-source").boundingBox();
+  assert.ok(baseBox.width>=470 && baseBox.height>=440,JSON.stringify(baseBox));
+  const filesToggle=page.getByRole("button",{name:"Files",exact:true});
+  await filesToggle.click();await paint(page);
+  assert.equal(await page.locator("#review-file-list").isVisible(),false);
+  assert.ok((await page.locator("#base-source").boundingBox()).width>baseBox.width);
+  await filesToggle.click();
+  await page.getByText("Capture details",{exact:true}).click();
+  assert.match(await page.locator("#comparison-labels").innerText(),/Working tree observed/);
+  await page.keyboard.press("Escape");
+  await page.getByText("File details",{exact:true}).click();
+  assert.match(await page.locator("#edit-ranges").innerText(),/bytes \[/);
+  await page.keyboard.press("Escape");
   if(screenshots)await page.screenshot({path:join(screenshots,"desktop.png"),fullPage:true});
+  await page.setViewportSize({width:1440,height:1000});
+  assert.equal(await page.locator("#working-outline").isVisible(),false);
+  await page.locator("#toggle-working-outline").click();
   await page.locator("#working-outline button").filter({hasText:"after"}).click();
   await page.waitForFunction(()=>document.querySelector('#working-outline [aria-current="true"]'));
   assert.equal(await page.locator("#select-working").getAttribute("aria-pressed"),"true");
@@ -106,7 +140,72 @@ try {
   assert.equal(await page.locator("#review-file-title").textContent(),"binary.bin");
   assert.equal(await page.getByRole("button",{name:"Open current comparison",exact:true}).count(),0);
   await page.getByRole("button",{name:"Dismiss review notice",exact:true}).click();
-  await page.setViewportSize({width:600,height:900});await paint(page);assert.ok(await page.locator("#select-base").isVisible());
+  await choose("many.py");
+  const picker=page.getByLabel("Jump to change",{exact:true});
+  const jumpTo=async number=>{
+    const option=picker.locator("option").filter({hasText:`Change ${number} of 201`});
+    await picker.selectOption(await option.getAttribute("value"));
+  };
+  const atChange=number=>page.waitForFunction(number=>document.querySelector("#review-hunks").selectedOptions[0]?.textContent.startsWith(`Change ${number} of 201`),number);
+  await jumpTo(200);await atChange(200);
+  await page.getByRole("button",{name:"Next change",exact:true}).click();await atChange(201);
+  assert.match(await page.locator("#working-source .review-added").textContent(),/after_200/);
+  await page.getByRole("button",{name:"Previous change",exact:true}).click();await atChange(200);
+  assert.equal(await page.locator("#base-source .review-removed").filter({hasText:"before_199"}).count(),1);
+  await page.setViewportSize({width:801,height:768});
+  await page.getByRole("separator",{name:"Review files and source widths"}).press("End");await paint(page);
+  const overflowingControls=selector=>page.evaluate(selector=>{
+    const overflow=[];
+    for(const row of document.querySelectorAll(selector)) {
+      const bounds=row.getBoundingClientRect();
+      for(const control of row.children) {
+        if(control.hidden)continue;
+        const rect=control.getBoundingClientRect();
+        if(rect.left<bounds.left-1 || rect.right>bounds.right+1)overflow.push(control.id || control.textContent);
+      }
+    }
+    return overflow;
+  },selector);
+  assert.deepEqual(await overflowingControls(".review-file-toolbar"),[],"change controls fit the resized source column");
+  await choose("a.rs");
+  assert.deepEqual(await overflowingControls(".side-heading"),[],"pane controls fit the resized source columns");
+  await page.setViewportSize({width:600,height:900});await paint(page);
+  assert.equal(await page.locator("#review-file-list").isVisible(),false);
+  await filesToggle.click();
+  await page.locator("#review-file-list button").last().focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator("#review-files").isVisible(),false,"tabbing out closes the Files drawer");
+  assert.equal(await filesToggle.evaluate(button=>button===document.activeElement),true);
+  await filesToggle.click();
+  await choose("a.py");
+  assert.equal(await page.locator("#review-file-list").isVisible(),false);
+  assert.equal(await page.locator("#base-source").isVisible(),false);
+  assert.equal(await page.locator("#working-source").isVisible(),true);
+  await page.locator("#show-base").click();
+  await page.locator("#base-source").waitFor();
+  assert.equal(await page.locator("#working-source").isVisible(),false);
+  assert.match(await page.locator("#base-source").textContent(),/def before/);
+  assert.equal(await page.locator("#review-hunks").evaluate(select=>select.selectedOptions[0].textContent.startsWith("Change 1 of 1")),true);
+  assert.ok((await page.locator("#base-source").boundingBox()).y<400);
+  await filesToggle.click();
+  await choose("many.py");await jumpTo(150);await atChange(150);
+  const working=page.locator("#working-source");
+  const readingTop=await working.evaluate(source=>{source.scrollTop+=22*4;return source.scrollTop;});
+  const blockedReads=/\/api\/comparisons\/[^/]+\/(files|diff|window)\?/;
+  let sideReads=0;
+  const unavailable=route=>{sideReads++;return route.abort();};
+  await paint(page);
+  await page.route(blockedReads,unavailable);
+  await page.locator("#show-base").click();
+  assert.equal(await page.locator("#base-source").isVisible(),true,"Base opens from retained source");
+  assert.match(await page.locator("#base-source").textContent(),/before_149/);
+  await page.locator("#show-working").click();
+  assert.equal(await working.isVisible(),true,"Working opens from retained source");
+  await paint(page);
+  assert.equal(sideReads,0,"switching visible source issues no reads");
+  await page.unroute(blockedReads,unavailable);
+  await atChange(150);
+  assert.equal(await working.evaluate(source=>source.scrollTop),readingTop);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,"narrow layout stays within the viewport");
   if(screenshots)await page.screenshot({path:join(screenshots,"narrow.png"),fullPage:true});
   await page.getByRole("button",{name:"Close comparison",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token==="");
@@ -135,7 +234,7 @@ try {
   await page.getByLabel("Comparison mode").selectOption("commits");
   await page.getByRole("button",{name:"Compare commits",exact:true}).click();
   await page.waitForFunction(()=>document.querySelector("#comparison-labels").textContent.includes("Base HEAD"));
-  assert.match(await page.locator("#review-counts").textContent(),/0 modified/);
+  assert.match(await page.locator("#review-counts").textContent(),/No changes/);
 
   await dormant();
   await host.close();

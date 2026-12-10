@@ -25,7 +25,7 @@ const sha=value=>createHash("sha256").update(value).digest("hex");
 const originals=new Map(await Promise.all(manifest.files.map(async file=>{const data=await readFile(join(fixture,file.baseline));assert.equal(sha(data),file.base_sha256);return[file.path,data];})));
 const report={schema:1,case:manifest.name,revision:manifest.revision,scope:manifest.scope,indexPaths:manifest.index_paths,scopePaths:manifest.scope_paths,files:manifest.files,options,
   hardware:{platform:platform(),release:release(),cpu:cpus()[0].model,logicalCpus:cpus().length,totalMemory:totalmem(),initialLoad:loadavg()},sessions:[],completed:false,
-  limitations:["Full working tree and Git index, but a focused review scope; this is not full-repository comparison or interaction.","Fresh analysis caches, but checkout/Git reads warm filesystem caches.","One parser worker; default resident source and disabled syntax/input retention options.","Primary latency starts at the browser trusted click and ends after matching DOM, automation observation and two rAF callbacks, not physical presentation. Command elapsed time is retained separately. Finite percentiles do not qualify timing tails.","Native RSS excludes Git children; renderer heap is a point sample, not browser RSS or a 16-GB/editor envelope.","Agent tests/mutations/other benchmarks do not overlap measurement; external host activity is uncontrolled."]};
+  limitations:["Full working tree and Git index, but a focused review scope; this is not full-repository comparison or interaction.","Fresh analysis caches, but checkout/Git reads warm filesystem caches.","One parser worker; default resident source and disabled syntax/input retention options.","Primary latency starts at the trusted browser input and ends after matching DOM, automation observation and two rAF callbacks, not physical presentation. Command elapsed time is retained separately. Finite percentiles do not qualify timing tails.","Native RSS excludes Git children; renderer heap is a point sample, not browser RSS or a 16-GB/editor envelope.","Agent tests/mutations/other benchmarks do not overlap measurement; external host activity is uncontrolled."]};
 const current=new Map();
 function originalStatus(name) {
   const path=join(output,`original-status-${name}`),fd=openSync(path,"w");let result;
@@ -38,10 +38,19 @@ async function nativeMemory(pid) {
   const text=await readFile(`/proc/${pid}/status`,"utf8");return {rssBytes:Number(text.match(/VmRSS:\s+(\d+)/)[1])*1024,highWaterBytes:Number(text.match(/VmHWM:\s+(\d+)/)[1])*1024};
 }
 async function ready(page) {await page.waitForFunction(()=>document.getElementById("review-navigation").getAttribute("aria-busy")==="false");await paint(page);}
-async function inputAge(page,at=null) {return page.evaluate(at=>{const start=at ?? window.vizziReviewClickAt;if(!Number.isFinite(start))throw new Error("Missing trusted click timestamp");return performance.now()-start;},at);}
+async function inputAge(page,at=null) {return page.evaluate(at=>{const start=at ?? window.vizziReviewInputAt;if(!Number.isFinite(start))throw new Error("Missing trusted input timestamp");return performance.now()-start;},at);}
 async function choose(page,path) {await page.locator("#review-file-list button").filter({hasText:path}).click();await page.waitForFunction(path=>document.getElementById("review-file-title").textContent===path,path);await ready(page);}
 async function markerVisible(page,path) {await page.waitForFunction(({path,marker})=>document.getElementById("review-file-title").textContent===path && [...document.querySelectorAll("#working-source .source-text")].some(n=>n.textContent===marker),{path,marker:current.get(path)});}
-async function hunk(page,path) {await page.locator("#review-hunks button").first().click();await ready(page);await markerVisible(page,path);}
+async function hunk(page,path) {
+  const picker=page.getByLabel("Jump to change",{exact:true});
+  const first=await picker.locator('option:not([data-index]):not([value=""])').first().getAttribute("value");
+  if(await picker.inputValue()===first) {
+    await page.locator("#edit-details summary").click();
+    await page.locator("#reveal-change").click();
+  } else await picker.press("Home");
+  await page.waitForFunction(id=>document.querySelector("#review-hunks").value===id,first);
+  await ready(page);await markerVisible(page,path);
+}
 async function begin(page) {
   await page.evaluate(()=>{
     performance.clearResourceTimings();performance.setResourceTimingBufferSize(2000);
@@ -53,7 +62,7 @@ async function begin(page) {
 async function end(page) {
   return page.evaluate(()=>{
     const p=window.reviewScaleProbe;p.active=false;cancelAnimationFrame(p.raf);p.longTasks.push(...(p.observer?.takeRecords() ?? []).map(e=>e.duration));p.observer?.disconnect();
-    return {frameIntervals:p.frames,longTasksSupported:Boolean(p.observer),longTasks:p.longTasks,resources:performance.getEntriesByType("resource").filter(e=>new URL(e.name).pathname.startsWith("/api/comparisons/")).map(e=>({endpoint:new URL(e.name).pathname.split("/").at(-1),status:e.responseStatus ?? null,duration:e.duration,encodedBodySize:e.encodedBodySize,decodedBodySize:e.decodedBodySize})),dom:{fileButtons:document.querySelectorAll("#review-file-list button").length,hunkButtons:document.querySelectorAll("#review-hunks button").length,panes:["base","working"].map(side=>({side,sourceRows:document.querySelectorAll(`#${side}-source .code-line`).length,styleSpans:document.querySelectorAll(`#${side}-source .source-text > span`).length,outlineButtons:document.querySelectorAll(`#${side}-outline button[data-declaration]`).length}))}};
+    return {frameIntervals:p.frames,longTasksSupported:Boolean(p.observer),longTasks:p.longTasks,resources:performance.getEntriesByType("resource").filter(e=>new URL(e.name).pathname.startsWith("/api/comparisons/")).map(e=>({endpoint:new URL(e.name).pathname.split("/").at(-1),status:e.responseStatus ?? null,duration:e.duration,encodedBodySize:e.encodedBodySize,decodedBodySize:e.decodedBodySize})),dom:{fileButtons:document.querySelectorAll("#review-file-list button").length,hunkButtons:document.querySelectorAll('#review-hunks option:not([data-index]):not([value=""])').length,panes:["base","working"].map(side=>({side,sourceRows:document.querySelectorAll(`#${side}-source .code-line`).length,styleSpans:document.querySelectorAll(`#${side}-source .source-text > span`).length,outlineButtons:document.querySelectorAll(`#${side}-outline button[data-declaration]`).length}))}};
   });
 }
 function summarizeProbe(p) {
@@ -66,7 +75,7 @@ async function verify(page,host,path) {
   const state=await page.evaluate(()=>{
     const panes={};for(const side of ["base","working"]) {const source=document.getElementById(`${side}-source`),bounds=source.getBoundingClientRect();panes[side]={version:document.getElementById(`${side}-pane`).dataset.version,renderedRows:source.querySelectorAll(".code-line").length,styleSpans:document.querySelectorAll(`#${side}-source .source-text > span`).length,outlineButtons:document.querySelectorAll(`#${side}-outline button[data-declaration]`).length,rows:[...source.querySelectorAll(".code-line")].filter(n=>{const b=n.getBoundingClientRect();return b.bottom>bounds.top && b.top<bounds.bottom;}).map(n=>({number:Number(n.querySelector(".line-no").textContent),text:n.querySelector(".source-text").textContent}))};}
     const selectedSides=["base","working"].filter(side=>document.getElementById(`select-${side}`).getAttribute("aria-pressed")==="true");
-    return {token:document.getElementById("review-workspace").dataset.token,comparison:document.getElementById("review-workspace").dataset.comparison,path:document.getElementById("review-file-title").textContent,side:selectedSides[0],selectedSides,panes,fileButtons:document.querySelectorAll("#review-file-list button").length,hunkButtons:document.querySelectorAll("#review-hunks button").length};
+    return {token:document.getElementById("review-workspace").dataset.token,comparison:document.getElementById("review-workspace").dataset.comparison,path:document.getElementById("review-file-title").textContent,side:selectedSides[0],selectedSides,panes,fileButtons:document.querySelectorAll("#review-file-list button").length,hunkButtons:document.querySelectorAll('#review-hunks option:not([data-index]):not([value=""])').length};
   });
   const get=async uri=>{const response=await page.request.get(host.url+uri);assert.equal(response.status(),200);const body=await response.json();auditResponse(uri,body);return body;};
   const inventory=await get(`/api/comparisons/${encodeURIComponent(state.token)}/files?unchanged=true&filter=${encodeURIComponent(path)}`),file=inventory.files.find(f=>f.path===path);assert.ok(file);
@@ -88,7 +97,11 @@ try {
     try {
       const hostStarted=performance.now();let started=hostStarted;host=await startHost({root,cache:join(output,`cache-${session}`),sourceArguments:manifest.source_arguments,startupTimeoutMs:60000},1);result.hostReadyMs=performance.now()-started;
       context=await chromium.newContext({viewport:{width:1440,height:1000}});page=await context.newPage();page.setDefaultTimeout(30000);
-      await page.addInitScript(()=>document.addEventListener("click",event=>{if(event.isTrusted)window.vizziReviewClickAt=performance.now();},true));
+      await page.addInitScript(()=>{
+        const record=event=>{if(event.isTrusted)window.vizziReviewInputAt=performance.now();};
+        document.addEventListener("click",record,true);
+        document.addEventListener("keydown",event=>{if(event.target.id==="review-hunks")record(event);},true);
+      });
       page.on("pageerror",e=>result.errors.push(e.message));page.on("requestfailed",request=>{if(request.failure()?.errorText.includes("ERR_ABORTED"))result.abortedRequests++;else result.errors.push(request.failure()?.errorText);});
       page.on("response",response=>{
         const url=new URL(response.url());if(url.pathname.endsWith("/status"))result.errors.push("Page polled status");
@@ -109,7 +122,11 @@ try {
       for(let cycle=0;cycle<6;cycle++)for(const file of manifest.files) {
         started=performance.now();await choose(page,file.path);await markerVisible(page,file.path);result.latencies.push({kind:"file",path:file.path,cycle,commandMs:performance.now()-started,ms:await inputAge(page)});
         const button=page.locator("#working-outline button").first();
-        if(await button.count()) {const entity=await button.getAttribute("data-declaration");started=performance.now();await button.click();await page.waitForFunction(id=>document.querySelector('#working-outline [aria-current="true"]')?.dataset.declaration===id,entity);await ready(page);result.latencies.push({kind:"declaration",path:file.path,cycle,commandMs:performance.now()-started,ms:await inputAge(page)});}
+        if(await button.count()) {
+          const toggle=page.locator("#toggle-working-outline");
+          if(await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
+          const entity=await button.getAttribute("data-declaration");started=performance.now();await button.click();await page.waitForFunction(id=>document.querySelector('#working-outline [aria-current="true"]')?.dataset.declaration===id,entity);await ready(page);result.latencies.push({kind:"declaration",path:file.path,cycle,commandMs:performance.now()-started,ms:await inputAge(page)});
+        }
         started=performance.now();await hunk(page,file.path);result.latencies.push({kind:"hunk",path:file.path,cycle,commandMs:performance.now()-started,ms:await inputAge(page)});
       }
       result.inspection=summarizeProbe(await end(page));
@@ -123,7 +140,7 @@ try {
         await writeFile(join(root,file.path),Buffer.concat([Buffer.from(marker+"\n"),originals.get(file.path)]));await paint(page);
         assert.equal(await page.locator("#review-workspace").getAttribute("data-token"),old);assert.equal(await page.locator("#working-pane").getAttribute("data-version"),oldVersion);await markerVisible(page,file.path);
         retired.add(old);current.set(file.path,marker);started=performance.now();await page.getByRole("button",{name:"Refresh working",exact:true}).click();
-        const clickAt=await page.evaluate(()=>window.vizziReviewClickAt);
+        const clickAt=await page.evaluate(()=>window.vizziReviewInputAt);
         let scrolling=true,scrollInputs=0;await page.locator("#working-source").hover();
         const scroll=(async()=>{while(scrolling && await page.locator("#review-workspace").getAttribute("data-token")===old){await page.mouse.wheel(0,44);scrollInputs++;await delay(16);}})();
         try {await page.waitForFunction(old=>document.getElementById("review-workspace").dataset.token!==old,old);await ready(page);}finally {scrolling=false;await scroll;}

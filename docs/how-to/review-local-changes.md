@@ -32,8 +32,8 @@ Choose **Working tree**, check the **Base revision** and **Repository path**, th
 literal file/directory under that root, not a revision.
 
 The working side includes staged, unstaged and non-ignored untracked source observed on
-disk. Unsaved editor buffers are not included. Check the resolved baseline and the
-working observation interval above the panes.
+disk. Unsaved editor buffers are not included. Open **Capture details** to check the
+resolved baseline, scope and working observation interval.
 
 ## Compare existing commits
 
@@ -48,8 +48,10 @@ fetches. Invalid revisions or paths show an error while retaining the previous c
 
 ## Read changes and surrounding code
 
-Choose a file and a hunk to reveal the corresponding source ranges on each side. The
-panes scroll independently. Select declarations for lexical context. Use **Include
+Choose a file from **Files**. Use **Previous change**, **Next change**, or **Jump to
+change** to reveal the corresponding ranges on each side. On a narrow screen, switch
+between **Base** and **Working** or **Target**. Each side keeps its reading position.
+Open **Declarations** in a pane to jump to a declaration in that version. Use **Include
 unchanged context** and the path filter to inspect related source in the captured scope.
 
 Back/Forward, including browser history, returns to accepted locations and reading
@@ -57,23 +59,24 @@ positions in the same comparison. Drag dividers to resize the file list, paired 
 or declaration lists. Focus a divider and use Left/Right, Shift for a larger step,
 or Home/End for its limits.
 
-Use the file/hunk page controls when more results remain. Only loaded change ranges
-receive addition/removal backgrounds. Syntax colours are independent of those backgrounds.
-**Exact change ranges** shows raw line/byte ranges when whitespace or final-newline edits
-look alike. Long lines have First/Earlier/Later/Last fragment controls.
+Use the file page controls or the **Earlier changes…** and **Later changes…** choices
+when more results remain. Only loaded change ranges receive addition/removal backgrounds.
+Syntax colours are independent of those backgrounds. Open **File details** to check
+exact line and byte ranges when whitespace or final-newline edits look alike. Long
+lines have First/Earlier/Later/Last fragment controls.
 
 Missing, empty, unsupported-encoding and unobserved source have different availability
 labels. An unavailable hunk is not evidence of equality.
 
 ## Refresh or replace a comparison
 
-**Refresh working** captures disk changes against the pinned baseline. It retains the
+**Refresh** captures disk changes against the pinned baseline. It retains the
 selected file, side, filter and unchanged-context setting. Unchanged source keeps its
 reading position; surviving declarations in changed source open at their current location.
 Other changed source returns to file start with a notice. Hunk selection clears.
 
-Two-commit comparisons have no working refresh. Submit another pair to change either
-revision. **Close comparison** retires the active capture. A history visit to an expired
+Open **Edit comparison** and submit another pair to change either revision or the
+repository path. **Close** retires the active capture. A history visit to an expired
 comparison keeps the displayed view. Choose **Open current comparison** when a different
 comparison is available to open.
 

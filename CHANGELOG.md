@@ -29,6 +29,9 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Give Compare more source space with collapsible setup, files and declaration outlines.
+  Jump between changes from one toolbar, and switch versions in place on narrow screens.
+  Captured source stays readable during setup errors and reconnects.
 - Compare suggests an editable base from local Git branch evidence. Set `[compare].base`
   in Vizzi's TOML configuration to override the suggestion.
 - Update the Explore introduction and label its function chooser buttons **Add function**.
