@@ -196,6 +196,25 @@ try {
   assert.equal((await waiting).status, 200);
   const beforeUnrelatedEdit = await readStream(endpoint(currentSnapshot, 'app') + '&stream=true');
 
+  await go('slow');
+  await page.getByText('Source evidence ready', { exact: true }).waitFor();
+  const slowPath = join(input.root, 'slow', 'Slow.cs');
+  await writeFile(slowPath, 'class Slow { SlowService refreshed; }');
+  await refreshToLatest.waitFor();
+  await refreshToLatest.click();
+  await page.getByText('1 of 1 selected positions checked (100%)').waitFor();
+
+  await writeFile(slowPath, 'class Slow { SlowService updated; }');
+  await refreshToLatest.waitFor();
+  const revertedSource = matrixResponse();
+  const revertedAnalysis = matrixResponse('stream');
+  await refreshToLatest.click();
+  const reverted = await (await revertedSource).json();
+  assert.equal(reverted.snapshot, currentSnapshot);
+  assert.equal(reverted.saved_scan, undefined);
+  assert.equal((await revertedAnalysis).status(), 200);
+  await page.getByText('1 of 1 selected positions checked (100%)').waitFor();
+
   await go('.');
   await originalCell.waitFor();
   await writeFile(join(input.root, 'lexical', 'extra.rb'), '');

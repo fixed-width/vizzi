@@ -371,7 +371,7 @@ function maybeEnrich(refresh = false) {
   }
 }
 
-async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, reading } = {}) {
+async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, bypassTabCache = false, reading } = {}) {
   const key = pageKey(snapshot, scope, offset);
   if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
       key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
@@ -388,7 +388,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
       if (page.data.snapshot === snapshot) forget(id);
     }
   }
-  const cached = !refresh && !enrich ? pages.get(key) : undefined;
+  const cached = !refresh && !enrich && !bypassTabCache ? pages.get(key) : undefined;
   if (cached) {
     region.setAttribute('aria-busy', 'false');
     showMatrix(cached, cached.view);
@@ -1205,5 +1205,5 @@ refresh.addEventListener('click', () => {
     retry?.scope ?? shown?.scope ?? '.';
   const offset = scope === shown?.scope ? shown.data.offset : retry?.offset ?? 0;
   const forceScan = !shown || shown.data.snapshot === latest.snapshot;
-  void load(latest.snapshot, scope, offset, { refresh: forceScan });
+  void load(latest.snapshot, scope, offset, { refresh: forceScan, bypassTabCache: true });
 });

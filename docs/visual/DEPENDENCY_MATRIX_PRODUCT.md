@@ -14,7 +14,8 @@ spot cycles in those observations and find the source behind an unexpected conne
    or pagination. Returning to a retained page restores the grid and its evidence.
    The same tab also restores recently visited pages after a view change. **Refresh
    to latest** opens the new capture. It uses saved analysis for the displayed
-   page when available and starts analysis when needed.
+   page when available and starts analysis when needed, even if an earlier visit
+   to that capture left a paused page in the tab.
 2. Workspace items appear on both axes. Rows reference columns. Each populated cell
    counts written references to its destination. Declared local Cargo path dependencies
    have their own evidence kind and link to the declaring manifest. The diagonal shows references
@@ -145,5 +146,5 @@ spot cycles in those observations and find the source behind an unexpected conne
 26. Across captures, a running Vizzi instance can reuse definitions within a
     managed project when the provider verifies the same source and project inputs.
     The new grid and its source evidence use the latest capture. Changed projects,
-    external and unresolved destinations, and editor-shared sessions use live
-    lookups. The analysis summary counts reused positions.
+    external and unresolved destinations, clangd, and editor-shared sessions use
+    live lookups on a new capture. The analysis summary counts reused positions.

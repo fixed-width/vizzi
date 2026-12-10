@@ -151,9 +151,13 @@ checked project configuration, and the provider's existing session and dependenc
 checks. Each backend verifies its own inputs, including when two languages share
 a session. Cross-capture candidates require a matching project context and captured
 repository destinations admitted by that backend. External and unresolved answers
-require live resolution on the new capture. An editor-shared provider has no
-verified project context across captures. The host rechecks the live context before
-publishing new evidence, and saved page replay still requires the exact capture.
+require live resolution on the new capture. Clangd uses live lookups on new captures
+because its external headers can change without a change to the captured project or
+compilation flags. An editor-shared provider has no verified project context across
+captures. When a page uses answers from an older capture, C# and imported Java
+compare their mirror source bytes once at publication. The check uses the origin
+of the answer even when a separate lookup has already synchronized the mirror to
+the current capture. Saved page replay still requires the exact capture.
 The bounded memory cache uses document versions and byte positions and retains
 the observation of each answer. The most recent checkpoint can also supply
 candidates for live validation. Its previous-capture answers require the original

@@ -555,7 +555,7 @@ async fn matrix_bytes(
             return Ok(None);
         };
         let (detail, lookup_counts) = if let Some(resolver) = &mut resolver {
-            resolver.require_fresh()?;
+            resolver.require_fresh(false)?;
             let failures: BTreeMap<_, _> = std::mem::take(&mut resolver.lookups)
                 .into_iter()
                 .filter_map(|(language, lookup)| lookup.failure.map(|failure| (language, failure)))
@@ -663,7 +663,7 @@ async fn matrix_bytes(
                 {
                     return Err(semantic_conflict());
                 }
-                resolver.require_fresh()?;
+                resolver.require_fresh(true)?;
             }
             Ok(())
         };
@@ -755,6 +755,7 @@ struct CachedContext {
     document: String,
     context: Option<String>,
     reused: bool,
+    reused_previous_capture: bool,
     after_lookup: bool,
 }
 
@@ -824,10 +825,10 @@ impl MatrixResolver {
             })
     }
 
-    fn require_fresh(&self) -> Result<(), ApiError> {
+    fn require_fresh(&self, verify_reused_sources: bool) -> Result<(), ApiError> {
         if self.context_changed
             || (!self.replay && !self.manifests_match())
-            || !self.cached_contexts_match()
+            || !self.cached_contexts_match(verify_reused_sources)
         {
             return Err(semantic_conflict());
         }
@@ -841,7 +842,7 @@ impl MatrixResolver {
         })
     }
 
-    fn cached_contexts_match(&self) -> bool {
+    fn cached_contexts_match(&self, verify_reused_sources: bool) -> bool {
         self.cached_contexts
             .values()
             .filter(|entry| entry.reused)
@@ -849,7 +850,16 @@ impl MatrixResolver {
                 self.snapshot
                     .file_by_path(&entry.document)
                     .and_then(|doc| self.provider.repository_provider(doc))
-                    .and_then(|provider| provider.repository_context(&self.snapshot))
+                    .and_then(|provider| {
+                        if verify_reused_sources {
+                            provider.verify_repository_reuse(
+                                &self.snapshot,
+                                entry.reused_previous_capture,
+                            )
+                        } else {
+                            provider.repository_context(&self.snapshot)
+                        }
+                    })
                     == entry.context
             })
     }
@@ -1057,7 +1067,8 @@ impl SemanticResolver for MatrixResolver {
         });
         let candidates = [retained, saved].map(|candidate| {
             let (capture, answer) = candidate?;
-            (capture == self.snapshot.id()
+            let previous_capture = capture != self.snapshot.id();
+            (!previous_capture
                 || (provider.reuses_repository_context_across_captures()
                     && Self::repository_destinations_are_in_project(
                         &self.snapshot,
@@ -1065,7 +1076,7 @@ impl SemanticResolver for MatrixResolver {
                         provider,
                         answer,
                     )))
-            .then_some(answer)
+            .then_some((previous_capture, answer))
         });
         if candidates.iter().any(Option::is_some) {
             let cached = self
@@ -1075,15 +1086,17 @@ impl SemanticResolver for MatrixResolver {
                     document: document.path().into(),
                     context: provider.repository_context(&self.snapshot),
                     reused: false,
+                    reused_previous_capture: false,
                     after_lookup: false,
                 });
             let answer = candidates
                 .into_iter()
                 .flatten()
-                .find(|answer| cached.context.as_deref() == Some(&answer.definitions.context))
-                .cloned();
-            if let Some(answer) = answer {
+                .find(|(_, answer)| cached.context.as_deref() == Some(&answer.definitions.context))
+                .map(|(previous_capture, answer)| (previous_capture, answer.clone()));
+            if let Some((previous_capture, answer)) = answer {
                 cached.reused = true;
+                cached.reused_previous_capture |= previous_capture;
                 self.requests += 1;
                 self.reused += 1;
                 return self.record_lookup(backend, document, byte, &answer);
@@ -1158,6 +1171,7 @@ impl SemanticResolver for MatrixResolver {
                     document: document.path().into(),
                     context: None,
                     reused: false,
+                    reused_previous_capture: false,
                     after_lookup: false,
                 });
             if !cached.reused && !cached.after_lookup {

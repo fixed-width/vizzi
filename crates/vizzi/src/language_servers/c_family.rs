@@ -18,6 +18,10 @@ impl Profile for Clangd {
         &["c", "cpp"]
     }
 
+    fn reuses_repository_context_across_captures(&self) -> bool {
+        false
+    }
+
     fn inputs<'a>(
         &'a self,
         root: &'a Path,

@@ -337,6 +337,15 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Rechecks the live context before publishing reused results, including older captures.
+    fn verify_repository_reuse(
+        &self,
+        snapshot: &Snapshot,
+        _previous_capture: bool,
+    ) -> Option<String> {
+        self.repository_context(snapshot)
+    }
+
     /// Configured provider identity used to find a previously completed matrix scan.
     fn matrix_configuration(&self) -> String {
         std::any::type_name::<Self>().to_owned()
