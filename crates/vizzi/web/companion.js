@@ -95,7 +95,7 @@ function renderDetail(){const evidence=view.board.evidence.find(e=>e.id===select
 }
 function installSavedSource(details,excerpt){
  let current;
- const layout=new SourceLayout(excerpt,{rows:()=>current?.rows??[],update:draw});
+ const layout=new SourceLayout(excerpt,{rows:()=>current?.rows??[],update:draw,collapseWrapSpace:true});
  function draw(){
   if(!current?.lines?.length||!excerpt.clientWidth||layout.defer())return;
   const first=!current.rows;

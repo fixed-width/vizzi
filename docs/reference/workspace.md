@@ -19,13 +19,15 @@ at `/investigate?trial=structure`.
 **Theme** is available in every view. **Code layout** is shared by Browse, Explore,
 both Compare source panes, Dependencies source previews and the Saved source section
 of the Saved locations inspector.
-**Smart reflow** wraps at syntax-aware break points where available. **Original lines**
-displays each captured line on a single row. Saved excerpts use plain text when a
-matching source capture is unavailable. **Module outlines** is available in Explore.
+**Smart reflow** wraps at syntax-aware break points where available and at spaces and tabs
+in plain text, including saved excerpts with a matching capture. **Original lines** displays
+each captured line on a single row. When a matching capture is unavailable, the inspector
+displays the exact saved excerpt. **Module outlines** is available in Explore.
 
-Both layouts preserve source line numbers where shown. Copying fully captured rows preserves
-their original whitespace and line endings. Long indivisible tokens and bounded
-source fragments can still require scrolling or paging.
+Both layouts preserve source line numbers where shown. Copying from a captured source window
+preserves the original whitespace and line endings of fully captured rows. Saved locations
+copies the excerpt as stored. Long indivisible tokens and bounded source fragments can
+still require scrolling or paging.
 
 ## Explore
 

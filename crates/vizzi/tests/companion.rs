@@ -12,10 +12,14 @@ fn setup() -> (tempfile::TempDir, tempfile::TempDir, Arc<Host>) {
     setup_with("fn entry() {}\nfn reader() {}\n")
 }
 fn setup_with(text: &str) -> (tempfile::TempDir, tempfile::TempDir, Arc<Host>) {
+    setup_file("src/a.rs", text)
+}
+fn setup_file(path: &str, text: &str) -> (tempfile::TempDir, tempfile::TempDir, Arc<Host>) {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join("src")).unwrap();
-    std::fs::write(root.path().join("src/a.rs"), text).unwrap();
+    let file = root.path().join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
     let engine = Engine::new(
         Directory::open(root.path()).unwrap(),
         Cache::new(cache.path().join("analysis")),
@@ -327,6 +331,39 @@ fn saved_source_projects_multiline_syntax_and_clips_to_the_stored_utf8_excerpt()
             "styles": [{"start": 0, "end": stored.len(), "kind": "comment"}],
             "reflow": {"leading": 0, "points": [{"offset": 6, "anchor": null, "priority": 4}]}
         }])
+    );
+}
+
+#[test]
+fn saved_source_projects_plain_text_wrap_hints_and_line_endings() {
+    let (_root, _cache, host) = setup_file("README", "café\t and words\r\n");
+    let app = Companion::new(host, None, Arc::new(Recording(Mutex::new(vec![])))).unwrap();
+    let target = app.lookup("README").unwrap();
+    let id = app
+        .pin(PinEvidence {
+            revision: 0,
+            snapshot: target.snapshot,
+            file: target.file,
+            version: target.version,
+            line: 1,
+            title: "Plain text".into(),
+            origin: None,
+        })
+        .unwrap();
+    let lines = serde_json::to_value(app.saved_source(id).unwrap()).unwrap();
+    assert_eq!(
+        lines,
+        serde_json::json!([
+            {
+                "text": "café\t and words",
+                "ending": "\n",
+                "reflow": {"leading": 0, "points": [
+                    {"offset": 7, "anchor": null, "priority": 8},
+                    {"offset": 11, "anchor": null, "priority": 8}
+                ]}
+            },
+            {"text": "", "ending": "\n"}
+        ])
     );
 }
 

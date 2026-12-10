@@ -346,7 +346,7 @@ impl Companion {
             freshness,
         }
     }
-    /// Projects styling and wrap hints from a matching full capture when available.
+    /// Projects available styles and wrap hints for an excerpt verified against captured source.
     pub fn saved_source(&self, id: u32) -> Result<Vec<SavedSourceLine>, CompanionError> {
         let source = lock(&self.board)
             .evidence(id)
@@ -367,7 +367,6 @@ impl Companion {
         if let Some(doc) = snapshot.as_ref().and_then(|s| s.file(source.file.as_str()))
             && doc.content() == &source.content
             && let Ok(window) = doc.window(&query, None)
-            && window.coloring == "ready"
             && let Some(lines) = saved_source_lines(&source.excerpt, window.lines)
         {
             return Ok(lines);

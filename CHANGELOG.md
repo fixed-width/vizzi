@@ -18,6 +18,7 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Apply **Smart reflow** to plain-text excerpts in Saved locations when the source capture matches.
 - Compare retries temporary inspection failures and reconnects to updates automatically.
   When a retry is needed, it repeats the failed inspection. History expiry offers to
   open the current comparison only when it differs from the displayed comparison.
