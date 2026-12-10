@@ -1,5 +1,4 @@
 import {SourcePane} from './source-pane.js';
-import {renderReflowText} from './reflow-text.js';
 import {originLabel} from './source-origin.js';
 import {functionIndent} from './source-margin.js';
 
@@ -240,7 +239,7 @@ export function installReferenceStacks(root, {read, post, transport, open, compa
      const previewTitle = element('strong');
      const previewCode = element('div');
      previewCode.className = 'code-pane';
-     const previewPane = new SourcePane(previewCode, renderReflowText);
+     const previewPane = new SourcePane(previewCode);
      previewPane.setReflow(smartReflow);
      previewBox.append(previewTitle, previewCode);
      const resize = button('', () => {});

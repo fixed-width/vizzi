@@ -17,7 +17,7 @@ import {DefinitionWarmup} from '/definition-warmup.js';
 import {installCSharpProjectLoading} from '/csharp-project-loading.js';
 import {SourcePane} from '/source-pane.js';
 import {functionIndent} from '/source-margin.js';
-import {renderCallText,createCallMenu,retargetCalls,requestSourceActions} from '/call-actions.js';
+import {decorateSourceActions,createCallMenu,retargetCalls,requestSourceActions} from '/call-actions.js';
 import {installAppearance,installCodeLayout} from '/appearance.js';
 import {createMessage} from '/messages.js';
 import {followChanges} from '/updates.js';
@@ -769,7 +769,14 @@ function mount(id,prepared){
  historyRow.append(historyPrevious,editPrevious,historyLabel,historyNext,editNext,compareButton,chooseRevision);const section=node('div');section.className='source-section';const sectionLabel=node('span','Loading captured source…');const prev=button('Previous section',null,()=>jumpSource(id,true)),next=button('Next section',null,()=>jumpSource(id,false));prev.hidden=true;next.hidden=true;section.append(sectionLabel,prev,next);
  const code=node('div');code.className='code-pane';code.tabIndex=0;code.setAttribute('aria-label',`${v.symbol.name} captured code`);code.append(node('p','Loading source…'));const footer=node('div');footer.className='fragment-footer';const callsButton=button('Calls','Calls',()=>toggleCalls(id)),state=node('span','Captured source');state.setAttribute('role','status');const keep=button('Save','Save location',()=>void keepLocation(id)),editor=button('Editor',`Open in ${editorName}`,()=>void openEditor(id));editor.disabled=true;footer.append(callsButton,state,pin,keep,editor);
  const popup=node('div');popup.className='calls-popover';popup.hidden=true;body.append(historyRow,section,code,popup,footer);const resize=button('','Resize bubble',()=>{});resize.title='Drag or use arrow keys to resize';resize.className='resize-handle';body.append(resize);bindDrag(resize,id,true);bindLayoutKeys(resize,id,true);element.append(body);el('fragment-layer').append(element);
- const record={id,compareButton,editPrevious,editNext,historyRow,historyPrevious,historyNext,historyLabel,chooseRevision,referenceActions,moduleTag,pin,fitHeight,fitWidth,loading:true,liveReturn:(v.captured??v.comparison??v.history)?.returning?'waiting':null,element,body,code,collapse,sectionLabel,prev,next,callsButton,popup,state,keep,editor,sites:[],nextCalls:0,matching:0,callsReady:false,controller:new AbortController()};setSections(record,[]);record.sourcePane=new SourcePane(code,(text,line,plan,margin)=>{renderCallText(text,line,record.actionsByLine.get(line.number)??[],(action,button,direct,keyboard)=>inlineAction(id,action,button,direct,keyboard),plan,margin);inlineAvailability(text,id);});record.sourcePane.setReflow(smartReflow);mounted.set(id,record);
+ const record={id,compareButton,editPrevious,editNext,historyRow,historyPrevious,historyNext,historyLabel,chooseRevision,referenceActions,moduleTag,pin,fitHeight,fitWidth,loading:true,liveReturn:(v.captured??v.comparison??v.history)?.returning?'waiting':null,element,body,code,collapse,sectionLabel,prev,next,callsButton,popup,state,keep,editor,sites:[],nextCalls:0,matching:0,callsReady:false,controller:new AbortController()};setSections(record,[]);
+ record.sourcePane=new SourcePane(code,(text,line)=>{
+  decorateSourceActions(text,line,record.actionsByLine.get(line.number),
+   (action,button,direct,keyboard)=>inlineAction(id,action,button,direct,keyboard),
+   'Call actions · Ctrl/⌘-click opens the definition');
+  inlineAvailability(text,id);
+ });
+ record.sourcePane.setReflow(smartReflow);mounted.set(id,record);
  element.addEventListener('pointerdown',()=>{model.selected=id;geometry();});code.addEventListener('scroll',()=>{
   callMenu.hide();if(mounted.get(id)!==record||!code.clientHeight)return;
   const before=code.scrollTop<record.scrollTop,moved=code.scrollTop!==record.scrollTop;

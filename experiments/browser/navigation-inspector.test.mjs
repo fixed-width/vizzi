@@ -22,7 +22,13 @@ async function fixture(initial="a",{reflow=false}={}) {
   await page.evaluate(async ({initial,reflow})=>{
     const {createInspector}=await import("/inspector.js");
     const definitions={a:{lines:500,declarations:50},b:{lines:20,declarations:2},c:{lines:500,declarations:50},long:{lines:1,declarations:0},otherlong:{lines:2,declarations:0},many:{lines:5000,declarations:500},wide:{lines:500,declarations:0}};
+    definitions.wrapped={lines:80,declarations:0};
     const encoder=new TextEncoder(),decoder=new TextDecoder("utf-8",{fatal:true});
+    const wrappedText="first_argument, ".repeat(12)+"last_argument";
+    const wrapHints={
+      leading:0,
+      points:Array.from(wrappedText.matchAll(/, /g),match=>({offset:match.index+match[0].length,priority:0})),
+    };
     const original=encoder.encode("HEAD"+"x".repeat(99992)+"TAIL"),different=encoder.encode("z".repeat(99996)+"NEWT");
     window.longSource=text=>{definitions.long.lines=2;window.longBytes=encoder.encode(text);};
     window.longWithContext=()=>{definitions.long.lines=2;};
@@ -40,12 +46,15 @@ async function fixture(initial="a",{reflow=false}={}) {
       const count=Math.min(def.lines-start+1,Number(q.get("line_count") ?? 96)),allowance=Math.floor(32768/Math.max(1,count));
       for(let number=start;number<=Math.min(def.lines,start+Number(q.get("line_count") ?? 96)-1);number++) {
         const long=["long","otherlong"].includes(file) && number===1;
-        const bytes=long?(file==="otherlong" || q.get("version")==="different-bytes"?different:window.longBytes ?? original):encoder.encode(`line ${file} ${number}`+(file==="wide"?"w".repeat(1000):""));
+        const wraps=file==="wrapped" && (number===5 || number===14);
+        const line=wraps?wrappedText:`line ${file} ${number}`+(file==="wide"?"w".repeat(1000):"");
+        const bytes=long?(file==="otherlong" || q.get("version")==="different-bytes"?different:window.longBytes ?? original):encoder.encode(line);
         const line_bytes=bytes.length,floor=offset=>{while(offset>0 && (bytes[offset]&192)===128)offset--;return offset;};
         const column=floor(Number(q.get("column_line"))===number?Math.min(line_bytes,Number(q.get("column") ?? 0)):0);
         const end_column=floor(Math.min(line_bytes,column+allowance));
         const text=decoder.decode(bytes.slice(column,end_column));
-        lines.push({number,column,end_column,line_bytes,text,left:column>0,right:end_column<line_bytes});
+        const reflow=wraps && q.get("reflow")==="true"?wrapHints:undefined;
+        lines.push({number,column,end_column,line_bytes,text,left:column>0,right:end_column<line_bytes,reflow});
       }
       let outline_start=Math.min(Number(q.get("outline_start") ?? 0),Math.max(0,def.declarations-1));
       if(window.adjustAnchor && q.has("previous_snapshot"))outline_start=Math.max(0,outline_start-1);
@@ -67,6 +76,51 @@ async function selectFirstSourceLine(page) {
     getSelection().addRange(range);
   });
 }
+
+test("wrapped reading positions preserve continuation bytes and physical lines on return",async()=>{
+  const page=await fixture("wrapped",{reflow:true});
+  try {
+    const source=page.locator("#source");
+    const segment=(line,index)=>source.locator(`[data-line="${line}"] .reflow-segment`).nth(index);
+    const visit=async(target,inset)=>{
+      const top=await target.evaluate((node,inset)=>{
+        const source=node.closest("#source");
+        const position=source.scrollTop+node.getBoundingClientRect().top-source.getBoundingClientRect().top+inset;
+        source.scrollTop=position;
+        return position;
+      },inset);
+      await paint(page);
+      return top;
+    };
+    await visit(source.locator('[data-line="4"]'),3);
+    const before=await page.evaluate(()=>window.widget.position());
+    assert.equal(before.sourceTop,3*22+3);
+    assert.equal(before.sourceByte,undefined);
+
+    await visit(segment(5,0),0);
+    const first=await page.evaluate(()=>window.widget.position());
+    assert.equal(first.sourceTop,4*22);
+    assert.equal(first.sourceByte,0);
+
+    const continuation=segment(14,1);
+    const byte=Number(await continuation.getAttribute("data-start"));
+    assert.ok(byte>0);
+    const top=await visit(continuation,5);
+    const saved=await page.evaluate(()=>window.widget.position());
+    assert.equal(saved.sourceTop,13*22+5);
+    assert.equal(saved.sourceByte,byte);
+
+    await visit(source.locator('[data-line="15"]'),3);
+    const after=await page.evaluate(()=>window.widget.position());
+    assert.equal(after.sourceTop,14*22+3);
+    assert.equal(after.sourceByte,undefined);
+
+    await page.evaluate(()=>window.show(window.meta("b")));
+    await page.evaluate(saved=>window.show(window.meta("wrapped"),saved),saved);
+    assert.equal(await source.evaluate(node=>node.scrollTop),top);
+    assert.deepEqual(await page.evaluate(()=>window.widget.position()),saved);
+  } finally {await page.close();}
+});
 
 test("a removed file clears its selected source immediately",async()=>{
   const page=await fixture("a",{reflow:true});

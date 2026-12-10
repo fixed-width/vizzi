@@ -1,13 +1,8 @@
-import {renderReflowText} from './reflow-text.js';
 import {callRanges} from './call-ranges.js';
 
 // Keep source characters and syntax spans intact; controls wrap only native identifier ranges.
-export function renderCallText(node,line,actions,activate,plan=null,margin={bytes:0,columns:0}) {
-    renderReflowText(node,line,plan,margin);
-    if(actions.length)decorateSourceActions(node,line,actions,activate,'Call actions · Ctrl/⌘-click opens the definition');
-}
-
 export function decorateSourceActions(node,line,actions,activate,title) {
+    if(!actions?.length)return;
     const ranges=callRanges(line,actions);if(!ranges.length)return;
     let byte=0,index=line.left?1:0;
     const document=node.ownerDocument,offsets=new Map([[0,index]]);

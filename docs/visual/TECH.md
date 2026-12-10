@@ -50,16 +50,14 @@ source mutation or cache-identity change is required. Bound hints per line and w
 unavailable/limited styling and left-clipped lines have no hints.
 
 A language-neutral browser planner chooses display segments for actual font/pane width.
-The shared source layout module reuses plans for mounted rows and defers layout while
-source text is selected. Fragment panes, the Source browser and Saved locations own their
-row geometry, rendering and reading positions. The Call workspace controller owns
-captured-source requests and call-navigation intent. Styled segments retain their captured
-byte coordinates. Decorative indentation and continuation marks are
-excluded from copied text. Reflow only changed layouts, defer resize work while source is
-selected, and preserve the visible source line/segment on width changes. Camera transforms
-do not change the layout width. Keep the existing palette/fonts and avoid extra toolbar
-controls or formatting animation. The Code Bubbles papers are the interaction reference;
-there is no separate mock.
+The shared source layout module coalesces resize work, defers layout during selection,
+reuses wrap plans, and renders and copies mounted rows. Browse, Compare, Explore,
+Dependencies and Saved locations supply the rows and retain their own geometry, reading
+positions, source requests and decorations. Styled segments retain their captured byte
+coordinates. Copying preserves captured characters and line endings, excluding decorative
+indentation and continuation marks. The file inspector and fragment panes preserve the
+visible source line and segment on width changes. Camera transforms leave the layout width
+fixed. The Code Bubbles papers are the interaction reference.
 
 The source pane also accepts a fixed function margin in display columns (four-column tab
 stops). Its controller derives it from the captured declaration line, caching it for later
