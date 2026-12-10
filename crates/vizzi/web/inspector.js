@@ -4,7 +4,7 @@ import { decorateSourceActions } from "/call-actions.js";
 import {copySourceSelection,renderReflowText,renderStyledText} from "/reflow-text.js";
 import {SourceLayout} from "/source-layout.js";
 
-const SOURCE_ROW = 22, OUTLINE_ROW = 48, SOURCE_GUTTER = 60, SOURCE_PADDING = 22;
+const SOURCE_ROW = 22, OUTLINE_ROW = 48, SOURCE_PADDING = 22;
 function coversRows(rows,first,last) {
   for(let number=first;number<=last;number++)if(!rows.has(number))return false;
   return true;
@@ -20,6 +20,7 @@ export function createInspector({ source, space, outline, transport, select, onE
   const sourceNodes = new Map(), outlineNodes = new Map();
   const layout=reflow?new SourceLayout(source,schedule):null;
   let smartReflow=reflow, wrappedRows=[];
+  let lastSourceScrollTop=source.scrollTop;
   if(reflow){
     source.classList.add("source-reflow");
     document.addEventListener("copy",event=>copySourceSelection(source,[...sourceNodes.values()].sort((a,b)=>a.line.number-b.line.number),event));
@@ -116,13 +117,15 @@ export function createInspector({ source, space, outline, transport, select, onE
       const lastVisible=Math.min(view.source.summary.lines,Math.floor(sourceReading(bottom).sourceTop/SOURCE_ROW)+1);
       return coversRows(sourceNodes,firstVisible,lastVisible)||!coversRows(sourceRows,firstVisible,lastVisible);
     }))return;
+    const atEnd=!reading && source.scrollTop>0 && source.scrollHeight-source.clientHeight-source.scrollTop<=1;
     reading??=sourceReading();
     const first=Math.max(1,Math.floor(source.scrollTop/SOURCE_ROW)-16+1),last=Math.min(view.source.summary.lines+1,Math.ceil((source.scrollTop+source.clientHeight)/SOURCE_ROW)+17,first+96);
     const numbers=[...sourceRows.keys()].filter(number=>reflow||number>=first&&number<last).sort((a,b)=>a-b);
     const wanted=new Set(numbers);
     for(const [number,node] of sourceNodes)if(!wanted.has(number)){node.row.remove();sourceNodes.delete(number);}
-    const width=source.clientWidth-SOURCE_GUTTER-SOURCE_PADDING;
-    const planFor=layout?.planRows(width,smartReflow,{
+    const style=getComputedStyle(source);
+    const width=source.clientWidth-parseFloat(style.getPropertyValue("--source-gutter"))-SOURCE_PADDING;
+    const planFor=layout?.planRows(width,smartReflow,{style,
       endInsetFor:node=>node.controls.offsetWidth+parseFloat(getComputedStyle(node.controls).marginRight),
     });
     wrappedRows=[];
@@ -156,7 +159,7 @@ export function createInspector({ source, space, outline, transport, select, onE
       }
       const actions=actionsByLine.get(number);
       if(changedLine||node.actions!==actions||node.plan!==plan){
-        if(reflow)renderReflowText(node.text,line,plan);
+        if(reflow)renderReflowText(node.text,line,plan,{collapseWrapSpace:true});
         else if(changedLine||node.actions?.length)renderStyledText(node.text,line);
         if(activateAction&&actions?.length){
           const captured=view;
@@ -170,7 +173,9 @@ export function createInspector({ source, space, outline, transport, select, onE
     }
     if(reflow){
       space.style.height=`${view.source.summary.lines*SOURCE_ROW+added}px`;
-      restoreSource(reading);
+      if(atEnd)source.scrollTop=source.scrollHeight;
+      else restoreSource(reading);
+      lastSourceScrollTop=source.scrollTop;
     }
   }
   function renderOutline() {
@@ -234,8 +239,18 @@ export function createInspector({ source, space, outline, transport, select, onE
     event.preventDefault();queuedActivation=false;cursor=Math.max(0,Math.min(total-1,destination));revealOutline(cursor);reader.activate(view);renderOutline();focusCursor();
     if(!covered(ranges()))void reader.request(ranges(),{focus:true});
   });
-  let sourceTop=source.scrollTop;
-  source.addEventListener("scroll",()=>{if(source.scrollTop!==sourceTop){sourceTop=source.scrollTop;scheduleScroll();}},{passive:true});outline.addEventListener("scroll",scheduleScroll,{passive:true});
+  source.addEventListener("scroll",()=>{
+    if(source.scrollTop===lastSourceScrollTop)return;
+    lastSourceScrollTop=source.scrollTop;
+    scheduleScroll();
+  },{passive:true});
+  source.addEventListener("keydown",event=>{
+    if(!smartReflow || event.key!=="End" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || source.scrollHeight<=source.clientHeight)return;
+    // The native smooth scroll can target the old height while the final window is loading.
+    event.preventDefault();
+    source.scrollTop=source.scrollHeight;
+  });
+  outline.addEventListener("scroll",scheduleScroll,{passive:true});
   const resize=new ResizeObserver(schedule);resize.observe(source);resize.observe(outline);
   return {
     setReflow(enabled) {smartReflow=enabled;renderSource();},

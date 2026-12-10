@@ -17,9 +17,8 @@ The bare `/investigate` route also opens Saved locations.
 Mode-specific actions occupy a second row. Workspace task/group and bubble controls,
 source/review history, and location actions retain their current behaviour. Status text
 belongs beside the controls for the view it describes. Settings always starts with
-**Theme**. **Code layout** follows it in Browse, Explore, Dependencies and Saved
-locations. These views share one preference. **Module outlines** follows **Code layout**
-in Explore.
+**Theme**. **Code layout** follows it in every view and shares one preference.
+**Module outlines** follows **Code layout** in Explore.
 Navigation and location actions do not appear in Settings. Menu exclusivity, outside
 dismissal and Escape/focus return work consistently across views.
 

@@ -3,7 +3,7 @@ import {createReviewPreparation} from '/review-delivery.js';
 import {installAppHeader} from '/app-header.js';
 import {reviewLabel} from "/view-status.js";
 import {createMessage,textRow} from "/messages.js";
-import {installAppearance} from "/appearance.js";
+import {installAppearance,installCodeLayout} from "/appearance.js";
 import {pageCount} from "/presentation.js";
 import {installSplitter} from "/splitter.js";
 import {createReviewController} from "/review-controller.js";
@@ -149,7 +149,7 @@ function notice(message,action) {
   return ()=>{if(revision===noticeRevision)notice(null);};
 }
 for(const side of sides) {
-  inspectors[side]=createInspector({source:element(`${side}-source`),space:element(`${side}-space`),outline:element(`${side}-outline`),transport,makeReader:createReviewWindowReader,
+  inspectors[side]=createInspector({source:element(`${side}-source`),space:element(`${side}-space`),outline:element(`${side}-outline`),transport,makeReader:createReviewWindowReader,reflow:true,
     select:entity=>controller.navigate({side,entity:{id:entity.id,index:entity.index,start_line:entity.start_line}}),
     onError:(error,retry,review)=>{
       if(deliveryStatus?.active?.token!==review.token)return;
@@ -163,6 +163,11 @@ for(const side of sides) {
   });
   for(const id of [`select-${side}`,`show-${side}`])element(id).addEventListener("click",()=>controller.selectSide(side));
 }
+const codeLayoutWarning=createMessage(element("code-layout-warning"),{label:"Dismiss code layout warning"});
+installCodeLayout(element("code-layout"),enabled=>{
+  codeLayoutWarning.show(null);
+  for(const side of sides)inspectors[side].setReflow(enabled);
+},message=>codeLayoutWarning.show(message));
 function renderSide(side) {
   reviewPair.dataset.side=side;
   for(const version of sides)for(const id of [`select-${version}`,`show-${version}`]) {

@@ -10,7 +10,7 @@ const output=process.argv.includes("--output")?process.argv[process.argv.indexOf
 if(output)await mkdir(output);
 const baseline=Array.from({length:120},(_,i)=>`fn keep_${String(i).padStart(3,"0")}() {}\n// ${"wide context ".repeat(55)}\n\n`).join("");
 let working="// initial working source\n"+baseline;
-const note="begin "+"x".repeat(100000)+" TAIL-END\nsecond line\n";
+const note=`${"wide context ".repeat(24)}\nreading anchor\n${"x".repeat(100000)} TAIL-END\n${"context below\n".repeat(60)}`;
 const input=await workspace({files:{"a.rs":"fn baseline() {}\n","z.rs":baseline,"note.txt":note}});
 const git=(...args)=>{const r=spawnSync("git",["-C",input.root,"-c","core.hooksPath=/dev/null","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",...args],{encoding:"utf8",env:{...process.env,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
 const report={schema:1,completed:false,steps:[],pageErrors:[],windows:0,windowRequests:[],windowResponses:[]};
@@ -28,7 +28,13 @@ try {
   const checkpoint=async name=>{await ready();const current=await state();report.steps.push({name,...current});if(output)await page.screenshot({path:join(output,`${name}.png`),fullPage:true});return current;};
   const choose=async path=>{await page.locator("#review-file-list button").filter({hasText:path}).click();await page.waitForFunction(path=>document.querySelector("#review-file-title").textContent===path && document.querySelector("#review-navigation").getAttribute("aria-busy")==="false",path);await paint(page);};
   const refresh=async()=>{const token=(await state()).token;await page.getByRole("button",{name:"Refresh working",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,token);await ready();};
-  await page.goto(host.url+"/compare");await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await ready();
+  const setCodeLayout=async value=>{
+    await page.locator("#workspace-settings > summary").click();
+    await page.getByLabel("Code layout",{exact:true}).selectOption(value);
+    await page.keyboard.press("Escape");
+  };
+  await page.goto(host.url+"/compare");await setCodeLayout("original");
+  await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await ready();
   await choose("z.rs");await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("z.rs");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1);await ready();
   await page.locator("#toggle-base-outline").click();
   await page.locator("#toggle-working-outline").click();
@@ -49,18 +55,33 @@ try {
   await rm(join(input.root,"z.rs"));await refresh();const removed=await checkpoint("removed-side");assert.equal(removed.file,"z.rs");assert.equal(removed.panes.base.selected,"true");assert.equal(removed.panes.working.version,"");assert.match(await page.locator("#working-evidence").textContent(),/Absent/);
   await page.getByRole("button",{name:"Edit comparison",exact:true}).click();
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,removed.token);await ready();const created=await checkpoint("new-capture");assert.equal(created.file,"a.rs");assert.equal(created.filter,"");assert.equal(created.unchanged,false);
+  await setCodeLayout("smart");
   await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("note.txt");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1 && document.querySelector("#review-file-list").textContent.includes("note.txt"));await choose("note.txt");
+  const anchor=page.locator('#working-source [data-line="2"]');
+  await anchor.evaluate(row=>{row.closest(".review-source").scrollTop=row.offsetTop;});
+  await paint(page);
   const fragmentPath=url=>url.pathname.endsWith("/window") && url.searchParams.get("side")==="working" && url.searchParams.get("line_count")==="1" && Number(url.searchParams.get("column"))>0;
   const refuseFragment=route=>route.fulfill({status:503,json:{message:"Source fragment unavailable"}});
   await page.route(fragmentPath,refuseFragment);
-  await page.locator("#working-source").getByRole("button",{name:"Last text on line 1",exact:true}).click();
+  await page.locator("#working-source").getByRole("button",{name:"Last text on line 3",exact:true}).click();
   const retry=page.getByRole("button",{name:"Retry inspection",exact:true});
   await retry.waitFor();
-  await page.setViewportSize({width:1440,height:950});await paint(page);
-  assert.equal(await retry.isVisible(),true);
+  const readingTop=await anchor.evaluate(row=>row.offsetTop);
+  await page.setViewportSize({width:1040,height:950});await paint(page);
+  assert.ok(await anchor.evaluate((row,previous)=>row.offsetTop>previous && row.offsetTop===row.closest(".review-source").scrollTop,readingTop));
+  assert.equal(await retry.isVisible(),true,"reflow keeps the fragment retry at the same source location");
   await page.unroute(fragmentPath,refuseFragment);
+  let releaseFragment;
+  const fragmentGate=new Promise(resolve=>{releaseFragment=resolve;});
+  const holdFragment=async route=>{await fragmentGate;await route.continue();};
+  await page.route(fragmentPath,holdFragment);
+  const pendingFragment=page.waitForRequest(request=>fragmentPath(new URL(request.url())));
   await retry.click();
+  await pendingFragment;
+  try {await page.setViewportSize({width:1440,height:950});await paint(page);}
+  finally {releaseFragment();}
   await page.waitForFunction(()=>document.querySelector("#working-source").textContent.includes("TAIL-END"));await paint(page);const fragment=await checkpoint("expanded-fragment");
+  await page.unroute(fragmentPath,holdFragment);
   assert.ok(fragment.panes.working.sourceLeft>0);await refresh();const retained=await checkpoint("retained-fragment");assert.equal(retained.file,"note.txt");assert.equal(retained.panes.working.sourceLeft,fragment.panes.working.sourceLeft);assert.equal((await page.locator("#working-source").textContent()).includes("TAIL-END"),true);
   await page.getByLabel("Filter paths",{exact:true}).fill("gone.txt");await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("gone.txt"));await choose("gone.txt");await rm(join(input.root,"gone.txt"));await refresh();await page.waitForFunction(()=>document.querySelector("#review-file-title").textContent==="No file selected");await checkpoint("missing-file");assert.match(await page.locator("#review-notice").textContent(),/absent/);
   const live=await (await page.request.get(host.url+"/api/status")).json();assert.equal(live.readiness,"not_started");assert.equal(live.snapshot,null);

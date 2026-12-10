@@ -8,6 +8,7 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Wrap long lines in both Compare source panes using the shared **Code layout** setting.
 - Smart reflow covers Java, C#, JavaScript and TypeScript (including JSX and TSX),
   Markdown, TOML, and JSON. Plain text wraps at spaces and tabs.
 - Clear every bubble, result stack, group and call link from the current Explore task
