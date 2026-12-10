@@ -1203,5 +1203,7 @@ refresh.addEventListener('click', () => {
   }
   const scope = retry?.error === 400 ? shown?.scope === retry.scope ? '.' : shown?.scope ?? '.' :
     retry?.scope ?? shown?.scope ?? '.';
-  void load(latest.snapshot, scope, scope === shown?.scope ? shown.data.offset : retry?.offset ?? 0, { refresh: true });
+  const offset = scope === shown?.scope ? shown.data.offset : retry?.offset ?? 0;
+  const forceScan = !shown || shown.data.snapshot === latest.snapshot;
+  void load(latest.snapshot, scope, offset, { refresh: forceScan });
 });

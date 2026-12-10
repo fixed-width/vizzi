@@ -210,14 +210,22 @@ try {
   await go('app');
   await page.getByText('app · 1–2 of 2 items', { exact: true }).waitFor();
   assert.ok(await page.getByRole('button', { name: 'Resolve with language servers', exact: true }).isDisabled());
+  const { snapshot: latestSnapshot } = await fetch(host.url + '/api/status').then(response => response.json());
+  assert.notEqual(latestSnapshot, currentSnapshot);
+  const completed = await readStream(endpoint(latestSnapshot, 'app') + '&stream=true');
+  assert.ok(completed.lookup_counts.checked > 0);
+  assert.deepEqual(completed.semantic_errors, {});
+  const beforeRefresh = pageRequests.length;
   const replacement = matrixResponse();
   await refresh.click();
   const updated = await replacement;
   assert.equal(updated.status(), 200);
-  const updatedSnapshot = (await updated.json()).snapshot;
-  assert.notEqual(updatedSnapshot, currentSnapshot);
-  await page.getByText(`Captured source ${updatedSnapshot.slice(0, 8)}`, { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Stop language-server analysis', exact: true }).waitFor({ state: 'hidden' });
+  const restored = await updated.json();
+  assert.equal(restored.snapshot, latestSnapshot);
+  assert.equal(restored.saved_scan, true);
+  assert.deepEqual(restored.cells, completed.cells);
+  await page.getByText(/^Saved scan · /).waitFor();
+  assert.equal(pageRequests.length, beforeRefresh + 1);
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();

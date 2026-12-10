@@ -13,7 +13,8 @@ spot cycles in those observations and find the source behind an unexpected conne
    pages and their reading positions are retained when the reader changes directories
    or pagination. Returning to a retained page restores the grid and its evidence.
    The same tab also restores recently visited pages after a view change. **Refresh
-   to latest** opens the new capture and starts analysis for the displayed page.
+   to latest** opens the new capture. It uses saved analysis for the displayed
+   page when available and starts analysis when needed.
 2. Workspace items appear on both axes. Rows reference columns. Each populated cell
    counts written references to its destination. Declared local Cargo path dependencies
    have their own evidence kind and link to the declaring manifest. The diagonal shows references

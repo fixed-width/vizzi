@@ -18,6 +18,7 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- **Refresh to latest** in the Dependency matrix reuses saved analysis for the new capture when available.
 - Compare explains how to shorten a file filter that exceeds its length limit.
 - Apply **Smart reflow** to plain-text excerpts in Saved locations when the source capture matches.
 - Compare retries temporary inspection failures and reconnects to updates automatically.
