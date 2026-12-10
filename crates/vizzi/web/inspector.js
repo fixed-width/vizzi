@@ -14,7 +14,7 @@ export function createInspector({ source, space, outline, transport, select, onE
   const outlineSpace = outline.ownerDocument.createElement("div"); outline.replaceChildren(outlineSpace);
   outline.setAttribute("role","list"); outline.setAttribute("aria-label","Declarations");
   outline.style.maxHeight = `${180 * OUTLINE_ROW}px`; source.style.maxHeight = `${64 * SOURCE_ROW}px`;
-  let view, outlineRows, sourceRows = new Map(), entries = new Map(), cursor = 0, scheduled = false, queuedActivation = false;
+  let view, outlineRows, sourceRows = new Map(), entries = new Map(), cursor = 0, scheduled = false, scrolled = false, queuedActivation = false;
   let columnLine, column = 0;
   let actionsByLine = new Map(), actionRequest;
   const sourceNodes = new Map(), outlineNodes = new Map();
@@ -205,8 +205,18 @@ export function createInspector({ source, space, outline, transport, select, onE
   }
   function schedule() {
     if(scheduled)return;scheduled=true;
-    requestAnimationFrame(()=>{scheduled=false;if(!view?.source)return;renderSource();renderOutline();const query=ranges();reader.activate(view);if(!covered(query))void reader.request(query,{focus:false});});
+    requestAnimationFrame(()=>{
+      scheduled=false;
+      const layoutOnly=!scrolled;
+      scrolled=false;
+      if(!view?.source)return;
+      renderSource();renderOutline();
+      if(reader.activate(view,{layoutOnly})===false)return;
+      const query=ranges();
+      if(!covered(query))void reader.request(query,{focus:false});
+    });
   }
+  function scheduleScroll() {scrolled=true;schedule();}
   async function fragment(number,action) {
     const row=sourceRows.get(number);if(!row)return;
     // Leave room for UTF-8 boundary rounding so the final fragment includes the end.
@@ -225,7 +235,7 @@ export function createInspector({ source, space, outline, transport, select, onE
     if(!covered(ranges()))void reader.request(ranges(),{focus:true});
   });
   let sourceTop=source.scrollTop;
-  source.addEventListener("scroll",()=>{if(source.scrollTop!==sourceTop){sourceTop=source.scrollTop;schedule();}},{passive:true});outline.addEventListener("scroll",schedule,{passive:true});
+  source.addEventListener("scroll",()=>{if(source.scrollTop!==sourceTop){sourceTop=source.scrollTop;scheduleScroll();}},{passive:true});outline.addEventListener("scroll",scheduleScroll,{passive:true});
   const resize=new ResizeObserver(schedule);resize.observe(source);resize.observe(outline);
   return {
     setReflow(enabled) {smartReflow=enabled;renderSource();},

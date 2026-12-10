@@ -99,8 +99,9 @@ have explicit fallbacks. Old line/hunk coordinates are never transferred to new 
 
 Review history records comparison identity and side as well as the bounded reading
 metadata. Returns require that exact pair. A replaced, closed or host-expired comparison
-produces an explicit expiry state, preserving the last coherent view, with an explicit
-action to open the current comparison. This differs from the live-source return policy
+produces an explicit expiry state that preserves the last coherent view. When another
+active comparison is available to open, the notice offers an explicit action to open it.
+This differs from the live-source return policy
 in [investigation navigation](NAVIGATION.md); neither mode can silently switch to the
 other. Review visits retain metadata, not source owners or long-lived baseline leases.
 Keyboard selection, pane focus, accessible names and Back/Forward remain supported.

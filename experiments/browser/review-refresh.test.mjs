@@ -47,7 +47,17 @@ try {
   await rm(join(input.root,"z.rs"));await refresh();const removed=await checkpoint("removed-side");assert.equal(removed.file,"z.rs");assert.equal(removed.panes.base.selected,"true");assert.equal(removed.panes.working.version,"");assert.match(await page.locator("#working-evidence").textContent(),/Absent/);
   await page.getByRole("button",{name:"Compare with working tree",exact:true}).click();await page.waitForFunction(token=>document.querySelector("#review-workspace").dataset.token!==token,removed.token);await ready();const created=await checkpoint("new-capture");assert.equal(created.file,"a.rs");assert.equal(created.filter,"");assert.equal(created.unchanged,false);
   await page.getByLabel("Include unchanged context").check();await page.getByLabel("Filter paths",{exact:true}).fill("note.txt");await page.waitForFunction(()=>document.querySelectorAll("#review-file-list button").length===1 && document.querySelector("#review-file-list").textContent.includes("note.txt"));await choose("note.txt");
-  await page.locator("#working-source").getByRole("button",{name:"Last text on line 1",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#working-source").textContent.includes("TAIL-END"));await paint(page);const fragment=await checkpoint("expanded-fragment");
+  const fragmentPath=url=>url.pathname.endsWith("/window") && url.searchParams.get("side")==="working" && url.searchParams.get("line_count")==="1" && Number(url.searchParams.get("column"))>0;
+  const refuseFragment=route=>route.fulfill({status:503,json:{message:"Source fragment unavailable"}});
+  await page.route(fragmentPath,refuseFragment);
+  await page.locator("#working-source").getByRole("button",{name:"Last text on line 1",exact:true}).click();
+  const retry=page.getByRole("button",{name:"Retry inspection",exact:true});
+  await retry.waitFor();
+  await page.setViewportSize({width:1440,height:950});await paint(page);
+  assert.equal(await retry.isVisible(),true);
+  await page.unroute(fragmentPath,refuseFragment);
+  await retry.click();
+  await page.waitForFunction(()=>document.querySelector("#working-source").textContent.includes("TAIL-END"));await paint(page);const fragment=await checkpoint("expanded-fragment");
   assert.ok(fragment.panes.working.sourceLeft>0);await refresh();const retained=await checkpoint("retained-fragment");assert.equal(retained.file,"note.txt");assert.equal(retained.panes.working.sourceLeft,fragment.panes.working.sourceLeft);assert.equal((await page.locator("#working-source").textContent()).includes("TAIL-END"),true);
   await page.getByLabel("Filter paths",{exact:true}).fill("gone.txt");await page.waitForFunction(()=>document.querySelector("#review-file-list").textContent.includes("gone.txt"));await choose("gone.txt");await rm(join(input.root,"gone.txt"));await refresh();await page.waitForFunction(()=>document.querySelector("#review-file-title").textContent==="No file selected");await checkpoint("missing-file");assert.match(await page.locator("#review-notice").textContent(),/absent/);
   const live=await (await page.request.get(host.url+"/api/status")).json();assert.equal(live.readiness,"not_started");assert.equal(live.snapshot,null);

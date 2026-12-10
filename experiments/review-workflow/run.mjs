@@ -175,7 +175,8 @@ try {
   assert.equal(refreshed.path,nativeReturn.path);assert.equal(refreshed.filter,nativeReturn.filter);assert.equal(refreshed.side,nativeReturn.side);
   for(const side of ["base","working"])for(const key of ["version","sourceTop","sourceLeft","outlineTop","declaration"])assert.equal(refreshed.panes[side][key],nativeReturn.panes[side][key],`Unchanged ${side} ${key} survives refresh`);
   await page.getByRole("button",{name:"Back",exact:true}).click();await page.waitForFunction(()=>!document.querySelector("#review-notice").hidden && document.querySelector("#review-notice").textContent.includes("expired"));const expired=await checkpoint("expired-return","Keep the fresh view while explaining that the old comparison visit expired.");assert.equal(expired.token,refreshed.token);
-  await page.getByRole("button",{name:"Open current comparison",exact:true}).click();await checkpoint("recovery","Explicitly reopen the current comparison.");
+  assert.equal(await page.getByRole("button",{name:"Open current comparison",exact:true}).count(),0);
+  await page.getByRole("button",{name:"Dismiss review notice",exact:true}).click();await checkpoint("recovery","Dismiss the expiry notice and continue in the current comparison.");
   await page.getByRole("button",{name:"Close comparison",exact:true}).click();await page.waitForFunction(()=>document.querySelector("#review-workspace").dataset.token==="");const closed=await checkpoint("closed","Retire the pair without displaying old source under an empty selection.");for(const pane of Object.values(closed.panes))assert.equal(pane.renderedRows,0);
   await drain();assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.responseErrors,[]);assert.equal(report.reviewStreamObserved,true);report.completed=true;report.phase="complete";
 } catch(error) {report.failure={message:error.message,stack:error.stack};process.exitCode=1;}

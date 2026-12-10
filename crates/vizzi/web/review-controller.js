@@ -51,7 +51,7 @@ function notification(change) {
   return BigInt(change.revision);
 }
 
-export function createReviewController({transport,onView=()=>{},onStatus=()=>{},onNotice=()=>{},onError=()=>{},onHistory=()=>{},capture=()=>({}),history={push(){},replace(){},go(){}}}) {
+export function createReviewController({transport,onView=()=>{},onStatus=()=>{},onDisconnect=()=>{},onNotice=()=>{},onError=()=>{},onMutationError=onError,onHistory=()=>{},capture=()=>({}),history={push(){},replace(){},go(){}}}) {
   const session=crypto.randomUUID();
   let latest,view,request,fetch,subscription,loading;
   let visits=[],cursor=0,shown;
@@ -59,12 +59,20 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
   const historyState=()=>onHistory({canBack:cursor>0,canForward:cursor<visits.length-1,count:visits.length,pending:Boolean(loading)});
   function invalidate() {request={};fetch?.abort();fetch=undefined;loading=undefined;}
   function save() {const visit=visits.find(v=>v.key===shown);if(visit)visit.positions=copy(capture());}
+  function openCurrent() {save();return latest?.active?load(latest.active,defaults()):Promise.resolve(false);}
+  function expiredNotice(message) {
+    const active=latest?.active;
+    if(!active)onNotice(`${message} Choose revisions to start a comparison.`);
+    else if(active.token===view?.metadata.token)onNotice(`${message} You’re already viewing the current comparison.`);
+    else if(active.token===loading)onNotice(`${message} The current comparison is loading.`);
+    else onNotice(message,{label:"Open current comparison",run:openCurrent});
+  }
   function record(returning) {
     const location={metadata:copy(view.metadata),query:copy(view.query),positions:copy(capture())};
     if(returning) {const visit=visits.find(v=>v.key===returning);Object.assign(visit,location);shown=returning;}
     else {
       const previous=visits.find(v=>v.key===shown);
-      const same=previous && previous.metadata.token===view.metadata.token && previous.query.file?.file===view.file?.file && previous.query.side===view.selection.side && previous.query.hunk===view.selection.hunk && (previous.query.entity?.id ?? null)===view.selection.entity;
+      const same=previous && previous.metadata.token===view.metadata.token && previous.query.file?.file===view.file?.file && previous.query.side===view.selection.side && previous.query.hunk===view.query.hunk && (previous.query.entity?.id ?? null)===view.selection.entity;
       if(same && visits[cursor]?.key===shown)Object.assign(previous,location);
       else {
         visits=visits.slice(0,cursor+1);
@@ -78,8 +86,14 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
   }
   async function load(metadata, input=defaults(), options={}) {
     const current={};invalidate();request=current;const abort=fetch=new AbortController();loading=metadata.token;historyState();
+    onNotice(null);
     let query=copy(input),positions=options.positions;
+    let temporaryFailure,retryVisit=options.returning;
     const notices=[];
+    const retry={label:"Retry inspection",run:()=>{
+      if(request!==current || latest?.active?.token!==metadata.token)return false;
+      save();return load(metadata,input,{...options,returning:retryVisit});
+    }};
     const root=`/api/comparisons/${encodeURIComponent(metadata.token)}`;
     const alive=()=>{if(request!==current)throw new Error("Superseded review request");};
     const read=async(endpoint,arguments_)=>{const result=await transport(`${root}/${endpoint}?${params(arguments_)}`,{signal:abort.signal});alive();return pair(metadata,result);};
@@ -117,7 +131,9 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
           }
         } catch(error) {
           alive();if(![404,413,422,503].includes(error.status))throw error;
-          diffError=error.message;query.hunk=null;
+          if(error.status===503)temporaryFailure=error;
+          else query.hunk=null;
+          diffError=error.message;
         }
         const hunk=diff?.hunks.find(h=>h.id===query.hunk);
         const readWindow=async(side,arguments_)=>{
@@ -152,21 +168,32 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
             windows[side]={...body,position:position ?? {sourceTop,sourceLeft:0,outlineTop:entity?Math.max(0,entity.index-3)*48:0,cursorIndex:entity?.index ?? 0,column:0}};
           } catch(error) {
             alive();if(![404,422,503].includes(error.status))throw error;
+            if(error.status===503)temporaryFailure??=error;
             windows[side]={error:error.message};
           }
         }
       }
       alive();if(latest && latest.active?.token!==metadata.token)throw new Error("Comparison expired; open the current comparison");
-      view={metadata,query,files,file,diff,diffError,windows,selection:{side:query.side,entity:query.entity?.id ?? null,hunk:query.hunk}};
-      onView(view);record(options.returning);onNotice(options.refresh?notices.join(" ") || "Refreshed comparison; file and reading positions kept.":options.notice ?? null);return true;
+      view={metadata,query,files,file,diff,diffError,windows,selection:{side:query.side,entity:query.entity?.id ?? null,hunk:diff?query.hunk:null}};
+      onView(view);record(options.returning);
+      if(temporaryFailure){
+        retryVisit=shown;
+        onNotice(`Some comparison details could not be loaded. ${temporaryFailure.message}`,retry);
+      }
+      else onNotice(options.refresh?notices.join(" ") || "Refreshed comparison; file and reading positions kept.":options.notice ?? null);
+      return true;
     } catch(error) {
-      if(request===current){onError(error);onNotice(`${error.message}. Keeping the displayed comparison; retry inspection or open the current comparison.`);}
+      if(request===current){
+        onError(error);
+        const action=error.status===undefined || error.status===429 || error.status===503?retry:undefined;
+        onNotice(view?`Keeping the displayed comparison. ${error.message}`:error.message,action);
+      }
       return false;
     } finally {if(request===current){fetch=undefined;loading=undefined;historyState();}}
   }
   async function mutate(uri,body,method="POST") {
     try {await transport(uri,{method,body:JSON.stringify(body),headers:{"Content-Type":"application/json"}});return true;}
-    catch(error){onError(error);onNotice(error.message);return false;}
+    catch(error){onMutationError(error);return false;}
   }
   function navigate(patch={}) {
     if(!view)return Promise.resolve(false);
@@ -184,12 +211,13 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
     if("entity" in patch) {query.mode="declaration";query.hunk=null;delete positions[query.side];}
     if(latest && latest.active?.token!==view.metadata.token) {
       if(sameOrigin(view.metadata,latest.active))return load(latest.active,query,{positions,refresh:true,previous:copy(query.file)});
-      onNotice("This comparison expired. Open the current comparison to continue.");return Promise.resolve(false);
+      expiredNotice("This comparison expired.");return Promise.resolve(false);
     }
     return load(view.metadata,query,{positions,keepEditPage:"edit_start" in patch});
   }
   function updates() {
-    invalidate();historyState();const token=subscription={};let stream,revision=-1n;
+    if(subscription){invalidate();historyState();}
+    const token=subscription={};let stream,revision=-1n;
     return {
       receive(change) {
         if(subscription!==token)return false;
@@ -206,23 +234,28 @@ export function createReviewController({transport,onView=()=>{},onStatus=()=>{},
         }
         return true;
       },
-      close(error) {if(subscription===token){subscription=undefined;invalidate();historyState();if(error){onError(error);onNotice("Review updates disconnected. The displayed capture is kept; reconnecting.");}}},
+      close(error) {
+        if(subscription!==token)return;
+        subscription=undefined;
+        if(error)onDisconnect(error);
+        else {invalidate();historyState();}
+      },
     };
   }
   return {
     updates,navigate,
     create:({revision,scope,target_revision})=>mutate("/api/comparisons",{provider:"git",revision,scope,...(target_revision===undefined?{}:{target_revision})}),
     refresh:()=>latest?.active?mutate(`/api/comparisons/${encodeURIComponent(latest.active.token)}/refresh`,{}):Promise.resolve(false),
-    async close() {if(!latest?.active)return false;if(!await mutate(`/api/comparisons/${encodeURIComponent(latest.active.token)}`,{},"DELETE"))return false;invalidate();view=null;onView(null);historyState();return true;},
-    openCurrent() {save();return latest?.active?load(latest.active,defaults()):Promise.resolve(false);},
+    async close() {if(!latest?.active)return false;if(!await mutate(`/api/comparisons/${encodeURIComponent(latest.active.token)}`,{},"DELETE"))return false;invalidate();view=null;onView(null);onNotice(null);historyState();return true;},
+    openCurrent,
     move(delta) {if((delta===-1 || delta===1) && cursor+delta>=0 && cursor+delta<visits.length)history.go(delta);},
     async traverse(state) {
       const m=state?.vizziReview;if(!m)return false;save();
       if(!(view && loading && latest?.active?.token!==view.metadata.token))invalidate();
       const index=m.schema===1 && m.session===session?visits.findIndex(v=>v.key===m.key):-1;
-      if(index<0){visits=[];cursor=0;shown=undefined;historyState();onNotice("This saved review location expired. The displayed capture is kept; open the current comparison.");return false;}
+      if(index<0){visits=[];cursor=0;shown=undefined;historyState();expiredNotice("This saved review location expired.");return false;}
       cursor=index;historyState();const target=visits[index];
-      if(target.metadata.token!==latest?.active?.token || target.metadata.comparison!==latest.active.comparison){onNotice("This saved comparison expired. The displayed capture is kept; open the current comparison.");return false;}
+      if(target.metadata.token!==latest?.active?.token || target.metadata.comparison!==latest.active.comparison){expiredNotice("This saved comparison expired.");return false;}
       return load(target.metadata,target.query,{positions:target.positions,returning:target.key,keepEditPage:true});
     },
   };

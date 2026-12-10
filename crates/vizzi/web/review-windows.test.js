@@ -27,3 +27,37 @@ test("completed review requests release their abort handles, and null envelopes 
   reader.activate(view());assert.equal(await reader.request({}),true);reader.activate(view());assert.equal(requests[0].signal.aborted,false);
   assert.throws(()=>validateReviewWindow(view(),null),/review window/);
 });
+
+test("layout keeps a source fragment request and retry available until the inspection changes",async()=>{
+  const requests=[],windows=[];
+  let retry,cleared=0,unavailable=true;
+  const reader=createReviewWindowReader({
+    transport:async uri=>{requests.push(uri);if(unavailable)throw new Error("busy");return response();},
+    onWindow:(_window,query,intent)=>windows.push({query,intent}),
+    onError:(_error,action)=>{retry=action;return ()=>{cleared++;};},
+  });
+  const selection=view();
+  reader.activate(selection);
+  const query={line_start:1,line_count:1,column_line:1,column:64000},intent={fragment:true,end:true};
+  const failed=reader.request(query,intent);
+  assert.equal(reader.activate(selection,{layoutOnly:true}),false);
+  assert.equal(await failed,false);
+  assert.equal(reader.activate(selection,{layoutOnly:true}),false);
+  assert.equal(cleared,0);
+  unavailable=false;
+  assert.equal(await retry(),true);
+  assert.deepEqual(requests,[requests[0],requests[0]]);
+  assert.deepEqual(windows,[{query,intent}]);
+  assert.equal(cleared,1);
+  assert.notEqual(reader.activate(selection,{layoutOnly:true}),false);
+  unavailable=true;
+  assert.equal(await reader.request(query,intent),false);
+  reader.activate(selection);
+  assert.equal(retry(),false);
+  assert.equal(requests.length,3);
+  assert.equal(cleared,2);
+  assert.equal(await reader.request(query,intent),false);
+  assert.notEqual(reader.activate(view("working","next"),{layoutOnly:true}),false);
+  assert.equal(retry(),false);
+  assert.equal(cleared,3);
+});
