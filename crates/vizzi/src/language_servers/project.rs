@@ -53,6 +53,10 @@ pub(super) trait Profile: Send + Sync {
         false
     }
 
+    fn reuses_repository_context_across_captures(&self) -> bool {
+        true
+    }
+
     fn omits_utf8_bom(&self) -> bool {
         false
     }
@@ -200,6 +204,7 @@ struct Workspace {
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
     mirrored_snapshot: SnapshotId,
+    mirrored_source: Option<blake3::Hash>,
     rejected_configs: BTreeMap<PathBuf, String>,
     files: BTreeMap<String, String>,
     opened: BTreeSet<PathBuf>,
@@ -372,11 +377,13 @@ impl ProjectServer {
             .map_err(|e| e.to_string())?;
         let mut files = BTreeMap::new();
         let mut total = 0;
-        for doc in snapshot
-            .documents()
-            .iter()
-            .filter(|doc| self.profile.includes_document(doc))
-        {
+        let documents = || {
+            snapshot
+                .documents()
+                .iter()
+                .filter(|doc| self.profile.includes_document(doc))
+        };
+        for doc in documents() {
             let text = source(doc)?;
             total += text.len();
             if total > WORKSPACE_BYTES {
@@ -403,6 +410,7 @@ impl ProjectServer {
             _private_state: prepared.private_state,
             configuration,
             mirrored_snapshot: snapshot.id().clone(),
+            mirrored_source: Some(definitions::repository_source_fingerprint(documents())),
             rejected_configs: prepared.rejected_configs,
             files,
             opened: BTreeSet::new(),
@@ -1303,7 +1311,11 @@ impl ProjectServer {
                 },
             );
         }
-        let context = workspace.context(snapshot)?;
+        let context = if repository_only {
+            workspace.repository_context()?
+        } else {
+            workspace.context(snapshot.id().as_str())?
+        };
         Ok(RepositoryAnswer {
             definitions: Answer {
                 locations,
@@ -1312,6 +1324,49 @@ impl ProjectServer {
             },
             dependencies,
         })
+    }
+    fn checked_repository_context(
+        &self,
+        snapshot: &Snapshot,
+        verify_reuse: Option<bool>,
+    ) -> Option<String> {
+        let mut state = self.state.lock().ok()?;
+        let checks_mirror = state.imported || self.profile.checks_mirror_source();
+        let configuration = self
+            .inputs(snapshot, state.imported)
+            .ok()?
+            .digest()
+            .to_owned();
+        let workspace = state.workspace.as_mut()?;
+        if workspace.configuration != configuration
+            || !workspace.client.is_open()
+            || !workspace.manifests_unchanged()
+        {
+            return None;
+        }
+        let documents = || {
+            snapshot
+                .documents()
+                .iter()
+                .filter(|doc| self.profile.includes_document(doc))
+        };
+        let different_mirror_capture = workspace.mirrored_snapshot != *snapshot.id();
+        if different_mirror_capture
+            && workspace.mirrored_source
+                != Some(definitions::repository_source_fingerprint(documents()))
+        {
+            return None;
+        }
+        if checks_mirror
+            && verify_reuse
+                .is_some_and(|previous_capture| previous_capture || different_mirror_capture)
+        {
+            let mut reader = DirectoryInput::open(workspace.directory.path()).ok()?;
+            for doc in documents() {
+                verify_mirror_source(&mut reader, doc).ok()?;
+            }
+        }
+        workspace.repository_context().ok()
     }
 }
 impl Provider for ProjectServer {
@@ -1331,21 +1386,19 @@ impl Provider for ProjectServer {
     }
 
     fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
-        let mut state = self.state.lock().ok()?;
-        let configuration = self
-            .inputs(snapshot, state.imported)
-            .ok()?
-            .digest()
-            .to_owned();
-        let workspace = state.workspace.as_mut()?;
-        if workspace.mirrored_snapshot != *snapshot.id()
-            || workspace.configuration != configuration
-            || !workspace.client.is_open()
-            || !workspace.manifests_unchanged()
-        {
-            return None;
-        }
-        workspace.context(snapshot).ok()
+        self.checked_repository_context(snapshot, None)
+    }
+
+    fn reuses_repository_context_across_captures(&self) -> bool {
+        self.profile.reuses_repository_context_across_captures()
+    }
+
+    fn verify_repository_reuse(
+        &self,
+        snapshot: &Snapshot,
+        previous_capture: bool,
+    ) -> Option<String> {
+        self.checked_repository_context(snapshot, Some(previous_capture))
     }
 
     fn repository_definition(
@@ -1525,13 +1578,20 @@ impl Provider for ProjectServer {
     }
 }
 impl Workspace {
-    fn context(&self, snapshot: &Snapshot) -> Result<String, String> {
+    fn repository_context(&self) -> Result<String, String> {
+        let source = self
+            .mirrored_source
+            .ok_or("Semantic mirror is incomplete")?;
+        self.context(source.to_hex().as_str())
+    }
+
+    fn context(&self, source: &str) -> Result<String, String> {
         let mut hash = blake3::Hasher::new();
         hash.update(include_bytes!("project.rs"));
         hash.update(include_bytes!("inputs.rs"));
         hash.update(include_bytes!("../lsp.rs"));
         for value in [
-            snapshot.id().as_str(),
+            source,
             &self.configuration,
             &self.client.version,
             self.directory
@@ -1668,10 +1728,13 @@ impl Workspace {
     ) -> Result<(), String> {
         // Imported sessions can remain active after a partial reconciliation.
         if self.client.document_sync == DocumentSync::Disk
-            || (!imported && self.mirrored_snapshot == *snapshot.id())
+            || (!imported
+                && self.mirrored_snapshot == *snapshot.id()
+                && self.mirrored_source.is_some())
         {
             return Ok(());
         }
+        self.mirrored_source = None;
         #[cfg(test)]
         {
             self.reconciliations += 1;
@@ -1681,6 +1744,7 @@ impl Workspace {
             .iter()
             .filter(|doc| profile.includes_document(doc))
             .collect::<Vec<_>>();
+        let fingerprint = definitions::repository_source_fingerprint(docs.iter().copied());
         let current = docs.iter().map(|doc| doc.path()).collect::<BTreeSet<_>>();
         let deleted = self
             .files
@@ -1731,6 +1795,7 @@ impl Workspace {
                 .insert(doc.path().into(), doc.version().as_str().into());
         }
         self.mirrored_snapshot.clone_from(snapshot.id());
+        self.mirrored_source = Some(fingerprint);
         Ok(())
     }
 }
@@ -1766,41 +1831,41 @@ mod mirror_tests {
         server_path: Option<std::ffi::OsString>,
     }
 
-    #[test]
-    fn importing_java_changes_the_matrix_configuration_in_the_same_host() {
-        struct JavaFixture;
+    struct JavaFixture;
 
-        impl Profile for JavaFixture {
-            fn languages(&self) -> &'static [&'static str] {
-                &["java"]
-            }
-
-            fn inputs<'a>(&'a self, _: &'a Path, _: &'a Snapshot) -> Result<Inputs<'a>, String> {
-                Ok(InputFiles::default().freeze("java-fixture", &[], |_| {
-                    Ok(Setup {
-                        arguments: vec![],
-                        initialization: json!({}),
-                        configuration: json!({}),
-                        readiness: Readiness::Immediate,
-                        document_sync: DocumentSync::Ordered,
-                        environment: vec![],
-                    })
-                }))
-            }
-
-            fn imported_inputs<'a>(
-                &'a self,
-                root: &'a Path,
-                snapshot: &'a Snapshot,
-            ) -> Result<Inputs<'a>, String> {
-                self.inputs(root, snapshot)
-            }
-
-            fn verify_import(&self, _: &mut Client, _: &Path, _: &Snapshot) -> Result<(), String> {
-                Ok(())
-            }
+    impl Profile for JavaFixture {
+        fn languages(&self) -> &'static [&'static str] {
+            &["java"]
         }
 
+        fn inputs<'a>(&'a self, _: &'a Path, _: &'a Snapshot) -> Result<Inputs<'a>, String> {
+            Ok(InputFiles::default().freeze("java-fixture", &[], |_| {
+                Ok(Setup {
+                    arguments: vec![],
+                    initialization: json!({}),
+                    configuration: json!({}),
+                    readiness: Readiness::Immediate,
+                    document_sync: DocumentSync::Ordered,
+                    environment: vec![],
+                })
+            }))
+        }
+
+        fn imported_inputs<'a>(
+            &'a self,
+            root: &'a Path,
+            snapshot: &'a Snapshot,
+        ) -> Result<Inputs<'a>, String> {
+            self.inputs(root, snapshot)
+        }
+
+        fn verify_import(&self, _: &mut Client, _: &Path, _: &Snapshot) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn importing_java_changes_the_matrix_configuration_in_the_same_host() {
         let root = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         fs::write(root.path().join("App.java"), "class App {}").unwrap();
@@ -1829,6 +1894,185 @@ mod mirror_tests {
             .import_java_project(snapshot.clone(), &|| Some(snapshot.clone()))
             .unwrap();
         assert_ne!(servers.matrix_configuration(), standalone);
+    }
+
+    fn publish_fixture(engine: &Engine, app: &crate::application::Application) -> Arc<Snapshot> {
+        let previous = app.snapshot();
+        let refresh = engine
+            .refresh(previous.as_deref(), &|| false)
+            .unwrap()
+            .unwrap();
+        app.publish(app.request(), refresh);
+        app.snapshot().unwrap()
+    }
+
+    async fn scan_fixture(
+        app: Arc<crate::application::Application>,
+        provider: Arc<ProjectServer>,
+    ) -> serde_json::Value {
+        use axum::{Extension, body::Body, http::Request};
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let snapshot = app.snapshot().unwrap();
+        let provider: Arc<dyn Provider> = provider;
+        let response = crate::server::router(app)
+            .layer(Extension(provider))
+            .oneshot(
+                Request::get(format!(
+                    "/api/dependency-matrix?snapshot={}&stream=true&resume=true",
+                    snapshot.id().as_str()
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let end = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
+        serde_json::from_str(end).unwrap()
+    }
+
+    #[tokio::test]
+    async fn imported_java_reuse_checks_the_mirror_after_another_lookup_syncs_it() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let caller = "class App { void run() { target(); } }";
+        let other = "class Other { void target() {} }";
+        for (path, text) in [
+            ("App.java", caller),
+            ("helper.java", "class Helper { void target() {} }"),
+            ("Other.java", other),
+        ] {
+            fs::write(root.path().join(path), text).unwrap();
+        }
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("index")),
+            1,
+        )
+        .unwrap();
+        let app = Arc::new(crate::application::Application::new("matrix".into()).unwrap());
+        let executable = crate::lsp::mirror_test_peer(cache.path());
+        let script = fs::read_to_string(&executable).unwrap().replace(
+            "target = Path.cwd() / ('helper' + Path(caller).suffix)",
+            "target = Path.cwd() / ('Other.java' if caller.endswith('/Other.java') else 'helper.java')",
+        );
+        fs::write(&executable, script).unwrap();
+        let provider = Arc::new(ProjectServer::new(
+            root.path().into(),
+            cache.path().join("semantic"),
+            executable,
+            JavaFixture,
+            Arc::new(Catalog::new(cache.path().join("dependencies.json"))),
+        ));
+        let first = publish_fixture(&engine, &app);
+        provider
+            .import_java_project(first.clone(), &|| Some(first.clone()))
+            .unwrap();
+        let initial = scan_fixture(app.clone(), provider.clone()).await;
+        assert_eq!(
+            initial["matrix"]["cells"][0]["evidence"][0]["target"],
+            "helper.java"
+        );
+
+        let mirrored_target = provider
+            .state
+            .lock()
+            .unwrap()
+            .workspace
+            .as_ref()
+            .unwrap()
+            .directory
+            .path()
+            .join("helper.java");
+        fs::write(mirrored_target, "class Helper { void replacement() {} }").unwrap();
+        fs::write(root.path().join("README.md"), "# Updated\n").unwrap();
+        let second = publish_fixture(&engine, &app);
+        assert_ne!(first.id(), second.id());
+        let unrelated = provider
+            .repository_definition(second, "Other.java", other.find("target").unwrap())
+            .unwrap();
+        assert_eq!(unrelated.definitions.locations[0].path, "Other.java");
+        let result = scan_fixture(app, provider).await;
+        assert_eq!(result["status"], 409, "{result}");
+    }
+
+    #[tokio::test]
+    async fn clangd_rechecks_c_and_cpp_calls_after_an_external_header_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let includes = tempfile::tempdir().unwrap();
+        let header = includes.path().join("binding.h");
+        fs::write(&header, "#define target helper\n").unwrap();
+        fs::write(
+            root.path().join("compile_flags.txt"),
+            format!("-I{}\n", includes.path().display()),
+        )
+        .unwrap();
+        for extension in ["c", "cpp"] {
+            for (stem, source) in [
+                (
+                    "app",
+                    "#include <binding.h>\nint run(void) { return target(); }",
+                ),
+                ("helper", "int target(void) { return 1; }"),
+                ("replacement", "int target(void) { return 2; }"),
+            ] {
+                fs::write(root.path().join(format!("{stem}.{extension}")), source).unwrap();
+            }
+        }
+        let executable = crate::lsp::mirror_test_peer(cache.path());
+        let script = fs::read_to_string(&executable).unwrap()
+            .replace("opened.add(message['params']['textDocument']['uri'])", r#"doc = message['params']['textDocument']
+        opened.add(doc['uri'])
+        send({'method': 'textDocument/publishDiagnostics', 'params': {'uri': doc['uri'], 'version': doc['version'], 'diagnostics': []}})"#)
+            .replace("target = Path.cwd() / ('helper' + Path(caller).suffix)", r#"flags = Path('compile_flags.txt').read_text().splitlines()
+        includes = Path(next(flag[2:] for flag in flags if flag.startswith('-I')))
+        name = (includes / 'binding.h').read_text().split()[-1]
+        target = Path.cwd() / (name + Path(caller).suffix)"#);
+        fs::write(&executable, script).unwrap();
+        let engine = Engine::new(
+            Directory::open(root.path()).unwrap(),
+            Cache::new(cache.path().join("index")),
+            1,
+        )
+        .unwrap();
+        let app = Arc::new(crate::application::Application::new("matrix".into()).unwrap());
+        let provider = Arc::new(ProjectServer::new(
+            root.path().into(),
+            cache.path().join("semantic"),
+            executable,
+            super::super::c_family::Clangd { database: None },
+            Arc::new(Catalog::new(cache.path().join("dependencies.json"))),
+        ));
+        let original = publish_fixture(&engine, &app);
+        let first = scan_fixture(app.clone(), provider.clone()).await;
+        let targets = |result: &serde_json::Value| {
+            assert_eq!(result["matrix"]["semantic_errors"], json!({}), "{result}");
+            result["matrix"]["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|cell| cell["evidence"].as_array().unwrap())
+                .map(|evidence| evidence["target"].as_str().unwrap().to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(
+            targets(&first),
+            BTreeSet::from(["helper.c".into(), "helper.cpp".into()])
+        );
+
+        fs::write(&header, "#define target replacement\n").unwrap();
+        fs::write(root.path().join("README.md"), "# Updated\n").unwrap();
+        let updated = publish_fixture(&engine, &app);
+        assert_ne!(updated.id(), original.id());
+        let second = scan_fixture(app, provider).await;
+        assert_eq!(second["matrix"]["lookup_counts"]["reused"], 0);
+        assert_eq!(
+            targets(&second),
+            BTreeSet::from(["replacement.c".into(), "replacement.cpp".into()])
+        );
     }
 
     impl Profile for TypeScriptFixture {

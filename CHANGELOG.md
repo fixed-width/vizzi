@@ -18,6 +18,7 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- **Refresh to latest** in the Dependency matrix reuses saved analysis for the new capture when available.
 - Compare explains how to shorten a file filter that exceeds its length limit.
 - Apply **Smart reflow** to plain-text excerpts in Saved locations when the source capture matches.
 - Compare retries temporary inspection failures and reconnects to updates automatically.
@@ -32,6 +33,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- After a source update, the Dependency matrix reuses verified definitions from
+  managed projects whose inputs still match.
 - Use the same reason labels and affected-location counts in the Dependency matrix's
   **Incomplete coverage** warning and **Coverage details** selector.
 - Simplify Compare’s setup, file labels, and refresh messages. Explain unavailable Back

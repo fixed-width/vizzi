@@ -194,6 +194,26 @@ try {
   assert.equal(settled, false, 'A semantic scope should wait for the busy provider');
   await writeFile(join(tools, 'release'), '');
   assert.equal((await waiting).status, 200);
+  const beforeUnrelatedEdit = await readStream(endpoint(currentSnapshot, 'app') + '&stream=true');
+
+  await go('slow');
+  await page.getByText('Source evidence ready', { exact: true }).waitFor();
+  const slowPath = join(input.root, 'slow', 'Slow.cs');
+  await writeFile(slowPath, 'class Slow { SlowService refreshed; }');
+  await refreshToLatest.waitFor();
+  await refreshToLatest.click();
+  await page.getByText('1 of 1 selected positions checked (100%)').waitFor();
+
+  await writeFile(slowPath, 'class Slow { SlowService updated; }');
+  await refreshToLatest.waitFor();
+  const revertedSource = matrixResponse();
+  const revertedAnalysis = matrixResponse('stream');
+  await refreshToLatest.click();
+  const reverted = await (await revertedSource).json();
+  assert.equal(reverted.snapshot, currentSnapshot);
+  assert.equal(reverted.saved_scan, undefined);
+  assert.equal((await revertedAnalysis).status(), 200);
+  await page.getByText('1 of 1 selected positions checked (100%)').waitFor();
 
   await go('.');
   await originalCell.waitFor();
@@ -210,14 +230,27 @@ try {
   await go('app');
   await page.getByText('app · 1–2 of 2 items', { exact: true }).waitFor();
   assert.ok(await page.getByRole('button', { name: 'Resolve with language servers', exact: true }).isDisabled());
+  const { snapshot: latestSnapshot } = await fetch(host.url + '/api/status').then(response => response.json());
+  assert.notEqual(latestSnapshot, currentSnapshot);
+  const completed = await readStream(endpoint(latestSnapshot, 'app') + '&stream=true');
+  assert.equal(completed.lookup_counts.checked, beforeUnrelatedEdit.lookup_counts.checked);
+  assert.equal(completed.lookup_counts.reused, 6);
+  assert.deepEqual(completed.semantic_errors, {});
+  const freshApp = await readStream(endpoint(latestSnapshot, 'app') + '&stream=true&refresh=true');
+  assert.equal(freshApp.lookup_counts.reused, 0);
+  assert.deepEqual(completed.cells, freshApp.cells);
+  assert.deepEqual(completed.coverage, freshApp.coverage);
+  const beforeRefresh = pageRequests.length;
   const replacement = matrixResponse();
   await refresh.click();
   const updated = await replacement;
   assert.equal(updated.status(), 200);
-  const updatedSnapshot = (await updated.json()).snapshot;
-  assert.notEqual(updatedSnapshot, currentSnapshot);
-  await page.getByText(`Captured source ${updatedSnapshot.slice(0, 8)}`, { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Stop language-server analysis', exact: true }).waitFor({ state: 'hidden' });
+  const restored = await updated.json();
+  assert.equal(restored.snapshot, latestSnapshot);
+  assert.equal(restored.saved_scan, true);
+  assert.deepEqual(restored.cells, completed.cells);
+  await page.getByText(/^Saved scan · /).waitFor();
+  assert.equal(pageRequests.length, beforeRefresh + 1);
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
@@ -329,7 +362,37 @@ try {
   await zero.getByText('No language-server positions found on this page', { exact: true }).waitFor();
   await zero.close();
 
-  console.log('Semantic matrix: destination-only packages, configured limits and roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
+  await host.close();
+  await writeFile(config, '[limits.dependency-matrix.cache.answers]\nmib = 0\n');
+  host = await startHost(configuredInput, 1);
+  const started = await fetch(host.url + '/api/workspace/start', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.ok(started.ok);
+  const captureAfter = async previous => {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      const { snapshot } = await fetch(host.url + '/api/status').then(response => response.json());
+      if (snapshot && snapshot !== previous) return snapshot;
+      assert.ok(Date.now() < deadline, 'The new capture did not publish');
+      await pause(20);
+    }
+  };
+  const beforeTargetEdit = await captureAfter(null);
+  await readStream(endpoint(beforeTargetEdit, '.') + '&stream=true&refresh=true');
+  await writeFile(join(input.root, 'lib', 'Service.cs'), 'namespace Lib; class Replacement { void Work() {} }');
+  const afterTargetEdit = await captureAfter(beforeTargetEdit);
+  const incremental = await readStream(endpoint(afterTargetEdit, '.') + '&stream=true&resume=true');
+  assert.ok(incremental.lookup_counts.reused >= 3, JSON.stringify(incremental.lookup_counts));
+  const revisedCell = incremental.cells.find(cell =>
+    incremental.axes[cell.row].label === 'app' && incremental.axes[cell.column].label === 'lib');
+  assert.deepEqual(revisedCell.kinds, { java_type: 2, java_call: 1 });
+  const freshAfterTargetEdit = await readStream(endpoint(afterTargetEdit, '.') + '&stream=true&refresh=true');
+  assert.equal(freshAfterTargetEdit.lookup_counts.reused, 0);
+  assert.deepEqual(incremental.cells, freshAfterTargetEdit.cells);
+  assert.deepEqual(incremental.coverage, freshAfterTargetEdit.coverage);
+
+  console.log('Semantic matrix: mixed evidence, external packages, configured limits, cancellation, saved scans and cross-capture invalidation');
 } finally {
   await writeFile(join(tools, 'release-initialize'), '');
   await writeFile(join(tools, 'release'), '');

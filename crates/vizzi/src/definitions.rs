@@ -7,7 +7,7 @@ use std::{
 };
 use vizzi_core::{
     dependency_matrix::ExternalTarget,
-    model::{ContentId, Document, FileId, Snapshot, SnapshotId},
+    model::{ContentId, Document, DocumentVersion, Snapshot, SnapshotId},
     structure::{CallLookup, Symbol},
 };
 
@@ -132,8 +132,25 @@ impl RepositoryAnswer {
     }
 }
 
-type PositionKey = (FileId, usize);
-pub(crate) type RetainedAnswers = BTreeMap<PositionKey, Arc<RepositoryAnswer>>;
+pub(crate) fn repository_source_fingerprint<'a>(
+    documents: impl Iterator<Item = &'a Arc<Document>>,
+) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    for document in documents {
+        hash.update(document.version().as_str().as_bytes());
+    }
+    hash.finalize()
+}
+
+type PositionKey = (DocumentVersion, usize);
+
+#[derive(Clone)]
+pub(crate) struct RetainedAnswer {
+    pub(crate) snapshot: Arc<SnapshotId>,
+    pub(crate) answer: Arc<RepositoryAnswer>,
+}
+
+pub(crate) type RetainedAnswers = BTreeMap<PositionKey, RetainedAnswer>;
 pub(crate) struct MatrixAnswers {
     state: Mutex<MatrixAnswerState>,
     byte_limit: usize,
@@ -141,8 +158,8 @@ pub(crate) struct MatrixAnswers {
 
 #[derive(Default)]
 struct MatrixAnswerState {
-    snapshot: Option<SnapshotId>,
-    answers: BTreeMap<PositionKey, (Arc<RepositoryAnswer>, usize)>,
+    snapshot: Option<Arc<SnapshotId>>,
+    answers: BTreeMap<PositionKey, (RetainedAnswer, usize)>,
     oldest: VecDeque<PositionKey>,
     bytes: usize,
 }
@@ -157,18 +174,14 @@ impl MatrixAnswers {
 
     pub(crate) fn retain(
         &self,
-        snapshot: &Snapshot,
         positions: &mut dyn Iterator<Item = (&Document, usize)>,
     ) -> RetainedAnswers {
         let Ok(state) = self.state.lock() else {
             return BTreeMap::new();
         };
-        if state.snapshot.as_ref() != Some(snapshot.id()) {
-            return BTreeMap::new();
-        }
         positions
             .filter_map(|(doc, byte)| {
-                let key = (doc.id().clone(), byte);
+                let key = (doc.version().clone(), byte);
                 let (answer, _) = state.answers.get(&key)?;
                 Some((key, answer.clone()))
             })
@@ -191,26 +204,29 @@ impl MatrixAnswers {
         if self.byte_limit == 0 {
             return;
         }
-        let bytes =
-            answer.retained_bytes() + 2 * (size_of::<PositionKey>() + doc.id().as_str().len());
+        let bytes = answer.retained_bytes()
+            + size_of::<RetainedAnswer>()
+            + snapshot.id().as_str().len()
+            + 2 * (size_of::<PositionKey>() + doc.version().as_str().len());
         if bytes > self.byte_limit {
             return;
         }
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        if state.snapshot.as_ref() != Some(snapshot.id()) {
-            *state = MatrixAnswerState {
-                snapshot: Some(snapshot.id().clone()),
-                ..MatrixAnswerState::default()
-            };
-        }
-        let key = (doc.id().clone(), byte);
-        if let Some((previous, _)) = state.answers.get(&key) {
-            if answer.definitions.context == previous.definitions.context {
-                return;
+        let capture = match &state.snapshot {
+            Some(previous) if previous.as_ref() == snapshot.id() => previous.clone(),
+            _ => {
+                let capture = Arc::new(snapshot.id().clone());
+                state.snapshot = Some(capture.clone());
+                capture
             }
-            let previous_context = previous.definitions.context.clone();
+        };
+        let key = (doc.version().clone(), byte);
+        if let Some((previous, _)) = state.answers.get(&key)
+            && answer.definitions.context != previous.answer.definitions.context
+        {
+            let previous_context = previous.answer.definitions.context.clone();
             let MatrixAnswerState {
                 answers,
                 oldest,
@@ -218,7 +234,7 @@ impl MatrixAnswers {
                 ..
             } = &mut *state;
             answers.retain(|_, (entry, weight)| {
-                if entry.definitions.context == previous_context {
+                if entry.answer.definitions.context == previous_context {
                     *bytes -= *weight;
                     false
                 } else {
@@ -227,7 +243,17 @@ impl MatrixAnswers {
             });
             oldest.retain(|key| answers.contains_key(key));
         }
-        while state.bytes > self.byte_limit - bytes {
+        let entry = RetainedAnswer {
+            snapshot: capture,
+            answer,
+        };
+        if let Some((_, previous_bytes)) = state.answers.insert(key.clone(), (entry, bytes)) {
+            state.bytes -= previous_bytes;
+        } else {
+            state.oldest.push_back(key);
+        }
+        state.bytes += bytes;
+        while state.bytes > self.byte_limit {
             let Some(oldest) = state.oldest.pop_front() else {
                 return;
             };
@@ -235,9 +261,6 @@ impl MatrixAnswers {
                 state.bytes -= weight;
             }
         }
-        state.bytes += bytes;
-        state.oldest.push_back(key.clone());
-        state.answers.insert(key, (answer, bytes));
     }
 }
 
@@ -307,6 +330,20 @@ pub trait Provider: Send + Sync {
     /// Returns the current verified context of a managed repository session.
     fn repository_context(&self, _snapshot: &Snapshot) -> Option<String> {
         None
+    }
+
+    /// Whether equal live repository contexts verify equivalent project inputs across captures.
+    fn reuses_repository_context_across_captures(&self) -> bool {
+        false
+    }
+
+    /// Rechecks the live context before publishing reused results, including older captures.
+    fn verify_repository_reuse(
+        &self,
+        snapshot: &Snapshot,
+        _previous_capture: bool,
+    ) -> Option<String> {
+        self.repository_context(snapshot)
     }
 
     /// Configured provider identity used to find a previously completed matrix scan.
