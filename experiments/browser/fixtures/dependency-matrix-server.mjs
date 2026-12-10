@@ -70,7 +70,8 @@ async function answer(request) {
     result = [target('lib/service.ts', 16)];
   } else if (/^(Service|work|Work)\b/.test(span)) {
     const file = java ? 'lib/Service.java' : 'lib/Service.cs';
-    result = [target(file, readFileSync(join(root, file), 'utf8').indexOf('Service'))];
+    const declaration = readFileSync(join(root, file), 'utf8').indexOf('Service');
+    if (declaration >= 0) result = [target(file, declaration)];
   } else if (span.startsWith('External')) {
     result = [location(java ? 'jdt://contents/library/External.java' : 'csharp:/outside/External.cs', 0)];
   } else if (span.startsWith('Ambiguous')) {

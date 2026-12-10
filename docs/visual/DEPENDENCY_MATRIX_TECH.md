@@ -67,7 +67,7 @@ current capture when a provider is available. Managed providers report startup a
 definition progress, then the stream ends with a validated matrix or error.
 Dropping a stream cancels its remaining work. Managed definition answers already
 verified during that scan can be reused for overlapping pages on the same capture.
-The workspace defaults to 8 MiB of retained answers, keyed by captured file and position.
+The workspace defaults to 8 MiB of retained answers, keyed by document version and byte position.
 Reuse checks the managed provider's configuration and session context before and
 after the projection. Refresh deliberately starts a fresh semantic scan.
 By default the browser retains up to 24 page projections and their own reading positions per
@@ -145,6 +145,20 @@ A saved projection uses a coherent set of saved outcomes. Refresh bypasses seman
 A live projection pins its available answer cache entries while resolving the page,
 so storing later misses cannot evict a hit the projection has yet to use.
 
+Managed providers can verify a project context across captures while the same
+session is running. Its identity depends on the mirrored source paths and versions,
+checked project configuration, and the provider's existing session and dependency
+checks. Each backend verifies its own inputs, including when two languages share
+a session. Cross-capture candidates require a matching project context and captured
+repository destinations admitted by that backend. External and unresolved answers
+require live resolution on the new capture. An editor-shared provider has no
+verified project context across captures. The host rechecks the live context before
+publishing new evidence, and saved page replay still requires the exact capture.
+The bounded memory cache uses document versions and byte positions and retains
+the observation of each answer. The most recent checkpoint can also supply
+candidates for live validation. Its previous-capture answers require the original
+managed session, so they miss after a host restart.
+
 The disk checkpoint interns inspector records across completed pages. Each page
 keeps ordered record references for its cells and coverage reasons. Canonical
 records include the captured location and target, with coverage-specific flags
@@ -161,6 +175,17 @@ files of position answers. Manifest paths round-trip in their native encoding.
 Restart fixtures verify that a mixed-language scan reopens without provider requests,
 source and configuration changes trigger new analysis, and explicit refresh runs
 live lookups. Fixtures also exercise cancellation and capture changes during a write.
+Java and C# fixtures compare cross-capture reuse with a fresh scan. A change to a
+C# target rechecks callers in that project and keeps Java definitions eligible for
+reuse, including when the memory answer cache is disabled. A Rust fixture checks
+equivalence after a documentation edit and invalidation after a declaration moves.
+The Rust fixture caught all six focused mutations of the live context check.
+A release probe on the archived Vizzi checkout at `8730e1a` used rust-analyzer
+and the `crates/vizzi/src/language_servers` page. After a README edit, the scan
+reused 115 of 240 positions and took 107 ms. An explicit refresh ran all 240
+lookups in 183 ms and returned identical cells and coverage. These are single
+localhost observations after capture.
+
 A separate release probe against the Vizzi checkout measured the root source
 projection after capture. The median of three requests with an empty matrix
 cache was 1.41 seconds, and the median across three restarts with that cache was

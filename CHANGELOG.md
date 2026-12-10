@@ -33,6 +33,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- After a source update, the Dependency matrix reuses verified definitions from
+  managed projects whose inputs still match.
 - Use the same reason labels and affected-location counts in the Dependency matrix's
   **Incomplete coverage** warning and **Coverage details** selector.
 - Simplify Compare’s setup, file labels, and refresh messages. Explain unavailable Back

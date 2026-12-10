@@ -142,3 +142,8 @@ spot cycles in those observations and find the source behind an unexpected conne
     checkpoint, including when different directory boundaries put an occurrence
     in different cells. Page membership and order remain independent. Verify
     paging, filtering, mixed-language reuse, eviction, and restart behavior.
+26. Across captures, a running Vizzi instance can reuse definitions within a
+    managed project when the provider verifies the same source and project inputs.
+    The new grid and its source evidence use the latest capture. Changed projects,
+    external and unresolved destinations, and editor-shared sessions use live
+    lookups. The analysis summary counts reused positions.

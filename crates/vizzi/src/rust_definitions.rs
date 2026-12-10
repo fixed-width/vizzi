@@ -55,6 +55,7 @@ struct Workspace {
     client: Client,
     configuration: String,
     mirrored_snapshot: SnapshotId,
+    mirrored_source: blake3::Hash,
     files: BTreeMap<String, String>,
     opened: BTreeMap<String, i32>,
     next: i32,
@@ -153,6 +154,9 @@ fn digest(values: &BTreeMap<String, Vec<u8>>) -> String {
 fn rust(doc: &vizzi_core::model::Document) -> bool {
     doc.analyses().iter().any(|a| a.context.language == "rust")
 }
+fn repository_source_fingerprint(snapshot: &Snapshot) -> blake3::Hash {
+    definitions::repository_source_fingerprint(snapshot.documents().iter().filter(|doc| rust(doc)))
+}
 fn text(doc: &vizzi_core::model::Document) -> Result<String, String> {
     doc.captured()
         .read_text(FILE_BYTES)
@@ -227,6 +231,7 @@ impl Workspace {
             client,
             configuration,
             mirrored_snapshot: snapshot.id().clone(),
+            mirrored_source: repository_source_fingerprint(snapshot),
             files,
             opened: BTreeMap::new(),
             next: 0,
@@ -294,16 +299,21 @@ impl Workspace {
                 .insert(doc.path().into(), doc.version().as_str().into());
         }
         self.mirrored_snapshot.clone_from(snapshot.id());
+        self.mirrored_source = repository_source_fingerprint(snapshot);
         Ok(())
     }
-    fn context(&self, snapshot: &Snapshot) -> String {
+    fn repository_context(&self) -> String {
+        self.context(self.mirrored_source.to_hex().as_str())
+    }
+
+    fn context(&self, source: &str) -> String {
         let mut hash = blake3::Hasher::new();
         hash.update(include_bytes!("rust_definitions.rs"));
         hash.update(include_bytes!("lsp.rs"));
         hash.update(include_bytes!("definitions.rs"));
         for value in [
             "readonly-rust-analyzer-definitions-v2",
-            snapshot.id().as_str(),
+            source,
             self.configuration.as_str(),
             self.client.version.as_str(),
             self.directory.path().to_str().unwrap_or_default(),
@@ -333,10 +343,15 @@ impl Provider for RustAnalyzer {
         let configuration = digest(&inputs(&self.root, snapshot).ok()?);
         let mut state = self.state.lock().ok()?;
         let workspace = state.as_mut()?;
-        (workspace.mirrored_snapshot == *snapshot.id()
-            && workspace.configuration == configuration
-            && workspace.client.is_open())
-        .then(|| workspace.context(snapshot))
+        (workspace.configuration == configuration
+            && workspace.client.is_open()
+            && (workspace.mirrored_snapshot == *snapshot.id()
+                || workspace.mirrored_source == repository_source_fingerprint(snapshot)))
+        .then(|| workspace.repository_context())
+    }
+
+    fn reuses_repository_context_across_captures(&self) -> bool {
+        true
     }
 
     fn repository_definition(
@@ -462,7 +477,7 @@ impl Provider for RustAnalyzer {
         if digest(&inputs(&self.root, &snapshot)?) != configuration {
             return Err("Project configuration changed during reference lookup".into());
         }
-        let context = workspace.context(&snapshot);
+        let context = workspace.context(snapshot.id().as_str());
         *state = Some(workspace);
         Ok(Answer {
             locations,
@@ -553,7 +568,7 @@ impl RustAnalyzer {
         };
         if let Some(source) = &external {
             if source.input.configuration != configuration || source.verify().is_err() {
-                let context = workspace.context(snapshot);
+                let context = workspace.context(snapshot.id().as_str());
                 *state = Some(workspace);
                 return Ok(Answer {
                     locations: vec![],
@@ -686,7 +701,11 @@ impl RustAnalyzer {
             )?;
             workspace.external_opened.remove(&path);
         }
-        let context = workspace.context(snapshot);
+        let context = if repository_only {
+            workspace.repository_context()
+        } else {
+            workspace.context(snapshot.id().as_str())
+        };
         *state = Some(workspace);
         Ok(RepositoryAnswer {
             definitions: Answer {
@@ -767,9 +786,21 @@ mod captured_project_inputs {
         assert_eq!(definition(first.clone()), 0);
         assert_eq!(definition(first.clone()), 0);
         assert_eq!(reconciliations(), 0);
+        let first_context = provider.repository_context(&first).unwrap();
+
+        fs::write(root.path().join("README.md"), "# Notes\n").unwrap();
+        let docs_only = capture(Some(&first));
+        assert_ne!(docs_only.id(), first.id());
+        assert_eq!(
+            provider.repository_context(&docs_only).unwrap(),
+            first_context
+        );
 
         fs::write(root.path().join("helper.rs"), "\npub fn target() {}\n").unwrap();
-        assert_eq!(definition(capture(Some(&first))), 1);
+        let edited = capture(Some(&docs_only));
+        assert!(provider.repository_context(&edited).is_none());
+        assert_eq!(definition(edited.clone()), 1);
+        assert_ne!(provider.repository_context(&edited).unwrap(), first_context);
         assert_eq!(reconciliations(), 1);
         assert_eq!(definition(first), 0);
         assert_eq!(reconciliations(), 2);

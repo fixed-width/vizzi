@@ -200,6 +200,7 @@ struct Workspace {
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
     mirrored_snapshot: SnapshotId,
+    mirrored_source: Option<blake3::Hash>,
     rejected_configs: BTreeMap<PathBuf, String>,
     files: BTreeMap<String, String>,
     opened: BTreeSet<PathBuf>,
@@ -372,11 +373,13 @@ impl ProjectServer {
             .map_err(|e| e.to_string())?;
         let mut files = BTreeMap::new();
         let mut total = 0;
-        for doc in snapshot
-            .documents()
-            .iter()
-            .filter(|doc| self.profile.includes_document(doc))
-        {
+        let documents = || {
+            snapshot
+                .documents()
+                .iter()
+                .filter(|doc| self.profile.includes_document(doc))
+        };
+        for doc in documents() {
             let text = source(doc)?;
             total += text.len();
             if total > WORKSPACE_BYTES {
@@ -403,6 +406,7 @@ impl ProjectServer {
             _private_state: prepared.private_state,
             configuration,
             mirrored_snapshot: snapshot.id().clone(),
+            mirrored_source: Some(definitions::repository_source_fingerprint(documents())),
             rejected_configs: prepared.rejected_configs,
             files,
             opened: BTreeSet::new(),
@@ -1303,7 +1307,11 @@ impl ProjectServer {
                 },
             );
         }
-        let context = workspace.context(snapshot)?;
+        let context = if repository_only {
+            workspace.repository_context()?
+        } else {
+            workspace.context(snapshot.id().as_str())?
+        };
         Ok(RepositoryAnswer {
             definitions: Answer {
                 locations,
@@ -1332,20 +1340,42 @@ impl Provider for ProjectServer {
 
     fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
         let mut state = self.state.lock().ok()?;
+        let checks_mirror = state.imported || self.profile.checks_mirror_source();
         let configuration = self
             .inputs(snapshot, state.imported)
             .ok()?
             .digest()
             .to_owned();
         let workspace = state.workspace.as_mut()?;
-        if workspace.mirrored_snapshot != *snapshot.id()
-            || workspace.configuration != configuration
+        if workspace.configuration != configuration
             || !workspace.client.is_open()
             || !workspace.manifests_unchanged()
         {
             return None;
         }
-        workspace.context(snapshot).ok()
+        if workspace.mirrored_snapshot != *snapshot.id() {
+            let documents = || {
+                snapshot
+                    .documents()
+                    .iter()
+                    .filter(|doc| self.profile.includes_document(doc))
+            };
+            let fingerprint = definitions::repository_source_fingerprint(documents());
+            if workspace.mirrored_source != Some(fingerprint) {
+                return None;
+            }
+            if checks_mirror {
+                let mut reader = DirectoryInput::open(workspace.directory.path()).ok()?;
+                for doc in documents() {
+                    verify_mirror_source(&mut reader, doc).ok()?;
+                }
+            }
+        }
+        workspace.repository_context().ok()
+    }
+
+    fn reuses_repository_context_across_captures(&self) -> bool {
+        true
     }
 
     fn repository_definition(
@@ -1525,13 +1555,20 @@ impl Provider for ProjectServer {
     }
 }
 impl Workspace {
-    fn context(&self, snapshot: &Snapshot) -> Result<String, String> {
+    fn repository_context(&self) -> Result<String, String> {
+        let source = self
+            .mirrored_source
+            .ok_or("Semantic mirror is incomplete")?;
+        self.context(source.to_hex().as_str())
+    }
+
+    fn context(&self, source: &str) -> Result<String, String> {
         let mut hash = blake3::Hasher::new();
         hash.update(include_bytes!("project.rs"));
         hash.update(include_bytes!("inputs.rs"));
         hash.update(include_bytes!("../lsp.rs"));
         for value in [
-            snapshot.id().as_str(),
+            source,
             &self.configuration,
             &self.client.version,
             self.directory
@@ -1668,10 +1705,13 @@ impl Workspace {
     ) -> Result<(), String> {
         // Imported sessions can remain active after a partial reconciliation.
         if self.client.document_sync == DocumentSync::Disk
-            || (!imported && self.mirrored_snapshot == *snapshot.id())
+            || (!imported
+                && self.mirrored_snapshot == *snapshot.id()
+                && self.mirrored_source.is_some())
         {
             return Ok(());
         }
+        self.mirrored_source = None;
         #[cfg(test)]
         {
             self.reconciliations += 1;
@@ -1681,6 +1721,7 @@ impl Workspace {
             .iter()
             .filter(|doc| profile.includes_document(doc))
             .collect::<Vec<_>>();
+        let fingerprint = definitions::repository_source_fingerprint(docs.iter().copied());
         let current = docs.iter().map(|doc| doc.path()).collect::<BTreeSet<_>>();
         let deleted = self
             .files
@@ -1731,6 +1772,7 @@ impl Workspace {
                 .insert(doc.path().into(), doc.version().as_str().into());
         }
         self.mirrored_snapshot.clone_from(snapshot.id());
+        self.mirrored_source = Some(fingerprint);
         Ok(())
     }
 }

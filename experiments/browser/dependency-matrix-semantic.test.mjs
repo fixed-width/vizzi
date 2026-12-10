@@ -194,6 +194,7 @@ try {
   assert.equal(settled, false, 'A semantic scope should wait for the busy provider');
   await writeFile(join(tools, 'release'), '');
   assert.equal((await waiting).status, 200);
+  const beforeUnrelatedEdit = await readStream(endpoint(currentSnapshot, 'app') + '&stream=true');
 
   await go('.');
   await originalCell.waitFor();
@@ -213,8 +214,13 @@ try {
   const { snapshot: latestSnapshot } = await fetch(host.url + '/api/status').then(response => response.json());
   assert.notEqual(latestSnapshot, currentSnapshot);
   const completed = await readStream(endpoint(latestSnapshot, 'app') + '&stream=true');
-  assert.ok(completed.lookup_counts.checked > 0);
+  assert.equal(completed.lookup_counts.checked, beforeUnrelatedEdit.lookup_counts.checked);
+  assert.equal(completed.lookup_counts.reused, 6);
   assert.deepEqual(completed.semantic_errors, {});
+  const freshApp = await readStream(endpoint(latestSnapshot, 'app') + '&stream=true&refresh=true');
+  assert.equal(freshApp.lookup_counts.reused, 0);
+  assert.deepEqual(completed.cells, freshApp.cells);
+  assert.deepEqual(completed.coverage, freshApp.coverage);
   const beforeRefresh = pageRequests.length;
   const replacement = matrixResponse();
   await refresh.click();
@@ -337,7 +343,37 @@ try {
   await zero.getByText('No language-server positions found on this page', { exact: true }).waitFor();
   await zero.close();
 
-  console.log('Semantic matrix: destination-only packages, configured limits and roots, TypeScript aliases and lexical fallback, mixed evidence, cancelled lookup replacement and retained capture refresh');
+  await host.close();
+  await writeFile(config, '[limits.dependency-matrix.cache.answers]\nmib = 0\n');
+  host = await startHost(configuredInput, 1);
+  const started = await fetch(host.url + '/api/workspace/start', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.ok(started.ok);
+  const captureAfter = async previous => {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      const { snapshot } = await fetch(host.url + '/api/status').then(response => response.json());
+      if (snapshot && snapshot !== previous) return snapshot;
+      assert.ok(Date.now() < deadline, 'The new capture did not publish');
+      await pause(20);
+    }
+  };
+  const beforeTargetEdit = await captureAfter(null);
+  await readStream(endpoint(beforeTargetEdit, '.') + '&stream=true&refresh=true');
+  await writeFile(join(input.root, 'lib', 'Service.cs'), 'namespace Lib; class Replacement { void Work() {} }');
+  const afterTargetEdit = await captureAfter(beforeTargetEdit);
+  const incremental = await readStream(endpoint(afterTargetEdit, '.') + '&stream=true&resume=true');
+  assert.ok(incremental.lookup_counts.reused >= 3, JSON.stringify(incremental.lookup_counts));
+  const revisedCell = incremental.cells.find(cell =>
+    incremental.axes[cell.row].label === 'app' && incremental.axes[cell.column].label === 'lib');
+  assert.deepEqual(revisedCell.kinds, { java_type: 2, java_call: 1 });
+  const freshAfterTargetEdit = await readStream(endpoint(afterTargetEdit, '.') + '&stream=true&refresh=true');
+  assert.equal(freshAfterTargetEdit.lookup_counts.reused, 0);
+  assert.deepEqual(incremental.cells, freshAfterTargetEdit.cells);
+  assert.deepEqual(incremental.coverage, freshAfterTargetEdit.coverage);
+
+  console.log('Semantic matrix: mixed evidence, external packages, configured limits, cancellation, saved scans and cross-capture invalidation');
 } finally {
   await writeFile(join(tools, 'release-initialize'), '');
   await writeFile(join(tools, 'release'), '');

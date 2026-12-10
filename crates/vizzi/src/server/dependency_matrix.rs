@@ -2,7 +2,7 @@ use super::{ApiError, Application};
 use crate::matrix_evidence::{Matching, StoredEvidence};
 use crate::{
     definitions::{self, Provider},
-    matrix_cache::{LookupBatch, PageKey, RestoredPage, SavedLookups, SavedPage},
+    matrix_cache::{CheckpointLookups, LookupBatch, PageKey, RestoredPage, SavedPage},
 };
 use axum::{
     Json,
@@ -499,7 +499,7 @@ async fn matrix_bytes(
         let saved_lookups = if query.stream && !query.refresh {
             cache
                 .zip(configuration.as_deref())
-                .and_then(|(cache, configuration)| cache.lookups(snapshot.id(), configuration))
+                .and_then(|(cache, configuration)| cache.lookups(configuration))
         } else {
             None
         };
@@ -767,7 +767,7 @@ struct MatrixResolver {
     contexts: BTreeMap<usize, String>,
     cached_contexts: BTreeMap<usize, CachedContext>,
     retained_answers: definitions::RetainedAnswers,
-    saved_lookups: Option<Arc<SavedLookups>>,
+    saved_lookups: Option<CheckpointLookups>,
     observed: Option<LookupBatch>,
     resume: bool,
     replay: bool,
@@ -805,6 +805,25 @@ impl ExternalObservations {
 }
 
 impl MatrixResolver {
+    fn repository_destinations_are_in_project(
+        snapshot: &Snapshot,
+        router: &dyn Provider,
+        project: &dyn Provider,
+        answer: &definitions::RepositoryAnswer,
+    ) -> bool {
+        let definitions = &answer.definitions;
+        definitions.outside == 0
+            && answer.dependencies.is_empty()
+            && !definitions.locations.is_empty()
+            && definitions.locations.iter().all(|location| {
+                location.capture.is_none()
+                    && snapshot
+                        .file_by_path(&location.path)
+                        .and_then(|doc| router.repository_provider(doc))
+                        .is_some_and(|target| std::ptr::addr_eq(project, target))
+            })
+    }
+
     fn require_fresh(&self) -> Result<(), ApiError> {
         if self.context_changed
             || (!self.replay && !self.manifests_match())
@@ -945,6 +964,7 @@ impl SemanticResolver for MatrixResolver {
         }
         if self.resume
             && let Some(saved) = &self.saved_lookups
+            && &saved.snapshot == self.snapshot.id()
         {
             let mut contexts = BTreeMap::new();
             let mut external = ExternalObservations::default();
@@ -953,7 +973,7 @@ impl SemanticResolver for MatrixResolver {
             let conflicting = selection.iter().any(|(document, byte)| {
                 let (Some(provider), Some(answer)) = (
                     self.provider.repository_provider(document),
-                    saved.get(document.path(), *byte),
+                    saved.answers.get(document.path(), *byte),
                 ) else {
                     complete = false;
                     return false;
@@ -974,13 +994,11 @@ impl SemanticResolver for MatrixResolver {
             if self.replay {
                 self.observed = None;
             } else {
-                self.retained_answers = self
-                    .app
-                    .matrix_answers()
-                    .retain(&self.snapshot, &mut selection.into_iter());
+                self.retained_answers =
+                    self.app.matrix_answers().retain(&mut selection.into_iter());
             }
         } else {
-            self.retained_answers = self.app.matrix_answers().retain(&self.snapshot, positions);
+            self.retained_answers = self.app.matrix_answers().retain(positions);
         }
     }
 
@@ -1017,7 +1035,7 @@ impl SemanticResolver for MatrixResolver {
             let Some(answer) = self
                 .saved_lookups
                 .as_ref()
-                .and_then(|saved| saved.get(document.path(), byte))
+                .and_then(|saved| saved.answers.get(document.path(), byte))
                 .cloned()
             else {
                 self.context_changed = true;
@@ -1027,12 +1045,29 @@ impl SemanticResolver for MatrixResolver {
             self.reused += 1;
             return self.record_answer(backend, &answer);
         }
-        let retained = self.retained_answers.get(&(document.id().clone(), byte));
-        let saved = self
-            .saved_lookups
-            .as_ref()
-            .and_then(|saved| saved.get(document.path(), byte));
-        if let Some(answer) = retained.or(saved).cloned() {
+        let retained = self
+            .retained_answers
+            .get(&(document.version().clone(), byte))
+            .map(|retained| (retained.snapshot.as_ref(), &retained.answer));
+        let saved = self.saved_lookups.as_ref().and_then(|saved| {
+            saved
+                .answers
+                .get(document.path(), byte)
+                .map(|answer| (&saved.snapshot, answer))
+        });
+        let candidates = [retained, saved].map(|candidate| {
+            let (capture, answer) = candidate?;
+            (capture == self.snapshot.id()
+                || (provider.reuses_repository_context_across_captures()
+                    && Self::repository_destinations_are_in_project(
+                        &self.snapshot,
+                        providers.as_ref(),
+                        provider,
+                        answer,
+                    )))
+            .then_some(answer)
+        });
+        if candidates.iter().any(Option::is_some) {
             let cached = self
                 .cached_contexts
                 .entry(backend)
@@ -1042,7 +1077,12 @@ impl SemanticResolver for MatrixResolver {
                     reused: false,
                     after_lookup: false,
                 });
-            if cached.context.as_deref() == Some(&answer.definitions.context) {
+            let answer = candidates
+                .into_iter()
+                .flatten()
+                .find(|answer| cached.context.as_deref() == Some(&answer.definitions.context))
+                .cloned();
+            if let Some(answer) = answer {
                 cached.reused = true;
                 self.requests += 1;
                 self.reused += 1;

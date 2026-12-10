@@ -88,6 +88,11 @@ pub(crate) struct RestoredPage {
     pub(crate) coverage: Option<(ContentId, CoverageIndex)>,
 }
 
+pub(crate) struct CheckpointLookups {
+    pub(crate) snapshot: SnapshotId,
+    pub(crate) answers: Arc<SavedLookups>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Pages {
     snapshot: SnapshotId,
@@ -300,22 +305,18 @@ impl MatrixCache {
         })
     }
 
-    pub(crate) fn lookups(
-        &self,
-        snapshot: &SnapshotId,
-        configuration: &str,
-    ) -> Option<Arc<SavedLookups>> {
+    pub(crate) fn lookups(&self, configuration: &str) -> Option<CheckpointLookups> {
         let state = self.state.lock().ok()?;
-        let pages = state
-            .data
-            .pages
-            .as_ref()
-            .filter(|pages| &pages.snapshot == snapshot)?;
-        pages
+        let pages = state.data.pages.as_ref()?;
+        let answers = pages
             .lookups
             .as_ref()
             .filter(|lookups| lookups.matches(configuration))
-            .cloned()
+            .cloned()?;
+        Some(CheckpointLookups {
+            snapshot: pages.snapshot.clone(),
+            answers,
+        })
     }
 
     pub(crate) fn checkpoint<E>(
