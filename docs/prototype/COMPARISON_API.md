@@ -10,12 +10,21 @@ Wire schema is **1**. Identities are opaque strings and responses disable cachin
 
 | Request | Input | Result |
 | --- | --- | --- |
+| `GET /api/comparisons/base-suggestion` | None | `{revision,source,alternatives}` from effective configuration and local Git refs. |
 | `POST /api/comparisons` | JSON `provider`, `revision`, optional `target_revision`, `scope` | **202**, `{schema:1,ticket}`. |
 | `GET /api/comparisons/status` | None | Latest complete review status. |
 | `GET /api/comparisons/events` | None | Latest-state SSE `comparison` events. |
 | `GET /api/comparisons/{token}` | Current token | Immutable pair labels. |
 | `POST /api/comparisons/{token}/refresh` | JSON `{}` | **202**, new ticket for the same pinned baseline/scope. |
 | `DELETE /api/comparisons/{token}` | JSON `{}` | **204**; retire lookup and cancel pending intent. |
+
+Base suggestion sources are `configured`, `configured_unavailable`,
+`cached_remote_default`, `local_convention`, and `head_fallback`. The revision is
+the editable prefill. A configured value yields an empty prefill if it is empty,
+longer than 256 bytes, or contains a NUL or line break. Alternatives are full
+tracking refs supplied for competing remote defaults. The request reads local
+metadata in a worker with its own capacity. Configured revisions use the same
+resolution as capture.
 
 Create requires `provider:"git"` and an explicit revision containing 1–256 bytes
 without NUL. An optional `target_revision` has the same limits and selects a second

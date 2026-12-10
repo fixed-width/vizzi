@@ -196,6 +196,7 @@ The local transport operations are:
 
 | Operation | Contract |
 | --- | --- |
+| Suggest base | Read the effective configuration and bounded local Git ref evidence for the configured root. Uses separate capacity from capture inspection. Returns an editable revision and its source, with available remote choices if there are competing defaults. |
 | Create | Explicit base revision, optional target revision, and normalised repository path in the configured workspace; returns capture ticket. |
 | Refresh working | Active working-tree token required; keeps that exact base/policy, returns new capture ticket. Fixed commit pairs reject refresh. |
 | Status/subscribe | Retained latest ticket, active token, pending/error state; reconnect supplies current state without replay. Comparison state is separate from live snapshot status. |

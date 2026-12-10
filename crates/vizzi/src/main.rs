@@ -41,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state_file,
         matrix_cache_file,
         limits,
+        compare,
         editor_code,
         editor_connection,
         language_servers,
@@ -138,10 +139,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         external_columns: matrix.external_columns,
     })?;
     application.set_matrix_cache_file(matrix_cache_file)?;
-    let reviews = Arc::new(vizzi::review_application::ReviewApplication::start(
-        host.clone(),
-        vizzi::review_source::CaptureLimits::default(),
-    )?);
+    let reviews = Arc::new(
+        vizzi::review_application::ReviewApplication::start(
+            host.clone(),
+            vizzi::review_source::CaptureLimits::default(),
+        )?
+        .with_configured_base(compare.base),
+    );
     let investigation = Arc::new(vizzi::companion::Companion::new(
         host.clone(),
         state_file,

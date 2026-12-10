@@ -21,6 +21,12 @@ pub(super) struct Limits {
     pub dependency_matrix: DependencyMatrixLimits,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Compare {
+    pub base: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(super) struct DependencyMatrixLimits {
@@ -47,6 +53,7 @@ pub(super) struct Options {
     pub cache: Option<PathBuf>,
     pub matrix_cache_file: Option<PathBuf>,
     pub limits: Limits,
+    pub compare: Compare,
     pub workers: usize,
     pub port: Option<u16>,
     pub syntax_cache_mib: usize,
@@ -75,6 +82,7 @@ impl Default for Options {
             cache: None,
             matrix_cache_file: None,
             limits: Limits::default(),
+            compare: Compare::default(),
             workers: 4,
             port: None,
             syntax_cache_mib: 0,

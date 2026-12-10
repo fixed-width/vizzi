@@ -1,14 +1,25 @@
 //! Read-only Git object discovery and observed working files.
 
 use super::*;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
 const CONFIG_LIMIT: usize = 1024 * 1024;
+const CONVENTIONAL_BRANCHES: [&str; 3] =
+    ["refs/heads/main", "refs/heads/master", "refs/heads/trunk"];
+
+pub(crate) struct BranchEvidence {
+    pub remote_count: usize,
+    pub remote_defaults: Vec<String>,
+    pub conventional: Vec<String>,
+}
 
 #[derive(Clone)]
 struct GitEntry {
@@ -80,6 +91,90 @@ impl GitRepository {
             1024,
             &|| false,
         )?)
+    }
+
+    pub(crate) fn branch_evidence(&self) -> Result<BranchEvidence, CaptureError> {
+        let remotes = self.run(&["remote"], 32 * 1024, &|| false)?;
+        let remote_heads: BTreeSet<_> = remotes
+            .split(|byte| *byte == b'\n')
+            .filter(|remote| !remote.is_empty())
+            .map(|remote| [b"refs/remotes/".as_slice(), remote, b"/HEAD"].concat())
+            .collect();
+        let mut args: Vec<_> = [
+            "for-each-ref",
+            "--format=%(refname)%09%(symref)%09%(objecttype)",
+            "--",
+        ]
+        .into_iter()
+        .chain(CONVENTIONAL_BRANCHES)
+        .map(OsStr::new)
+        .collect();
+        #[cfg(unix)]
+        args.extend(remote_heads.iter().map(|name| OsStr::from_bytes(name)));
+        #[cfg(not(unix))]
+        args.extend(
+            remote_heads
+                .iter()
+                .filter_map(|name| std::str::from_utf8(name).ok())
+                .map(OsStr::new),
+        );
+        let refs = self.run(&args, CONFIG_LIMIT, &|| false)?;
+        let mut evidence = BranchEvidence {
+            remote_count: remote_heads.len(),
+            remote_defaults: Vec::new(),
+            conventional: Vec::new(),
+        };
+        for line in refs.split(|byte| *byte == b'\n') {
+            let mut fields = line.split(|byte| *byte == b'\t');
+            let (Some(name), Some(target), Some(b"commit")) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if let Some(branch) = CONVENTIONAL_BRANCHES
+                .iter()
+                .find(|branch| branch.as_bytes() == name)
+            {
+                evidence.conventional.push((*branch).into());
+            } else if remote_heads.contains(name)
+                && let Some(prefix) = name.strip_suffix(b"HEAD")
+                && target.starts_with(prefix)
+                && let Ok(target) = std::str::from_utf8(target)
+            {
+                evidence.remote_defaults.push(target.into());
+            }
+        }
+        Ok(evidence)
+    }
+
+    pub(crate) fn resolve_revision_tree(
+        &self,
+        revision: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(String, String), CaptureError> {
+        let resolved = oid(&self
+            .run(
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    &format!("{revision}^{{}}"),
+                ],
+                1024,
+                cancelled,
+            )
+            .map_err(|error| self.resolution_error(error, cancelled))?)?;
+        let tree = oid(&self.run(
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{resolved}^{{tree}}"),
+            ],
+            1024,
+            cancelled,
+        )?)?;
+        Ok((resolved, tree))
     }
 
     pub(crate) fn sole_parent(&self, commit: &str) -> Result<Option<String>, CaptureError> {
@@ -238,28 +333,7 @@ impl GitRepository {
         limits: CaptureLimits,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<GitRevision, CaptureError> {
-        let resolved = oid(&self
-            .run(
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--end-of-options",
-                    &format!("{revision}^{{}}"),
-                ],
-                1024,
-                cancelled,
-            )
-            .map_err(|error| self.resolution_error(error, cancelled))?)?;
-        let tree = oid(&self.run(
-            &[
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                &format!("{resolved}^{{tree}}"),
-            ],
-            1024,
-            cancelled,
-        )?)?;
+        let (resolved, tree) = self.resolve_revision_tree(revision, cancelled)?;
         let entries = parse_tree(
             &self.run(
                 &["ls-tree", "-r", "-z", "--full-tree", &tree],
@@ -305,7 +379,7 @@ impl GitRepository {
             unmerged: BTreeSet::new(),
         })
     }
-    fn command(&self, args: &[&str]) -> Command {
+    fn command(&self, args: &[impl AsRef<OsStr>]) -> Command {
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(&self.root).args([
             "-c",
@@ -329,7 +403,7 @@ impl GitRepository {
     }
     fn run(
         &self,
-        args: &[&str],
+        args: &[impl AsRef<OsStr>],
         limit: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, CaptureError> {
@@ -342,7 +416,10 @@ impl GitRepository {
             .ok_or_else(|| CaptureError::Git("missing command output".into()))?;
         let bytes = read_bytes(&mut output, limit, cancelled)?;
         if !process.0.wait()?.success() {
-            return Err(CaptureError::Git(format!("{} failed", args[0])));
+            return Err(CaptureError::Git(format!(
+                "{} failed",
+                args[0].as_ref().to_string_lossy()
+            )));
         }
         check(cancelled)?;
         Ok(bytes)

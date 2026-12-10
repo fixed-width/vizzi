@@ -21,6 +21,27 @@ pane is labelled Target and has no working refresh. Invalid revision/path input 
 persistent form error; failed capture keeps the old pair. A repository path is a file
 or directory scope, not another revision.
 
+### Suggested base revision
+
+On opening Compare, Vizzi suggests a base for either mode and shows its source beside
+the editable field. An entered revision takes precedence for the current comparison.
+The suggestion uses the following order.
+
+1. A configured `[compare].base` in the selected Vizzi TOML file. If the value cannot
+   be used, an inline error prompts the user to enter another revision. The field
+   retains the configured value when it fits the revision input rules.
+2. The cached default of a single configured remote, when its tracking branch resolves
+   locally. If several remotes provide usable defaults, the form starts at `HEAD` and
+   offers those tracking branches as choices.
+3. The sole local branch among `main`, `master`, and `trunk`, labeled as inferred.
+4. `HEAD`, labeled as the fallback.
+
+Suggestions work offline and are independent of the current checkout until the
+`HEAD` fallback. The default-branch suggestion compares its tip at capture time.
+Loading a suggestion preserves an edited field and the revision of an active capture.
+Use the VS Code **Vizzi: Compare Working Changes with HEAD** command to compare
+saved working files against the checked-out commit.
+
 Both sides are immutable observations. The interface labels the baseline, subtree and
 working capture time. Filesystem capture is not an atomic transaction across files.
 Ordinary workspace publication does not change a displayed comparison. **Refresh

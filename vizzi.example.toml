@@ -59,6 +59,10 @@ root = "."
 # Private session backing storage for captured source.
 # source-spool-mib = 256
 
+# Override the base revision suggested by Compare.
+# [compare]
+# base = "refs/remotes/upstream/main"
+
 [limits.dependency-matrix]
 # Source positions selected for language-server lookups in each file. Use 0
 # for source-only evidence. Larger values can take longer to resolve.

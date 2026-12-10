@@ -32,6 +32,61 @@ const transport=async(uri,options)=>{
   if(!response.ok){let message=await response.text();try{message=JSON.parse(message).message ?? message;}catch{}throw Object.assign(new Error(message.slice(0,512)),{status:response.status});}
   return response.status===204?null:response.json();
 };
+const baseRevision = element("baseline");
+const baseHint = element("base-suggestion-hint");
+const remoteChoices = element("base-suggestion-choices");
+let baseSuggestion, baseEdited = false;
+
+function showBaseReason() {
+  if (!baseSuggestion) return;
+  const {revision, source, alternatives} = baseSuggestion;
+  const reason = baseRevision.value === revision ? source
+    : alternatives.includes(baseRevision.value) ? "cached_remote_default" : null;
+  const hints = {
+    configured: "Configured in Vizzi TOML",
+    configured_unavailable: "The configured base revision is unavailable. Enter a local revision.",
+    cached_remote_default: "Cached remote default",
+    local_convention: "Inferred from the local branch name",
+    head_fallback: alternatives.length ? "HEAD fallback. Choose a remote default or enter a revision." : "HEAD fallback. No clear default branch.",
+    lookup_failed: "HEAD fallback. Could not look up a suggested base.",
+  };
+  baseHint.textContent = hints[reason] ?? "";
+  baseRevision.setAttribute("aria-invalid", String(reason === "configured_unavailable"));
+  element("base-suggestion").hidden = !baseHint.textContent && remoteChoices.hidden;
+}
+
+function setBaseRevision(revision) {
+  baseEdited = true;
+  baseRevision.value = revision;
+  showBaseReason();
+}
+
+baseRevision.addEventListener("input", () => {
+  baseEdited = true;
+  showBaseReason();
+});
+remoteChoices.addEventListener("change", () => {
+  if (remoteChoices.value) setBaseRevision(remoteChoices.value);
+  remoteChoices.value = "";
+});
+
+async function loadBaseSuggestion() {
+  try {
+    baseSuggestion = await transport("/api/comparisons/base-suggestion", {signal: AbortSignal.timeout(5000)});
+  } catch {
+    baseSuggestion = {revision: "HEAD", source: "lookup_failed", alternatives: []};
+  }
+  for (const revision of baseSuggestion.alternatives) {
+    const option = node("option", revision.replace(/^refs\/remotes\//, ""));
+    option.value = revision;
+    remoteChoices.append(option);
+  }
+  remoteChoices.hidden = baseSuggestion.alternatives.length === 0;
+  if (!baseEdited) baseRevision.value = baseSuggestion.revision;
+  showBaseReason();
+  element("compare").disabled = false;
+}
+
 function notice(message) {messages["review-notice"].show(message);}
 for(const side of sides) {
   inspectors[side]=createInspector({source:element(`${side}-source`),space:element(`${side}-space`),outline:element(`${side}-outline`),transport,makeReader:createReviewWindowReader,
@@ -90,7 +145,7 @@ function render(next) {
   view=next;
   if(changed) {
     element("comparison-mode").value=next.metadata.target?"commits":"working";
-    element("baseline").value=next.metadata.revision;
+    setBaseRevision(next.metadata.revision);
     element("target-revision").value=next.metadata.target?.revision ?? "HEAD";
     element("scope").value=next.metadata.scope;
     comparisonMode();
@@ -146,7 +201,7 @@ function render(next) {
   if(fileFocus)[...files.querySelectorAll("button")].find(button=>button.dataset.file===fileFocus)?.focus({preventScroll:true});
   if(hunkFocus)[...hunks.querySelectorAll("button")].find(button=>button.dataset.hunk===hunkFocus)?.focus({preventScroll:true});
 }
-element("comparison-form").addEventListener("submit",async event=>{event.preventDefault();cancelFilter();element("compare").disabled=true;try{const commits=element("comparison-mode").value==="commits";captureError(null);await controller.create({revision:element("baseline").value,scope:element("scope").value || ".",...(commits?{target_revision:element("target-revision").value}:{})});}finally{element("compare").disabled=false;}});
+element("comparison-form").addEventListener("submit",async event=>{event.preventDefault();cancelFilter();element("compare").disabled=true;try{const commits=element("comparison-mode").value==="commits";captureError(null);await controller.create({revision:baseRevision.value,scope:element("scope").value || ".",...(commits?{target_revision:element("target-revision").value}:{})});}finally{element("compare").disabled=false;}});
 element("refresh-working").addEventListener("click",()=>controller.refresh());
 element("close-comparison").addEventListener("click",()=>{cancelFilter();void controller.close();});
 element("review-filter").addEventListener("input",()=>{cancelFilter();filterTimer=setTimeout(()=>{filterTimer=undefined;void controller.navigate({filter:element("review-filter").value,offset:0});},160);});
@@ -158,3 +213,4 @@ element("open-current").addEventListener("click",()=>{cancelFilter();void contro
 element("retry-review").addEventListener("click",()=>controller.navigate());
 element("reconnect-review").addEventListener("click",()=>updates.restart());
 updates=followChanges({url:"/api/comparisons/events",eventName:"comparison",session:()=>controller.updates()});
+void loadBaseSuggestion();

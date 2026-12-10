@@ -70,6 +70,21 @@ navigation to the launching window, overriding `editor-code` without fallback.
 The config file holds launch settings; [browser preferences and saved state](storage.md)
 have separate storage.
 
+## Compare base
+
+The optional `[compare]` table accepts one string key, `base`. This pre-fills
+**Base revision** in Compare. Use a local Git revision, such as `main`, `v1.0`,
+`HEAD`, or a full tracking ref.
+
+```toml
+[compare]
+base = "refs/remotes/upstream/main"
+```
+
+The browser reports an unavailable configured revision beside the field. Enter
+another local revision there for an individual comparison. Omit `base` to use
+[automatic suggestions](../how-to/review-local-changes.md#choose-a-base-revision).
+
 ## Dependency matrix limits
 
 The optional `[limits.dependency-matrix]` table accepts nonnegative integers.

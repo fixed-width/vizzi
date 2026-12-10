@@ -63,6 +63,24 @@ pub struct CreateComparison {
     pub scope: Option<String>,
 }
 
+/// Suggested form value, with the evidence used to select it.
+#[derive(Debug, Serialize)]
+pub struct BaseSuggestion {
+    revision: String,
+    source: BaseSource,
+    alternatives: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum BaseSource {
+    Configured,
+    ConfiguredUnavailable,
+    CachedRemoteDefault,
+    LocalConvention,
+    HeadFallback,
+}
+
 /// Accepted request intent; completion is observed through status/subscription.
 #[derive(Clone, Debug, Serialize)]
 pub struct ReviewAccepted {
@@ -207,6 +225,7 @@ struct Shared {
 pub struct ReviewApplication {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
+    configured_base: Option<String>,
 }
 impl ReviewApplication {
     /// Starts review work for the host's configured root and exact shared engine.
@@ -253,7 +272,60 @@ impl ReviewApplication {
         Ok(Self {
             shared,
             worker: Some(worker),
+            configured_base: None,
         })
+    }
+    /// Sets the optional launch-config revision for Compare's initial form.
+    pub fn with_configured_base(mut self, revision: Option<String>) -> Self {
+        self.configured_base = revision;
+        self
+    }
+    /// Reads local revision evidence without starting or changing a comparison.
+    pub fn suggest_base(&self) -> Result<BaseSuggestion, ReviewApiError> {
+        let repository = GitRepository::open(self.shared.host.root());
+        let mut suggestion = BaseSuggestion {
+            revision: "HEAD".into(),
+            source: BaseSource::HeadFallback,
+            alternatives: Vec::new(),
+        };
+        if let Some(revision) = self.configured_base.as_deref() {
+            let valid = valid_revision(revision) && !revision.contains(['\r', '\n']);
+            if valid {
+                suggestion.revision = revision.into();
+            } else {
+                suggestion.revision.clear();
+            }
+            suggestion.source = if valid
+                && repository
+                    .and_then(|repo| repo.resolve_revision_tree(revision, &|| false))
+                    .is_ok()
+            {
+                BaseSource::Configured
+            } else {
+                BaseSource::ConfiguredUnavailable
+            };
+            return Ok(suggestion);
+        }
+        let mut evidence = repository
+            .and_then(|repo| repo.branch_evidence())
+            .map_err(ReviewError::from)?;
+        evidence
+            .remote_defaults
+            .retain(|revision| valid_revision(revision));
+        match evidence.remote_defaults.as_slice() {
+            [revision] if evidence.remote_count == 1 => {
+                suggestion.revision = revision.clone();
+                suggestion.source = BaseSource::CachedRemoteDefault;
+            }
+            [_, _, ..] => suggestion.alternatives = evidence.remote_defaults,
+            _ => {
+                if let [revision] = evidence.conventional.as_slice() {
+                    suggestion.revision = revision.clone();
+                    suggestion.source = BaseSource::LocalConvention;
+                }
+            }
+        }
+        Ok(suggestion)
     }
     /// Validates and queues one explicit baseline request, replacing queued intent.
     pub fn create(&self, request: CreateComparison) -> Result<ReviewAccepted, ReviewApiError> {
@@ -541,10 +613,7 @@ fn validate(request: &CreateComparison) -> Result<(), ReviewApiError> {
             "only the git provider is supported".into(),
         ));
     }
-    if request.revision.is_empty()
-        || request.revision.len() > 256
-        || request.revision.contains('\0')
-    {
+    if !valid_revision(&request.revision) {
         return Err(ReviewApiError::Invalid(
             "revision must contain 1..256 bytes without NUL".into(),
         ));
@@ -553,13 +622,16 @@ fn validate(request: &CreateComparison) -> Result<(), ReviewApiError> {
     if request
         .target_revision
         .as_ref()
-        .is_some_and(|s| s.is_empty() || s.len() > 256 || s.contains('\0'))
+        .is_some_and(|revision| !valid_revision(revision))
     {
         return Err(ReviewApiError::Invalid(
             "Target revision must contain 1..256 bytes without NUL".into(),
         ));
     }
     Ok(())
+}
+fn valid_revision(revision: &str) -> bool {
+    !revision.is_empty() && revision.len() <= 256 && !revision.contains('\0')
 }
 fn scope(
     request: &CreateComparison,

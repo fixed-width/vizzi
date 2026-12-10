@@ -12,9 +12,22 @@ with HEAD** for saved local edits. Both actions start Vizzi and open its review 
 They are also in the Command Palette. See the
 [extension guide](../../editors/vscode/INSTALL.md#compare-revisions-or-working-changes).
 
+## Choose a base revision
+
+Compare pre-fills **Base revision** for either mode and shows how it chose the value.
+Type another revision to override the suggestion for this comparison. To set a
+default for the workspace, put `base` under [`[compare]` in your Vizzi config](../reference/configuration.md#compare-base).
+
+With one remote, Vizzi uses its cached default branch when it resolves locally. If
+there are competing cached defaults, the form offers them as choices. Otherwise,
+a single local branch named `main`, `master`, or `trunk` provides an inferred
+default. When there is no clear default, Compare starts with `HEAD`. A branch base
+uses the branch tip at capture time. Enter `HEAD` to compare only saved local changes
+against the checked-out commit.
+
 ## Compare working changes
 
-Choose **Working tree**, enter a **Base revision** and a **Repository path**, then select
+Choose **Working tree**, check the **Base revision** and **Repository path**, then select
 **Compare with working tree**. Use `.` or blank for the repository root. The path is a
 literal file/directory under that root, not a revision.
 

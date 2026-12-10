@@ -2,6 +2,8 @@
 #comparison-form label { display:flex;flex-direction:column;gap:5px;font-size:11px; }
 #comparison-form input { width:210px;flex:auto; }
 #comparison-form #scope { width:155px; }
+#base-suggestion { flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--muted);font-size:11px; }
+#base-suggestion-choices { max-width:100%; }
 .review-page button:disabled { opacity:.45;cursor:default; }
 #compare { background:var(--accent-fill);color:var(--on-accent);border-color:var(--accent-fill); }
 .review-labels { padding:9px 24px;font-size:11px;overflow-wrap:anywhere;background:var(--surface); }
