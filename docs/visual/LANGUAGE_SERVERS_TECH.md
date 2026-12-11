@@ -28,7 +28,9 @@ Project mirrors are bounded and reuse unchanged documents. didOpen carries the a
 language ID; changed/deleted captures use change/close and filesystem notifications.
 Rust and the ordinary managed text sessions reuse a fully applied observation for
 subsequent lookups. Their mirror records a new observation after its source
-synchronization succeeds. Project input and dependency checks still run per lookup.
+synchronization succeeds. Ordinary lookups check project inputs and dependencies
+per request. Streamed Rust Dependency matrix enrichment prepares the Cargo inputs
+once and rechecks them before publication, with dependency checks per lookup.
 Python/C-family versioned diagnostic acknowledgements gate changed-document lookups.
 Ruby LSP uses its indexing progress, full-capture reopen and an ordered document-symbol
 request; this avoids sending unsupported un-ranged changes to its incremental-only API.
