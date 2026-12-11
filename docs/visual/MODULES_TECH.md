@@ -14,6 +14,9 @@ root rules. Module edges come from parsed Rust declarations, literal path attrib
 literal module-scope include! inputs; lexical module parents refine each declaration.
 Python files define modules, with captured __init__.py files establishing explicit package
 chains. Ruby module membership comes from the captured declaration's enclosing namespace.
+Go binds the package declaration to its directory and uses the closest captured
+`go.mod` to qualify the label. History looks for that same manifest in the selected
+revision.
 JavaScript and TypeScript use the closest captured `package.json`. A bounded name
 from that manifest supplies a shared package descriptor across all three grammar
 contexts. The workspace and manifest path determine its identity across package name

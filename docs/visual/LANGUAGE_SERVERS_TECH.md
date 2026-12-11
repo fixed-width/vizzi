@@ -4,7 +4,7 @@ Contributor reference for [the behaviour contract](LANGUAGE_SERVERS_PRODUCT.md).
 
 `definitions::Provider` remains the definition/reference seam. `language_servers::Servers`
 routes by native captured language and owns the shared dependency catalog. Rust retains
-its Cargo-specific adapter. Python, Ruby, C-family, Java, C# and TypeScript profiles use a shared captured-project
+its Cargo-specific adapter. Python, Ruby, Go, C-family, Java, C# and TypeScript profiles use a shared captured-project
 mirror and lookup implementation. Executables are chosen by native launch configuration,
 never browser input.
 
@@ -35,6 +35,11 @@ Lookups still check live dependencies and verify mirrored bytes when required by
 the provider. The TypeScript adapter tracks installation roots in the mirror's
 configuration and checks them around prepared requests.
 Python/C-family versioned diagnostic acknowledgements gate changed-document lookups.
+Go uses ordered document synchronization and checks mirrored bytes before accepting
+definitions and references. The Go profile fingerprints captured module and workspace
+files, relocates local module paths for the mirror, and admits verified Go source
+from locally resolved dependencies. It starts gopls with a local toolchain and
+offline module settings.
 Ruby LSP uses its indexing progress, full-capture reopen and an ordered document-symbol
 request; this avoids sending unsupported un-ranged changes to its incremental-only API.
 Ruby reference locations are checked against unique definitions and declarations are

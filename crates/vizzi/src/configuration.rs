@@ -306,6 +306,7 @@ impl Options {
             &mut options.language_servers.rust_analyzer,
             &mut options.language_servers.pyright,
             &mut options.language_servers.ruby_lsp,
+            &mut options.language_servers.gopls,
             &mut options.language_servers.clangd,
             &mut options.language_servers.typescript_server,
             &mut options.language_servers.csharp_ls,
@@ -524,6 +525,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
                 | "--rust-analyzer"
                 | "--pyright"
                 | "--ruby-lsp"
+                | "--gopls"
                 | "--clangd"
                 | "--typescript-server"
                 | "--csharp-ls"
@@ -586,6 +588,7 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--rust-analyzer" => options.language_servers.rust_analyzer = Some(value.into()),
             "--pyright" => options.language_servers.pyright = Some(value.into()),
             "--ruby-lsp" => options.language_servers.ruby_lsp = Some(value.into()),
+            "--gopls" => options.language_servers.gopls = Some(value.into()),
             "--clangd" => options.language_servers.clangd = Some(value.into()),
             "--typescript-server" => {
                 options.language_servers.typescript_server = Some(value.into())
@@ -833,6 +836,7 @@ syntax-language = ['src=cpp']
 rust-analyzer = 'rust-analyzer'
 pyright = './bin/pyright'
 ruby-lsp = '/absolute/ruby-lsp'
+gopls = './bin/gopls'
 python-path = './env/python'
 clangd = 'clangd'
 compile-commands = 'build/compile_commands.json'
@@ -857,6 +861,10 @@ typescript-server = './bin/tsc'
         assert_eq!(
             options.language_servers.ruby_lsp,
             Some("/absolute/ruby-lsp".into())
+        );
+        assert_eq!(
+            options.language_servers.gopls,
+            Some(base.join("./bin/gopls"))
         );
         assert_eq!(
             options.language_servers.python_path,
@@ -994,6 +1002,8 @@ source-spool-mib = 10
             "./python",
             "--ruby-lsp",
             "ruby-lsp",
+            "--gopls",
+            "gopls",
             "--clangd",
             "clangd",
             "--compile-commands",
@@ -1032,6 +1042,7 @@ source-spool-mib = 10
         );
         assert_eq!(options.language_servers.pyright, Some("pyright".into()));
         assert_eq!(options.language_servers.ruby_lsp, Some("ruby-lsp".into()));
+        assert_eq!(options.language_servers.gopls, Some("gopls".into()));
         assert_eq!(options.language_servers.clangd, Some("clangd".into()));
         assert_eq!(
             options.language_servers.compilation_database,

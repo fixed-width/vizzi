@@ -29,6 +29,7 @@ and launch examples without starting the server or creating cache data.
 | `--rust-analyzer EXECUTABLE` | Disabled | Optional Rust definition/reference provider. Dependencies and toolchains must already be available locally. |
 | `--vscode-connection FILE` | Disabled | Reuse providers through the Vizzi VS Code plugin. Replaces the file's provider settings. Managed-server and project flags conflict. |
 | `--pyright EXECUTABLE` | Disabled | Pyright-compatible Python stdio language server. |
+| `--gopls EXECUTABLE` | Disabled | Installed gopls executable for Go definitions and references. Requires `go` on PATH. |
 | `--ruby-lsp EXECUTABLE` | Disabled | Installed Ruby LSP executable. Uses a private bundle configuration and local gems; project add-ons are disabled. |
 | `--python-path INTERPRETER` | Server default | Python interpreter/environment; requires `--pyright`. |
 | `--clangd EXECUTABLE` | Disabled | C/C++ language server. Requires existing compilation context. |

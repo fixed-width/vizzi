@@ -201,7 +201,7 @@ test('dependency queries use their captured canonical Rust path and reject stale
   });
   assert.equal((await f.provider.query({...request,method:'dependency-references'})).locations[0].path,f.uri.fsPath);
   await assert.rejects(f.provider.query({...request,text:'older bytes'}),/captured/);
-  await assert.rejects(f.provider.query({...request,path:f.uri.fsPath}),/captured Rust or installed package/);
+  await assert.rejects(f.provider.query({...request,path:f.uri.fsPath}),/captured Rust, Go or installed package/);
 });
 
 test('package aliases retain the provider URI while escaping links count as outside', {skip:process.platform==='win32'}, async t=>{
@@ -319,4 +319,36 @@ test('oversized saved source reports the resource limit before requesting analys
   const f = await fixture(t);
   await fs.writeFile(f.uri.fsPath,'x'.repeat(4*1024*1024+1));
   await assert.rejects(f.provider.query(f.request), /source exceeds allowance/);
+});
+
+test('Go library definitions and follow-up references use verified saved dependency source', async t => {
+  const text = 'package main\nimport "example.test/lib"\nfunc main() { lib.Run() }\n';
+  const f = await fixture(t, {name: 'main.go', text, languageId: 'go'});
+  const library = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'vizzi-go-library-')));
+  t.after(() => fs.rm(library, {recursive: true, force: true}));
+  const fsPath = path.join(library, 'lib.go');
+  const libraryText = 'package lib\nfunc Run() {}\n';
+  await fs.writeFile(fsPath, libraryText);
+  const uri = {scheme: 'file', fsPath};
+  const doc = {
+    ...f.doc, uri, lineCount: 3, getText: () => libraryText,
+    lineAt: line => ({text: libraryText.split('\n')[line]}),
+  };
+  f.vscode.Uri.file = file => file === fsPath ? uri : f.uri;
+  f.vscode.workspace.openTextDocument = async value => value === uri ? doc : f.doc;
+  const location = (uri, line, character) => ({uri, range: {start: {line, character}}});
+  f.setExecute(async (command, input) => {
+    if (input === uri) {
+      assert.equal(command, 'vscode.executeReferenceProvider');
+      return [location(f.uri, 2, 18)];
+    }
+    assert.equal(command, 'vscode.executeDefinitionProvider');
+    return [location(uri, 1, 5)];
+  });
+  const result = await f.provider.query({...f.request, position: {line: 2, character: 18}});
+  assert.deepEqual(result.locations, [{path: fsPath, text: libraryText, position: {line: 1, character: 5}}]);
+  const request = {...result.locations[0], method: 'dependency-references'};
+  assert.equal((await f.provider.query(request)).locations[0].path, f.uri.fsPath);
+  await fs.writeFile(fsPath, 'package changed\n');
+  await assert.rejects(f.provider.query(request), /saved source/);
 });

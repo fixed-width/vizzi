@@ -124,6 +124,8 @@ pub(super) fn scan_version() -> &'static str {
             include_bytes!("semantic.rs").as_slice(),
             include_bytes!("scan.rs").as_slice(),
             include_bytes!("cargo.rs").as_slice(),
+            include_bytes!("go.rs").as_slice(),
+            include_bytes!("../go_module.rs").as_slice(),
         ] {
             hash.update(input);
         }

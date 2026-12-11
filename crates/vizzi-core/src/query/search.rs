@@ -95,8 +95,16 @@ fn basename(path: &str) -> &str {
 }
 
 fn qualified_name(analysis: &Analysis, index: usize) -> String {
+    let receiver = (analysis.context.language == "go")
+        .then(|| {
+            iter::successors(Some(index), |&index| analysis.facts[index].parent)
+                .last()
+                .and_then(|owner| crate::go::method_receiver(analysis, &analysis.facts[owner]))
+        })
+        .flatten();
     let mut names = iter::successors(Some(index), |&index| analysis.facts[index].parent)
         .map(|index| analysis.facts[index].name.as_str())
+        .chain(receiver.as_deref())
         .collect::<Vec<_>>();
     names.reverse();
     names.join("::")
@@ -158,8 +166,7 @@ impl SourceMatcher {
                 query.rank_declaration(&fact.name, qualified.as_deref())
             }
             Matcher::Pattern(pattern) => pattern.rank_declaration(&fact.name, || {
-                fact.parent
-                    .is_some()
+                (fact.parent.is_some() || crate::go::method_receiver(analysis, fact).is_some())
                     .then(|| qualified_name(analysis, index))
             }),
         }

@@ -1450,3 +1450,68 @@ fn repository_definition_reports_installed_package_origin_without_creating_a_cap
             .is_empty()
     );
 }
+
+#[test]
+fn editor_go_provider_opens_a_dependency_and_finds_its_captured_references() {
+    let source = "package main\nimport \"example.test/lib\"\nfunc main() { lib.Read() }\n";
+    let fixture = Fixture::with_source("main.go", source);
+    let module = fixture.root.parent().unwrap().join("lib");
+    fs::create_dir(&module).unwrap();
+    fs::write(module.join("go.mod"), "module example.test/lib\n").unwrap();
+    let target = module.join("lib.go");
+    let text = "package lib\nfunc Read() {}\n";
+    fs::write(&target, text).unwrap();
+    let provider = fixture.provider();
+    let root = fixture.root.clone();
+    let index = Structure::new(&fixture.snapshot);
+    let main = index
+        .functions("main.go", "main", 0)
+        .unwrap()
+        .items
+        .remove(0)
+        .symbol;
+    let call = index
+        .outgoing(&main.id, "main.go", 0)
+        .unwrap()
+        .items
+        .remove(0);
+    let lookup = index.call(&call.id).unwrap();
+    let reply = json!({"version":1,"status":"ok","session":"go-editor","epoch":1,"outside":0,
+        "locations":[{"path":target,"position":{"line":1,"character":5},"text":text}]});
+    let peer = Peer::start(&fixture, move |request| {
+        assert_eq!(request["method"], "definition");
+        assert_eq!(request["path"], "main.go");
+        frame(reply)
+    });
+    let answer = provider.resolve(fixture.snapshot.clone(), &lookup).unwrap();
+    peer.finish();
+    let capture = provider
+        .dependencies()
+        .unwrap()
+        .get(answer.locations[0].capture.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(capture.origin.label, "example.test/lib");
+    let read = capture
+        .index
+        .definition("lib.go", text.find("Read").unwrap())
+        .unwrap();
+    let peer = Peer::start(&fixture, move |request| {
+        assert_eq!(request["method"], "dependency-references");
+        assert_eq!(request["path"], target.to_str().unwrap());
+        frame(
+            json!({"version":1,"status":"ok","session":"go-editor","epoch":1,"outside":0,
+            "locations":[{"path":root.join("main.go"),"position":{"line":2,"character":18},"text":source}]}),
+        )
+    });
+    let answer = provider
+        .references(
+            fixture.snapshot.clone(),
+            &capture.symbol(read),
+            text.find("Read").unwrap(),
+        )
+        .unwrap();
+    peer.finish();
+    assert_eq!(answer.locations[0].path, "main.go");
+    assert!(answer.locations[0].capture.is_none());
+}

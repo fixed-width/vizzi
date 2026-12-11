@@ -140,6 +140,7 @@ These keys appear under `[language-servers]` and accept strings unless otherwise
 | --- | --- |
 | `rust-analyzer` | Executable for Vizzi-managed Rust definitions/references |
 | `pyright` | Executable for Vizzi-managed Python definitions/references |
+| `gopls` | Executable for Vizzi-managed Go definitions and references |
 | `ruby-lsp` | Executable for Vizzi-managed Ruby definitions/references |
 | `clangd` | Executable for Vizzi-managed C/C++ definitions/references |
 | `typescript-server` | Installed TypeScript 7 or newer `tsc` executable for Vizzi-managed definitions/references |

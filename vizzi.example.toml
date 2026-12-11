@@ -107,6 +107,7 @@ root = "."
 
 # rust-analyzer = "rust-analyzer"
 # ruby-lsp = "ruby-lsp"
+# gopls = "gopls"
 
 # Python interpreter is optional and requires pyright.
 # pyright = "pyright-langserver"

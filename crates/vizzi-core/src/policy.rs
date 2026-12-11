@@ -10,6 +10,8 @@ pub const ECMASCRIPT_PROJECT_METADATA: &str = "javascript-project";
 pub const JAVA_PROJECT_METADATA: &str = "java-project";
 /// Captured inputs for managed C# project discovery and loading.
 pub const CSHARP_PROJECT_METADATA: &str = "csharp-project";
+/// Captured module and workspace descriptors for Go.
+pub const GO_PROJECT_METADATA: &str = "go-project";
 
 struct DefaultSourceRules {
     language: &'static str,
@@ -60,6 +62,17 @@ const DEFAULT_SOURCE_RULES: &[DefaultSourceRules] = &[
             Metadata(".tool-versions"),
         ],
         metadata_language: Some("ruby-project"),
+    },
+    DefaultSourceRules {
+        language: "go",
+        suffixes: &["go"],
+        files: &[
+            MetadataManifest("go.mod"),
+            Metadata("go.sum"),
+            MetadataManifest("go.work"),
+            Metadata("go.work.sum"),
+        ],
+        metadata_language: Some(GO_PROJECT_METADATA),
     },
     DefaultSourceRules {
         language: "java",
@@ -439,6 +452,10 @@ impl SourcePolicy {
                     })
                     .then_some(ECMASCRIPT_PROJECT_METADATA)
             });
+        let metadata = metadata.or_else(|| {
+            (path == "vendor/modules.txt" || path.ends_with("/vendor/modules.txt"))
+                .then_some(GO_PROJECT_METADATA)
+        });
         if let Some(language) = metadata {
             return Ok(Some(Classification::SourceOnly {
                 language: Some(language.into()),

@@ -17,6 +17,7 @@ pub(super) enum Rules {
     Python,
     Ruby,
     Rust,
+    Go,
 }
 
 impl Rules {
@@ -30,6 +31,7 @@ impl Rules {
             "python" => Self::Python,
             "ruby" => Self::Ruby,
             "rust" => Self::Rust,
+            "go" => Self::Go,
             _ => return None,
         })
     }
@@ -44,6 +46,7 @@ impl Rules {
             Self::Python => tree_sitter_python::LANGUAGE,
             Self::Ruby => tree_sitter_ruby::LANGUAGE,
             Self::Rust => tree_sitter_rust::LANGUAGE,
+            Self::Go => tree_sitter_go::LANGUAGE,
         }
         .into()
     }
@@ -63,6 +66,7 @@ impl Rules {
             (Self::JavaScript | Self::TypeScript | Self::Tsx, "export_statement") => {
                 (Kind::EcmaExport, Some(child("source")?))
             }
+            (Self::Go, "import_spec") => (Kind::GoImport, child("path")),
             (Self::Python, "import_from_statement") => (Kind::PythonRelative, child("module_name")),
             (Self::Python, "import_statement" | "future_import_statement") => {
                 (Kind::PythonRelative, None)
@@ -98,6 +102,11 @@ impl Rules {
             .filter(|n| !n.is_missing() && !n.has_error() && !node.has_error())
             .and_then(|n| text.get(n.byte_range()))
             .filter(|s| s.len() <= MAX_REFERENCE_BYTES);
+        if kind == Kind::GoImport
+            && spelling.and_then(crate::go_module::unquote).as_deref() == Some("C")
+        {
+            return None;
+        }
         let target = spelling.and_then(|spelling| match kind {
             Kind::QuotedInclude => simple_literal(spelling, &['"']).map(|_| Target::Quoted),
             Kind::EcmaImport | Kind::EcmaExport => simple_literal(spelling, &['"', '\''])
@@ -122,6 +131,7 @@ impl Rules {
             | Kind::ResolvedImport
             | Kind::ResolvedInclude
             | Kind::ResolvedType
+            | Kind::GoImport
             | Kind::CargoPath => None,
         });
         Some(Reference {
@@ -207,6 +217,7 @@ enum Target {
     RustModule,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum TargetMatch<'a> {
     Matched(&'a str),
     Missing,

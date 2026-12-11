@@ -11,6 +11,7 @@ use std::{
 use tree_sitter::{Node, Parser};
 
 mod csharp;
+mod go;
 mod java;
 mod package;
 
@@ -114,6 +115,7 @@ const MODULE_RULES: &[&ModuleRule] = &[
     &PYTHON,
     &RUBY,
     &java::RULE,
+    &go::RULE,
     &csharp::RULE,
     &package::RULE,
 ];
@@ -170,6 +172,7 @@ pub struct ModuleIndex {
     java: BTreeMap<String, Module>,
     csharp_projects: BTreeMap<String, Arc<str>>,
     packages: BTreeMap<String, Arc<Module>>,
+    go: BTreeMap<String, Module>,
 }
 
 fn parent(path: &str) -> &str {
@@ -614,6 +617,7 @@ impl ModuleIndex {
             java: BTreeMap::new(),
             csharp_projects: BTreeMap::new(),
             packages: BTreeMap::new(),
+            go: BTreeMap::new(),
         }
     }
 
@@ -643,6 +647,12 @@ impl ModuleIndex {
                 .csharp_projects
                 .get(path)
                 .map(|project| (path.into(), project.clone()))
+                .into_iter()
+                .collect(),
+            go: self
+                .go
+                .get_key_value(path)
+                .map(|(path, module)| (path.clone(), module.clone()))
                 .into_iter()
                 .collect(),
             packages: self
@@ -779,6 +789,7 @@ impl ModuleIndex {
             python,
             java: java::bindings(snapshot, docs.values().copied(), &mut cache.java),
             csharp_projects: csharp::projects(snapshot, docs.values().copied()),
+            go: go::bindings(snapshot, docs.values().copied()),
             packages: package::bindings(snapshot, docs.into_values()),
         }
     }

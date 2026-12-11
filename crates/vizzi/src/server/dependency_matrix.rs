@@ -888,6 +888,8 @@ impl MatrixResolver<'_> {
     fn record_answer(
         &mut self,
         backend: usize,
+        document: &Document,
+        byte: usize,
         answer: &definitions::RepositoryAnswer,
     ) -> SemanticTarget {
         let expected = self
@@ -898,7 +900,12 @@ impl MatrixResolver<'_> {
             self.context_changed = true;
             return SemanticTarget::Unavailable;
         }
-        self.interpret(answer)
+        // A Go import query starts inside the quoted path. gopls returns a
+        // location for every compiled file of the imported package.
+        let go_import = document
+            .resident_source()
+            .is_some_and(|text| crate::language_servers::go::import_position(document, text, byte));
+        self.interpret(answer, go_import)
     }
 
     fn record_lookup(
@@ -908,7 +915,7 @@ impl MatrixResolver<'_> {
         byte: usize,
         answer: &Arc<definitions::RepositoryAnswer>,
     ) -> SemanticTarget {
-        let result = self.record_answer(backend, answer);
+        let result = self.record_answer(backend, document, byte, answer);
         if let Some(observed) = &mut self.observed
             && !self.context_changed
             && !matches!(result, SemanticTarget::Unavailable)
@@ -918,7 +925,14 @@ impl MatrixResolver<'_> {
         result
     }
 
-    fn interpret(&mut self, answer: &definitions::RepositoryAnswer) -> SemanticTarget {
+    fn interpret(
+        &mut self,
+        answer: &definitions::RepositoryAnswer,
+        go_import: bool,
+    ) -> SemanticTarget {
+        fn directory(path: &str) -> &str {
+            path.rsplit_once('/').map_or("", |(directory, _)| directory)
+        }
         let mut external = answer.definitions.outside > 0;
         let mut path = None;
         for location in &answer.definitions.locations {
@@ -938,25 +952,36 @@ impl MatrixResolver<'_> {
             {
                 return SemanticTarget::Unavailable;
             }
-            if path
-                .as_ref()
-                .is_some_and(|current| current != &location.path)
-            {
+            if path.is_some_and(|current| {
+                current != location.path
+                    && !(go_import && directory(current) == directory(&location.path))
+            }) {
                 return SemanticTarget::Ambiguous;
             }
-            path = Some(location.path.clone());
+            path = Some(path.map_or(location.path.as_str(), |current| {
+                current.min(&location.path)
+            }));
         }
-        let mut named = None;
+        let mut named: Option<&vizzi_core::dependency_matrix::ExternalTarget> = None;
         for dependency in &answer.dependencies {
             let target = &dependency.target;
             if !self.external.record(dependency) {
                 self.context_changed = true;
                 return SemanticTarget::Unavailable;
             }
-            if named.is_some_and(|known| known != target) {
+            if named.is_some_and(|known| {
+                known != target
+                    && !(go_import
+                        && known.column == target.column
+                        && directory(&known.path) == directory(&target.path))
+            }) {
                 return SemanticTarget::Ambiguous;
             }
-            named = Some(target);
+            named = Some(
+                named
+                    .filter(|known| known.path <= target.path)
+                    .unwrap_or(target),
+            );
         }
         let context = &answer.definitions.context;
         match (path, named, external) {
@@ -964,7 +989,7 @@ impl MatrixResolver<'_> {
                 SemanticTarget::Ambiguous
             }
             (Some(path), None, false) => SemanticTarget::Captured {
-                path,
+                path: path.to_owned(),
                 context: context.clone(),
             },
             (None, Some(target), false) => SemanticTarget::NamedExternal {
@@ -1073,7 +1098,7 @@ impl SemanticResolver for MatrixResolver<'_> {
             };
             self.requests += 1;
             self.reused += 1;
-            return self.record_answer(backend, &answer);
+            return self.record_answer(backend, document, byte, &answer);
         }
         let retained = self
             .retained_answers

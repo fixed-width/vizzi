@@ -20,6 +20,7 @@ paths.
 | JavaScript, TypeScript and TSX | Static imports and re-exports with explicit local paths, including TypeScript import-equals. | Static import and re-export specifiers, written calls and TypeScript type positions. The provider can resolve aliases and inferred extensions. |
 | Python | Explicit relative from-import module names in a captured package chain. | Absolute and relative imports, imported names and written calls. |
 | Ruby | Written literal `require_relative`. | Literal `require` and `require_relative`, constants and written calls. |
+| Go | Imports matched to a captured package through its module, local replacement, `go.work` or vendor metadata. | Import paths, named types and written calls. gopls import results can name multiple files in one package directory. |
 | Rust | File-scope external modules, literal `include!` and captured local Cargo path declarations. | Terminal names and grouped `self` in `use` paths, external module declarations in file or inline scopes, written calls and type positions. |
 | Java and C# | — | Written type and call positions as well as supported imports. |
 | Other languages | Files remain visible as axes. | Outgoing analysis is unavailable. |

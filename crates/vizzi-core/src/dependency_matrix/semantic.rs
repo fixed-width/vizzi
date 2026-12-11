@@ -265,13 +265,15 @@ fn other_anchor(
 ) -> Option<Site> {
     if let Some(reference) = rules.reference(node, text) {
         let kind = match reference.kind {
-            Kind::EcmaImport | Kind::EcmaExport | Kind::RubyRelative => Some(Kind::ResolvedImport),
+            Kind::EcmaImport | Kind::EcmaExport | Kind::RubyRelative | Kind::GoImport => {
+                Some(Kind::ResolvedImport)
+            }
             Kind::QuotedInclude => Some(Kind::ResolvedInclude),
             _ => None,
         };
         let spelling = reference.spelling(text);
         if let Some(kind) = kind
-            && spelling.starts_with(['"', '\'', '<'])
+            && spelling.starts_with(['"', '\'', '<', '`'])
             && reference.span.len() > 2
             && (!matches!(rules, Rules::Ruby)
                 || !["#{", "#@", "#$"]
@@ -292,6 +294,13 @@ fn other_anchor(
         Rules::Python => python_import(node),
         Rules::Ruby => ruby_constant(node).or_else(|| ruby_require(node, text)),
         Rules::C | Rules::Cpp | Rules::TypeScript | Rules::Tsx => named_type(node),
+        Rules::Go => {
+            if node.kind() == "qualified_type" {
+                Site::syntax(node.child_by_field_name("name")?, Kind::ResolvedType)
+            } else {
+                named_type(node)
+            }
+        }
         Rules::JavaScript => None,
     }
 }

@@ -12,7 +12,7 @@ Source content, copying, navigation, pinning and fitting remain available.
 
 Membership comes from native language-aware analysis, not enclosing class names or generic
 directory grouping. Cues cover Cargo Rust targets and declared Rust modules, Python
-modules and explicit package chains, Ruby namespaces, and JavaScript and TypeScript
+modules and explicit package chains, Ruby namespaces, Go packages, and JavaScript and TypeScript
 packages with a captured `package.json` name. Java uses explicit `package` declarations.
 Files in the same directory with the same declared package share a cue, and equal
 package names in different directories stay distinct. When `module-info.java` at

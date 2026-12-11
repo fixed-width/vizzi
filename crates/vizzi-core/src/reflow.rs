@@ -29,6 +29,7 @@ pub struct Hints {
 pub(crate) enum Syntax {
     PythonOrRuby,
     RustOrC,
+    Go,
     Java,
     CSharp,
     EcmaScript,
@@ -40,6 +41,7 @@ impl Syntax {
         Some(match language {
             "python" | "ruby" => Self::PythonOrRuby,
             "rust" | "c" | "cpp" => Self::RustOrC,
+            "go" => Self::Go,
             "java" => Self::Java,
             "csharp" => Self::CSharp,
             "javascript" | "typescript" | "tsx" => Self::EcmaScript,
@@ -49,6 +51,7 @@ impl Syntax {
 
     fn operator(self, rest: &str) -> Option<&'static str> {
         let additional: &[_] = match self {
+            Self::Go => &["&^=", "&^", "<-"],
             Self::Java => &[">>>=", ">>>"],
             Self::CSharp => &[">>>=", ">>>", "??=", "??", "?."],
             Self::EcmaScript => &[

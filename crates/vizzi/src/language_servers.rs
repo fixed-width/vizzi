@@ -17,6 +17,7 @@ mod c_family;
 mod csharp;
 mod csharp_permission;
 pub use csharp_permission::CSharpProjectLoading;
+pub(crate) mod go;
 mod gradle;
 mod inputs;
 mod java;
@@ -39,6 +40,8 @@ pub struct Configuration {
     pub clangd: Option<PathBuf>,
     /// Optional Ruby LSP executable from the selected local Ruby environment.
     pub ruby_lsp: Option<PathBuf>,
+    /// Optional gopls executable.
+    pub gopls: Option<PathBuf>,
     /// Optional TypeScript compiler executable with the native LSP.
     pub typescript_server: Option<PathBuf>,
     /// Optional csharp-ls executable for trusted C# projects.
@@ -66,6 +69,7 @@ impl Configuration {
             && (self.rust_analyzer.is_some()
                 || self.pyright.is_some()
                 || self.ruby_lsp.is_some()
+                || self.gopls.is_some()
                 || self.clangd.is_some()
                 || self.typescript_server.is_some()
                 || self.csharp_ls.is_some()
@@ -108,6 +112,7 @@ impl Configuration {
             && self.pyright.is_none()
             && self.clangd.is_none()
             && self.ruby_lsp.is_none()
+            && self.gopls.is_none()
             && self.typescript_server.is_none()
             && self.csharp_ls.is_none()
             && self.jdtls.is_none()
@@ -125,6 +130,7 @@ impl Configuration {
             &self.pyright,
             &self.clangd,
             &self.ruby_lsp,
+            &self.gopls,
             &self.typescript_server,
             &self.csharp_ls,
             &self.jdtls,
@@ -228,7 +234,7 @@ impl Servers {
                 connection,
                 servers.sources.clone(),
             ));
-            for language in ["rust", "python", "ruby", "c", "cpp", "java", "csharp"]
+            for language in ["rust", "python", "ruby", "go", "c", "cpp", "java", "csharp"]
                 .into_iter()
                 .chain(ECMASCRIPT_LANGUAGES.iter().copied())
             {
@@ -264,6 +270,9 @@ impl Servers {
                 executable.clone(),
                 ruby::RubyLsp { executable },
             );
+        }
+        if let Some(executable) = configuration.gopls {
+            servers.add_project(root.clone(), cache.join("go"), executable, go::Gopls);
         }
         if let Some(executable) = configuration.clangd {
             servers.add_project(
