@@ -23,6 +23,41 @@ Docker, a build or language servers.
    latest** loads the new capture. Changing file or refreshing clears open
    pairs and the pin. Browse links are available for the current capture only.
 
+## Follow an address into code
+
+1. Select **Addresses** and choose a connection. If it has several written
+   references, select the environment key you want to follow. A startup
+   prerequisite alone supplies no client address.
+2. Check **Client folder** and **Server folder**. Vizzi suggests captured
+   folders from Compose build contexts or the directory containing a named
+   Dockerfile. A shared build can cover several services. Narrow either
+   folder to the relevant code. Use workspace-relative paths such as
+   `services/billing`, or `.` to search the workspace.
+3. Select **Find code**. Choose a candidate to compare the client call on
+   the left with the possible handler or registration on the right. Check
+   the scan counts, especially if no pair appears. Change either folder to
+   try a different scope.
+4. Use **Setting mention** when available to see the source associated with
+   the environment key. For gRPC, **RPC contract** shows the operation in its
+   `.proto` file. **Client call** returns to the invocation. You can pin any
+   fragment, open it in Browse or return to **Compose evidence**.
+
+HTTP matches use the verb and literal path. For example, a client that adds
+`"/active"` to a configured address in a GET request can match a Python
+`@router.get("/active")` route. A literal URL can also match by service hostname.
+The search does not verify ports, proxy rewrites, path prefixes or dynamic paths.
+
+For gRPC, Vizzi looks for a protobuf operation, a compatible client name and
+invocation, and a matching service and method name on the server side. The
+environment key must occur in the client file. A file can contain many clients,
+so check the receiver before concluding which service handles a call.
+
+These are syntax matches. The search can miss indirect configuration, wrappers
+and unfamiliar framework conventions. Each of the two folders and the separate
+workspace-wide schema scan gets a budget of 128 files and 4 MiB, with at most
+256 KiB per file. Recognised generated bindings are skipped. Vizzi shows up to
+64 candidate pairs and reports when a result limit is reached.
+
 ## Resolve addresses and compare configurations
 
 If a service passes through `PAYMENT_ADDR` or uses a placeholder such as

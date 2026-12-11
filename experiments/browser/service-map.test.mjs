@@ -10,7 +10,7 @@ const manifest = `services:
     build: ./go
     depends_on: [orders]
     environment:
-      - ORDERS_URL=http://orders:5000/v2
+      - ORDERS_URL=http://orders:5000
       - BROKER=queue:9092
   orders:
     build: ./python
@@ -20,8 +20,18 @@ const manifest = `services:
   isolated: {}
 `;
 const input = await workspace({ files: {
-  'go/main.go': 'package main\nfunc main() {}',
-  'python/api.py': 'def order(): pass',
+  'go/main.go': `package main
+func main() {
+  host := os.Getenv("ORDERS_URL")
+  http.Get(host + "/active")
+  client := pb.NewInventoryClient(connect(host))
+  client.GetStock(ctx, query)
+}`,
+  'python/api.py': `@router.get("/active")
+def active(): pass
+class Reader(InventoryServicer):
+    def GetStock(self, request, context): pass`,
+  'shared/items.proto': 'syntax = "proto3";\nservice Inventory { rpc GetStock (Query) returns (Count); }',
   'compose.yaml': manifest,
   'compose.runtime.yaml': 'services:\n  gateway:\n    environment: [ORDERS_URL]\n  ledger:\n    depends_on: [orders]\n',
   'dev/docker-compose.yml': 'services: {gateway: {}, staging: {depends_on: [gateway]}}',
@@ -44,7 +54,8 @@ try {
   await edge('gateway to orders').click();
   const evidence = page.getByRole('region', {name: 'Source evidence'});
   await evidence.getByText('depends_on: [orders]', {exact: false}).waitFor();
-  const occurrence = evidence.getByRole('combobox');
+  const occurrence = evidence.getByRole('combobox', { name: 'Written reference' });
+  assert.equal(await evidence.getByRole('button', {name:'Find code'}).count(),0);
   assert.equal(await occurrence.locator('option').count(), 2);
   await occurrence.selectOption({index: 1});
   await evidence.getByText(/ORDERS_URL=http/).waitFor();
@@ -54,6 +65,38 @@ try {
   await source.locator('#file-title').getByText('compose.yaml', { exact: true }).waitFor();
   await source.locator('#source').getByText(/ORDERS_URL=http/).first().waitFor();
   await source.close();
+  await click('Find code');
+  const candidate = evidence.getByRole('combobox', {name: 'Code candidate'});
+  await candidate.waitFor();
+  assert.equal(await candidate.locator('option').count(), 2);
+  await evidence.getByText(/http.Get\(host/).waitFor();
+  await evidence.getByText(/@router.get/).waitFor();
+  const [clientPage] = await Promise.all([page.waitForEvent('popup'), browse.click()]);
+  await clientPage.locator('#file-title').getByText('go/main.go', {exact:true}).waitFor();
+  await clientPage.close();
+  await click('Setting mention');
+  await evidence.getByText(/os.Getenv/).waitFor();
+  await candidate.selectOption({index:1});
+  await evidence.getByText(/client.GetStock/).waitFor();
+  await evidence.getByText(/def GetStock/).waitFor();
+  await click('RPC contract');
+  await evidence.getByText(/rpc GetStock/).waitFor();
+  const [contractPage] = await Promise.all([page.waitForEvent('popup'), browse.click()]);
+  await contractPage.locator('#file-title').getByText('shared/items.proto', {exact:true}).waitFor();
+  await contractPage.close();
+  await page.setViewportSize({width:390, height:800});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.setViewportSize({width:1280, height:800});
+  const targetFolder = evidence.getByLabel('Server folder');
+  await targetFolder.fill('missing');
+  await click('Find code');
+  await evidence.getByText(/No candidates in the scanned source/).waitFor();
+  assert.equal(await candidate.count(), 0);
+  await targetFolder.fill('python');
+  await click('Find code');
+  await candidate.waitFor();
+  await click('Compose evidence');
+  await evidence.getByText(/ORDERS_URL=http/).waitFor();
   await click('Pin gateway');
   await click('Addresses');
   assert.equal(await edge('orders to gateway').count(), 1);

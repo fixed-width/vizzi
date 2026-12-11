@@ -211,6 +211,11 @@ extension, including variants such as `compose.dev.yaml` and `docker-compose-tes
 It does not add general YAML or environment-file discovery. Use `--exclude-source`
 for descriptors you want to keep out of the capture.
 
+Vizzi captures `.proto` files as browsable source. The service map reads service
+and RPC declarations on demand. [Find code](../how-to/inspect-services.md#follow-an-address-into-code)
+uses the built-in syntax grammars across supported source languages, independently
+of whether a language server or editor supplies semantic navigation.
+
 Vizzi captures `.json` files by default and colors keys, strings, numbers, booleans, and
 `null`. Comments are colored in JSON configuration files that use them. Known project
 files such as `package.json` and `tsconfig.json` also supply project context.

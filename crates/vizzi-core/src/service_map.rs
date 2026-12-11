@@ -1,5 +1,7 @@
 //! Deployment evidence from explicitly selected Compose inputs.
 
+mod builds;
+pub mod operations;
 mod variables;
 use regex::Regex;
 use serde::Serialize;
@@ -48,6 +50,8 @@ pub struct ServiceMap {
     pub unresolved: usize,
     /// Service names first declared by the overlay.
     pub overlay_services: BTreeSet<String>,
+    /// Suggested folders from build declarations, restricted to captured source directories.
+    pub source_roots: BTreeMap<String, String>,
 }
 
 fn items(node: Node<'_>) -> Vec<Node<'_>> {
@@ -124,6 +128,7 @@ struct Declaration<'a> {
 struct Model<'a> {
     map: ServiceMap,
     declarations: BTreeMap<(&'a str, Field<'a>), Declaration<'a>>,
+    builds: BTreeMap<&'a str, builds::Build<'a>>,
 }
 
 fn entry<'a>(
@@ -175,6 +180,10 @@ impl<'a> Model<'a> {
         overlay: bool,
     ) -> Result<(), &'static str> {
         let environment = match key(text, field) {
+            Some("build") => {
+                self.builds.entry(from).or_default().apply(text, field);
+                return Ok(());
+            }
             Some("environment") => true,
             Some("depends_on") => false,
             Some("extends" | "<<") | None => return self.omit(overlay),
@@ -321,11 +330,24 @@ pub fn configured(
     overlay: Option<&str>,
     bindings: &str,
 ) -> Result<ServiceMap, &'static str> {
+    configured_in(base, overlay, bindings, None)
+}
+
+/// Resolve optional source-directory hints relative to the primary Compose file.
+pub fn configured_in(
+    base: &str,
+    overlay: Option<&str>,
+    bindings: &str,
+    workspace: Option<(&crate::model::Snapshot, &str)>,
+) -> Result<ServiceMap, &'static str> {
     let variables = Variables::parse(bindings)?;
     let mut model = Model::default();
     model.layer(base, false)?;
     if let Some(overlay) = overlay {
         model.layer(overlay, true)?;
+    }
+    if let Some((snapshot, path)) = workspace {
+        model.map.source_roots = builds::roots(&model.builds, &variables, snapshot, path);
     }
     model.project(&variables)
 }

@@ -33,7 +33,7 @@ impl LanguageRules {
         }
     }
 
-    fn grammar(self) -> Language {
+    pub(super) fn grammar(self) -> Language {
         match self {
             Self::Java => tree_sitter_java::LANGUAGE.into(),
             Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),

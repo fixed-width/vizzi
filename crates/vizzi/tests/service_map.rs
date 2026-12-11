@@ -190,3 +190,77 @@ async fn explicitly_selected_bindings_are_request_local_and_overlay_is_capture_b
         );
     }
 }
+
+#[tokio::test]
+async fn operation_search_preserves_each_capture_and_cannot_escape_it() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("caller")).unwrap();
+    fs::create_dir(root.path().join("worker")).unwrap();
+    fs::write(root.path().join("compose.yaml"),"services:\n  web: {build: ./caller, environment: [PEER=http://svc:9000]}\n  svc: {build: ./worker}").unwrap();
+    fs::write(
+        root.path().join("caller/index.ts"),
+        "fetch(process.env.PEER + '/feed');",
+    )
+    .unwrap();
+    let handler = root.path().join("worker/endpoint.py");
+    fs::write(&handler, "@app.get('/feed')\ndef send(): return []").unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("analysis")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("operations".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap();
+    let request = async |uri: &str| {
+        server::diagnostic(server::router(app.clone()), Value::Null, uri)
+            .await
+            .unwrap()
+    };
+    let url = format!("/api/service-map?snapshot={}", snapshot.id().as_str());
+    let body: Value = serde_json::from_str(&request(&url).await.body).unwrap();
+    assert_eq!(body["map"]["source_roots"]["web"], "caller");
+    assert_eq!(body["map"]["source_roots"]["svc"], "worker");
+    let query = format!(
+        "/api/service-map/code?snapshot={}&from_root=caller&to_root=worker&host=svc&setting=PEER",
+        snapshot.id().as_str()
+    );
+    fs::write(handler, "def changed(): pass").unwrap();
+    let response = request(&query).await;
+    assert_eq!(response.status, 200);
+    let data: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(data["snapshot"], snapshot.id().as_str());
+    let hit = &data["matches"][0];
+    assert_eq!(hit["operation"], "GET /feed");
+    assert_eq!(
+        hit["client"]["file"],
+        snapshot
+            .file_by_path("caller/index.ts")
+            .unwrap()
+            .id()
+            .as_str()
+    );
+    assert_eq!(
+        hit["server"]["version"],
+        snapshot
+            .file_by_path("worker/endpoint.py")
+            .unwrap()
+            .version()
+            .as_str()
+    );
+    assert_eq!(
+        request(&query.replace("worker", "../worker")).await.status,
+        400
+    );
+    assert_eq!(
+        request(&query.replace(snapshot.id().as_str(), "expired"))
+            .await
+            .status,
+        409
+    );
+}

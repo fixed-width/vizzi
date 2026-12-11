@@ -25,6 +25,7 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/source` | Required `snapshot`, `file` | Captured source from the requested retained observation |
 | `GET /api/service-map` | Required `snapshot`, optional Compose `file` ID and `overlay` ID | Descriptor inventory, selected files and versions, local service declarations and references, omissions or a file diagnostic |
 | `POST /api/service-map` | Same query with explicit `file`, raw UTF-8 dotenv body up to 256 KiB | Same projection using request-local variable bindings |
+| `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
 The [service map](../how-to/inspect-services.md) at `/dependencies/services` uses the
@@ -41,6 +42,15 @@ names in `overlay_services`. Address references carry the environment key,
 `variable_lines` and `used_default`. No variable values are returned. The
 browser requests Compose text separately when the reader selects evidence.
 `unresolved` counts settings with unavailable values within `omissions`.
+
+`source_roots` suggests directories containing captured implementation files.
+It resolves local build paths relative to the primary descriptor and Dockerfile
+paths relative to the build context. The code search accepts workspace-relative
+folders or `.`, a service key and an environment key. It does not receive the
+variables file. Results include one `snapshot`, `matches`, a `limited` flag and
+`client`, `server` and `schemas` counts. Each candidate supplies `operation`,
+`client`, `server`, optional `binding` and optional `contract` sites. Sites
+bind a file ID, path, version and one-based line for the window reader.
 
 With `find=true`, a nonempty `filter` searches file paths and lexical declaration
 names. The response includes a ranked `matches` page and map files from the same

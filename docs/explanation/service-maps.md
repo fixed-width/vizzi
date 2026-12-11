@@ -14,8 +14,9 @@ It draws on a targeted literature search, published tool behaviour and
 [two repository inspections](../development/service-map-evidence.md).
 The [standalone reading experiment](../../experiments/service-map/README.md)
 demonstrates the interaction on a fixed snapshot. Vizzi now also has a
-[live Compose view](../how-to/inspect-services.md). A reader study and automatic
-recovery of client-to-handler paths remain open.
+[live Compose view](../how-to/inspect-services.md) with an on-demand search for
+possible HTTP and gRPC operations. A reader study and evaluation of matching
+accuracy remain open.
 
 ## From the overview to the code
 
@@ -185,7 +186,8 @@ same available files in both conditions. A scripted walkthrough can check the
 links but cannot establish a comprehension benefit.
 
 Automated recovery would need a separate evaluation. The [current capture rules](../../crates/vizzi-core/src/policy.rs)
-include named Compose files but omit protobuf schemas and environment files. The example also
+include named Compose files and protobuf schemas. Environment files require
+an explicit selection in the map. The example also
 contains Kotlin and PHP outside [current language support](../reference/languages.md).
 Keep configuration inputs explicit and avoid collecting secrets. Test shared
 behaviour across every supported language and provider, recording gaps by

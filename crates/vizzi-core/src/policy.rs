@@ -433,9 +433,10 @@ impl SourcePolicy {
         }
         let filename = path.rsplit('/').next().unwrap_or(path);
         let filename_provenance = || Provenance::ExplicitScope { scope: path.into() };
-        if is_compose(filename) {
+        let schema = has_suffix(filename, "proto");
+        if schema || is_compose(filename) {
             return Ok(Some(Classification::SourceOnly {
-                language: Some("yaml".into()),
+                language: Some(if schema { "protobuf" } else { "yaml" }.into()),
                 provenance: filename_provenance(),
                 reason: SourceOnlyReason::AnalysisNotRequested,
             }));

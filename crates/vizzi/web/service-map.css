@@ -72,6 +72,14 @@ td.name button { color:var(--link); font-weight:600; border:none }
 td button[data-kind] { color:var(--ink); border-color:var(--ink) }
 td.name small { display:block; padding-left:10px }
 #evidence { border-top:1px solid var(--border); padding:0 16px; max-height:39vh; overflow:auto }
+#evidence:has(.code-results:not([hidden])) { max-height:52vh }
+.code-search,.code-results { display:flex; gap:6px 10px; align-items:center; flex-wrap:wrap; font-size:12px; margin-bottom:8px }
+.code-search label { display:flex; align-items:center; gap:5px; flex:1; min-width:min(100%,175px); white-space:nowrap }
+.code-search input { width:100% }
+.code-search button[type=submit] { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill) }
+.code-results select { max-width:100%; color:var(--link) }
+.code-search small,.code-results small { flex-basis:100% }
+.code-search :is(button,input),.code-results :is(button,select) { padding:4px 8px }
 #trail { padding:7px 0; overflow:auto; position:relative }
 #trail > * { flex:none }
 #trail span { display:flex; align-items:center; border:1px solid var(--faint-border); border-radius:5px }
@@ -111,7 +119,7 @@ dialog::backdrop { background:#10203070 }
   #inventory button { flex:none; width:auto; padding:8px }
   #scene { grid-template-rows:auto auto 330px auto auto }
   .filters { margin-left:0 }
-  #evidence { max-height:none }
+  #evidence,#evidence:has(.code-results:not([hidden])) { max-height:none }
   #cards { display:block }
   .fragments { grid-template-columns:minmax(0,1fr) }
   #file { max-width:58vw }

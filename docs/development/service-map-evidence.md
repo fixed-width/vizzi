@@ -160,6 +160,35 @@ source navigation and filtering. The [standalone experiment](../../experiments/s
 continues to demonstrate the eight hand-checked interactions. Neither check
 measures discovery accuracy, production traffic or reader performance.
 
+### Following configured addresses into source
+
+We included the release's `src` and `pb` directories alongside the two Compose
+files. With the same explicit variables file, we focused Checkout, selected
+**Addresses** and ran **Find code** on six connections. We left the suggested
+folders unchanged. These are the eight candidates we inspected. The client
+column links to Go source and the RPC entries link to their protobuf contracts.
+
+| Destination | Client lines | Operation | Server declaration or registration | Skipped server files |
+| --- | --- | --- | --- | ---: |
+| Email | [534][post] | HTTP POST `/send_order_confirmation` | [Ruby route][email] | 0 |
+| Shipping | [424][go-quote], [561](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L561) | HTTP POST `/get-quote`, `/ship-order` | [Rust quote][rust-handler] and [shipment](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/shipping/src/shipping_service.rs#L68) | 0 |
+| Payment | [512][charge] | [PaymentService/Charge][rpc] | [JavaScript registration][server] | 0 |
+| Currency | [493](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L493) | [CurrencyService/Convert](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L142) | [C++ method](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/currency/src/server.cpp#L205) | 4 |
+| Product catalog | [476](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L476) | [ProductCatalogService/GetProduct](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L73) | [Go method](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/product-catalog/main.go#L388) | 2 |
+| Cart | [458 and 466](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L458-L466) | [CartService/GetCart and EmptyCart](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L25-L26) | [C# methods](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/cart/src/services/CartService.cs#L48-L74) | 0 |
+
+Each search skipped two generated client files. Initially the catalog search
+also returned methods in shared generated bindings, including methods belonging
+to other services. Recognising common generated filenames and header comments
+removed those results. A [regression test](../../crates/vizzi-core/tests/service_operations.rs)
+checks the same issue with an unrelated contract and service names.
+
+The Go client constructs stubs for several services. A method name in that file
+cannot prove which stub received the call. The reader can inspect the setting
+mention, invocation and contract separately. The search found the email POST
+without adding a call for the unused email RPC. We did not assess every
+operation, receiver or possible framework in this repository.
+
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
 [client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145

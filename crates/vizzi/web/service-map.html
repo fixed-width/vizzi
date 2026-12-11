@@ -71,6 +71,22 @@
     </section>
   </div>
 </main>
+<template id="operations-controls">
+  <form class="code-search">
+    <label>Client folder <input name="client" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
+    <label>Server folder <input name="server" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
+    <button type="submit">Find code</button>
+    <button type="button" name="back" hidden>Compose evidence</button>
+    <small role="status">Check the suggested build folders or enter paths relative to the workspace.</small>
+  </form>
+  <div class="code-results" hidden>
+    <select aria-label="Code candidate"></select>
+    <button data-site="client">Client call</button>
+    <button data-site="binding">Setting mention</button>
+    <button data-site="contract">RPC contract</button>
+    <small></small>
+  </div>
+</template>
 <dialog id="config" aria-labelledby="config-title">
   <form method="dialog">
     <h2 id="config-title">Map configuration</h2>
@@ -92,6 +108,7 @@
   <p>A service is a key under <code>services</code>. Startup links come from <code>depends_on</code>. Addresses are URLs or host and port pairs in <code>environment</code> that name a service in this selection.</p>
   <p id="omissions"></p>
   <p>Configuration uses direct declarations, simple variable substitutions and literal defaults. Vizzi does not run Compose, expand YAML aliases, load files automatically or check network reachability. A reference does not establish that a request happened or that a service failure will propagate.</p>
+  <p><b>Find code</b> looks for HTTP methods and literal paths, or matching protobuf RPC, client and server names. Folders suggested from build paths can contain unrelated code. Candidates do not establish a specific runtime target. Dynamic paths, generated code, wrappers and unrecognised frameworks can hide matches.</p>
 </dialog>
 </body>
 </html>

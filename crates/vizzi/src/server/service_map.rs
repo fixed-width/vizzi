@@ -122,10 +122,13 @@ async fn load(
                     .transpose()?;
                 match (base, extra) {
                     (None, _) | (_, Some(None)) => Err("Compose file is not UTF-8"),
-                    (Some(base), extra) => {
-                        service_map::configured(&base, extra.flatten().as_deref(), &bindings)
-                            .map(Some)
-                    }
+                    (Some(base), extra) => service_map::configured_in(
+                        &base,
+                        extra.flatten().as_deref(),
+                        &bindings,
+                        Some((&snapshot, doc.path())),
+                    )
+                    .map(Some),
                 }
             }
         };
@@ -143,4 +146,61 @@ async fn load(
         })))
     })
     .await?
+}
+
+#[derive(Deserialize)]
+pub(super) struct Search {
+    snapshot: String,
+    from_root: String,
+    to_root: String,
+    host: String,
+    setting: String,
+}
+
+pub(super) async fn code(
+    State(app): State<Arc<Application>>,
+    Query(search): Query<Search>,
+) -> Result<Json<service_map::operations::Results>, ApiError> {
+    let snapshot = app.pinned(&search.snapshot).ok_or((
+        StatusCode::CONFLICT,
+        "Capture expired. Refresh the service map.".into(),
+    ))?;
+    for folder in [&search.from_root, &search.to_root] {
+        if folder != "."
+            && (folder.len() > 4096
+                || folder.contains('\\')
+                || folder
+                    .split('/')
+                    .any(|part| matches!(part, "" | "." | "..")))
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Use a workspace-relative folder or . for the workspace root.".into(),
+            ));
+        }
+    }
+    for value in [&search.host, &search.setting] {
+        if value.is_empty()
+            || value.len() > 256
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Expected a service name and environment key.".into(),
+            ));
+        }
+    }
+    source_work(move || {
+        service_map::operations::find(
+            &snapshot,
+            &search.from_root,
+            &search.to_root,
+            &search.host,
+            &search.setting,
+        )
+        .map(Json)
+    })
+    .await
 }

@@ -110,6 +110,13 @@ Startup prerequisites and configured hosts retain separate evidence. Neither
 establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
 
+An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
+The reader controls the client and server folders. Build paths suggest where
+to look, without assigning ownership. On demand, the native host binds both
+scopes and protobuf contracts to one retained capture. Shared syntax rules
+produce candidate pairs with file, version and line evidence. These stay
+separate from observed traffic and from provider-verified symbol definitions.
+
 Native module/package identity uses captured project configuration and language declarations.
 Its labels, accents and optional contours are independent of reader-authored groups and
 call relationships; unknown membership stays neutral. See [module identity](docs/visual/MODULES_TECH.md).

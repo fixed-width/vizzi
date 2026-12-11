@@ -24,7 +24,8 @@ Recognized project metadata takes precedence over source filename and suffix rul
 
 The [Compose filename rule](../reference/languages.md#shared-limits) selects
 source-only YAML after exclusions. No language adapter or language server runs on
-these inputs. Only the [service map](API.md) parses deployment evidence on demand.
+these inputs. Protobuf schemas with the `.proto` suffix also enter as source-only
+text. The [service map](API.md) parses deployment evidence and RPC declarations on demand.
 
 `SourcePolicy::new(config, available_languages)` validates and freezes the configuration.
 `classify(path)` returns no capture for excluded/out-of-scope files, or one immutable

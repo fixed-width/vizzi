@@ -4,6 +4,7 @@ import { createStartup } from '/startup.js';
 import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
+import { codeSearch } from '/service-operations.js';
 
 // The hosted view and the local experiment both use service-graph.js.
 const get = id => document.getElementById(id);
@@ -299,15 +300,21 @@ function inspect(pair) {
     const fragments = element('div', 'fragments');
     const origin = element('span', 'resolution');
     header.append(occurrence, origin, element('span', '', '→ declaration at line ' + view.map.services[pair.to]));
-    panel.append(header, fragments);
+    const search = element('div');
+    panel.append(header, search, fragments);
     occurrence.onchange = () => {
       entry.request?.abort();
       entry.request = new AbortController();
       const link = pair.links[occurrence.selectedIndex];
       origin.textContent = resolution(link);
-      fragments.replaceChildren(
+      search.replaceChildren();
+      const compose = () => fragments.replaceChildren(
         excerpt(pair.from, link.line, link.overlay ? view.overlay : view.selected, entry.request.signal),
         excerpt(pair.to, view.map.services[pair.to], owner(pair.to), entry.request.signal));
+      compose();
+      if (link.setting) codeSearch(search, {
+        link, view, transport, excerpt, fragments, compose, signal: entry.request.signal,
+      });
     };
     occurrence.onchange();
   }
@@ -358,12 +365,12 @@ function excerpt(name, line, descriptor, signal, pinned = false) {
     get('pinned').append(excerpt(name, line, descriptor, pinRequest.signal, true));
   });
   header.append(element('strong', '', heading));
-  if (view.overlay) header.append(element('small', '', path));
+  if (view.overlay || descriptor.line) header.append(element('small', '', path));
   header.append(sourceLink('Open in Browse', line, descriptor), pin);
   const code = element('pre', '', 'Loading source…');
   code.tabIndex = 0;
   card.append(header, code);
-  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: 3, outline_count: 1 });
+  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: descriptor.line ? 6 : 3, outline_count: 1 });
   transport('/api/window?' + params, {signal}).then(source => {
     if (source.snapshot !== snapshot || source.file !== file || source.version !== version) {
       throw new Error('Source changed. Refresh the service map.');
