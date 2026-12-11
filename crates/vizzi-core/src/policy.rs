@@ -13,6 +13,20 @@ pub const CSHARP_PROJECT_METADATA: &str = "csharp-project";
 /// Captured module and workspace descriptors for Go.
 pub const GO_PROJECT_METADATA: &str = "go-project";
 
+/// Compose descriptors are captured as inert text, including named variants.
+pub fn is_compose(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let Some((stem, "yaml" | "yml")) = name.rsplit_once('.') else {
+        return false;
+    };
+    ["compose", "docker-compose"].iter().any(|prefix| {
+        stem == *prefix
+            || stem
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.len() > 1 && suffix.starts_with(['.', '-']))
+    })
+}
+
 struct DefaultSourceRules {
     language: &'static str,
     suffixes: &'static [&'static str],
@@ -419,6 +433,13 @@ impl SourcePolicy {
         }
         let filename = path.rsplit('/').next().unwrap_or(path);
         let filename_provenance = || Provenance::ExplicitScope { scope: path.into() };
+        if is_compose(filename) {
+            return Ok(Some(Classification::SourceOnly {
+                language: Some("yaml".into()),
+                provenance: filename_provenance(),
+                reason: SourceOnlyReason::AnalysisNotRequested,
+            }));
+        }
         if is_readme(filename) {
             return Ok(Some(Classification::SourceOnly {
                 language: None,

@@ -1,0 +1,136 @@
+// Classic script so the offline experiment and the hosted view share one renderer.
+// Layout belongs to the view. Source and deployment evidence never moves with it.
+const symbols = {
+  cart: "M2 4h3l3 12h11l2-9H6 M10 20h.1 M18 20h.1",
+  card: "M3 5h18v14H3z M3 10h18 M7 15h4",
+  mail: "M2 5h20v14H2z M2 6l10 8L22 6",
+  truck: "M2 16V5h12v11H9 M14 9h4l4 5v2h-2 M15 16h-1 M5 16H2 M9 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M20 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
+  receipt: "M5 3h14v18l-4-2-3 2-3-2-4 2z M9 8h6 M9 13h4",
+  stream: "M3 12h1 M8 6v12 M13 3v18 M18 8v8 M22 12h.1",
+  book: "M4 4h16v16H4z M9 4v16 M12 9h4 M12 13h4",
+  shield: "M12 2l8 3v6q0 6-8 11-8-5-8-11V5z M8 11l3 3 5-5",
+  store: "M3 6a9 3 0 1 0 18 0a9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6 M3 12a9 3 0 0 0 18 0",
+  service: "M3 4h18v6H3z M3 14h18v6H3z M7 7h.1 M7 17h.1",
+};
+
+function element(tag, className = "", text = "") {
+  const item = document.createElement(tag);
+  item.className = className;
+  item.textContent = text;
+  return item;
+}
+
+function action(name, text, onClick) {
+  const control = element("button", "", text);
+  control.setAttribute("aria-label", name);
+  control.addEventListener("click", onClick);
+  return control;
+}
+
+function svg(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+function icon(type = "service") {
+  const shape = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": true, class: "icon" });
+  shape.append(svg("path", { d: symbols[type] }));
+  return shape;
+}
+
+function serviceButton(id, navigate, roles) {
+  const [name, language, type] = roles[id];
+  const node = action("Explore " + name, "", () => navigate(id));
+  node.className = "node";
+  node.dataset.service = id;
+  node.title = name + " · " + language;
+  node.append(icon(type), element("strong", "", name), element("small", "", language));
+  return node;
+}
+
+const boxWidth = 176;
+const gap = 158;
+const step = boxWidth + gap;
+
+function layout(edges, focus, customLayout) {
+  const points = new Map();
+  function place(key, column, y) {
+    points.set(key, { x: 16 + column * step, y });
+  }
+  if (!focus) return customLayout(edges, place, points, step, boxWidth);
+  const incoming = edges.filter(edge => edge.to === focus && edge.from !== focus);
+  const outgoing = edges.filter(edge => edge.from === focus);
+  const rows = Math.max(incoming.length, outgoing.length, 1);
+  const dense = rows > 5;
+  const pitch = dense ? 54 : 78;
+  const height = rows * pitch + 16;
+  const center = incoming.length ? 1 : 0;
+  place(focus, center, height / 2);
+  for (const [index, list] of [incoming, outgoing].entries()) {
+    list.forEach((edge, i) => place(index ? "to/" + edge.to : "from/" + edge.from, index ? center + 1 : 0,
+      height / 2 + (i - (list.length - 1) / 2) * pitch));
+  }
+  return { points, width: 32 + step * (center + Number(!!outgoing.length)) + boxWidth, height, dense };
+}
+
+function drawGraph(container, edges, focus, navigate, inspect, roles, customLayout) {
+  const { points, width, height, dense } = layout(edges, focus, customLayout);
+  const frame = element("div", "frame");
+  const scene = element("div", "scene");
+  if (dense) scene.classList.add("dense");
+  scene.style.width = width + "px";
+  scene.style.height = height + "px";
+  const wires = svg("svg", { width, height, class: "wires", "aria-hidden": true });
+  scene.append(wires);
+  for (const edge of edges) {
+    const incoming = edge.to === focus && edge.from !== focus;
+    const a = points.get(incoming ? "from/" + edge.from : edge.from);
+    const b = points.get(focus && !incoming ? "to/" + edge.to : edge.to);
+    const start = a.x + boxWidth, end = b.x;
+    const turn = incoming ? end - 33 : start + 33;
+    const cy = incoming ? a.y : b.y;
+    const d = `M${start} ${a.y} H${incoming ? end - 69 : start} ` +
+      `C${turn} ${a.y} ${turn} ${b.y} ${incoming ? end : start + 69} ${b.y} H${end}`;
+    const line = svg("g", { "data-key": edge.id, "data-kind": edge.kind });
+    const hit = svg("path", { d, class: "hit" });
+    hit.addEventListener("click", () => inspect(edge));
+    const stroke = svg("path", { d, class: edge.diagram ? "documented" : "" });
+    const head = svg("path", { d: "M" + end + " " + b.y + "l-9 -5v10z", class: "head" });
+    line.append(stroke, head, hit);
+    wires.append(line);
+
+    const label = action(edge.name, edge.label, () => inspect(edge));
+    label.className = "edge";
+    label.dataset.key = edge.id;
+    label.dataset.kind = edge.kind;
+    label.title = edge.name + " · " + edge.kind + " · " + (edge.diagram ? "Diagram only" : edge.label);
+    label.style.left = (start + (incoming ? 54 : gap - 62)) + "px";
+    label.style.top = cy + "px";
+    for (const target of [label, hit]) {
+      target.addEventListener("pointerenter", () => line.classList.add("hot"));
+      target.addEventListener("pointerleave", () => line.classList.remove("hot"));
+    }
+    scene.append(label);
+  }
+  for (const [key, { x, y }] of points) {
+    const id = key.slice(key.indexOf("/") + 1);
+    const node = serviceButton(id, navigate, roles);
+    node.classList.toggle("origin", key === (focus || points.keys().next().value));
+    node.style.left = x + "px";
+    node.style.top = y + "px";
+    scene.append(node);
+  }
+  frame.append(scene);
+  container.append(frame);
+  if (!edges.length) container.append(element("p", "empty", "No matching connections in this view. Coverage is limited to this snapshot."));
+
+  return function scaleGraph(zoom) {
+    const ratio = Math.min(container.clientWidth / width, container.clientHeight / height, 1.3);
+    const scale = zoom ?? Math.max(0.78, ratio);
+    frame.style.width = Math.ceil(width * scale) + "px";
+    frame.style.height = Math.ceil(height * scale) + "px";
+    scene.style.transform = "scale(" + scale + ")";
+    return { scale, ratio };
+  };
+}

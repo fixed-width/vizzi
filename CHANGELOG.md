@@ -6,6 +6,12 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+### Added
+
+- Open **Dependencies → Service map** to explore startup prerequisites and
+  configured service addresses in a Docker Compose file. Inspect both declarations
+  side by side and pin source while following another connection.
+
 ## 0.5.0 - 2026-12-11
 
 ### Added

@@ -205,6 +205,12 @@ do not want in the reading scope. Cargo lockfiles and Python project settings pa
 in change detection. Ruby lockfiles and runtime selection metadata are captured as
 project context without execution.
 
+Vizzi also captures Compose text for browsing and the [service map](../how-to/inspect-services.md).
+This covers `compose` and `docker-compose` with a lowercase `.yaml` or `.yml`
+extension, including variants such as `compose.dev.yaml` and `docker-compose-test.yml`.
+It does not add general YAML or environment-file discovery. Use `--exclude-source`
+for descriptors you want to keep out of the capture.
+
 Vizzi captures `.json` files by default and colors keys, strings, numbers, booleans, and
 `null`. Comments are colored in JSON configuration files that use them. Known project
 files such as `package.json` and `tsconfig.json` also supply project context.

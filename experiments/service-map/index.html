@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenTelemetry Demo · Vizzi service map</title>
+  <link rel="stylesheet" href="../../crates/vizzi/web/theme.css">
+  <link rel="stylesheet" href="../../crates/vizzi/web/service-graph.css">
+  <link rel="stylesheet" href="map.css">
+  <script defer src="snapshot.js"></script>
+  <script defer src="connections.js"></script>
+  <script defer src="../../crates/vizzi/web/service-graph.js"></script>
+  <script defer src="graph.js"></script>
+  <script defer src="working-set.js"></script>
+  <script defer src="map.js"></script>
+</head>
+<body>
+<header>
+  <strong class="brand">Vizzi</strong>
+  <h1>Service map</h1>
+  <span class="repo">OpenTelemetry Demo <a id="revision" target="_blank" rel="noopener">3.2.0 ↗</a></span>
+  <div class="switch" role="group" aria-label="Compose configuration">
+    <button id="core">Core</button><button id="full">Full</button>
+  </div>
+  <button id="about">Evidence guide</button>
+</header>
+<div class="layout">
+  <aside id="inventory" aria-label="Service inventory">
+    <div class="inventory-head">
+      <h2>Services <span id="total"></span></h2>
+      <button id="dismiss" class="mobile" aria-label="Close services">×</button>
+      <input type="search" id="search" placeholder="Find a service or language" aria-label="Find a service or language">
+    </div>
+    <div id="services"></div>
+  </aside>
+  <main aria-label="Service map">
+    <nav aria-label="Views">
+      <button class="mobile" id="browse" aria-controls="inventory" aria-expanded="false">Services</button>
+      <button id="overview">Overview</button>
+      <button id="order">Order flow</button>
+      <span id="focus-name"></span>
+      <div class="switch" role="group" aria-label="Relationship type">
+        <button id="interactions">Interactions</button><button id="startup">Startup order</button>
+      </div>
+    </nav>
+    <div class="map-tools">
+      <span id="status" role="status"></span>
+      <select id="direction" aria-label="Direction" hidden>
+        <option value="both">Both directions</option>
+        <option value="in">Incoming only</option>
+        <option value="out">Outgoing only</option>
+      </select>
+      <div id="zoom">
+        <button id="smaller" aria-label="Zoom out">−</button>
+        <button id="fit" title="Fit graph">Fit</button>
+        <button id="larger" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <section id="graph" aria-label="Connections" tabindex="0"></section>
+    <div class="legend" id="legend"></div>
+    <section id="workspace" aria-label="Working set">
+      <div class="tray">
+        <h2>Working set</h2>
+        <div id="trail"></div>
+        <button id="size" aria-label="Expand working set" title="Expand working set">⤢</button>
+      </div>
+      <div id="description" aria-live="polite"></div>
+      <div id="panes"></div>
+    </section>
+  </main>
+</div>
+<dialog id="guide" aria-labelledby="guide-title">
+  <form method="dialog"><button aria-label="Close guide">×</button></form>
+  <h2 id="guide-title">What the map shows</h2>
+  <p>This experiment uses a fixed snapshot of OpenTelemetry Demo 3.2.0. No services are running here. Groups are for navigation.</p>
+  <p><b>Core</b> uses compose.yaml. <b>Full</b> adds compose.full.yaml, including Kafka and both consumers. Changing configuration keeps earlier fragments for comparison.</p>
+  <p><b>Order flow</b> follows eight hand-checked connections. Arrows show possible requests, messages and writes. They do not imply execution order, delivery or failure propagation.</p>
+  <p><b>Interactions</b> includes the project’s published diagram pairs between services in scope. Dashed lines have diagram evidence only. <b>Startup order</b> points from a dependent to its Compose prerequisite.</p>
+  <p>Choose a service to explore its neighbours or a connection to see its evidence. Revisit an open pair from the working set. File links open the pinned source on GitHub.</p>
+  <p>Excerpts © The OpenTelemetry Authors, <a href="../../LICENSE-APACHE" target="_blank" rel="noopener">Apache 2.0</a>.</p>
+</dialog>
+</body>
+</html>

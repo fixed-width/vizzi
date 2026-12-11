@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vizzi · Service map</title>
+  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app-header.css">
+  <link rel="stylesheet" href="/service-graph.css">
+  <link rel="stylesheet" href="/service-map.css">
+  <script defer src="/service-graph.js"></script>
+  <script type="module" src="/service-map.js"></script>
+</head>
+<body>
+<header data-app-view="matrix">
+  <div data-header-controls>
+    <a href="/dependencies">Dependency matrix</a>
+    <h1>Service map</h1>
+    <label>Compose file <select id="file" disabled></select></label>
+    <button id="refresh" disabled>Refresh</button>
+    <span id="status" role="status" data-header-status>Connecting to workspace…</span>
+  </div>
+  <template data-header-settings>
+    <label>Code layout<select id="code-layout" aria-label="Code layout"><option value="smart">Smart reflow</option><option value="original">Original lines</option></select></label>
+  </template>
+</header>
+<div id="error" role="alert" hidden><span></span></div>
+<p id="empty" hidden></p>
+<main hidden>
+  <aside aria-label="Service inventory">
+    <h2>Services <span id="total"></span></h2>
+    <input id="search" type="search" aria-label="Find service" placeholder="Find service">
+    <div id="inventory"></div>
+  </aside>
+  <div id="scene">
+    <div class="tools">
+      <button id="overview">Overview</button>
+      <button id="center" aria-label="Focused service"></button>
+      <div class="filters" role="group" aria-label="Evidence type">
+        <button id="all">All</button>
+        <button id="startup">Startup order</button>
+        <button id="address">Addresses</button>
+      </div>
+    </div>
+    <div class="reading">
+      <span id="count" role="status"></span>
+      <span id="declaration"></span>
+      <select id="direction" aria-label="Direction">
+        <option value="both">Both directions</option>
+        <option value="in">Incoming only</option>
+        <option value="out">Outgoing only</option>
+      </select>
+      <div id="zoom">
+        <button id="out" aria-label="Zoom out">−</button>
+        <button id="fit">Fit</button>
+        <button id="in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <section id="graph" aria-label="Connections" tabindex="0"></section>
+    <div class="legend">
+      <span>Arrows point to prerequisites or configured hosts. Select a link to see the declarations.</span>
+      <button id="coverage" aria-haspopup="dialog">Coverage</button>
+    </div>
+    <section id="evidence" aria-label="Source evidence">
+      <div id="trail"></div>
+      <div id="cards"><div id="pinned" hidden></div><div id="inspect"></div></div>
+    </section>
+  </div>
+</main>
+<dialog aria-labelledby="coverage-title">
+  <form method="dialog"><button aria-label="Close coverage">×</button></form>
+  <h2 id="coverage-title">Service map coverage</h2>
+  <p id="stats"></p>
+  <p>Each file stands alone. A service is a key under <code>services</code>. Startup links come from <code>depends_on</code>. Addresses are literal URLs or host and port pairs in <code>environment</code> that name a service in this file.</p>
+  <p id="omissions"></p>
+  <p>Vizzi does not render Compose, merge files, expand aliases, read environment files or check network reachability. A reference does not establish that a request happened or that a service failure will propagate.</p>
+</dialog>
+</body>
+</html>

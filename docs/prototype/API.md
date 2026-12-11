@@ -23,7 +23,18 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/matches` | Required `snapshot`. Optional `filter`, `search_directory`, `types`, `search_regex`, `search_case_sensitive`, and `results_offset` | Schema 1 with `snapshot` and the same ranked `matches` page as the linked view |
 | `GET /api/window` | Required `snapshot`, `file`, `version`; optional source/outline ranges | Bounded text fragments, declaration page, and logical cursor from that exact pin |
 | `GET /api/source` | Required `snapshot`, `file` | Captured source from the requested retained observation |
+| `GET /api/service-map` | Required `snapshot`, optional Compose `file` ID | Descriptor inventory, selected file and version, local service declarations and references, omissions or a file diagnostic |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
+
+The [service map](../how-to/inspect-services.md) at `/dependencies/services` uses the
+same retained snapshot and source windows as Browse. Without a file ID, the host
+prefers a conventional root Compose file, then path order. A missing capture gives
+**409** and a file outside the Compose inventory gives **404**. An empty inventory
+has no selection. Parse and size errors leave the inventory available with
+`map: null`. In a map, `services` associates names with one-based declaration lines.
+Each link gives `from`, `to`, `line` and `setting`. A null setting denotes
+`depends_on`. Address references carry the environment key only. The browser
+requests source text separately when the reader selects evidence.
 
 With `find=true`, a nonempty `filter` searches file paths and lexical declaration
 names. The response includes a ranked `matches` page and map files from the same

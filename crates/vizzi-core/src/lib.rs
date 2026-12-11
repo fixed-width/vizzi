@@ -28,6 +28,7 @@ pub mod ruby;
 mod ruby_calls;
 pub mod rust;
 mod rust_calls;
+pub mod service_map;
 pub mod structure;
 mod structure_search;
 mod syntax;

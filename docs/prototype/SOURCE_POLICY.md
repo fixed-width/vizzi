@@ -22,6 +22,10 @@ apply to project metadata. Compilation databases use the ordinary browse-only JS
 policy. The optional clangd provider reads its compilation inputs separately.
 Recognized project metadata takes precedence over source filename and suffix rules.
 
+The [Compose filename rule](../reference/languages.md#shared-limits) selects
+source-only YAML after exclusions. No language adapter or language server runs on
+these inputs. Only the [service map](API.md) parses deployment evidence on demand.
+
 `SourcePolicy::new(config, available_languages)` validates and freezes the configuration.
 `classify(path)` returns no capture for excluded/out-of-scope files, or one immutable
 `Classification`. `excludes(path)` also applies to directory pruning. Invalid relative

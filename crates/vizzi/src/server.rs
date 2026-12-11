@@ -25,6 +25,7 @@ mod companion;
 mod dependency_matrix;
 mod handoff;
 mod review;
+mod service_map;
 
 /// Serves deferred HTTP exploration and review through one native host.
 pub fn router_with_host(
@@ -113,6 +114,12 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/workspace", get(visual_workspace))
         .route("/explore.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/explore.js")) }))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
+        .route("/api/service-map", get(service_map::load))
+        .route("/dependencies/services", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/service-map.html")) }))
+        .route("/service-map.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-map.js")) }))
+        .route("/service-map.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/service-map.css")) }))
+        .route("/service-graph.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-graph.js")) }))
+        .route("/service-graph.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/service-graph.css")) }))
         .route("/api/dependency-matrix/evidence", get(dependency_matrix::evidence))
         .route("/api/dependency-matrix/coverage", get(dependency_matrix::coverage))
         .route("/dependencies", get(matrix_page))

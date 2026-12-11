@@ -49,6 +49,9 @@ experiments; use DESIGN.md and the current user guides to determine the active s
 
 ## Verification and research
 
+- [Visualising services across a polyglot monorepo](../explanation/service-maps.md)
+  with [source evidence from OpenTelemetry Demo and PostHog](service-map-evidence.md)
+  and the [interactive service map experiment](../../experiments/service-map/README.md)
 - [CI, action locking and release protections](ci.md)
 - [Publish a release](../how-to/release.md)
 

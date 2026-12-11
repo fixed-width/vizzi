@@ -1,0 +1,36 @@
+.icon {
+  width: 17px; height: 17px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0;
+}
+#graph {
+  overflow: auto; position: relative; display: flex; flex-direction: column;
+  background: radial-gradient(var(--faint-border) .85px, transparent 1px) 0 0/16px 16px var(--background);
+}
+.frame { position: relative; flex: none; margin: auto; overflow: clip }
+.scene { transform-origin: 0 0; position: absolute }
+.node {
+  position: absolute; width: 176px; height: 60px; transform: translateY(-50%);
+  display: grid; grid-template-columns: 28px minmax(0,1fr); grid-template-rows: auto auto; text-align: left;
+  padding: 10px; border-radius: 9px; border-color: var(--subdued);
+  box-shadow: 0 3px 0 var(--faint-border);
+}
+.node .icon { grid-row: 1/3; align-self: center; height: 20px; width: 20px; color: var(--link) }
+.node strong, .node small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.node strong { font-size: 13px; font-weight: 650; letter-spacing: -.25px }
+.dense .node { height: 46px; padding-block: 5px }
+.node.origin { background: var(--accent-fill); color: var(--on-accent); border-color: var(--accent-fill) }
+.origin .icon, .origin small { color: inherit }
+.node:hover { outline: 2px solid var(--focus); outline-offset: 2px }
+.wires { overflow: visible }
+.wires path { stroke: var(--ink); fill: none; stroke-width: 1.65; pointer-events: none }
+.wires .documented { stroke-dasharray: 5 5 }
+.wires .head { fill: var(--ink); stroke: none }
+.wires .hit { stroke: transparent; stroke-width: 20; pointer-events: stroke; cursor: pointer }
+.wires :is(.hot,.selected) path:not(.hit,.head) { stroke-width: 3.5 }
+.edge {
+  position: absolute; transform: translate(-50%, -50%);
+  color: var(--ink); border: 1px solid var(--ink); background: var(--paper);
+  font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 14px;
+}
+.edge:is(:hover,[aria-pressed=true]) { background: var(--ink); color: var(--paper) }
+.edge[aria-pressed=true] { box-shadow: 0 0 0 3px var(--paper), 0 0 0 4px var(--ink) }

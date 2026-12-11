@@ -3,6 +3,7 @@
 Open **Dependencies** from the workspace header. Find the referencing file or
 directory on the left and the destination along the top. A count is the number of
 observed written references. A diagonal count shows matches within that file or directory.
+For deployment relationships, open the [service map](inspect-services.md).
 
 1. Select a directory label to see its immediate children. Use **Up** to return,
    or enter a captured path in **Directory** and select **Go**. Use **Previous** and
