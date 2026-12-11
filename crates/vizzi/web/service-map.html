@@ -18,6 +18,9 @@
     <a href="/dependencies">Dependency matrix</a>
     <h1>Service map</h1>
     <label>Compose file <select id="file" disabled></select></label>
+    <button id="configure" aria-haspopup="dialog" disabled>Configuration</button>
+    <span id="configuration"></span>
+    <button id="clear" hidden>Clear configuration</button>
     <button id="refresh" disabled>Refresh</button>
     <span id="status" role="status" data-header-status>Connecting to workspace…</span>
   </div>
@@ -68,13 +71,27 @@
     </section>
   </div>
 </main>
-<dialog aria-labelledby="coverage-title">
+<dialog id="config" aria-labelledby="config-title">
+  <form method="dialog">
+    <h2 id="config-title">Map configuration</h2>
+    <p>Apply one optional overlay to <strong id="base-name"></strong>. Entries for the same environment key or prerequisite replace earlier ones.</p>
+    <label>Overlay<select id="overlay"></select></label>
+    <label>Variables file<input type="file" id="bindings" aria-describedby="privacy"></label>
+    <label id="reuse" hidden><input type="checkbox" id="keep"><span></span></label>
+    <p id="privacy">Use a small, sanitised dotenv file. Applying or refreshing sends its contents to the local Vizzi process. Vizzi keeps the file selection in this tab only. It never reads your shell environment.</p>
+    <div class="actions">
+      <button value="cancel">Cancel</button>
+      <button value="apply">Apply configuration</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="coverage-info" aria-labelledby="coverage-title">
   <form method="dialog"><button aria-label="Close coverage">×</button></form>
   <h2 id="coverage-title">Service map coverage</h2>
   <p id="stats"></p>
-  <p>Each file stands alone. A service is a key under <code>services</code>. Startup links come from <code>depends_on</code>. Addresses are literal URLs or host and port pairs in <code>environment</code> that name a service in this file.</p>
+  <p>A service is a key under <code>services</code>. Startup links come from <code>depends_on</code>. Addresses are URLs or host and port pairs in <code>environment</code> that name a service in this selection.</p>
   <p id="omissions"></p>
-  <p>Vizzi does not render Compose, merge files, expand aliases, read environment files or check network reachability. A reference does not establish that a request happened or that a service failure will propagate.</p>
+  <p>Configuration uses direct declarations, simple variable substitutions and literal defaults. Vizzi does not run Compose, expand YAML aliases, load files automatically or check network reachability. A reference does not establish that a request happened or that a service failure will propagate.</p>
 </dialog>
 </body>
 </html>

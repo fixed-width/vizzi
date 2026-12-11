@@ -114,7 +114,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/workspace", get(visual_workspace))
         .route("/explore.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/explore.js")) }))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
-        .route("/api/service-map", get(service_map::load))
+        .route("/api/service-map", service_map::routes())
         .route("/dependencies/services", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/service-map.html")) }))
         .route("/service-map.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-map.js")) }))
         .route("/service-map.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/service-map.css")) }))

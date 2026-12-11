@@ -101,10 +101,13 @@ See [dependency source](docs/visual/DEPENDENCIES_TECH.md).
 The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured paths at
 directory boundaries and projects typed written references. Language rules define which
 relationships the snapshot supports. Counts and cycles remain tied to that coverage.
-The [service map](docs/how-to/inspect-services.md) projects one captured Compose
-file at a time. Deployment roles are independent of source modules, languages and
-providers. Startup prerequisites and literal host references retain separate
-evidence. Neither establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
+The [service map](docs/how-to/inspect-services.md) projects a captured Compose
+file and an optional overlay from the same snapshot. Explicit, request-local
+variable bindings stay outside repository capture and persistence. Declaration
+links retain their originating file, line, variable line numbers and use of defaults.
+Deployment roles are independent of source modules, languages and providers.
+Startup prerequisites and configured hosts retain separate evidence. Neither
+establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
 
 Native module/package identity uses captured project configuration and language declarations.

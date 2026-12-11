@@ -9,6 +9,7 @@ import { installWorkspaceDelivery } from '/editor-delivery.js';
 const get = id => document.getElementById(id);
 const graph = get('graph');
 const files = get('file');
+const config = get('config');
 const main = document.querySelector('main');
 const trail = get('trail');
 const direction = get('direction');
@@ -21,6 +22,7 @@ let latest, view, loading, initial, selection, focusId, roles;
 let filter = 'all', overview = false;
 let scaleGraph, zoom, scale, fit;
 let pinRequest;
+let bindings;
 const pairs = new Map();
 const open = new Map();
 
@@ -39,6 +41,8 @@ function updateStatus() {
   const old = view && latest !== view.snapshot;
   for (const link of document.querySelectorAll('[data-current-source]')) link.hidden = old;
   files.disabled = Boolean(loading) || !view?.files.length;
+  get('configure').disabled = Boolean(loading) || !view?.selected;
+  get('clear').disabled = Boolean(loading);
   get('refresh').disabled = Boolean(loading) || (!latest && (!initial?.action || initial.busy));
   get('refresh').textContent = old ? 'Refresh to latest' : initial?.action ?? 'Refresh';
   get('status').textContent = loading ? 'Reading service declarations…'
@@ -46,7 +50,7 @@ function updateStatus() {
     : initial?.label ?? (view ? 'Captured source ' + view.snapshot.slice(0, 8) : 'Waiting for capture…');
 }
 
-async function load(snapshot, file) {
+async function load(snapshot, file, overlay, variables) {
   if (loading) return;
   loading = true;
   updateStatus();
@@ -54,12 +58,24 @@ async function load(snapshot, file) {
   try {
     const query = new URLSearchParams({ snapshot });
     if (file) query.set('file', file);
-    const result = await transport('/api/service-map?' + query);
-    if (result.snapshot !== snapshot || (file && result.selected?.file !== file)) {
+    if (overlay) query.set('overlay', overlay);
+    if (variables?.size > 256 * 1024) throw new Error('Variables file exceeds 256 KiB.');
+    const options = variables ? {
+      method: 'POST', body: variables, redirect: 'error', headers: { 'Content-Type': 'application/octet-stream' },
+    } : undefined;
+    const result = await transport('/api/service-map?' + query, options);
+    if (result.snapshot !== snapshot || (file && result.selected?.file !== file) ||
+        (result.overlay?.file ?? '') !== (overlay || '')) {
       throw new Error('The service map differs from the requested capture.');
     }
     const keepFocus = view?.selected?.file === result.selected?.file;
     view = result;
+    bindings = variables;
+    get('clear').hidden = !view.overlay && !bindings;
+    get('configuration').textContent = [
+      view.overlay && 'Overlay · ' + view.overlay.path,
+      bindings && 'Variables · ' + bindings.name,
+    ].filter(Boolean).join(' / ');
     files.replaceChildren(...view.files.map(item => new Option(item.path, item.file)));
     if (view.selected) files.value = view.selected.file;
     report(view.error);
@@ -81,17 +97,21 @@ async function load(snapshot, file) {
     for (const { from, to } of links) {
       for (const id of [from, to]) degree.set(id, degree.get(id) + 1);
     }
-    roles = Object.fromEntries(Object.entries(services).map(([id, line]) => [id, [id, 'Line ' + line]]));
+    const added = new Set(view.map.overlay_services);
+    roles = Object.fromEntries(Object.entries(services).map(([id, line]) =>
+      [id, [id, (added.has(id) ? 'Overlay · ' : '') + 'Line ' + line]]));
     if (!degree.has(focusId)) focusId = [...degree].sort((a,b) => b[1] - a[1])[0][0];
     get('total').textContent = degree.size;
-    get('stats').textContent = view.selected.path + ' contains ' + degree.size + ' service declarations and ' + links.length + ' matched references.';
-    get('omissions').textContent = omissions + ' entries left unmapped, including ordinary environment values, unresolved names and unsupported constructs.';
+    get('stats').textContent = 'This selection contains ' + degree.size + ' services and ' + links.length + ' matched references.';
+    get('omissions').textContent = omissions + ' entries left unmapped, including ordinary environment values and unsupported constructs. ' +
+      view.map.unresolved + ' settings lack a resolvable value.';
+    get('coverage').textContent = view.map.unresolved ? 'Coverage · ' + view.map.unresolved + ' unresolved' : 'Coverage';
     render();
   } catch (error) {
     if (view?.selected) files.value = view.selected.file;
     if (error.status === 404 && file && view.snapshot !== snapshot) {
       loading = false;
-      return await load(snapshot);
+      return await load(snapshot, overlay ? file : undefined);
     }
     report(error);
   } finally {
@@ -133,7 +153,7 @@ function overviewTable() {
     const row = body.insertRow();
     const name = row.insertCell();
     name.className = 'name';
-    name.append(action('Explore ' + id, id, () => focusService(id)), element('small', '', 'Line ' + line));
+    name.append(action('Explore ' + id, id, () => focusService(id)), element('small', '', roles[id][1]));
     const targets = row.insertCell();
     for (const pair of bySource.get(id) ?? []) {
       const button = action(pair.name, pair.to + ' · ' + pair.label, () => inspect(pair));
@@ -185,7 +205,7 @@ function render() {
   get('center').title = focusId;
   get('zoom').hidden = direction.hidden = overview;
   get('declaration').replaceChildren();
-  if (!overview) get('declaration').append(sourceLink('Open declaration', view.map.services[focusId]));
+  if (!overview) get('declaration').append(sourceLink('Open declaration', view.map.services[focusId], owner(focusId)));
   graph.classList.toggle('overview', overview);
   graph.replaceChildren();
   graph.scrollTo(0, 0);
@@ -227,6 +247,20 @@ function resetEvidence() {
   get('inspect').replaceChildren();
 }
 
+function owner(name) {
+  return view.map.overlay_services.includes(name) ? view.overlay : view.selected;
+}
+
+function resolution(link) {
+  const info = [];
+  if (link.variable_lines.length) {
+    const noun = link.variable_lines.length === 1 ? 'line' : 'lines';
+    info.push(bindings.name + ' · ' + noun + ' ' + link.variable_lines.join(', '));
+  }
+  if (link.used_default) info.push('Uses default');
+  return info.join(' · ');
+}
+
 function inspect(pair) {
   const key = filter + '/' + pair.id;
   if (!open.has(key)) {
@@ -260,16 +294,20 @@ function inspect(pair) {
     const header = element('div', 'pair-head');
     const occurrence = element('select');
     occurrence.setAttribute('aria-label', 'Written reference');
-    for (const link of pair.links) occurrence.add(new Option((link.setting ?? 'depends_on') + ' · line ' + link.line));
+    for (const link of pair.links) occurrence.add(new Option((link.setting ?? 'depends_on') +
+      (link.overlay ? ' · Overlay' : '') + ' · line ' + link.line));
     const fragments = element('div', 'fragments');
-    header.append(occurrence, element('span', '', '→ declaration at line ' + view.map.services[pair.to]));
+    const origin = element('span', 'resolution');
+    header.append(occurrence, origin, element('span', '', '→ declaration at line ' + view.map.services[pair.to]));
     panel.append(header, fragments);
     occurrence.onchange = () => {
       entry.request?.abort();
       entry.request = new AbortController();
+      const link = pair.links[occurrence.selectedIndex];
+      origin.textContent = resolution(link);
       fragments.replaceChildren(
-        excerpt(pair.from, pair.links[occurrence.selectedIndex].line, entry.request.signal),
-        excerpt(pair.to, view.map.services[pair.to], entry.request.signal));
+        excerpt(pair.from, link.line, link.overlay ? view.overlay : view.selected, entry.request.signal),
+        excerpt(pair.to, view.map.services[pair.to], owner(pair.to), entry.request.signal));
     };
     occurrence.onchange();
   }
@@ -288,8 +326,8 @@ function unpin() {
   get('pinned').replaceChildren();
 }
 
-function sourceLink(label, line) {
-  const { snapshot, selected: { file, version } } = view;
+function sourceLink(label, line, {file, version}) {
+  const { snapshot } = view;
   const link = element('a', '', label);
   link.href = '/browse#' + new URLSearchParams({ 'editor-file': file, snapshot, version, line });
   link.dataset.currentSource = snapshot;
@@ -301,8 +339,9 @@ function sourceLink(label, line) {
   return link;
 }
 
-function excerpt(name, line, signal, pinned = false) {
-  const { snapshot, selected: { file, version } } = view;
+function excerpt(name, line, descriptor, signal, pinned = false) {
+  const { snapshot } = view;
+  const { file, version, path } = descriptor;
   const card = element('article');
   const header = element('div', 'fragment-head');
   const heading = (pinned ? 'Pinned ' : '') + name;
@@ -316,9 +355,11 @@ function excerpt(name, line, signal, pinned = false) {
     }
     pinRequest = new AbortController();
     get('pinned').hidden = false;
-    get('pinned').append(excerpt(name, line, pinRequest.signal, true));
+    get('pinned').append(excerpt(name, line, descriptor, pinRequest.signal, true));
   });
-  header.append(element('strong', '', heading), sourceLink('Open in Browse', line), pin);
+  header.append(element('strong', '', heading));
+  if (view.overlay) header.append(element('small', '', path));
+  header.append(sourceLink('Open in Browse', line, descriptor), pin);
   const code = element('pre', '', 'Loading source…');
   code.tabIndex = 0;
   card.append(header, code);
@@ -354,14 +395,31 @@ followChanges({
     close(error) { if (error) get('status').textContent = 'Reconnecting to workspace…'; },
   }),
 });
-get('refresh').onclick = () => latest ? load(latest, view?.selected?.file) : startup.activate();
+get('refresh').onclick = () => latest ? load(latest, view?.selected?.file, view?.overlay?.file, bindings) : startup.activate();
 files.onchange = () => load(view.snapshot, files.value);
+get('configure').onclick = () => {
+  config.returnValue = '';
+  get('base-name').textContent = view.selected.path;
+  get('overlay').replaceChildren(new Option('None', ''),
+    ...view.files.filter(item => item.file !== view.selected.file).map(item => new Option(item.path, item.file)));
+  get('overlay').value = view.overlay?.file ?? '';
+  get('reuse').hidden = !bindings;
+  get('reuse').querySelector('span').textContent = bindings ? 'Keep ' + bindings.name + ' unless replaced' : '';
+  get('keep').checked = Boolean(bindings);
+  config.showModal();
+};
+config.onclose = () => {
+  const variables = get('bindings').files[0] ?? (get('keep').checked ? bindings : null);
+  get('bindings').value = '';
+  if (config.returnValue === 'apply') load(view.snapshot, view.selected.file, get('overlay').value, variables);
+};
+get('clear').onclick = () => load(view.snapshot, view.selected.file);
 get('search').oninput = inventory;
 get('overview').onclick = () => { overview = true; render(); };
 get('center').onclick = () => focusService(focusId);
 direction.onchange = () => render();
 for (const id of ['all', 'startup', 'address']) get(id).onclick = () => { filter = id; render(); };
-get('coverage').onclick = () => document.querySelector('dialog').showModal();
+get('coverage').onclick = () => get('coverage-info').showModal();
 get('out').onclick = () => changeZoom(Math.max(0.3, scale / 1.2));
 get('in').onclick = () => changeZoom(Math.min(2, scale * 1.2));
 get('fit').onclick = () => changeZoom(fit);

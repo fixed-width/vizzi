@@ -1,13 +1,19 @@
-//! Direct deployment declarations in a single captured Compose file.
-//! No interpolation, expansion of aliases or lookup outside this input.
+//! Deployment evidence from explicitly selected Compose inputs.
 
+mod variables;
 use regex::Regex;
 use serde::Serialize;
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 use tree_sitter::{Node, Parser};
+use variables::Variables;
 
 /// Admission limit before loading a whole file or allocating a syntax tree.
 pub const MAX_BYTES: usize = 1024 * 1024;
+/// Maximum byte length for explicitly supplied dotenv bindings.
+pub const MAX_VARIABLE_BYTES: usize = 256 * 1024;
 const MAX_LINKS: usize = 4096;
 
 /// A location in this manifest, with one-based line numbers.
@@ -19,11 +25,17 @@ pub struct Link {
     pub to: String,
     /// Line of the dependency or environment entry.
     pub line: usize,
-    /// Environment variable for a literal address, absent for `depends_on`.
+    /// Environment variable for a configured address, absent for `depends_on`.
     pub setting: Option<String>,
+    /// Whether the reference was written in the selected overlay.
+    pub overlay: bool,
+    /// Lines used from the explicitly supplied variables file, without values.
+    pub variable_lines: Vec<usize>,
+    /// A fallback expression supplied at least part of this address.
+    pub used_default: bool,
 }
 
-/// Facts for one file. The caller owns its capture and version identities.
+/// Facts for one selection. The caller owns its capture and version identities.
 #[derive(Debug, Default, Serialize)]
 pub struct ServiceMap {
     /// Service names and their one-based declaration lines, including isolated roles.
@@ -32,6 +44,10 @@ pub struct ServiceMap {
     pub links: Vec<Link>,
     /// Skipped constructs and entries without a local match.
     pub omissions: usize,
+    /// Subset of omissions due to settings that could not be expanded.
+    pub unresolved: usize,
+    /// Service names first declared by the overlay.
+    pub overlay_services: BTreeSet<String>,
 }
 
 fn items(node: Node<'_>) -> Vec<Node<'_>> {
@@ -90,140 +106,226 @@ fn address(value: &str) -> Option<&str> {
     Some(parts.get(1).or_else(|| parts.get(2))?.as_str())
 }
 
+// A later setting shadows the original even if its new value is external or unresolved.
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+enum Field<'a> {
+    Prerequisite(&'a str),
+    Setting(&'a str),
+}
+
+struct Declaration<'a> {
+    overlay: bool,
+    offset: usize,
+    line: usize,
+    value: Option<&'a str>,
+}
+
+#[derive(Default)]
+struct Model<'a> {
+    map: ServiceMap,
+    declarations: BTreeMap<(&'a str, Field<'a>), Declaration<'a>>,
+}
+
 fn entry<'a>(
     text: &'a str,
     node: Node<'_>,
     environment: bool,
     sequence: bool,
-) -> Option<(&'a str, Option<&'a str>)> {
+) -> Option<(Field<'a>, Option<&'a str>)> {
     if !environment {
         let target = if sequence {
             scalar(text, node)?
         } else {
             key(text, node)?
         };
-        return Some((target, None));
+        return Some((Field::Prerequisite(target), None));
     }
-    let (name, value) = if sequence {
-        scalar(text, node)?.split_once('=')?
+    let (name, raw) = if sequence {
+        let item = scalar(text, node)?;
+        item.split_once('=')
+            .map_or((item, None), |(name, v)| (name, Some(v)))
     } else {
-        (
-            key(text, node)?,
-            scalar(text, node.child_by_field_name("value")?)?,
-        )
+        let name = key(text, node)?;
+        let raw = match node.child_by_field_name("value") {
+            None => None,
+            Some(value) if matches!(&text[value.byte_range()], "null" | "Null" | "NULL" | "~") => {
+                None
+            }
+            Some(value) => Some(scalar(text, value)?),
+        };
+        (name, raw)
     };
-    if !identifier(name) {
-        return None;
-    }
-    Some((address(value)?, Some(name)))
+    identifier(name).then_some((Field::Setting(name), raw))
 }
 
-impl ServiceMap {
-    fn inspect(&mut self, text: &str, from: &str, field: Node<'_>) {
+impl<'a> Model<'a> {
+    fn omit(&mut self, overlay: bool) -> Result<(), &'static str> {
+        if overlay {
+            return Err("Unsupported overlay entry. Choose a file with direct declarations");
+        }
+        self.map.omissions += 1;
+        Ok(())
+    }
+
+    fn inspect(
+        &mut self,
+        text: &'a str,
+        from: &'a str,
+        field: Node<'_>,
+        overlay: bool,
+    ) -> Result<(), &'static str> {
         let environment = match key(text, field) {
             Some("environment") => true,
             Some("depends_on") => false,
-            Some("extends" | "<<") | None => {
-                self.omissions += 1;
-                return;
-            }
-            _ => return,
+            Some("extends" | "<<") | None => return self.omit(overlay),
+            _ => return Ok(()),
         };
         let Some(value) = field.child_by_field_name("value").and_then(contents) else {
-            self.omissions += 1;
-            return;
+            return self.omit(overlay);
         };
         let sequence = match value.kind() {
             "block_sequence" | "flow_sequence" => true,
             "block_mapping" | "flow_mapping" => false,
-            _ => {
-                self.omissions += 1;
-                return;
-            }
+            _ => return self.omit(overlay),
         };
         for node in items(value) {
-            if let Some((to, setting)) = entry(text, node, environment, sequence)
-                && self.services.contains_key(to)
-            {
-                self.links.push(Link {
-                    from: from.into(),
-                    to: to.into(),
-                    setting: setting.map(str::to_owned),
+            let Some((key, value)) = entry(text, node, environment, sequence) else {
+                self.omit(overlay)?;
+                continue;
+            };
+            self.declarations.insert(
+                (from, key),
+                Declaration {
+                    overlay,
+                    offset: node.start_byte(),
                     line: node.start_position().row + 1,
-                });
-                if self.links.len() > MAX_LINKS {
-                    return;
+                    value,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn layer(&mut self, text: &'a str, overlay: bool) -> Result<(), &'static str> {
+        if text.len() > MAX_BYTES {
+            return Err("Compose file exceeds 1 MiB");
+        }
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_yaml::LANGUAGE.into())
+            .map_err(|_| "YAML parser unavailable")?;
+        let tree = parser.parse(text, None).ok_or("YAML parsing failed")?;
+        let root = tree.root_node();
+        if root.has_error() {
+            return Err("Invalid YAML syntax");
+        }
+        let mut services = None;
+        for pair in mapping(root).ok_or("Expected a single YAML mapping")? {
+            match key(text, pair) {
+                Some("services") => {
+                    if services.is_some() {
+                        return Err("Duplicate services mapping");
+                    }
+                    services = Some(
+                        pair.child_by_field_name("value")
+                            .and_then(mapping)
+                            .ok_or("Expected a services mapping")?,
+                    );
                 }
-            } else {
-                self.omissions += 1;
+                Some("include" | "<<") => self.omit(overlay)?,
+                _ => {}
             }
         }
+        let services = services.ok_or("No services mapping in this file")?;
+        let mut names = BTreeSet::new();
+        for pair in services {
+            let Some(name) = key(text, pair).filter(|name| identifier(name)) else {
+                self.omit(overlay)?;
+                continue;
+            };
+            if !names.insert(name) {
+                return Err("Duplicate service name");
+            }
+            if !self.map.services.contains_key(name) {
+                if self.map.services.len() >= 512 {
+                    return Err("Map exceeds 512 service entries");
+                }
+                self.map
+                    .services
+                    .insert(name.into(), pair.start_position().row + 1);
+                if overlay {
+                    self.map.overlay_services.insert(name.into());
+                }
+            }
+            let Some(fields) = pair.child_by_field_name("value").and_then(mapping) else {
+                self.omit(overlay)?;
+                continue;
+            };
+            for field in fields {
+                self.inspect(text, name, field, overlay)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn project(mut self, variables: &Variables) -> Result<ServiceMap, &'static str> {
+        let mut declarations: Vec<_> = self.declarations.into_iter().collect();
+        declarations.sort_unstable_by_key(|(_, d)| (d.overlay, d.offset));
+        for ((from, key), declaration) in declarations {
+            let value;
+            let (target, setting) = match key {
+                Field::Prerequisite(name) => {
+                    value = variables::Value::default();
+                    (Some(name), None)
+                }
+                Field::Setting(name) => {
+                    let Some(resolved) = variables.resolve(name, declaration.value) else {
+                        self.map.omissions += 1;
+                        self.map.unresolved += 1;
+                        continue;
+                    };
+                    value = resolved;
+                    (address(&value.text), Some(name))
+                }
+            };
+            let Some(to) = target.filter(|to| self.map.services.contains_key(*to)) else {
+                self.map.omissions += 1;
+                continue;
+            };
+            if self.map.links.len() >= MAX_LINKS {
+                return Err("Map exceeds 4096 matched references");
+            }
+            self.map.links.push(Link {
+                from: from.into(),
+                to: to.into(),
+                line: declaration.line,
+                setting: setting.map(str::to_owned),
+                overlay: declaration.overlay,
+                variable_lines: value.lines.into_iter().collect(),
+                used_default: value.used_default,
+            });
+        }
+        Ok(self.map)
     }
 }
 
-/// Reads a single YAML document. Only unambiguous, directly written keys participate.
-/// Mapping keys are collected first so forward and backward references agree.
+/// Project one descriptor with no external variable bindings.
 pub fn compose(text: &str) -> Result<ServiceMap, &'static str> {
-    if text.len() > MAX_BYTES {
-        return Err("Compose file exceeds 1 MiB");
+    configured(text, None, "")
+}
+
+/// Project direct declarations from a base and an optional overlay with explicit
+/// dotenv bindings. Neither the process environment nor the filesystem participates.
+pub fn configured(
+    base: &str,
+    overlay: Option<&str>,
+    bindings: &str,
+) -> Result<ServiceMap, &'static str> {
+    let variables = Variables::parse(bindings)?;
+    let mut model = Model::default();
+    model.layer(base, false)?;
+    if let Some(overlay) = overlay {
+        model.layer(overlay, true)?;
     }
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_yaml::LANGUAGE.into())
-        .map_err(|_| "YAML parser unavailable")?;
-    let tree = parser.parse(text, None).ok_or("YAML parsing failed")?;
-    let root = tree.root_node();
-    if root.has_error() {
-        return Err("Invalid YAML syntax");
-    }
-    let mut map = ServiceMap::default();
-    let mut services = None;
-    for pair in mapping(root).ok_or("Expected a single YAML mapping")? {
-        match key(text, pair) {
-            Some("services") => {
-                if services.is_some() {
-                    return Err("Duplicate services mapping");
-                }
-                services = Some(
-                    pair.child_by_field_name("value")
-                        .and_then(mapping)
-                        .ok_or("Expected a services mapping")?,
-                );
-            }
-            Some("include" | "<<") => map.omissions += 1,
-            _ => {}
-        }
-    }
-    let services = services.ok_or("No services mapping in this file")?;
-    if services.len() > 512 {
-        return Err("Compose file exceeds 512 service entries");
-    }
-    let mut roles = vec![];
-    for pair in services {
-        let Some(name) = key(text, pair).filter(|name| identifier(name)) else {
-            map.omissions += 1;
-            continue;
-        };
-        if map
-            .services
-            .insert(name.to_owned(), pair.start_position().row + 1)
-            .is_some()
-        {
-            return Err("Duplicate service name");
-        }
-        roles.push((name, pair));
-    }
-    for (name, pair) in roles {
-        let Some(fields) = pair.child_by_field_name("value").and_then(mapping) else {
-            map.omissions += 1;
-            continue;
-        };
-        for field in fields {
-            map.inspect(text, name, field);
-            if map.links.len() > MAX_LINKS {
-                return Err("Compose file exceeds 4096 matched references");
-            }
-        }
-    }
-    Ok(map)
+    model.project(&variables)
 }

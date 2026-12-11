@@ -11,6 +11,8 @@ remains in Git and the project documentation.
 - Open **Dependencies → Service map** to explore startup prerequisites and
   configured service addresses in a Docker Compose file. Inspect both declarations
   side by side and pin source while following another connection.
+- Choose a Compose overlay and a variables file to resolve service addresses.
+  See which file, variable lines or defaults contributed to a link.
 
 ## 0.5.0 - 2026-12-11
 

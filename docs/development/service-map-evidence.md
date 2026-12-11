@@ -127,12 +127,32 @@ grouped repeated references to a destination.
 | PostHog [full development][dev] | 30 | 41 | 5 |
 | PostHog [hobby][hobby] | 54 | 129 | 32 |
 
-The full layer includes two patches to existing services. Vizzi reads the
-keys in that file independently. The 23-role union above is a separate research
-calculation. The core file passes names such as `PAYMENT_ADDR` without their
-values. Recovering the payment call in this example needed the additional
-evidence described above. The PostHog base file gives literal addresses for
+The full layer includes two patches to existing services. The core file passes
+names such as `PAYMENT_ADDR` without their values. Recovering the payment call
+in this example needed the additional evidence described above. The PostHog
+base file gives literal addresses for
 several settings. Multiple settings can identify the same peer.
+
+### Selecting an overlay and explicit bindings
+
+We repeated the OpenTelemetry check with [core][core] as the base file,
+[full][full] as the overlay and the demo's [example settings][settings]
+as the explicitly selected variables file. The live map counted 23 services,
+51 startup references and 41 address references. The combined view contained
+60 distinct directed pairs. Coverage reported 19 unresolved settings.
+
+For example, [Checkout's Kafka setting][overlay] now resolves to the broker.
+The evidence identifies the overlay reference at line 141 and the port, host
+and address assignments on lines 158–160 of the variables file. The service
+map can establish that Checkout has a configured address. It still needs the
+publisher and subscriber code above to establish the direction of message flow.
+
+The implementation covers a subset of [Compose merge rules](https://docs.docker.com/reference/compose-file/merge/)
+and [variable substitution](https://docs.docker.com/reference/compose-file/interpolation/).
+It resolves references against a single explicitly supplied set of bindings
+and keeps only direct service keys, prerequisites and environment settings.
+It leaves unknown values unresolved even where Compose could substitute an
+empty string. See the [configuration limits](../how-to/inspect-services.md#when-a-connection-is-missing).
 
 The [live browser test](../../experiments/browser/service-map.test.mjs)
 checks a deterministic Go and Python workspace, including capture changes,

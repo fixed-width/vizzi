@@ -23,18 +23,24 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/matches` | Required `snapshot`. Optional `filter`, `search_directory`, `types`, `search_regex`, `search_case_sensitive`, and `results_offset` | Schema 1 with `snapshot` and the same ranked `matches` page as the linked view |
 | `GET /api/window` | Required `snapshot`, `file`, `version`; optional source/outline ranges | Bounded text fragments, declaration page, and logical cursor from that exact pin |
 | `GET /api/source` | Required `snapshot`, `file` | Captured source from the requested retained observation |
-| `GET /api/service-map` | Required `snapshot`, optional Compose `file` ID | Descriptor inventory, selected file and version, local service declarations and references, omissions or a file diagnostic |
+| `GET /api/service-map` | Required `snapshot`, optional Compose `file` ID and `overlay` ID | Descriptor inventory, selected files and versions, local service declarations and references, omissions or a file diagnostic |
+| `POST /api/service-map` | Same query with explicit `file`, raw UTF-8 dotenv body up to 256 KiB | Same projection using request-local variable bindings |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
 The [service map](../how-to/inspect-services.md) at `/dependencies/services` uses the
 same retained snapshot and source windows as Browse. Without a file ID, the host
-prefers a conventional root Compose file, then path order. A missing capture gives
+prefers a conventional root Compose file, then path order. An overlay requires
+an explicit, distinct base file from the same capture. A missing capture gives
 **409** and a file outside the Compose inventory gives **404**. An empty inventory
 has no selection. Parse and size errors leave the inventory available with
 `map: null`. In a map, `services` associates names with one-based declaration lines.
 Each link gives `from`, `to`, `line` and `setting`. A null setting denotes
-`depends_on`. Address references carry the environment key only. The browser
-requests source text separately when the reader selects evidence.
+`depends_on`. A link's `overlay` flag selects the descriptor that supplied its
+reference. The original declaration stays bound to the base file except for
+names in `overlay_services`. Address references carry the environment key,
+`variable_lines` and `used_default`. No variable values are returned. The
+browser requests Compose text separately when the reader selects evidence.
+`unresolved` counts settings with unavailable values within `omissions`.
 
 With `find=true`, a nonempty `filter` searches file paths and lexical declaration
 names. The response includes a ranked `matches` page and map files from the same

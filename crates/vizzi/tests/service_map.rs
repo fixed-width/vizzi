@@ -68,6 +68,16 @@ async fn service_map_uses_only_the_requested_capture_and_file() {
         let body: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(body["error"].is_null(), admitted);
         assert_eq!(body["map"]["services"]["at_limit"].is_number(), admitted);
+        let response = request(&format!(
+            "{uri}&file={}&overlay={}",
+            doc("compose.yaml").id().as_str(),
+            doc(filename).id().as_str()
+        ))
+        .await;
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(body["error"].is_null(), admitted);
+        assert_eq!(body["map"]["services"]["at_limit"].is_number(), admitted);
     }
     assert_eq!(
         request(&format!("{uri}&file={}", doc("web.py").id().as_str()))
@@ -79,4 +89,104 @@ async fn service_map_uses_only_the_requested_capture_and_file() {
         request("/api/service-map?snapshot=unknown").await.status,
         409
     );
+}
+
+#[tokio::test]
+async fn explicitly_selected_bindings_are_request_local_and_overlay_is_capture_bound() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("compose.yaml"),
+        "services: {api: {environment: [DEST]}}",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("compose.extra.yaml"),
+        "services: {queue: {}, worker: {depends_on: [api]}}",
+    )
+    .unwrap();
+    fs::write(root.path().join(".env"), "DEST=queue:123").unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("cache")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("config".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap();
+    let id = |path| snapshot.file_by_path(path).unwrap().id().as_str();
+    let uri = format!(
+        "/api/service-map?snapshot={}&file={}&overlay={}",
+        snapshot.id().as_str(),
+        id("compose.yaml"),
+        id("compose.extra.yaml")
+    );
+    fs::write(
+        root.path().join("compose.extra.yaml"),
+        "services: {different: {}}",
+    )
+    .unwrap();
+    let post = async |data: String| {
+        server::router(app.clone())
+            .oneshot(Request::post(&uri).body(Body::from(data)).unwrap())
+            .await
+            .unwrap()
+    };
+    let response =
+        post("DEST=http://queue:9080/path?token=sensitive\nPRIVATE=sensitive".into()).await;
+    assert_eq!(response.status(), 200);
+    let data = to_bytes(response.into_body(), 8192).await.unwrap();
+    assert!(!std::str::from_utf8(&data).unwrap().contains("sensitive"));
+    let body: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(body["map"]["links"][0]["to"], "queue");
+    assert_eq!(body["map"]["links"][0]["variable_lines"][0], 1);
+    assert_eq!(body["map"]["links"][1]["overlay"], true);
+    assert_eq!(body["overlay"]["file"], id("compose.extra.yaml"));
+    let again = server::diagnostic(server::router(app.clone()), Value::Null, &uri)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_str(&again.body).unwrap();
+    assert_eq!(body["map"]["links"].as_array().unwrap().len(), 1);
+    assert_eq!(body["map"]["unresolved"], 1);
+    assert_eq!(post("a".repeat(262145)).await.status(), 413);
+    let implicit = format!("/api/service-map?snapshot={}", snapshot.id().as_str());
+    let response = server::router(app.clone())
+        .oneshot(
+            Request::post(&implicit)
+                .body(Body::from("DEST=queue:80"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        server::diagnostic(
+            server::router(app.clone()),
+            Value::Null,
+            &format!("{implicit}&overlay={}", id("compose.extra.yaml"))
+        )
+        .await
+        .unwrap()
+        .status,
+        400
+    );
+    for (overlay, status) in [(id("compose.yaml"), 400), ("absent", 404)] {
+        let invalid = uri.replace(id("compose.extra.yaml"), overlay);
+        assert_eq!(
+            server::diagnostic(server::router(app.clone()), Value::Null, &invalid)
+                .await
+                .unwrap()
+                .status,
+            status
+        );
+    }
 }

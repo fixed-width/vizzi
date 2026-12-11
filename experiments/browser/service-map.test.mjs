@@ -23,6 +23,7 @@ const input = await workspace({ files: {
   'go/main.go': 'package main\nfunc main() {}',
   'python/api.py': 'def order(): pass',
   'compose.yaml': manifest,
+  'compose.runtime.yaml': 'services:\n  gateway:\n    environment: [ORDERS_URL]\n  ledger:\n    depends_on: [orders]\n',
   'dev/docker-compose.yml': 'services: {gateway: {}, staging: {depends_on: [gateway]}}',
   'compose.invalid.yml': 'services: [',
   '.env': 'PASSWORD=private',
@@ -62,6 +63,50 @@ try {
   assert.equal(await occurrence.locator('option').count(), 1);
   await evidence.getByRole('article', { name: 'Pinned gateway' }).getByText(/ORDERS_URL=http/).waitFor();
   await click('Unpin gateway');
+  await click('Configuration');
+  const config = page.getByRole('dialog', {name: 'Map configuration'});
+  await config.getByLabel('Overlay').selectOption({label: 'compose.runtime.yaml'});
+  await config.getByLabel('Variables file').setInputFiles({
+    name: 'billing.env', mimeType: 'text/plain',
+    buffer: Buffer.from('PORT=8080\nORDERS_URL=http://ledger:${PORT}/v2?key=confidential'),
+  });
+  const applied = page.waitForResponse(response =>
+    response.url().includes('/api/service-map?') && response.request().method() === 'POST');
+  await click('Apply configuration');
+  const response = await applied;
+  assert.doesNotMatch(response.url(), /confidential|billing.env/);
+  assert.doesNotMatch(await response.text(), /confidential/);
+  await click('Addresses');
+  await edge('gateway to ledger').click();
+  assert.equal(await edge('gateway to orders').count(), 0);
+  await evidence.getByText(/billing.env · lines 1, 2/).waitFor();
+  const overlayId = new URL(response.url()).searchParams.get('overlay');
+  assert.ok(overlayId);
+  assert.equal(new URLSearchParams((await browse.getAttribute('href')).split('#')[1]).get('editor-file'), overlayId);
+  await click('Startup order');
+  await click('Focus orders');
+  await edge('ledger to orders').click();
+  await evidence.getByRole('article', {name: 'ledger'}).getByText(/depends_on: \[orders\]/).waitFor();
+  const links = evidence.getByRole('link', { name: 'Open in Browse' });
+  assert.ok((await links.first().getAttribute('href')).includes(overlayId));
+  assert.ok(!(await links.last().getAttribute('href')).includes(overlayId));
+  const refreshed = page.waitForResponse(r => r.url().includes('/api/service-map?') &&
+    r.request().method() === 'POST');
+  await click('Refresh');
+  assert.equal((await refreshed).status(), 200);
+  await click('Focus gateway');
+  await click('Addresses');
+  await edge('gateway to ledger').click();
+  await evidence.getByText(/billing.env · lines 1, 2/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /confidential/);
+  await click('Clear configuration');
+  await edge('gateway to orders').waitFor();
+  assert.equal(await edge('gateway to ledger').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Focus ledger' }).count(), 0);
+  await click('Configuration');
+  assert.equal(await config.getByLabel('Overlay').inputValue(), '');
+  assert.equal(await config.getByLabel('Variables file').inputValue(), '');
+  await click('Cancel');
   await click('Focus isolated');
   assert.match(await page.getByRole('link', {name: 'Open declaration'}).getAttribute('href'), /line=13$/);
   await click('Overview');
@@ -85,7 +130,7 @@ try {
   assert.equal(await edge('gateway to orders').count(), 0);
   await page.setViewportSize({width: 390, height: 800});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  for (const name of ['compose.invalid.yml', 'dev/docker-compose.yml', 'compose.yaml']) {
+  for (const name of ['compose.invalid.yml', 'compose.runtime.yaml', 'dev/docker-compose.yml', 'compose.yaml']) {
     await unlink(join(input.root, name));
     await click('Refresh to latest');
     await page.getByRole('button', {name: 'Refresh', exact: true}).waitFor();
