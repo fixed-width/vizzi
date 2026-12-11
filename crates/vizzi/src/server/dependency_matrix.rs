@@ -13,7 +13,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     convert::Infallible,
     path::PathBuf,
     sync::{
@@ -503,7 +503,7 @@ async fn matrix_bytes(
         } else {
             None
         };
-        let mut resolver = provider.map(|provider| MatrixResolver {
+        let mut resolver = provider.as_deref().map(|provider| MatrixResolver {
             app: app.clone(),
             provider,
             snapshot: snapshot.clone(),
@@ -511,6 +511,7 @@ async fn matrix_bytes(
             lookups: BTreeMap::new(),
             contexts: BTreeMap::new(),
             cached_contexts: BTreeMap::new(),
+            repository_scans: BTreeMap::new(),
             retained_answers: BTreeMap::new(),
             saved_lookups,
             observed: cache
@@ -759,14 +760,15 @@ struct CachedContext {
     after_lookup: bool,
 }
 
-struct MatrixResolver {
+struct MatrixResolver<'provider> {
     app: Arc<Application>,
-    provider: Arc<dyn Provider>,
+    provider: &'provider dyn Provider,
     snapshot: Arc<Snapshot>,
     cancelled: Arc<AtomicBool>,
     lookups: BTreeMap<String, LanguageLookups>,
     contexts: BTreeMap<usize, String>,
     cached_contexts: BTreeMap<usize, CachedContext>,
+    repository_scans: BTreeMap<usize, Option<Box<dyn definitions::RepositoryScan + 'provider>>>,
     retained_answers: definitions::RetainedAnswers,
     saved_lookups: Option<CheckpointLookups>,
     observed: Option<LookupBatch>,
@@ -805,7 +807,7 @@ impl ExternalObservations {
     }
 }
 
-impl MatrixResolver {
+impl MatrixResolver<'_> {
     fn repository_destinations_are_in_project(
         snapshot: &Snapshot,
         router: &dyn Provider,
@@ -828,7 +830,7 @@ impl MatrixResolver {
     fn require_fresh(&self, verify_reused_sources: bool) -> Result<(), ApiError> {
         if self.context_changed
             || (!self.replay && !self.manifests_match())
-            || !self.cached_contexts_match(verify_reused_sources)
+            || !self.repository_contexts_match(verify_reused_sources)
         {
             return Err(semantic_conflict());
         }
@@ -842,11 +844,30 @@ impl MatrixResolver {
         })
     }
 
-    fn cached_contexts_match(&self, verify_reused_sources: bool) -> bool {
-        self.cached_contexts
-            .values()
-            .filter(|entry| entry.reused)
-            .all(|entry| {
+    fn repository_contexts_match(&self, verify_reused_sources: bool) -> bool {
+        let prepared_match = self.repository_scans.iter().all(|(backend, scan)| {
+            scan.as_ref().is_none_or(|scan| {
+                let previous_capture = verify_reused_sources.then(|| {
+                    self.cached_contexts
+                        .get(backend)
+                        .is_some_and(|entry| entry.reused_previous_capture)
+                });
+                scan.verify(
+                    self.contexts.get(backend).map(String::as_str),
+                    previous_capture,
+                )
+            })
+        });
+        prepared_match
+            && self.cached_contexts.iter().all(|(backend, entry)| {
+                if !entry.reused
+                    || self
+                        .repository_scans
+                        .get(backend)
+                        .is_some_and(Option::is_some)
+                {
+                    return true;
+                }
                 self.snapshot
                     .file_by_path(&entry.document)
                     .and_then(|doc| self.provider.repository_provider(doc))
@@ -963,7 +984,7 @@ fn semantic_conflict() -> ApiError {
     )
 }
 
-impl SemanticResolver for MatrixResolver {
+impl SemanticResolver for MatrixResolver<'_> {
     fn supports(&self, document: &Document) -> bool {
         self.provider.repository_provider(document).is_some()
     }
@@ -1036,8 +1057,7 @@ impl SemanticResolver for MatrixResolver {
         if !is_current(&self.app, &self.snapshot) {
             return SemanticTarget::Deferred(DeferredReason::Interrupted);
         }
-        let providers = self.provider.clone();
-        let Some(provider) = providers.repository_provider(document) else {
+        let Some(provider) = self.provider.repository_provider(document) else {
             return SemanticTarget::Unavailable;
         };
         let backend = std::ptr::from_ref(provider).cast::<()>().addr();
@@ -1072,7 +1092,7 @@ impl SemanticResolver for MatrixResolver {
                 || (provider.reuses_repository_context_across_captures()
                     && Self::repository_destinations_are_in_project(
                         &self.snapshot,
-                        providers.as_ref(),
+                        self.provider,
                         provider,
                         answer,
                     )))
@@ -1125,32 +1145,44 @@ impl SemanticResolver for MatrixResolver {
         if report_waiting {
             self.last_progress = Some(started);
         }
-        let answer = provider.repository_definition_with_progress(
-            self.snapshot.clone(),
-            document.path(),
-            byte,
-            &|phase| {
-                if self.progress.is_none() {
-                    return;
-                }
-                let language = language.to_owned();
-                report(
-                    &self.progress,
-                    match phase {
-                        definitions::RepositoryPhase::Starting => Progress::Starting { language },
-                        definitions::RepositoryPhase::Waiting if report_waiting => {
-                            Progress::Waiting {
-                                language,
-                                first: lookup.requests == 1,
-                                checked: self.requests - 1,
-                                selected: self.selected,
-                            }
-                        }
-                        definitions::RepositoryPhase::Waiting => return,
+        let progress = |phase| {
+            if self.progress.is_none() {
+                return;
+            }
+            let language = language.to_owned();
+            report(
+                &self.progress,
+                match phase {
+                    definitions::RepositoryPhase::Starting => Progress::Starting { language },
+                    definitions::RepositoryPhase::Waiting if report_waiting => Progress::Waiting {
+                        language,
+                        first: lookup.requests == 1,
+                        checked: self.requests - 1,
+                        selected: self.selected,
                     },
-                );
-            },
-        );
+                    definitions::RepositoryPhase::Waiting => return,
+                },
+            );
+        };
+        let prepared = if self.bounded_lookups {
+            Ok(None)
+        } else {
+            match self.repository_scans.entry(backend) {
+                Entry::Occupied(entry) => Ok(entry.into_mut().as_deref()),
+                Entry::Vacant(entry) => provider
+                    .prepare_repository_scan(self.snapshot.clone())
+                    .map(|scan| entry.insert(scan).as_deref()),
+            }
+        };
+        let answer = prepared.and_then(|scan| match scan {
+            Some(scan) => scan.definition(document.path(), byte, &progress),
+            None => provider.repository_definition_with_progress(
+                self.snapshot.clone(),
+                document.path(),
+                byte,
+                &progress,
+            ),
+        });
         if self.bounded_lookups && lookup.requests > 1 {
             lookup.warm_lookup_time += started.elapsed();
         }

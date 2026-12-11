@@ -20,7 +20,9 @@ use tower::ServiceExt;
 use vizzi::{
     application::{Application, MatrixCacheLimits},
     cache::Cache,
-    definitions::{Answer, Location, Position, Provider, RepositoryAnswer},
+    definitions::{
+        Answer, Location, Position, Provider, RepositoryAnswer, RepositoryPhase, RepositoryScan,
+    },
     engine::Engine,
     server::router,
     source::Directory,
@@ -514,44 +516,15 @@ struct AllDefinitions {
     pause: Option<LookupPause>,
     target: Option<&'static str>,
     stable_configuration: bool,
+    prepared_scans: Option<AtomicUsize>,
 }
 
 impl AllDefinitions {
     fn target(&self) -> &str {
         self.target.unwrap_or("target.ts")
     }
-}
 
-struct LookupPause {
-    entered: Mutex<Option<oneshot::Sender<()>>>,
-    release: Mutex<mpsc::Receiver<()>>,
-}
-
-impl Provider for AllDefinitions {
-    fn matrix_configuration(&self) -> String {
-        if self.stable_configuration {
-            "configured".into()
-        } else {
-            self.context.load(Ordering::Relaxed).to_string()
-        }
-    }
-
-    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
-        (document.path() != self.target()).then_some(self)
-    }
-
-    fn repository_context(&self, _: &Snapshot) -> Option<String> {
-        let check = self.context_checks.fetch_add(1, Ordering::Relaxed) + 1;
-        (check != self.invalid_context_check.load(Ordering::Relaxed))
-            .then(|| self.context.load(Ordering::Relaxed).to_string())
-    }
-
-    fn repository_definition(
-        &self,
-        _: Arc<Snapshot>,
-        _: &str,
-        _: usize,
-    ) -> Result<RepositoryAnswer, String> {
+    fn answer(&self) -> Result<RepositoryAnswer, String> {
         if self.requests.fetch_add(1, Ordering::Relaxed) == 1
             && let Some(pause) = &self.pause
         {
@@ -584,9 +557,123 @@ impl Provider for AllDefinitions {
         }
         .into())
     }
+}
+
+struct LookupPause {
+    entered: Mutex<Option<oneshot::Sender<()>>>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+struct PreparedAnswers<'a>(&'a AllDefinitions, Arc<Snapshot>);
+
+impl RepositoryScan for PreparedAnswers<'_> {
+    fn definition(
+        &self,
+        _: &str,
+        _: usize,
+        _: &dyn Fn(RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
+        self.0.answer()
+    }
+
+    fn verify(&self, context: Option<&str>, _: Option<bool>) -> bool {
+        context.is_none_or(|context| self.0.repository_context(&self.1).as_deref() == Some(context))
+    }
+}
+
+impl Provider for AllDefinitions {
+    fn matrix_configuration(&self) -> String {
+        if self.stable_configuration {
+            "configured".into()
+        } else {
+            self.context.load(Ordering::Relaxed).to_string()
+        }
+    }
+
+    fn repository_provider(&self, document: &Document) -> Option<&dyn Provider> {
+        (document.path() != self.target()).then_some(self)
+    }
+
+    fn repository_context(&self, _: &Snapshot) -> Option<String> {
+        let check = self.context_checks.fetch_add(1, Ordering::Relaxed) + 1;
+        (check != self.invalid_context_check.load(Ordering::Relaxed))
+            .then(|| self.context.load(Ordering::Relaxed).to_string())
+    }
+
+    fn prepare_repository_scan(
+        &self,
+        snapshot: Arc<Snapshot>,
+    ) -> Result<Option<Box<dyn RepositoryScan + '_>>, String> {
+        Ok(self.prepared_scans.as_ref().map(|scans| {
+            scans.fetch_add(1, Ordering::Relaxed);
+            Box::new(PreparedAnswers(self, snapshot)) as Box<dyn RepositoryScan>
+        }))
+    }
+
+    fn repository_definition(
+        &self,
+        _: Arc<Snapshot>,
+        _: &str,
+        _: usize,
+    ) -> Result<RepositoryAnswer, String> {
+        if self.prepared_scans.is_some() {
+            return Err("Expected a prepared repository lookup".into());
+        }
+        self.answer()
+    }
 
     fn resolve(&self, _: Arc<Snapshot>, _: &CallLookup) -> Result<Answer, String> {
         Err("Expected repository definition lookup".into())
+    }
+}
+
+#[tokio::test]
+async fn prepared_enrichment_rechecks_project_context_before_publication() {
+    for invalid_check in [0, 2, 3] {
+        let provider = Arc::new(AllDefinitions {
+            stable_configuration: true,
+            prepared_scans: Some(AtomicUsize::new(0)),
+            invalid_context_check: AtomicUsize::new(invalid_check),
+            ..Default::default()
+        });
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let (route, snapshot) = matrix_router(
+            root.path(),
+            cache.path(),
+            &[
+                ("main.ts", "target(); target();"),
+                ("target.ts", "export function target() {}"),
+            ],
+            provider.clone(),
+        );
+        let response = route
+            .oneshot(
+                Request::get(format!(
+                    "/api/dependency-matrix?snapshot={snapshot}&stream=true"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let end = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
+        let result: serde_json::Value = serde_json::from_str(end).unwrap();
+        assert_eq!(
+            provider
+                .prepared_scans
+                .as_ref()
+                .unwrap()
+                .load(Ordering::Relaxed),
+            1
+        );
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+        if invalid_check == 0 {
+            assert_eq!(result["matrix"]["cells"][0]["count"], 2);
+        } else {
+            assert_eq!(result["status"], 409);
+        }
     }
 }
 

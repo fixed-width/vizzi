@@ -77,8 +77,9 @@ impl Profile for TypeScript {
                 include_bytes!("../ecmascript_dependencies.rs"),
             ],
             move |mirror| {
-                let prepared = prepare(mirror, &metadata)?;
+                let mut prepared = prepare(mirror, &metadata)?;
                 installed.link(mirror)?;
+                prepared.installations = Some(installed);
                 Ok(prepared)
             },
         ))
@@ -197,6 +198,7 @@ fn prepare(mirror: &Path, metadata: &[&Document]) -> Result<PreparedInputs, Stri
         setup,
         rejected_configs,
         private_state: None,
+        installations: None,
     })
 }
 

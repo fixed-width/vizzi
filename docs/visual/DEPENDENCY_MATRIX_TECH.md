@@ -286,8 +286,18 @@ ordering, and the provider verifies the destination.
 
 A query defaults to at most 24 semantic positions per file. The interactive stream attempts
 all selected positions, subject to cancellation, captured context checks and each
-provider's request timeout. A provider error leaves the remaining positions in that
-language deferred. Non-streamed JSON queries retain the preview limits of 48 lookups
+provider's request timeout. The stream issues requests in selection order, one at a
+time. A provider error leaves the remaining positions in that language deferred.
+Managed enrichment prepares each project's inputs for its private mirror on the
+first live lookup in a scan. Publication rechecks the inputs and managed session
+against the configuration and context used for the answers. Live dependency and
+mirrored-source checks still apply where the provider requires them. TypeScript
+checks package installation roots around each request, including roots that were
+absent when the scan began. A detected change invalidates the scan even if the
+roots are restored before publication. An ordinary provider error keeps earlier
+verified answers eligible for publication. Editor-owned
+analysis uses its live connection and verifies saved source for each lookup.
+Non-streamed JSON queries retain the preview limits of 48 lookups
 per language, 96 per page and four seconds per language after its first lookup.
 Semantic position checkpoints require a matching per-file limit. Completed pages
 also require a matching external column limit.
@@ -353,6 +363,46 @@ Rust-analyzer verified an external module inside an inline module and a grouped
 Native presubmit and the mixed-provider Chromium checks passed. The focused mutation
 run caught all four mutations.
 
+
+### Cargo preparation and backend scheduling experiment
+
+An isolated release build scanned the root of the archived Vizzi checkout at
+`b931715` with rust-analyzer 1.100.1, TypeScript 7.0.2, 2,048 positions per file,
+and an external column limit of 128. A cold scan with both changes warmed the
+servers. The forced rescans switched one optimization at a time in the same host,
+with the same capture and server sessions. Each rescan checked all 98,468 positions
+through live lookups and returned identical matrix results.
+
+| Configuration | Warm forced rescan | Saved against serial |
+| --- | ---: | ---: |
+| Serial, project inputs checked per lookup | 79.996 s | |
+| Concurrent backend sessions | 69.894 s | 10.102 s |
+| Serial, prepared Rust inputs | 35.688 s | 44.308 s |
+| Concurrent backend sessions and prepared Rust inputs | 24.586 s, 24.517 s | 55.410 s, 55.479 s |
+
+The warm runs started with prepared Rust inputs, followed by both changes, the
+serial baseline, concurrent backend sessions, and both changes again. In separate
+cold sessions, enrichment after the source grid took 70.120 seconds with prepared
+Rust inputs and 58.800 seconds with both changes, one run each. Earlier exploratory
+runs with local verification running measured 102–139 seconds for the cold serial
+baseline and 53 seconds with both changes. One exploratory serial run reached its
+process limit during the subsequent forced rescan.
+
+Vizzi kept Rust preparation and publication checks with serial scheduling. Preparation
+accounted for about 80% of the total warm-scan savings. The extra 11 seconds from
+overlap on this mixed workload came with concurrent provider load and additional
+scheduling and progress coordination. The experiment measured elapsed time and
+compared matrix results.
+
+A follow-up release probe on the same checkout configured only the TypeScript
+server and checked all 22,740 positions. A warm forced rescan took 10.730 seconds
+before preparation, 7.601 seconds with the initial preparation implementation, and
+7.762 seconds with preparation and live installation checks. The corresponding
+first enrichment times were 12.199, 7.466, and 9.710 seconds. Each timing is one
+local run. Cells, coverage, and evidence samples matched after removing
+session-specific identities.
+A mixed-language smoke run also resolved captured destinations with installed
+Pyright, Ruby LSP, and clangd through the shared preparation path.
 
 ## External destination columns
 

@@ -1,6 +1,6 @@
 //! Opt-in rust-analyzer definitions over a private captured-source mirror.
 use crate::{
-    definitions::{self, Answer, Location, Provider, RepositoryAnswer},
+    definitions::{self, Answer, Location, Provider, RepositoryAnswer, RepositoryPhase},
     lsp::Client,
 };
 use serde_json::json;
@@ -151,6 +151,56 @@ fn digest(values: &BTreeMap<String, Vec<u8>>) -> String {
     }
     hash.finalize().to_hex().to_string()
 }
+
+struct ProjectInputs {
+    values: BTreeMap<String, Vec<u8>>,
+    configuration: String,
+}
+
+impl ProjectInputs {
+    fn read(root: &Path, snapshot: &Snapshot) -> Result<Self, String> {
+        let values = inputs(root, snapshot)?;
+        let configuration = digest(&values);
+        Ok(Self {
+            values,
+            configuration,
+        })
+    }
+}
+
+struct RepositoryScan<'a> {
+    provider: &'a RustAnalyzer,
+    snapshot: Arc<Snapshot>,
+    project: ProjectInputs,
+}
+
+impl definitions::RepositoryScan for RepositoryScan<'_> {
+    fn definition(
+        &self,
+        path: &str,
+        byte: usize,
+        progress: &dyn Fn(RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
+        self.provider
+            .repository_lookup(&self.snapshot, path, byte, progress, Some(&self.project))
+    }
+
+    fn verify(&self, context: Option<&str>, _: Option<bool>) -> bool {
+        context.is_none_or(|context| {
+            self.provider
+                .checked_repository_context(&self.snapshot, false)
+                .as_deref()
+                == Some(context)
+        })
+    }
+}
+
+struct DefinitionLookup<'a> {
+    external: Option<&'a crate::dependency_sources::Capture>,
+    progress: Option<&'a dyn Fn(RepositoryPhase)>,
+    prepared: Option<&'a ProjectInputs>,
+}
+
 fn rust(doc: &vizzi_core::model::Document) -> bool {
     doc.analyses().iter().any(|a| a.context.language == "rust")
 }
@@ -340,14 +390,7 @@ impl Provider for RustAnalyzer {
     }
 
     fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
-        let configuration = digest(&inputs(&self.root, snapshot).ok()?);
-        let mut state = self.state.lock().ok()?;
-        let workspace = state.as_mut()?;
-        (workspace.configuration == configuration
-            && workspace.client.is_open()
-            && (workspace.mirrored_snapshot == *snapshot.id()
-                || workspace.mirrored_source == repository_source_fingerprint(snapshot)))
-        .then(|| workspace.repository_context())
+        self.checked_repository_context(snapshot, true)
     }
 
     fn reuses_repository_context_across_captures(&self) -> bool {
@@ -368,13 +411,21 @@ impl Provider for RustAnalyzer {
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
-        progress: &dyn Fn(definitions::RepositoryPhase),
+        progress: &dyn Fn(RepositoryPhase),
     ) -> Result<RepositoryAnswer, String> {
-        let doc = snapshot
-            .file_by_path(path)
-            .filter(|doc| rust(doc))
-            .ok_or("Captured Rust source is unavailable")?;
-        self.lookup_definition(&snapshot, doc, &text(doc)?, byte, None, Some(progress))
+        self.repository_lookup(&snapshot, path, byte, progress, None)
+    }
+
+    fn prepare_repository_scan(
+        &self,
+        snapshot: Arc<Snapshot>,
+    ) -> Result<Option<Box<dyn definitions::RepositoryScan + '_>>, String> {
+        let project = ProjectInputs::read(&self.root, &snapshot)?;
+        Ok(Some(Box::new(RepositoryScan {
+            provider: self,
+            snapshot,
+            project,
+        })))
     }
 
     fn references(
@@ -522,21 +573,67 @@ impl Provider for RustAnalyzer {
             doc,
             &caller,
             identifier.start,
-            external.as_deref(),
-            None,
+            DefinitionLookup {
+                external: external.as_deref(),
+                progress: None,
+                prepared: None,
+            },
         )
         .map(|answer| answer.definitions)
     }
 }
 impl RustAnalyzer {
+    fn checked_repository_context(
+        &self,
+        snapshot: &Snapshot,
+        require_open: bool,
+    ) -> Option<String> {
+        let configuration = digest(&inputs(&self.root, snapshot).ok()?);
+        let mut state = self.state.lock().ok()?;
+        let workspace = state.as_mut()?;
+        (workspace.configuration == configuration
+            && (!require_open || workspace.client.is_open())
+            && (workspace.mirrored_snapshot == *snapshot.id()
+                || workspace.mirrored_source == repository_source_fingerprint(snapshot)))
+        .then(|| workspace.repository_context())
+    }
+
+    fn repository_lookup(
+        &self,
+        snapshot: &Snapshot,
+        path: &str,
+        byte: usize,
+        progress: &dyn Fn(RepositoryPhase),
+        prepared: Option<&ProjectInputs>,
+    ) -> Result<RepositoryAnswer, String> {
+        let doc = snapshot
+            .file_by_path(path)
+            .filter(|doc| rust(doc))
+            .ok_or("Captured Rust source is unavailable")?;
+        self.lookup_definition(
+            snapshot,
+            doc,
+            &text(doc)?,
+            byte,
+            DefinitionLookup {
+                external: None,
+                progress: Some(progress),
+                prepared,
+            },
+        )
+    }
+
     fn lookup_definition(
         &self,
         snapshot: &Snapshot,
         doc: &Document,
         caller: &str,
         byte: usize,
-        external: Option<&crate::dependency_sources::Capture>,
-        progress: Option<&dyn Fn(definitions::RepositoryPhase)>,
+        DefinitionLookup {
+            external,
+            progress,
+            prepared,
+        }: DefinitionLookup<'_>,
     ) -> Result<RepositoryAnswer, String> {
         let repository_only = progress.is_some();
         let mut state = self
@@ -544,15 +641,28 @@ impl RustAnalyzer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let position = definitions::position(caller, byte)?;
-        let values = inputs(&self.root, snapshot)?;
-        let configuration = digest(&values);
+        let current;
+        let project = match prepared {
+            Some(project) => project,
+            None => {
+                current = ProjectInputs::read(&self.root, snapshot)?;
+                &current
+            }
+        };
+        let configuration = &project.configuration;
+        if state
+            .as_mut()
+            .is_some_and(|workspace| !workspace.client.is_open())
+        {
+            *state = None;
+        }
         let mut workspace = match state.take() {
-            Some(w) if w.configuration == configuration => w,
+            Some(w) if &w.configuration == configuration => w,
             _ => {
                 if let Some(report) = progress {
-                    report(definitions::RepositoryPhase::Starting);
+                    report(RepositoryPhase::Starting);
                 }
-                Workspace::new(self, snapshot, &values, configuration.clone())?
+                Workspace::new(self, snapshot, &project.values, configuration.clone())?
             }
         };
         workspace.sync(snapshot)?;
@@ -567,7 +677,7 @@ impl RustAnalyzer {
             workspace.directory.path().join(doc.path())
         };
         if let Some(source) = &external {
-            if source.input.configuration != configuration || source.verify().is_err() {
+            if &source.input.configuration != configuration || source.verify().is_err() {
                 let context = workspace.context(snapshot.id().as_str());
                 *state = Some(workspace);
                 return Ok(Answer {
@@ -586,10 +696,18 @@ impl RustAnalyzer {
         let mut verified = vec![];
         let mut stable = false;
         if let Some(report) = progress {
-            report(definitions::RepositoryPhase::Waiting);
+            report(RepositoryPhase::Waiting);
         }
         for _ in 0..3 {
-            let definitions = workspace.client.definitions(&caller_path, position)?;
+            let definitions = match workspace.client.definitions(&caller_path, position) {
+                Ok(definitions) => definitions,
+                Err(error) => {
+                    if prepared.is_some() {
+                        *state = Some(workspace);
+                    }
+                    return Err(error);
+                }
+            };
             locations.clear();
             outside = 0;
             verified.clear();
@@ -618,7 +736,7 @@ impl RustAnalyzer {
                             &mut dependencies,
                             &mut dependency_budget,
                             || {
-                                let input = crate::rust_dependencies::input(&path, &configuration)?;
+                                let input = crate::rust_dependencies::input(&path, configuration)?;
                                 crate::dependency_sources::matrix_dependency(&input, position, None)
                             },
                         )
@@ -645,7 +763,7 @@ impl RustAnalyzer {
                     outside += 1;
                     continue;
                 }
-                let captured = crate::rust_dependencies::input(&path, &configuration)
+                let captured = crate::rust_dependencies::input(&path, configuration)
                     .and_then(|i| self.sources.capture(i));
                 match captured {
                     Ok(capture) => {
@@ -679,7 +797,7 @@ impl RustAnalyzer {
             outside += locations.len();
             locations.clear();
         }
-        if digest(&inputs(&self.root, snapshot)?) != configuration {
+        if prepared.is_none() && &digest(&inputs(&self.root, snapshot)?) != configuration {
             return Err("Project configuration changed during definition lookup".into());
         }
         let retained = self
@@ -752,10 +870,19 @@ mod captured_project_inputs {
             1,
         )
         .unwrap();
+        let peer = crate::lsp::mirror_test_peer(cache.path());
+        let script = fs::read_to_string(&peer).unwrap().replace(
+            "target = Path.cwd() / ('helper' + Path(caller).suffix)",
+            r#"if (Path(__file__).parent / 'fail-definition').exists():
+            send({'id': message['id'], 'error': {'code': -32603, 'message': 'fixture lookup failure'}})
+            continue
+        target = Path.cwd() / ('helper' + Path(caller).suffix)"#,
+        );
+        fs::write(&peer, script).unwrap();
         let provider = RustAnalyzer::new(
             root.path().into(),
             cache.path().canonicalize().unwrap().join("semantic"),
-            crate::lsp::mirror_test_peer(cache.path()),
+            peer,
         );
         let capture = |previous| {
             engine
@@ -787,6 +914,23 @@ mod captured_project_inputs {
         assert_eq!(definition(first.clone()), 0);
         assert_eq!(reconciliations(), 0);
         let first_context = provider.repository_context(&first).unwrap();
+
+        let scan = provider
+            .prepare_repository_scan(first.clone())
+            .unwrap()
+            .unwrap();
+        let lock = root.path().join("Cargo.lock");
+        fs::write(&lock, "version = 4\n").unwrap();
+        let prepared = scan.definition("lib.rs", 31, &|_| {}).unwrap();
+        assert_eq!(prepared.definitions.context, first_context);
+        assert!(provider.repository_context(&first).is_none());
+        fs::remove_file(lock).unwrap();
+        assert_eq!(provider.repository_context(&first).unwrap(), first_context);
+        let failure = cache.path().join("fail-definition");
+        fs::write(&failure, "").unwrap();
+        assert!(scan.definition("lib.rs", 31, &|_| {}).is_err());
+        assert!(scan.verify(Some(&first_context), None));
+        fs::remove_file(failure).unwrap();
 
         fs::write(root.path().join("README.md"), "# Notes\n").unwrap();
         let docs_only = capture(Some(&first));

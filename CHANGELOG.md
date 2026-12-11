@@ -33,6 +33,7 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Speed up Dependency matrix enrichment by preparing managed language-server project inputs once per scan.
 - After a source update, the Dependency matrix reuses verified definitions from
   managed projects whose inputs still match.
 - Use the same reason labels and affected-location counts in the Dependency matrix's
