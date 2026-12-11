@@ -6,6 +6,8 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-11
+
 ### Added
 
 - Browse, search, explore and compare Go source with package cues, function history
