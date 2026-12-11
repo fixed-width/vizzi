@@ -845,29 +845,44 @@ impl MatrixResolver<'_> {
     }
 
     fn repository_contexts_match(&self, verify_reused_sources: bool) -> bool {
-        self.cached_contexts.iter().all(|(backend, entry)| {
-            let prepared_context = self.contexts.get(backend).filter(|_| {
-                self.repository_scans
-                    .get(backend)
-                    .is_some_and(Option::is_some)
-            });
-            if prepared_context.is_none() && !entry.reused {
-                return true;
-            }
-            let current = self
-                .snapshot
-                .file_by_path(&entry.document)
-                .and_then(|doc| self.provider.repository_provider(doc))
-                .and_then(|provider| {
-                    if verify_reused_sources {
-                        provider
-                            .verify_repository_reuse(&self.snapshot, entry.reused_previous_capture)
-                    } else {
-                        provider.repository_context(&self.snapshot)
-                    }
+        let prepared_match = self.repository_scans.iter().all(|(backend, scan)| {
+            scan.as_ref().is_none_or(|scan| {
+                let previous_capture = verify_reused_sources.then(|| {
+                    self.cached_contexts
+                        .get(backend)
+                        .is_some_and(|entry| entry.reused_previous_capture)
                 });
-            current.as_ref() == prepared_context.or(entry.context.as_ref())
-        })
+                scan.verify(
+                    self.contexts.get(backend).map(String::as_str),
+                    previous_capture,
+                )
+            })
+        });
+        prepared_match
+            && self.cached_contexts.iter().all(|(backend, entry)| {
+                if !entry.reused
+                    || self
+                        .repository_scans
+                        .get(backend)
+                        .is_some_and(Option::is_some)
+                {
+                    return true;
+                }
+                self.snapshot
+                    .file_by_path(&entry.document)
+                    .and_then(|doc| self.provider.repository_provider(doc))
+                    .and_then(|provider| {
+                        if verify_reused_sources {
+                            provider.verify_repository_reuse(
+                                &self.snapshot,
+                                entry.reused_previous_capture,
+                            )
+                        } else {
+                            provider.repository_context(&self.snapshot)
+                        }
+                    })
+                    == entry.context
+            })
     }
 
     fn record_answer(

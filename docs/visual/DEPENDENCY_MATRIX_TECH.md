@@ -288,9 +288,15 @@ A query defaults to at most 24 semantic positions per file. The interactive stre
 all selected positions, subject to cancellation, captured context checks and each
 provider's request timeout. The stream issues requests in selection order, one at a
 time. A provider error leaves the remaining positions in that language deferred.
-Rust enrichment prepares one set of Cargo inputs for its private mirror on the first
-live lookup in a scan. Publication rechecks those inputs and the managed session against
-the configuration and context used for the answers.
+Managed enrichment prepares each project's inputs for its private mirror on the
+first live lookup in a scan. Publication rechecks the inputs and managed session
+against the configuration and context used for the answers. Live dependency and
+mirrored-source checks still apply where the provider requires them. TypeScript
+checks package installation roots around each request, including roots that were
+absent when the scan began. A detected change invalidates the scan even if the
+roots are restored before publication. An ordinary provider error keeps earlier
+verified answers eligible for publication. Editor-owned
+analysis uses its live connection and verifies saved source for each lookup.
 Non-streamed JSON queries retain the preview limits of 48 lookups
 per language, 96 per page and four seconds per language after its first lookup.
 Semantic position checkpoints require a matching per-file limit. Completed pages
@@ -387,6 +393,16 @@ accounted for about 80% of the total warm-scan savings. The extra 11 seconds fro
 overlap on this mixed workload came with concurrent provider load and additional
 scheduling and progress coordination. The experiment measured elapsed time and
 compared matrix results.
+
+A follow-up release probe on the same checkout configured only the TypeScript
+server and checked all 22,740 positions. A warm forced rescan took 10.730 seconds
+before preparation, 7.601 seconds with the initial preparation implementation, and
+7.762 seconds with preparation and live installation checks. The corresponding
+first enrichment times were 12.199, 7.466, and 9.710 seconds. Each timing is one
+local run. Cells, coverage, and evidence samples matched after removing
+session-specific identities.
+A mixed-language smoke run also resolved captured destinations with installed
+Pyright, Ruby LSP, and clangd through the shared preparation path.
 
 ## External destination columns
 

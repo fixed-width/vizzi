@@ -1,5 +1,5 @@
 //! Bounded reads and fingerprints for frozen project inputs.
-use crate::lsp::Setup;
+use crate::{ecmascript_dependencies::Installations, lsp::Setup};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -12,6 +12,7 @@ pub(super) struct PreparedInputs {
     pub setup: Setup,
     pub rejected_configs: BTreeMap<PathBuf, String>,
     pub private_state: Option<tempfile::TempDir>,
+    pub installations: Option<Installations>,
 }
 impl From<Setup> for PreparedInputs {
     fn from(setup: Setup) -> Self {
@@ -19,6 +20,7 @@ impl From<Setup> for PreparedInputs {
             setup,
             rejected_configs: BTreeMap::new(),
             private_state: None,
+            installations: None,
         }
     }
 }

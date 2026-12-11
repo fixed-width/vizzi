@@ -6,12 +6,13 @@ use crate::{
         ARCHIVE_REPLAY_DEPTH, ArchiveCaller, ArchiveCallerSource, Capture, Catalog,
         DecompiledDocument, FILES as DEPENDENCY_FILES, Input,
     },
-    ecmascript_dependencies::manifest_id,
+    ecmascript_dependencies::{Installations, manifest_id},
     lsp::{Client, DocumentSync},
     review_source::{DirectoryInput, ReadEntry, ReviewInput},
 };
 use serde_json::json;
 use std::{
+    cell::{Cell, OnceCell},
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
@@ -213,6 +214,7 @@ struct Workspace {
     decompiled_uses: BTreeMap<String, DecompiledUse>,
     reached_manifests: BTreeMap<PathBuf, ContentId>,
     matrix_manifests: BTreeMap<PathBuf, ContentId>,
+    installations: Option<Installations>,
     next: i32,
     #[cfg(test)]
     reconciliations: usize,
@@ -229,15 +231,86 @@ struct DecompiledUse {
 enum LookupKind<'a> {
     Definition,
     References,
-    RepositoryDefinition(&'a dyn Fn(RepositoryPhase)),
+    RepositoryDefinition {
+        report: &'a dyn Fn(RepositoryPhase),
+        scan: Option<&'a OnceCell<ScanConfiguration>>,
+    },
 }
 
 impl<'a> LookupKind<'a> {
     fn progress(self) -> Option<&'a dyn Fn(RepositoryPhase)> {
         match self {
-            Self::RepositoryDefinition(report) => Some(report),
+            Self::RepositoryDefinition { report, .. } => Some(report),
             _ => None,
         }
+    }
+
+    fn scan(self) -> Option<&'a OnceCell<ScanConfiguration>> {
+        match self {
+            Self::RepositoryDefinition { scan, .. } => scan,
+            _ => None,
+        }
+    }
+}
+
+struct ScanConfiguration {
+    digest: String,
+    imported: bool,
+    changed: Cell<bool>,
+}
+
+impl ScanConfiguration {
+    fn check_installations(&self, workspace: &Workspace) -> Result<(), String> {
+        if workspace
+            .installations
+            .as_ref()
+            .is_none_or(Installations::unchanged)
+        {
+            return Ok(());
+        }
+        self.changed.set(true);
+        Err("Installed package roots changed during semantic scan".into())
+    }
+}
+
+struct RepositoryScan<'a> {
+    provider: &'a ProjectServer,
+    snapshot: Arc<Snapshot>,
+    configuration: OnceCell<ScanConfiguration>,
+}
+
+impl definitions::RepositoryScan for RepositoryScan<'_> {
+    fn definition(
+        &self,
+        path: &str,
+        byte: usize,
+        report: &dyn Fn(RepositoryPhase),
+    ) -> Result<RepositoryAnswer, String> {
+        self.provider.repository_lookup(
+            &self.snapshot,
+            path,
+            byte,
+            LookupKind::RepositoryDefinition {
+                report,
+                scan: Some(&self.configuration),
+            },
+        )
+    }
+
+    fn verify(&self, context: Option<&str>, previous_capture: Option<bool>) -> bool {
+        if self
+            .configuration
+            .get()
+            .is_some_and(|scan| scan.changed.get())
+        {
+            return false;
+        }
+        context.is_none_or(|context| {
+            self.provider
+                .checked_repository_context(&self.snapshot, previous_capture, false)
+                .as_deref()
+                == Some(context)
+        })
     }
 }
 
@@ -419,6 +492,7 @@ impl ProjectServer {
             decompiled_uses: BTreeMap::new(),
             reached_manifests: BTreeMap::new(),
             matrix_manifests: BTreeMap::new(),
+            installations: prepared.installations,
             next: 0,
             #[cfg(test)]
             reconciliations: 0,
@@ -695,17 +769,31 @@ impl ProjectServer {
             permission.require_allowed()?;
         }
         let imported = state.imported;
-        if imported
-            && state
-                .workspace
-                .as_mut()
-                .is_none_or(|workspace| !workspace.client.is_open())
+        let scan = kind.scan().and_then(OnceCell::get);
+        if state
+            .workspace
+            .as_mut()
+            .is_some_and(|workspace| !workspace.client.is_open())
         {
+            if scan.is_some() {
+                return Err("Language server stopped during semantic scan".into());
+            }
             state.workspace = None;
+        }
+        if imported && state.workspace.is_none() {
             return Err("The imported Java server stopped. Import the project again".into());
         }
-        let inputs = self.inputs(&snapshot, imported)?;
-        let configuration = inputs.digest().to_owned();
+        let (configuration, inputs) = match scan {
+            Some(prepared) if prepared.imported == imported => (prepared.digest.clone(), None),
+            Some(prepared) => {
+                prepared.changed.set(true);
+                return Err("Project mode changed during semantic scan".into());
+            }
+            None => {
+                let inputs = self.inputs(&snapshot, imported)?;
+                (inputs.digest().to_owned(), Some(inputs))
+            }
+        };
         if archived
             .and_then(|capture| capture.archive_caller.as_ref())
             .is_some_and(|caller| caller.imported && !imported)
@@ -741,12 +829,32 @@ impl ProjectServer {
                 return Err("Reopen archive source from its caller to continue navigation".into());
             }
             _ => {
+                let inputs = match inputs {
+                    Some(inputs) => inputs,
+                    None => {
+                        let inputs = self.inputs(&snapshot, imported)?;
+                        if inputs.digest() != configuration {
+                            if let Some(scan) = scan {
+                                scan.changed.set(true);
+                            }
+                            return Err("Project inputs changed during semantic scan".into());
+                        }
+                        inputs
+                    }
+                };
                 if let Some(report) = kind.progress() {
                     report(RepositoryPhase::Starting);
                 }
                 self.workspace(&snapshot, inputs)?
             }
         };
+        if let Some(scan) = kind.scan() {
+            scan.get_or_init(|| ScanConfiguration {
+                digest: configuration,
+                imported,
+                changed: Cell::new(false),
+            });
+        }
         let mut keep_on_error = false;
         let answer = self.lookup_workspace(
             &mut workspace,
@@ -763,6 +871,9 @@ impl ProjectServer {
             &mut keep_on_error,
         );
         if imported && !workspace.client.is_open() {
+            if kind.scan().is_some() && (keep_on_error || answer.is_ok()) {
+                state.workspace = Some(workspace);
+            }
             return answer.map_err(|error| format!("{error}. Import the Java project again"));
         }
         if imported || keep_on_error || answer.is_ok() {
@@ -788,7 +899,7 @@ impl ProjectServer {
             imported,
         } = query;
         let references = matches!(kind, LookupKind::References);
-        let repository_only = matches!(kind, LookupKind::RepositoryDefinition(_));
+        let repository_only = matches!(kind, LookupKind::RepositoryDefinition { .. });
         let configuration = workspace.configuration.clone();
         let archived = external.filter(|capture| capture.input.archive.is_some());
         workspace.sync(snapshot, self.profile.as_ref(), imported)?;
@@ -934,13 +1045,22 @@ impl ProjectServer {
         let mut archive_budget = ARCHIVES_PER_LOOKUP;
         let mut stable = false;
         let caller_position = position;
+        let scan = kind.scan().and_then(OnceCell::get);
         for _ in 0..3 {
+            if let Some(scan) = scan {
+                scan.check_installations(workspace)?;
+            }
             let raw = workspace.client.lookup_locations_with_progress(
                 &request_uri,
                 request_position,
                 references,
                 kind.progress(),
-            )?;
+            );
+            if let Some(scan) = scan {
+                scan.check_installations(workspace)?;
+                *keep_on_error |= raw.is_err();
+            }
+            let raw = raw?;
             if let (Some(reader), Some(request_doc)) = (&mut mirror_source, request_doc) {
                 verify_mirror_source(reader, request_doc)?;
             }
@@ -1286,7 +1406,7 @@ impl ProjectServer {
                     .into(),
             );
         }
-        if self.inputs(snapshot, imported)?.digest() != configuration {
+        if kind.scan().is_none() && self.inputs(snapshot, imported)?.digest() != configuration {
             return Err("Project inputs changed during semantic lookup".into());
         }
         if !references
@@ -1329,7 +1449,11 @@ impl ProjectServer {
         &self,
         snapshot: &Snapshot,
         verify_reuse: Option<bool>,
+        require_open: bool,
     ) -> Option<String> {
+        if let Some(permission) = self.profile.csharp_project_loading() {
+            permission.require_allowed().ok()?;
+        }
         let mut state = self.state.lock().ok()?;
         let checks_mirror = state.imported || self.profile.checks_mirror_source();
         let configuration = self
@@ -1339,7 +1463,7 @@ impl ProjectServer {
             .to_owned();
         let workspace = state.workspace.as_mut()?;
         if workspace.configuration != configuration
-            || !workspace.client.is_open()
+            || (require_open && !workspace.client.is_open())
             || !workspace.manifests_unchanged()
         {
             return None;
@@ -1368,6 +1492,20 @@ impl ProjectServer {
         }
         workspace.repository_context().ok()
     }
+
+    fn repository_lookup(
+        &self,
+        snapshot: &Arc<Snapshot>,
+        path: &str,
+        byte: usize,
+        kind: LookupKind<'_>,
+    ) -> Result<RepositoryAnswer, String> {
+        let doc = snapshot
+            .file_by_path(path)
+            .ok_or("Repository source is unavailable")?;
+        let text = self.lookup_source(doc, false)?;
+        self.lookup(snapshot.clone(), doc, &text, byte, None, kind)
+    }
 }
 impl Provider for ProjectServer {
     fn matrix_configuration(&self) -> String {
@@ -1386,7 +1524,7 @@ impl Provider for ProjectServer {
     }
 
     fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
-        self.checked_repository_context(snapshot, None)
+        self.checked_repository_context(snapshot, None, true)
     }
 
     fn reuses_repository_context_across_captures(&self) -> bool {
@@ -1398,7 +1536,7 @@ impl Provider for ProjectServer {
         snapshot: &Snapshot,
         previous_capture: bool,
     ) -> Option<String> {
-        self.checked_repository_context(snapshot, Some(previous_capture))
+        self.checked_repository_context(snapshot, Some(previous_capture), true)
     }
 
     fn repository_definition(
@@ -1415,20 +1553,25 @@ impl Provider for ProjectServer {
         snapshot: Arc<Snapshot>,
         path: &str,
         byte: usize,
-        progress: &dyn Fn(RepositoryPhase),
+        report: &dyn Fn(RepositoryPhase),
     ) -> Result<RepositoryAnswer, String> {
-        let doc = snapshot
-            .file_by_path(path)
-            .ok_or("Repository source is unavailable")?;
-        let text = self.lookup_source(doc, false)?;
-        self.lookup(
-            snapshot.clone(),
-            doc,
-            &text,
+        self.repository_lookup(
+            &snapshot,
+            path,
             byte,
-            None,
-            LookupKind::RepositoryDefinition(progress),
+            LookupKind::RepositoryDefinition { report, scan: None },
         )
+    }
+
+    fn prepare_repository_scan(
+        &self,
+        snapshot: Arc<Snapshot>,
+    ) -> Result<Option<Box<dyn definitions::RepositoryScan + '_>>, String> {
+        Ok(Some(Box::new(RepositoryScan {
+            provider: self,
+            snapshot,
+            configuration: OnceCell::new(),
+        })))
     }
 
     fn supports_java_project_import(&self) -> bool {
@@ -1908,14 +2051,13 @@ mod mirror_tests {
 
     async fn scan_fixture(
         app: Arc<crate::application::Application>,
-        provider: Arc<ProjectServer>,
+        provider: Arc<dyn Provider>,
     ) -> serde_json::Value {
         use axum::{Extension, body::Body, http::Request};
         use http_body_util::BodyExt;
         use tower::ServiceExt;
 
         let snapshot = app.snapshot().unwrap();
-        let provider: Arc<dyn Provider> = provider;
         let response = crate::server::router(app)
             .layer(Extension(provider))
             .oneshot(
@@ -1931,6 +2073,214 @@ mod mirror_tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let end = std::str::from_utf8(&bytes).unwrap().lines().last().unwrap();
         serde_json::from_str(end).unwrap()
+    }
+
+    #[tokio::test]
+    async fn prepared_scans_reject_changed_live_project_inputs() {
+        use super::super::{Configuration, Servers};
+
+        for extension in ["ts", "cpp"] {
+            let root = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            let executable = crate::lsp::mirror_test_peer(cache.path());
+            let path = json!(root.path());
+            let (caller, target, change, configuration) = if extension == "ts" {
+                (
+                    "import './helper.ts';",
+                    "export function target() {}",
+                    format!("(Path({path}) / 'node_modules').mkdir(exist_ok=True)"),
+                    Configuration {
+                        typescript_server: Some(executable.clone()),
+                        ..Configuration::default()
+                    },
+                )
+            } else {
+                fs::write(root.path().join("compile_flags.txt"), "-std=c++20\n").unwrap();
+                (
+                    "int run() { return target(); }",
+                    "int target() { return 1; }",
+                    format!("(Path({path}) / 'compile_flags.txt').write_text('-std=c++23\\n')"),
+                    Configuration {
+                        clangd: Some(executable.clone()),
+                        ..Configuration::default()
+                    },
+                )
+            };
+            for (stem, text) in [("app", caller), ("helper", target)] {
+                fs::write(root.path().join(format!("{stem}.{extension}")), text).unwrap();
+            }
+            let peer = fs::read_to_string(&executable)
+                .unwrap()
+                .replace(
+                    "opened.add(message['params']['textDocument']['uri'])",
+                    "doc = message['params']['textDocument']\n        opened.add(doc['uri'])\n        send({'method': 'textDocument/publishDiagnostics', 'params': {'uri': doc['uri'], 'version': doc['version'], 'diagnostics': []}})",
+                )
+                .replace(
+                    "target = Path.cwd() / ('helper' + Path(caller).suffix)",
+                    &format!("{change}\n        target = Path.cwd() / ('helper' + Path(caller).suffix)"),
+                );
+            fs::write(&executable, peer).unwrap();
+            let engine = Engine::new(
+                Directory::open(root.path()).unwrap(),
+                Cache::new(cache.path().join("index")),
+                1,
+            )
+            .unwrap();
+            let app = Arc::new(crate::application::Application::new("matrix".into()).unwrap());
+            publish_fixture(&engine, &app);
+            let provider = Arc::new(
+                Servers::new(
+                    root.path().into(),
+                    cache.path().join("semantic"),
+                    configuration,
+                )
+                .unwrap(),
+            );
+
+            let stale = scan_fixture(app.clone(), provider.clone()).await;
+            assert_eq!(stale["status"], 409, "{extension}: {stale}");
+
+            let refreshed = scan_fixture(app, provider).await;
+            assert_eq!(
+                refreshed["matrix"]["semantic_errors"],
+                json!({}),
+                "{refreshed}"
+            );
+            assert_eq!(
+                refreshed["matrix"]["cells"][0]["evidence"][0]["target"],
+                format!("helper.{extension}"),
+            );
+        }
+    }
+
+    fn lookup_failure_fixture(
+        scenario: &str,
+        root: &Path,
+        cache: &Path,
+    ) -> (Arc<crate::application::Application>, Arc<dyn Provider>) {
+        use super::super::{Configuration, Servers};
+
+        for (path, text) in [
+            (
+                "app/main.ts",
+                "import '../helper.ts';\nimport 'widget';\nimport '../other.ts';\n",
+            ),
+            ("helper.ts", "export const target = 1;"),
+            ("other.ts", "export const target = 2;"),
+            ("cpp/app.cpp", "int run() { return target(); }"),
+            ("cpp/helper.cpp", "int target() { return 1; }"),
+            ("compile_flags.txt", "-std=c++20\n"),
+            (
+                "node_modules/widget/package.json",
+                r#"{"name":"widget","version":"1.0.0","types":"index.d.ts"}"#,
+            ),
+            (
+                "node_modules/widget/index.d.ts",
+                "export const target: number;",
+            ),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let executable = crate::lsp::mirror_test_peer(cache);
+        let script = fs::read_to_string(&executable)
+            .unwrap()
+            .replace("opened.add(message['params']['textDocument']['uri'])", r#"doc = message['params']['textDocument']
+        opened.add(doc['uri'])
+        send({'method': 'textDocument/publishDiagnostics', 'params': {'uri': doc['uri'], 'version': doc['version'], 'diagnostics': []}})"#)
+            .replace("target = Path.cwd() / ('helper' + Path(caller).suffix)", &format!(r#"root = Path({})
+        staging = Path(__file__).parent / 'staged-packages'
+        scenario = '{}'
+        if caller.endswith('.ts'):
+            line = message['params']['position']['line']
+            if line == 1 and scenario == 'error':
+                send({{'id': message['id'], 'error': {{'code': -32603, 'message': 'fixture lookup failure'}}}})
+                continue
+            if line == 1 and scenario == 'exit':
+                sys.exit(0)
+            if line == 1 and not (Path(__file__).parent / 'stable').exists():
+                (root / 'node_modules').rename(staging)
+            target = Path.cwd() / ['helper.ts', 'node_modules/widget/index.d.ts', 'other.ts'][line]
+            if not target.exists():
+                send({{'id': message['id'], 'result': None}})
+                continue
+        else:
+            if scenario != 'persistent' and staging.exists():
+                staging.rename(root / 'node_modules')
+            target = Path.cwd() / 'cpp/helper.cpp'"#, json!(root), scenario));
+        fs::write(&executable, script).unwrap();
+        let engine = Engine::new(
+            Directory::open(root).unwrap(),
+            Cache::new(cache.join("index")),
+            1,
+        )
+        .unwrap();
+        let app = Arc::new(crate::application::Application::new("matrix".into()).unwrap());
+        publish_fixture(&engine, &app);
+        let provider = Arc::new(
+            Servers::new(
+                root.into(),
+                cache.join("semantic"),
+                Configuration {
+                    typescript_server: Some(executable.clone()),
+                    clangd: Some(executable),
+                    ..Configuration::default()
+                },
+            )
+            .unwrap(),
+        );
+        (app, provider)
+    }
+
+    #[tokio::test]
+    async fn prepared_typescript_scans_reject_live_installation_changes_and_retry_cleanly() {
+        for scenario in ["transient", "persistent"] {
+            let root = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            let (app, provider) = lookup_failure_fixture(scenario, root.path(), cache.path());
+            let changed = scan_fixture(app.clone(), provider.clone()).await;
+            assert_eq!(changed["status"], 409, "{scenario}: {changed}");
+            let staging = cache.path().join("staged-packages");
+            if scenario == "transient" {
+                assert!(root.path().join("node_modules").is_dir());
+            } else {
+                fs::rename(staging, root.path().join("node_modules")).unwrap();
+            }
+            fs::write(cache.path().join("stable"), "").unwrap();
+            let retry = scan_fixture(app, provider).await;
+            assert_eq!(retry["matrix"]["semantic_errors"], json!({}), "{retry}");
+            assert_eq!(
+                retry["matrix"]["external_columns"][0]["label"], "widget",
+                "{retry}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn prepared_scans_keep_other_languages_after_a_provider_error() {
+        for scenario in ["error", "exit"] {
+            let root = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            let (app, provider) = lookup_failure_fixture(scenario, root.path(), cache.path());
+            let result = scan_fixture(app, provider).await;
+            let matrix = &result["matrix"];
+            assert!(
+                matrix["semantic_errors"]["typescript"].is_string(),
+                "{scenario}: {result}"
+            );
+            assert_eq!(matrix["coverage"]["typescript"]["deferred"], 1, "{result}");
+            let evidence = matrix["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|cell| cell["evidence"].as_array().unwrap());
+            let matched: BTreeSet<_> = evidence
+                .filter(|entry| entry["semantic_context"].is_string())
+                .filter_map(|entry| entry["target"].as_str())
+                .collect();
+            assert_eq!(matched, BTreeSet::from(["cpp/helper.cpp", "helper.ts"]));
+        }
     }
 
     #[tokio::test]

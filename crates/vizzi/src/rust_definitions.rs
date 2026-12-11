@@ -184,6 +184,15 @@ impl definitions::RepositoryScan for RepositoryScan<'_> {
         self.provider
             .repository_lookup(&self.snapshot, path, byte, progress, Some(&self.project))
     }
+
+    fn verify(&self, context: Option<&str>, _: Option<bool>) -> bool {
+        context.is_none_or(|context| {
+            self.provider
+                .checked_repository_context(&self.snapshot, false)
+                .as_deref()
+                == Some(context)
+        })
+    }
 }
 
 struct DefinitionLookup<'a> {
@@ -381,14 +390,7 @@ impl Provider for RustAnalyzer {
     }
 
     fn repository_context(&self, snapshot: &Snapshot) -> Option<String> {
-        let configuration = digest(&inputs(&self.root, snapshot).ok()?);
-        let mut state = self.state.lock().ok()?;
-        let workspace = state.as_mut()?;
-        (workspace.configuration == configuration
-            && workspace.client.is_open()
-            && (workspace.mirrored_snapshot == *snapshot.id()
-                || workspace.mirrored_source == repository_source_fingerprint(snapshot)))
-        .then(|| workspace.repository_context())
+        self.checked_repository_context(snapshot, true)
     }
 
     fn reuses_repository_context_across_captures(&self) -> bool {
@@ -581,6 +583,21 @@ impl Provider for RustAnalyzer {
     }
 }
 impl RustAnalyzer {
+    fn checked_repository_context(
+        &self,
+        snapshot: &Snapshot,
+        require_open: bool,
+    ) -> Option<String> {
+        let configuration = digest(&inputs(&self.root, snapshot).ok()?);
+        let mut state = self.state.lock().ok()?;
+        let workspace = state.as_mut()?;
+        (workspace.configuration == configuration
+            && (!require_open || workspace.client.is_open())
+            && (workspace.mirrored_snapshot == *snapshot.id()
+                || workspace.mirrored_source == repository_source_fingerprint(snapshot)))
+        .then(|| workspace.repository_context())
+    }
+
     fn repository_lookup(
         &self,
         snapshot: &Snapshot,
@@ -633,6 +650,12 @@ impl RustAnalyzer {
             }
         };
         let configuration = &project.configuration;
+        if state
+            .as_mut()
+            .is_some_and(|workspace| !workspace.client.is_open())
+        {
+            *state = None;
+        }
         let mut workspace = match state.take() {
             Some(w) if &w.configuration == configuration => w,
             _ => {
@@ -676,7 +699,15 @@ impl RustAnalyzer {
             report(RepositoryPhase::Waiting);
         }
         for _ in 0..3 {
-            let definitions = workspace.client.definitions(&caller_path, position)?;
+            let definitions = match workspace.client.definitions(&caller_path, position) {
+                Ok(definitions) => definitions,
+                Err(error) => {
+                    if prepared.is_some() {
+                        *state = Some(workspace);
+                    }
+                    return Err(error);
+                }
+            };
             locations.clear();
             outside = 0;
             verified.clear();
@@ -839,10 +870,19 @@ mod captured_project_inputs {
             1,
         )
         .unwrap();
+        let peer = crate::lsp::mirror_test_peer(cache.path());
+        let script = fs::read_to_string(&peer).unwrap().replace(
+            "target = Path.cwd() / ('helper' + Path(caller).suffix)",
+            r#"if (Path(__file__).parent / 'fail-definition').exists():
+            send({'id': message['id'], 'error': {'code': -32603, 'message': 'fixture lookup failure'}})
+            continue
+        target = Path.cwd() / ('helper' + Path(caller).suffix)"#,
+        );
+        fs::write(&peer, script).unwrap();
         let provider = RustAnalyzer::new(
             root.path().into(),
             cache.path().canonicalize().unwrap().join("semantic"),
-            crate::lsp::mirror_test_peer(cache.path()),
+            peer,
         );
         let capture = |previous| {
             engine
@@ -886,6 +926,11 @@ mod captured_project_inputs {
         assert!(provider.repository_context(&first).is_none());
         fs::remove_file(lock).unwrap();
         assert_eq!(provider.repository_context(&first).unwrap(), first_context);
+        let failure = cache.path().join("fail-definition");
+        fs::write(&failure, "").unwrap();
+        assert!(scan.definition("lib.rs", 31, &|_| {}).is_err());
+        assert!(scan.verify(Some(&first_context), None));
+        fs::remove_file(failure).unwrap();
 
         fs::write(root.path().join("README.md"), "# Notes\n").unwrap();
         let docs_only = capture(Some(&first));

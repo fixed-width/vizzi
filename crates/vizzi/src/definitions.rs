@@ -308,6 +308,10 @@ pub trait RepositoryScan {
         byte: usize,
         progress: &dyn Fn(RepositoryPhase),
     ) -> Result<RepositoryAnswer, String>;
+
+    /// Rechecks the prepared inputs and any context used by successful answers.
+    /// A publication check can also verify mirrored source reused from a previous capture.
+    fn verify(&self, context: Option<&str>, previous_capture: Option<bool>) -> bool;
 }
 
 /// An editor-neutral definition seam over one immutable source observation.
@@ -339,7 +343,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// Prepares a fixed project context for a streamed scan when the provider can preserve it.
-    /// The caller must verify that answers still match `repository_context` before publication.
+    /// The caller must verify the scan before publication.
     fn prepare_repository_scan(
         &self,
         _snapshot: Arc<Snapshot>,

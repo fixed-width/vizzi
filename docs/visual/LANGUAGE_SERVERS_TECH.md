@@ -29,8 +29,11 @@ language ID; changed/deleted captures use change/close and filesystem notificati
 Rust and the ordinary managed text sessions reuse a fully applied observation for
 subsequent lookups. Their mirror records a new observation after its source
 synchronization succeeds. Ordinary lookups check project inputs and dependencies
-per request. Streamed Rust Dependency matrix enrichment prepares the Cargo inputs
-once and rechecks them before publication, with dependency checks per lookup.
+per request. Streamed Dependency matrix enrichment prepares project inputs on the
+first live lookup per managed session and rechecks the inputs before publication.
+Lookups still check live dependencies and verify mirrored bytes when required by
+the provider. The TypeScript adapter tracks installation roots in the mirror's
+configuration and checks them around prepared requests.
 Python/C-family versioned diagnostic acknowledgements gate changed-document lookups.
 Ruby LSP uses its indexing progress, full-capture reopen and an ordered document-symbol
 request; this avoids sending unsupported un-ranged changes to its incremental-only API.

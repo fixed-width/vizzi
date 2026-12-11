@@ -564,7 +564,7 @@ struct LookupPause {
     release: Mutex<mpsc::Receiver<()>>,
 }
 
-struct PreparedAnswers<'a>(&'a AllDefinitions);
+struct PreparedAnswers<'a>(&'a AllDefinitions, Arc<Snapshot>);
 
 impl RepositoryScan for PreparedAnswers<'_> {
     fn definition(
@@ -574,6 +574,10 @@ impl RepositoryScan for PreparedAnswers<'_> {
         _: &dyn Fn(RepositoryPhase),
     ) -> Result<RepositoryAnswer, String> {
         self.0.answer()
+    }
+
+    fn verify(&self, context: Option<&str>, _: Option<bool>) -> bool {
+        context.is_none_or(|context| self.0.repository_context(&self.1).as_deref() == Some(context))
     }
 }
 
@@ -598,11 +602,11 @@ impl Provider for AllDefinitions {
 
     fn prepare_repository_scan(
         &self,
-        _: Arc<Snapshot>,
+        snapshot: Arc<Snapshot>,
     ) -> Result<Option<Box<dyn RepositoryScan + '_>>, String> {
         Ok(self.prepared_scans.as_ref().map(|scans| {
             scans.fetch_add(1, Ordering::Relaxed);
-            Box::new(PreparedAnswers(self)) as Box<dyn RepositoryScan>
+            Box::new(PreparedAnswers(self, snapshot)) as Box<dyn RepositoryScan>
         }))
     }
 

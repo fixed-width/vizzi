@@ -138,12 +138,16 @@ pub(crate) fn input(workspace: &Path, file: &Path, configuration: &str) -> Resul
     })
 }
 
+#[derive(PartialEq, Eq)]
 struct Installation {
     directory: PathBuf,
     modified: Option<Duration>,
 }
 
-pub(super) struct Installations(BTreeMap<PathBuf, Installation>);
+pub(crate) struct Installations {
+    root: PathBuf,
+    directories: BTreeMap<PathBuf, Option<Installation>>,
+}
 
 impl Installations {
     pub(super) fn discover<'a>(
@@ -160,33 +164,43 @@ impl Installations {
             }
             ancestors.extend(Path::new(path).ancestors().skip(1));
         }
-        let mut links = BTreeMap::new();
-        for ancestor in ancestors {
-            let relative = ancestor.join("node_modules");
-            let absolute = root.join(&relative);
-            if let Ok(directory) = absolute.canonicalize()
-                && installed(&root, &directory)
-                && let Ok(metadata) = directory.metadata()
-                && metadata.is_dir()
-            {
-                links.insert(
-                    relative,
-                    Installation {
-                        directory,
-                        modified: metadata
-                            .modified()
-                            .ok()
-                            .and_then(|time| time.duration_since(UNIX_EPOCH).ok()),
-                    },
-                );
-            }
+        let directories = ancestors
+            .into_iter()
+            .map(|ancestor| {
+                let relative = ancestor.join("node_modules");
+                let installation = Self::installation(&root, &root.join(&relative));
+                (relative, installation)
+            })
+            .collect();
+        Ok(Self { root, directories })
+    }
+
+    fn installation(root: &Path, path: &Path) -> Option<Installation> {
+        let directory = path.canonicalize().ok()?;
+        if !installed(root, &directory) {
+            return None;
         }
-        Ok(Self(links))
+        let metadata = directory.metadata().ok()?;
+        metadata.is_dir().then(|| Installation {
+            directory,
+            modified: metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok()),
+        })
+    }
+
+    pub(crate) fn unchanged(&self) -> bool {
+        self.directories.iter().all(|(relative, previous)| {
+            let path = self.root.join(relative);
+            (previous.is_none() && !path.exists())
+                || Self::installation(&self.root, &path) == *previous
+        })
     }
 
     pub(super) fn fingerprint(&self, hash: &mut blake3::Hasher) {
         hash.update(b"ecmascript-installations-v1");
-        for (local, installation) in &self.0 {
+        for (local, installation) in self.links() {
             for path in [local, &installation.directory] {
                 let bytes = path.as_os_str().as_encoded_bytes();
                 hash.update(&(bytes.len() as u64).to_le_bytes());
@@ -201,8 +215,14 @@ impl Installations {
         }
     }
 
+    fn links(&self) -> impl Iterator<Item = (&PathBuf, &Installation)> {
+        self.directories
+            .iter()
+            .filter_map(|(path, installation)| Some((path, installation.as_ref()?)))
+    }
+
     pub(super) fn link(&self, mirror: &Path) -> Result<(), String> {
-        for (relative, installation) in &self.0 {
+        for (relative, installation) in self.links() {
             let target = mirror.join(relative);
             let parent = target.parent().ok_or("Package link needs a parent")?;
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
