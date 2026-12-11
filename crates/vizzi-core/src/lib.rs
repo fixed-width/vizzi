@@ -12,6 +12,8 @@ pub mod dependency_matrix;
 pub mod discovery;
 mod document_coloring;
 mod ecmascript;
+mod go;
+pub mod go_module;
 pub mod investigation;
 mod java;
 pub mod model;

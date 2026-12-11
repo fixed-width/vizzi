@@ -33,6 +33,7 @@ export const mapFileTypes = {
   cpp: 'C++',
   csharp: 'C#',
   cuda: 'CUDA',
+  go: 'Go',
   java: 'Java',
   javascript: 'JavaScript',
   python: 'Python',

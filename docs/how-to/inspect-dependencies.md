@@ -30,8 +30,9 @@ observed written references. A diagonal count shows matches within that file or 
    Use **Refresh to latest** after saving changes to redraw from the new capture.
 
 The view recognizes quoted C/C++ includes, explicit relative JavaScript and TypeScript
-imports and re-exports, relative Python imports, Ruby `require_relative` and Rust
-file-scope module declarations, literal includes and declared Cargo path dependencies. Each rule works from captured
+imports and re-exports, relative Python imports, Ruby `require_relative`, Go imports
+matched to captured packages, and Rust file-scope module declarations, literal
+includes and declared Cargo path dependencies. Each rule works from captured
 source. Blank cells show zero observed matches. Build settings, dynamically loaded
 code, and language-level name resolution can reveal additional relationships.
 

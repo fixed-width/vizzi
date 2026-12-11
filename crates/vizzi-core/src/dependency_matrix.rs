@@ -12,6 +12,7 @@ use std::{
 };
 mod cargo;
 mod evidence;
+mod go;
 mod references;
 mod scan;
 mod semantic;
@@ -71,6 +72,8 @@ pub enum Kind {
     RustInclude,
     /// Explicit local Cargo path dependency declared in a captured manifest.
     CargoPath,
+    /// Written Go import matched to a captured package directory.
+    GoImport,
     /// Java type position resolved by the configured language server.
     JavaType,
     /// Java call resolved by the configured language server.
@@ -101,6 +104,7 @@ impl Kind {
             Self::RustModule => "Rust module-file candidate",
             Self::RustInclude => "Literal Rust include!",
             Self::CargoPath => "Declared Cargo path dependency",
+            Self::GoImport => "Written Go import, captured package match",
             Self::JavaType => "Java type or import, language-server definition",
             Self::JavaCall => "Java call, language-server definition",
             Self::CSharpType => "C# type or import, language-server definition",
@@ -534,6 +538,7 @@ fn project_page<'a>(
         }
         None => BTreeMap::new(),
     };
+    let mut go_imports = go::Imports::new(snapshot);
     let mut extra_samples = EXTRA_SAMPLES;
     let mut evidence = EvidenceBuilder::default();
     for (row, group) in groups.into_iter().enumerate() {
@@ -835,7 +840,12 @@ fn project_page<'a>(
                         if verified.contains(&(reference.span.start, reference.span.end)) {
                             continue;
                         }
-                        match reference.captured_target(snapshot, doc.path(), text) {
+                        let target = if reference.kind == Kind::GoImport {
+                            go_imports.target(doc.path(), reference.spelling(text))
+                        } else {
+                            reference.captured_target(snapshot, doc.path(), text)
+                        };
+                        match target {
                             TargetMatch::Matched(target) => {
                                 let column = column_of(target);
                                 if column.is_some() && !provider_misses.is_empty() {

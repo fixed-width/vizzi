@@ -50,6 +50,10 @@ pub(super) trait Profile: Send + Sync {
         self.includes_path(doc.path()) && language(doc).is_some_and(|lang| self.accepts(lang))
     }
 
+    fn mirror_root(&self, _workspace: &Path, temporary: &Path) -> PathBuf {
+        temporary.into()
+    }
+
     fn checks_mirror_source(&self) -> bool {
         false
     }
@@ -201,7 +205,8 @@ struct Session {
 }
 struct Workspace {
     client: Client,
-    directory: tempfile::TempDir,
+    _directory: tempfile::TempDir,
+    mirror: PathBuf,
     _private_state: Option<tempfile::TempDir>,
     configuration: String,
     mirrored_snapshot: SnapshotId,
@@ -365,7 +370,7 @@ impl ReferenceLookup<'_> {
         }
         let path = match &external {
             Some(capture) => self.workspace.dependency_path(capture)?,
-            None => self.workspace.directory.path().join(&location.path),
+            None => self.workspace.mirror.as_path().join(&location.path),
         };
         self.workspace.open(&path, self.language, &text)?;
         self.workspace
@@ -448,6 +453,8 @@ impl ProjectServer {
             .prefix("captured-")
             .tempdir_in(cache)
             .map_err(|e| e.to_string())?;
+        let mirror = self.profile.mirror_root(&self.root, directory.path());
+        fs::create_dir_all(&mirror).map_err(|e| e.to_string())?;
         let mut files = BTreeMap::new();
         let mut total = 0;
         let documents = || {
@@ -462,23 +469,24 @@ impl ProjectServer {
             if total > WORKSPACE_BYTES {
                 return Err("Captured workspace exceeds semantic allowance".into());
             }
-            write(directory.path(), doc.path(), text.as_bytes())?;
+            write(&mirror, doc.path(), text.as_bytes())?;
             files.insert(doc.path().into(), doc.version().as_str().into());
         }
         let configuration = inputs.digest().to_owned();
-        let prepared = inputs.prepare(directory.path())?;
+        let prepared = inputs.prepare(&mirror)?;
         let client = if let Some(permission) = self.profile.csharp_project_loading() {
             Client::configured_with_permit(
                 &self.executable,
-                directory.path(),
+                &mirror,
                 prepared.setup,
                 Some(|| permission.authorize_launch()),
             )?
         } else {
-            Client::configured(&self.executable, directory.path(), prepared.setup)?
+            Client::configured(&self.executable, &mirror, prepared.setup)?
         };
         Ok(Workspace {
-            directory,
+            _directory: directory,
+            mirror,
             client,
             _private_state: prepared.private_state,
             configuration,
@@ -539,11 +547,11 @@ impl ProjectServer {
                     .filter(|doc| self.profile.includes_document(doc) && doc.content() == content)
                     .ok_or("Archive caller changed or is unavailable; reopen from its caller")?;
                 if imported {
-                    let mut reader = DirectoryInput::open(workspace.directory.path())
+                    let mut reader = DirectoryInput::open(workspace.mirror.as_path())
                         .map_err(|e| e.to_string())?;
                     verify_mirror_source(&mut reader, doc)?;
                 }
-                let path = workspace.directory.path().join(doc.path());
+                let path = workspace.mirror.as_path().join(doc.path());
                 let caller_text = source(doc)?;
                 definitions::byte_offset(&caller_text, witness.position)?;
                 workspace.open(
@@ -643,7 +651,7 @@ impl ProjectServer {
             .file_by_path(&usage.path)
             .filter(|doc| self.profile.includes_document(doc))
             .ok_or("The verified assembly caller is outside the capture")?;
-        let mirror = workspace.directory.path();
+        let mirror = workspace.mirror.as_path();
         let mut reader = DirectoryInput::open(mirror).map_err(|e| e.to_string())?;
         verify_mirror_source(&mut reader, caller)?;
         let caller_uri = crate::lsp::uri(&mirror.join(caller.path()))?;
@@ -667,7 +675,7 @@ impl ProjectServer {
         locations: &[(url::Url, Position)],
         remaining: &mut usize,
     ) -> Result<DecompiledDocuments, String> {
-        let mirror = workspace.directory.path();
+        let mirror = workspace.mirror.as_path();
         let mut pending = BTreeMap::<_, (Vec<_>, _)>::new();
         for (uri, position) in locations.iter().filter(|(uri, _)| uri.scheme() == "csharp") {
             if let Some((positions, _)) = pending.get_mut(uri) {
@@ -716,7 +724,7 @@ impl ProjectServer {
         let mut remaining = ARCHIVES_PER_LOOKUP;
         let pending =
             self.decompiled_documents(workspace, snapshot, request_doc, locations, &mut remaining)?;
-        let mirror = workspace.directory.path();
+        let mirror = workspace.mirror.as_path();
         Ok(pending
             .into_iter()
             .filter_map(|(uri, (positions, document))| {
@@ -900,11 +908,14 @@ impl ProjectServer {
         } = query;
         let references = matches!(kind, LookupKind::References);
         let repository_only = matches!(kind, LookupKind::RepositoryDefinition { .. });
+        let go_matrix = repository_only && lang == "go";
+        let go_import = go_matrix
+            && super::go::import_position(doc, text, definitions::byte_offset(text, position)?);
         let configuration = workspace.configuration.clone();
         let archived = external.filter(|capture| capture.input.archive.is_some());
         workspace.sync(snapshot, self.profile.as_ref(), imported)?;
         let mut mirror_source = (imported || self.profile.checks_mirror_source())
-            .then(|| DirectoryInput::open(workspace.directory.path()))
+            .then(|| DirectoryInput::open(workspace.mirror.as_path()))
             .transpose()
             .map_err(|e| e.to_string())?;
         if let Some(reader) = &mut mirror_source
@@ -925,7 +936,7 @@ impl ProjectServer {
         let (path, request_uri) = if let Some(capture) = external
             && let Some(uri) = &capture.decompiled_uri
         {
-            let mirror = workspace.directory.path();
+            let mirror = workspace.mirror.as_path();
             if capture.input.root != mirror {
                 *keep_on_error = workspace.client.is_open();
                 return Err(
@@ -940,7 +951,7 @@ impl ProjectServer {
             } else {
                 None
             };
-            let mirror = workspace.directory.path();
+            let mirror = workspace.mirror.as_path();
             let document = self
                 .profile
                 .decompiled_document(&mut workspace.client, mirror, snapshot, uri)?
@@ -990,7 +1001,7 @@ impl ProjectServer {
                     let lang = language(document)
                         .filter(|lang| self.profile.accepts(lang))
                         .ok_or("The package importer's language changed")?;
-                    let importer = workspace.directory.path().join(importer);
+                    let importer = workspace.mirror.as_path().join(importer);
                     workspace.open(
                         &importer,
                         self.profile.document_language(&importer, lang),
@@ -1001,7 +1012,7 @@ impl ProjectServer {
                 workspace.external.insert(path.clone());
                 path
             } else {
-                workspace.directory.path().join(doc.path())
+                workspace.mirror.as_path().join(doc.path())
             };
             workspace.open(&path, self.profile.document_language(&path, lang), text)?;
             if let Some(error) = self.profile.project_error(
@@ -1050,17 +1061,33 @@ impl ProjectServer {
             if let Some(scan) = scan {
                 scan.check_installations(workspace)?;
             }
-            let raw = workspace.client.lookup_locations_with_progress(
+            let mut raw = workspace.client.lookup_locations_with_progress(
                 &request_uri,
                 request_position,
                 references,
                 kind.progress(),
             );
+            if go_matrix
+                && raw
+                    .as_ref()
+                    .is_err_and(|error| super::go::missing_definition(error, go_import))
+            {
+                raw = Ok(Vec::new());
+            }
             if let Some(scan) = scan {
                 scan.check_installations(workspace)?;
                 *keep_on_error |= raw.is_err();
             }
-            let raw = raw?;
+            let mut raw = raw?;
+            if go_import {
+                let mut directories = BTreeSet::new();
+                raw.retain(|(uri, _)| {
+                    uri.to_file_path()
+                        .ok()
+                        .and_then(|path| path.parent().map(Path::to_owned))
+                        .is_none_or(|path| directories.insert(path))
+                });
+            }
             if let (Some(reader), Some(request_doc)) = (&mut mirror_source, request_doc) {
                 verify_mirror_source(reader, request_doc)?;
             }
@@ -1096,7 +1123,7 @@ impl ProjectServer {
                 for (uri, (positions, document)) in documents {
                     if let Ok((dependency, checked)) = crate::dependency_sources::matrix_assembly(
                         snapshot,
-                        workspace.directory.path(),
+                        workspace.mirror.as_path(),
                         &configuration,
                         uri.clone(),
                         document,
@@ -1221,7 +1248,7 @@ impl ProjectServer {
                     signatures += 1;
                     continue;
                 }
-                if let Ok(relative) = target.strip_prefix(workspace.directory.path()) {
+                if let Ok(relative) = target.strip_prefix(workspace.mirror.as_path()) {
                     let relative = relative
                         .to_str()
                         .ok_or("Semantic path is not UTF-8")?
@@ -1294,7 +1321,7 @@ impl ProjectServer {
                         }
                     };
                     input.mirror_path = reported
-                        .strip_prefix(workspace.directory.path())
+                        .strip_prefix(workspace.mirror.as_path())
                         .ok()
                         .and_then(Path::to_str)
                         .map(|path| path.replace('\\', "/"));
@@ -1338,7 +1365,7 @@ impl ProjectServer {
                     source.verify().is_ok()
                         && (source.input.archive.is_some()
                             || source.decompiled_uri.is_some()
-                                && source.input.root == workspace.directory.path()
+                                && source.input.root == workspace.mirror.as_path()
                             || workspace.dependency_path(&source).is_ok())
                 })
             {
@@ -1485,7 +1512,7 @@ impl ProjectServer {
             && verify_reuse
                 .is_some_and(|previous_capture| previous_capture || different_mirror_capture)
         {
-            let mut reader = DirectoryInput::open(workspace.directory.path()).ok()?;
+            let mut reader = DirectoryInput::open(workspace.mirror.as_path()).ok()?;
             for doc in documents() {
                 verify_mirror_source(&mut reader, doc).ok()?;
             }
@@ -1595,9 +1622,9 @@ impl Provider for ProjectServer {
         let mut workspace = self.workspace(&snapshot, inputs)?;
         workspace.client.wait_ready_for(Duration::from_secs(120))?;
         self.profile
-            .verify_import(&mut workspace.client, workspace.directory.path(), &snapshot)?;
+            .verify_import(&mut workspace.client, workspace.mirror.as_path(), &snapshot)?;
         let mut source =
-            DirectoryInput::open(workspace.directory.path()).map_err(|e| e.to_string())?;
+            DirectoryInput::open(workspace.mirror.as_path()).map_err(|e| e.to_string())?;
         for doc in snapshot
             .documents()
             .iter()
@@ -1737,8 +1764,7 @@ impl Workspace {
             source,
             &self.configuration,
             &self.client.version,
-            self.directory
-                .path()
+            self.mirror
                 .to_str()
                 .ok_or("Semantic directory is not UTF-8")?,
         ] {
@@ -1793,7 +1819,7 @@ impl Workspace {
         let Some(relative) = &capture.input.mirror_path else {
             return Ok(file);
         };
-        let path = self.directory.path().join(relative);
+        let path = self.mirror.as_path().join(relative);
         if fs::canonicalize(&path).ok().as_ref() != Some(&file) {
             return Err("Dependency resolution path changed; reopen it from its caller".into());
         }
@@ -1896,7 +1922,7 @@ impl Workspace {
             .cloned()
             .collect::<Vec<_>>();
         for path in deleted {
-            let absolute = self.directory.path().join(&path);
+            let absolute = self.mirror.as_path().join(&path);
             fs::remove_file(&absolute).map_err(|e| e.to_string())?;
             if self.opened.remove(&absolute) {
                 self.client.notify(
@@ -1925,8 +1951,8 @@ impl Workspace {
                 continue;
             }
             let text = source(doc)?;
-            write(self.directory.path(), doc.path(), text.as_bytes())?;
-            let absolute = self.directory.path().join(doc.path());
+            write(self.mirror.as_path(), doc.path(), text.as_bytes())?;
+            let absolute = self.mirror.as_path().join(doc.path());
             self.client.notify("workspace/didChangeWatchedFiles",json!({"changes":[{"uri":crate::lsp::uri(&absolute)?,"type":if self.files.contains_key(doc.path()){2}else{1}}]}))?;
             self.open(
                 &absolute,
@@ -2333,8 +2359,7 @@ mod mirror_tests {
             .workspace
             .as_ref()
             .unwrap()
-            .directory
-            .path()
+            .mirror
             .join("helper.java");
         fs::write(mirrored_target, "class Helper { void replacement() {} }").unwrap();
         fs::write(root.path().join("README.md"), "# Updated\n").unwrap();

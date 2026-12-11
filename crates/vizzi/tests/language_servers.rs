@@ -2584,3 +2584,155 @@ fn python_interpreter_selects_an_existing_environment_without_installing_package
     assert_eq!(source.doc().path(), "captured_demo.py");
     assert_eq!(source.origin.label, "captured_demo");
 }
+
+#[test]
+#[ignore = "requires installed go and gopls; local source only"]
+fn go_workspace_definitions_references_and_library_source_follow_captured_edits() {
+    use vizzi_core::policy::{PolicyConfig, SourcePolicy};
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let languages = Languages::builtin().unwrap();
+    let policy = SourcePolicy::new(
+        PolicyConfig::default(),
+        languages.names().map(str::to_owned),
+    )
+    .unwrap();
+    let workspace = WorkspaceId::derive(&[b"go-semantic"]);
+    let mut parser = languages.select("go").unwrap().create().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    std::fs::write(
+        external.path().join("go.mod"),
+        "module example.test/extra\ngo 1.24\n",
+    )
+    .unwrap();
+    std::fs::write(
+        external.path().join("feature.go"),
+        "package extra\nfunc Extra() {}\n",
+    )
+    .unwrap();
+    let app = format!(
+        "module example.test/app\ngo 1.24\nrequire example.test/extra v0.0.0\nreplace example.test/extra => {}\n",
+        serde_json::json!(external.path())
+    );
+    let work = format!(
+        "go 1.24\nuse (\n ./app\n {}\n)\n",
+        serde_json::json!(root.path().join("work"))
+    );
+    let source = "package main\nimport (\n  worker \"example.test/work\"\n  \"strings\"\n  \"example.test/extra\"\n)\nfunc main() { strings.TrimSpace(worker.Run()); extra.Extra() }\n";
+    let library = "package work\nfunc Run() string { return \" done \" }\n";
+    let server = Servers::new(
+        root.path().into(),
+        cache.path().into(),
+        Configuration {
+            gopls: Some(std::env::var_os("VIZZI_GOPLS").map_or_else(|| "gopls".into(), Into::into)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.path().join("app")).unwrap();
+    std::fs::write(root.path().join("app/main.go"), "package wrong").unwrap();
+    for (updated, library) in [library.to_owned(), format!("\n{library}")]
+        .into_iter()
+        .enumerate()
+    {
+        let captured = Arc::new(
+            Snapshot::new(
+                workspace.clone(),
+                [
+                    ("go.work", work.as_str()),
+                    ("app/go.mod", app.as_str()),
+                    ("app/main.go", source),
+                    ("work/go.mod", "module example.test/work\ngo 1.24\n"),
+                    ("work/lib.go", library.as_str()),
+                ]
+                .into_iter()
+                .map(|(path, text)| {
+                    let class = policy.classify(path).unwrap().unwrap();
+                    let analysis = class
+                        .assigned_language()
+                        .map(|_| parser.analyze(text.as_bytes()).unwrap());
+                    Arc::new(
+                        Document::capture(
+                            workspace.clone(),
+                            path.into(),
+                            text.as_bytes(),
+                            analysis.into_iter().collect(),
+                            class,
+                        )
+                        .unwrap(),
+                    )
+                })
+                .collect(),
+                policy.id().clone(),
+            )
+            .unwrap(),
+        );
+        let index = Structure::new(&captured);
+        let owner = index
+            .functions("app/main.go", "main", 0)
+            .unwrap()
+            .items
+            .remove(0)
+            .symbol;
+        let calls = index.outgoing(&owner.id, "app/main.go", 0).unwrap().items;
+        let call = |name| {
+            index
+                .call(
+                    &calls
+                        .iter()
+                        .find(|site| site.name.as_deref() == Some(name))
+                        .unwrap()
+                        .id,
+                )
+                .unwrap()
+        };
+        let answer = server.resolve(captured.clone(), &call("Run")).unwrap();
+        assert_eq!(answer.outside, 0);
+        assert_eq!(answer.locations.len(), 1);
+        let location = &answer.locations[0];
+        assert_eq!(location.path, "work/lib.go");
+        assert_eq!(location.position.line, updated as u32 + 1);
+        let byte = vizzi::definitions::byte_offset(&library, location.position).unwrap();
+        let symbol = index.definition(&location.path, byte).unwrap();
+        assert_eq!(symbol.name, "Run");
+        let refs = server
+            .references(
+                captured.clone(),
+                &symbol,
+                index.identifier(&symbol.id).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(refs.locations.len(), 1);
+        assert_eq!(refs.locations[0].path, "app/main.go");
+        let answer = server
+            .resolve(captured.clone(), &call("TrimSpace"))
+            .unwrap();
+        assert_eq!(answer.locations.len(), 1);
+        let dependency = server
+            .dependencies()
+            .unwrap()
+            .get(answer.locations[0].capture.as_ref().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(dependency.input.package, "strings");
+        assert_eq!(dependency.input.language, "go");
+        let extra = server.resolve(captured.clone(), &call("Extra")).unwrap();
+        let extra = server
+            .dependencies()
+            .unwrap()
+            .get(extra.locations[0].capture.as_deref().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(extra.origin.label, "example.test/extra");
+        assert_eq!(extra.doc().path(), "feature.go");
+        let byte = source.find("worker.Run").unwrap() + "worker.".len();
+        let matrix = server
+            .repository_definition(captured, "app/main.go", byte)
+            .unwrap();
+        assert_eq!(matrix.definitions.locations[0].path, "work/lib.go");
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("app/main.go")).unwrap(),
+        "package wrong"
+    );
+}

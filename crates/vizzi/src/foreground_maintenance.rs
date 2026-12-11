@@ -138,6 +138,7 @@ pub(crate) fn edit(
     let name = format!("maintenance_edit_{sample}");
     let (marker, definition) = match language {
         "rust" => ("//", format!("fn {name}() {{}}\n")),
+        "go" => ("//", format!("func {name}() {{}}\n")),
         "python" => ("#", format!("def {name}(): pass\n")),
         "ruby" => ("#", format!("def {name}; {sample}; end\n")),
         "java" | "csharp" => (

@@ -310,6 +310,7 @@ function lookupSummary({ checked, selected }) {
 function showAnalysisProgress(update) {
   const language = mapFileTypes[update.language] ?? update.language;
   const provider = update.language === 'rust' ? 'rust-analyzer'
+    : update.language === 'go' ? 'gopls'
     : ['javascript', 'typescript', 'tsx'].includes(update.language) ? 'TypeScript language server'
     : language + ' language server';
   const label = {

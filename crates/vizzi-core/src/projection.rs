@@ -154,14 +154,21 @@ impl Document {
                 let lines = self.lines(&fact.span);
                 return Some(Entry {
                     depth: self.outline_depths[index],
-                    scope: fact.parent.map(|parent| {
-                        let name = &analysis.facts[parent].name;
-                        if name.len() <= 24 {
-                            name.clone()
-                        } else {
-                            format!("{}…", label(name, 21))
-                        }
-                    }),
+                    scope: fact
+                        .parent
+                        .map(|parent| {
+                            std::borrow::Cow::Borrowed(analysis.facts[parent].name.as_str())
+                        })
+                        .or_else(|| {
+                            crate::go::method_receiver(analysis, fact).map(std::borrow::Cow::Owned)
+                        })
+                        .map(|name| {
+                            if name.len() <= 24 {
+                                name.into_owned()
+                            } else {
+                                format!("{}…", label(&name, 21))
+                            }
+                        }),
                     index,
                     analysis: ordinal,
                     id: self.entity_id(analysis, fact),

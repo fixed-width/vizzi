@@ -16,6 +16,9 @@ function inInstallation(root, file) {
 function installedPackageSource(root, file) {
   return PACKAGE_SOURCE_SUFFIXES.has(path.extname(file)) && inInstallation(root,file);
 }
+function goDependency(root, file) {
+  return path.extname(file) === '.go' && (!within(root, file) || path.relative(root, file).split(path.sep).includes('vendor'));
+}
 function validPosition(document, position) {
   if (!position || !Number.isInteger(position.line) || !Number.isInteger(position.character)
       || position.line < 0 || position.line >= document.lineCount || position.character < 0) return false;
@@ -104,8 +107,8 @@ function createProvider(vscode, root, editorRoot = root) {
           || Buffer.byteLength(request.providerUri)>16*1024) throw new Error('Invalid Java archive source request');
     } else if (dependency) {
       const rust = !within(root,request.path) && path.extname(request.path)==='.rs';
-      if (!path.isAbsolute(request.path) || (!rust && !installedPackageSource(root,request.path))) {
-        throw new Error('Dependency queries require captured Rust or installed package source');
+      if (!path.isAbsolute(request.path) || (!rust && !goDependency(root,request.path) && !installedPackageSource(root,request.path))) {
+        throw new Error('Dependency queries require captured Rust, Go or installed package source');
       }
     } else if (request.path.includes('\\') || path.isAbsolute(request.path)
         || request.path.split('/').some(part=>!part || part === '.' || part === '..')) throw new Error('Invalid editor source path');
@@ -184,7 +187,7 @@ function createProvider(vscode, root, editorRoot = root) {
         continue;
       }
       if (target.scheme !== 'file') {outside++; continue;}
-      if (!within(root,target.fsPath) && !within(editorRoot,target.fsPath) && path.extname(target.fsPath)!=='.rs') {outside++;continue;}
+      if (!within(root,target.fsPath) && !within(editorRoot,target.fsPath) && path.extname(target.fsPath)!=='.rs' && !goDependency(root,target.fsPath)) {outside++;continue;}
       const packageAlias = inInstallation(root,target.fsPath) || inInstallation(editorRoot,target.fsPath);
       const canonical = await fs.realpath(target.fsPath).catch(error=>{
         if (packageAlias && ['ENOENT','ENOTDIR'].includes(error.code)) return null;
@@ -194,7 +197,7 @@ function createProvider(vscode, root, editorRoot = root) {
       const external = !within(root,canonical);
       const installed = installedPackageSource(root,canonical);
       if (packageAlias && !installed) {outside++; continue;}
-      if (external && path.extname(canonical)!=='.rs') {outside++; continue;}
+      if (external && path.extname(canonical)!=='.rs' && !goDependency(root,canonical)) {outside++; continue;}
       if (!external && !installed) {
         const editorPath = path.join(editorRoot,path.relative(root,canonical));
         if (target.fsPath !== canonical && target.fsPath !== editorPath) throw new Error('Editor target path uses a symlink');
@@ -214,7 +217,8 @@ function createProvider(vscode, root, editorRoot = root) {
       const declaration = external && method==='definition' && doc.languageId==='rust' ? await functionRange(doc,start,firstLineOffset):undefined;
       locations.push({path:canonical,position:offsetFirstLine(start,firstLineOffset),text,
         ...(declaration?{declaration}:{}), ...(installed?{providerUri:target.toString()}:{})});
-      witnesses.push({doc,file:canonical,source:targetSource,alias:installed?target.fsPath:undefined});
+      const alias = installed || (goDependency(root,canonical) && target.fsPath !== canonical);
+      witnesses.push({doc,file:canonical,source:targetSource,alias:alias?target.fsPath:undefined});
     }
     await clean();
     for (const witness of witnesses) {

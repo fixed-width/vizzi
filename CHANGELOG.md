@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Browse, search, explore and compare Go source with package cues, function history
+  and a dependency matrix. Configure `gopls` or share the VS Code Go provider for
+  definitions, references and local dependency source.
 - Wrap long lines in both Compare source panes using the shared **Code layout** setting.
 - Smart reflow covers Java, C#, JavaScript and TypeScript (including JSX and TSX),
   Markdown, TOML, and JSON. Plain text wraps at spaces and tabs.

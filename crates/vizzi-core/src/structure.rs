@@ -499,9 +499,13 @@ impl Structure {
                         break;
                     };
                     parents.push(bounded(&p.name));
+                    parents
+                        .extend(crate::go::method_receiver(analysis, p).map(|name| bounded(&name)));
                     parent = p.parent;
                 }
                 parents.reverse();
+                parents
+                    .extend(crate::go::method_receiver(analysis, fact).map(|name| bounded(&name)));
                 let n = index.symbols.len();
                 index.ids.insert(id.clone(), n);
                 index.spans.push(fact.name_span.clone());

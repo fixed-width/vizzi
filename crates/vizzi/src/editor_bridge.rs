@@ -223,6 +223,13 @@ impl Bridge {
             && !target.path.starts_with(&self.root);
         let input = if rust {
             crate::rust_dependencies::input(&target.path, configuration)
+        } else if target.path.extension().is_some_and(|ext| ext == "go")
+            && target
+                .path
+                .strip_prefix(&self.root)
+                .map_or(true, crate::language_servers::go::vendored)
+        {
+            crate::language_servers::go::dependency_input(&target.path, configuration)
         } else {
             crate::ecmascript_dependencies::input(&self.root, &target.path, configuration)
         };

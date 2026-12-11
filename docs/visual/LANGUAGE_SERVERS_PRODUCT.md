@@ -4,7 +4,7 @@ For contributors extending the visual call workspace. Semantic language-server n
 is a core capability. Written-name matches remain a fallback, not the intended substitute
 for language analysis in Python or C/C++.
 
-One host can configure rust-analyzer, Pyright, Ruby LSP, clangd, JDT LS, csharp-ls
+One host can configure rust-analyzer, Pyright, Ruby LSP, gopls, clangd, JDT LS, csharp-ls
 and the native TypeScript server together. Server selection uses
 the captured document's language, including in mixed-language repositories. Existing
 `--rust-analyzer` launches remain compatible. Configure Python, Ruby and C-family providers

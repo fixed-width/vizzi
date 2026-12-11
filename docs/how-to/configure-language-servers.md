@@ -2,13 +2,13 @@
 
 Use a language server when you want type-aware definition and reference lookup rather
 than written-name candidates. Vizzi supports rust-analyzer for Rust, Pyright for Python,
-Ruby LSP for Ruby, clangd for C/C++, JDT LS for Java, csharp-ls for C#, and the
+Ruby LSP for Ruby, gopls for Go, clangd for C/C++, JDT LS for Java, csharp-ls for C#, and the
 native TypeScript server for JavaScript and TypeScript. Several can be configured in one
 mixed-language workspace.
 Basic syntax browsing remains available without them.
 
 To save these settings in TOML, see [save launch settings](configure-vizzi.md).
-Vizzi-managed servers use captured-source mirrors. Java, JavaScript, and TypeScript
+Vizzi-managed servers use captured-source mirrors. Go, Java, JavaScript, and TypeScript
 work through VS Code's shared provider.
 
 ## JavaScript and TypeScript with a managed server
@@ -221,6 +221,28 @@ use that environment's installed packages.
 Use `--rust-analyzer rust-analyzer`. The existing option and workflow remain supported.
 The [Rust guide](configure-rust.md) covers Cargo inputs, standard-library source and
 local dependencies.
+
+## Go with gopls
+
+Install [gopls](https://go.dev/gopls/) and make the Go toolchain available on
+`PATH` when launching Vizzi. Enable the server in your trusted configuration.
+
+```toml
+[language-servers]
+gopls = "gopls"
+```
+
+For one launch, use `vizzi --root /path/to/project --gopls gopls`. Choose a source
+root containing the `go.mod` or `go.work` files that define your project. Managed
+analysis uses captured Go source, project files, C/C++ sources beside Go files
+and captured headers under those package directories. Keep any required modules or
+vendored source locally available. Vizzi disables module and toolchain downloads.
+Go environment settings such as `GOOS`, `GOARCH` and build tags in `GOFLAGS`
+affect semantic results. [gopls workspace setup](https://go.dev/gopls/workspace)
+
+With VS Code, enable the Go extension for the checked-out workspace and use
+[provider sharing](../../editors/vscode/INSTALL.md). Use the editor provider when your
+project relies on a custom Go package driver.
 
 ## Ruby with Ruby LSP
 

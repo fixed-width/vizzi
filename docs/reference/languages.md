@@ -17,6 +17,7 @@ are separate capabilities; recognising a declaration does not imply resolving it
 
 | Language | Recognised source convention |
 | --- | --- |
+| Go | Package `main` with a top-level `func main()` that has a body and no parameters, results or type parameters |
 | Rust | Top-level `fn main` without parameters or generics, including async runtime attributes |
 | C and C++ | Global `int main` definitions with the conventional no-argument or `argc`/`argv` signatures |
 | Java | Non-private `void main` methods with a body and either no arguments or a single `String[]` or varargs parameter. Instance entry points require a class that needs no enclosing instance. No-argument and instance entry points require a compatible Java runtime. |
@@ -27,6 +28,29 @@ are separate capabilities; recognising a declaration does not imply resolving it
 
 These landmarks describe captured source. The active target, runtime version, and
 conditional compilation can affect where a program actually starts.
+
+## Go
+
+Vizzi captures `.go` files and Go project metadata, including `go.mod`, `go.sum`,
+`go.work`, `go.work.sum` and `vendor/modules.txt`. Syntax coloring, outlines, smart
+reflow and written-call candidates work without a Go installation or a build. Outlines
+include packages, types, methods, functions, signatures, constants and variables.
+**Add function** opens functions and methods with bodies. Use a receiver-qualified
+name such as `Meter::Read` to distinguish methods. Generic and selector calls
+supply written names for candidate navigation.
+
+Go bubbles share a package cue based on their directory and package declaration.
+The nearest captured `go.mod` qualifies the label with the import path. History and
+comparisons use the module declaration from the selected capture. The dependency
+matrix can match written imports to captured packages in a module, a `go.work`
+workspace, a vendored tree or a local replacement. Workspace replacements apply
+across captured main modules, with precedence for `go.work`. Version-specific
+replacements use directly required versions when they agree. Build tags and module version
+selection come from the configured Go provider.
+
+Managed `gopls` and VS Code sharing resolve definitions and references. They can
+also open locally available Go standard-library and dependency source in independent
+bubbles. [Configure Go navigation](../how-to/configure-language-servers.md#go-with-gopls)
 
 ## JavaScript and TypeScript
 

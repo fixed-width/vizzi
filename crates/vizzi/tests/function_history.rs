@@ -676,6 +676,12 @@ fn historical_cross_file_names_use_the_same_commit_in_every_written_call_adapter
             "def helper\n  17\nend\n",
         ),
         (
+            "go",
+            "go",
+            "package demo\nfunc target() { helper() }\n",
+            "package demo\nfunc helper() int { return 17 }\n",
+        ),
+        (
             "java",
             "java",
             "class Caller { void target() { Callee.helper(); } }\n",

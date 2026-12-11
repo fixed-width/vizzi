@@ -7,6 +7,7 @@ const languageNames = {
   cargo: "Rust project",
   "python-project": "Python project",
   "ruby-project": "Ruby project",
+  "go-project": "Go project",
   "java-project": "Java project",
   "csharp-project": "C# project",
   "javascript-project": "JavaScript/TypeScript project",

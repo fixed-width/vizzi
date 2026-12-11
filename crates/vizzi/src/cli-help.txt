@@ -58,6 +58,9 @@ Language servers (optional; disabled until configured):
   --python-path INTERPRETER
       Select a Python interpreter/environment; requires --pyright.
       Default: the language server's environment selection.
+  --gopls EXECUTABLE
+      Enable Go definitions and references using an installed gopls.
+      Requires go on PATH. Module and toolchain downloads are disabled.
   --ruby-lsp EXECUTABLE
       Enable Ruby definitions and references using an installed ruby-lsp.
       Uses local gems without installing a bundle or loading project add-ons.
