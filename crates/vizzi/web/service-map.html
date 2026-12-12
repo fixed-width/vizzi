@@ -31,6 +31,7 @@
 </header>
 <div id="error" role="alert" hidden><span></span></div>
 <p id="empty" hidden></p>
+<div id="empty-actions" hidden></div>
 <main hidden>
   <aside aria-label="Service inventory">
     <h2>Inventory <span id="total"></span></h2>
@@ -118,8 +119,9 @@
   <h2 id="coverage-title">Service map coverage</h2>
   <p id="stats"></p>
   <p id="visibility-stats"></p>
-  <p id="method-help"></p>
   <p id="omissions"></p>
+  <div id="coverage-reasons"></div>
+  <p id="method-help"></p>
   <p>A reference does not establish that a request happened or that a service failure will propagate.</p>
   <p><b>Find code</b> looks for HTTP methods and literal paths, or matching protobuf RPC, client and server names. Folders suggested from build paths can contain unrelated code. Candidates do not establish a specific runtime target. Dynamic paths, generated code, wrappers and unrecognised frameworks can hide matches.</p>
 </dialog>

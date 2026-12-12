@@ -32,6 +32,7 @@ small,#total { font-weight:400; color:var(--muted); font-size:11px }
 .actions { display:flex; justify-content:flex-end; gap:8px }
 .actions [value=apply] { background:var(--accent-fill); color:var(--on-accent) }
 #error,#empty { padding:14px 22px; margin:0 }
+#empty-actions { padding:12px 22px }
 #error { background:var(--error-bg); color:var(--error-text) }
 main { display:grid; grid-template-columns:230px minmax(0,1fr); min-height:0; flex:1 }
 aside { display:flex; flex-direction:column; min-height:0; border-right:1px solid var(--border) }
@@ -218,6 +219,19 @@ pre .reference-line { background:var(--active-bg); box-shadow:inset 3px 0 var(--
 dialog { max-width:min(460px,95vw); color:inherit; background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:22px }
 dialog form { float:right }
 dialog::backdrop { background:#10203070 }
+#coverage-info { width:620px; max-width:95vw; max-height:90dvh; overflow:auto; overflow-wrap:anywhere }
+#coverage-info h2 { font-size:16px }
+#coverage-info #stats { color:var(--muted) }
+#coverage-reasons details { border-top:1px solid var(--border) }
+#coverage-reasons details:last-child { border-bottom:1px solid var(--border) }
+#coverage-reasons summary { padding:10px 4px; font-weight:600; cursor:pointer }
+#coverage-reasons summary:hover { background:var(--hover) }
+#coverage-reasons summary strong { float:right; color:var(--link); font-variant-numeric:tabular-nums }
+#coverage-reasons p { margin:0 0 8px }
+#coverage-reasons ul { list-style:none; padding:0; margin:6px 0 }
+#coverage-reasons li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:5px 8px; background:var(--surface) }
+#coverage-reasons details > div { padding:0 5px 10px 20px }
+#coverage-reasons a { flex:none }
 @media (max-width:900px) {
   main { grid-template-columns:175px minmax(0,1fr) }
   #inventory button { padding-inline:7px }

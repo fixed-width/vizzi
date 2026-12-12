@@ -202,13 +202,38 @@ fallback in `${NAME:-fallback}` applies when the variable is absent or empty.
 
 ## When a connection is missing
 
-Open **Coverage** to check unresolved values and other omissions. An empty
-selection shows these counts beside the discovery guidance. The Compose map
-reads direct declarations. It does not follow includes, `extends`, `env_file`,
-network aliases or YAML aliases. Nested defaults, multiline assignments and
-escaped quotes are unsupported. An unsupported override can prevent the map
-from loading. Unmapped entries include ordinary environment settings unrelated
-to networking.
+Open **Coverage** below the graph or beside the empty selection message.
+Check the selected inputs and capture, then expand a reason to see what to
+try next. Each reason has a count and up to eight distinct example locations.
+Several entries can share a line. **Open in Browse** takes you to a line in
+the current capture. Older captures retain the path and line as text. A file
+skipped before analysis has a path only.
+
+| What you see | What to check |
+| --- | --- |
+| Hidden or filtered pairs | Restore the hidden service or choose **All** before looking for missing declarations. |
+| Missing variable binding | Check the effective Compose entry, including the overlay. Supply the missing value through **Configuration** using a sanitised file. |
+| Unsupported pass-through name | A bare name such as `SERVICE-URL` cannot be supplied in a variables file. Give it a value in Compose or reference a supported name, for example `SERVICE-URL=${SERVICE_URL}`. |
+| Unsupported Compose declaration | Check for YAML merges or aliases. Use literal service names in `depends_on`. |
+| Compose `env_file` or Kubernetes `envFrom` | Inspect the referenced configuration separately. Each listed file or reference counts once, regardless of how many settings it contains. |
+| No destination in this selection | Check the declared name and scope, including the Kubernetes namespace. The destination may be outside the selection or missing from the capture. Its location is unknown. |
+| Conflicting declarations | Inspect both declarations and select one environment. A duplicate identity prevents the map from loading. A selector matching several workloads is valid and keeps all matches. |
+| Setting has no recognised address | Ordinary settings also appear here. Check the format only if you expect a network address. |
+| Input limit reached | Check which file, folder or expansion reached its allowance. Narrow the selection or split large inputs before refreshing. |
+
+Compose counts unavailable expansions as unresolved. A resolved address that
+doesn't match a declared service counts as another omission. Kubernetes
+counts `env` entries without literal values, unmatched addresses and selectors
+with no matches as unresolved. An empty provider inventory shows the file selection
+rules. If the selection was rejected, the reasons cover only what discovery
+reached before it stopped.
+
+The Compose map reads direct declarations. It does not follow includes,
+`extends`, `env_file`, network aliases or YAML aliases. Nested defaults,
+multiline assignments and escaped quotes are unsupported. An unsupported
+override can prevent the map from loading. Coverage never displays supplied
+variable values. Opening a captured manifest in Browse shows its original
+text, which may itself contain sensitive settings.
 
 A startup prerequisite can exist without a network request. An address may
 never be used. Neither establishes a call to a particular handler. To inspect

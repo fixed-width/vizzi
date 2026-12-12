@@ -340,6 +340,44 @@ hiding both endpoints. After passing the unmodified and instrumented baselines,
 the serial Stryker run caught all 76 mutations in this module. This measures
 the grouping tests separately from the browser interactions.
 
+## Discovery coverage
+
+For [A6](../plans/architecture-view.md#a6-explain-gaps-in-the-picture) we
+opened **Coverage** on the same pinned inputs. The OpenTelemetry Demo full
+overlay with explicit example bindings showed 92 matched references. Of the
+231 omissions, 19 settings lacked bindings, two destinations had no match
+in the selection and 210 settings had no recognised address. The last
+category includes ordinary configuration. It cannot be used to estimate
+the number of missing network connections.
+
+Online Boutique showed 24 nodes and 28 matched references. Coverage
+identified 11 unsupported resources, 18 settings without a recognised
+address and one unmatched destination. Its link led to the
+[address on line 542](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L541-L542).
+The manifest omits the destination Service. Whether it exists in another
+environment remains unknown.
+
+The [provider tests](../../crates/vizzi-core/tests/architecture.rs) cover
+multiple valid selector matches, conflicting declarations, file and byte
+budgets, expansion failures, sample limits and invalid source locations.
+Both providers count individual indirect settings, including multiple
+entries on one line. Compose distinguishes unsupported pass-through names
+and nonliteral prerequisites from missing bindings and destinations.
+The [host tests](../../crates/vizzi/tests/service_map.rs) and [browser
+regressions](../../experiments/browser/service-map-regressions.test.mjs)
+check that binding values stay out of diagnostics, empty selections retain
+their reasons and source links follow the selected capture. Chromium
+opened Coverage for two files listed in Compose `env_file` and two
+Kubernetes references in `envFrom`. Each entry linked to its own line.
+
+Three serial cargo-mutants runs passed their unmodified baselines.
+The shared collector tests caught 22 mutations. The first provider run
+caught all 25 selected mutations in omission, resolution and limit handling.
+A follow-up covering YAML sequences, prerequisites and binding names caught
+28 mutations. Two generated replacements failed to compile because
+`Group` and `tree_sitter::Node` lack `Default`. No mutations survived or
+timed out. The focused runs do not cover every parser rule.
+
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
 [client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145

@@ -19,6 +19,8 @@ const files = get('file');
 const provider = get('provider');
 const config = get('config');
 const main = document.querySelector('main');
+const coverageButton = get('coverage');
+const legend = coverageButton.parentElement;
 const trail = get('trail');
 const direction = get('direction');
 // The diagram uses 13px node names. Below 12px, fit by grouping instead.
@@ -70,6 +72,66 @@ function updateStatus() {
 
 function hasNodes(result) {
   return !!result?.map && Object.keys(result.map.nodes).length > 0;
+}
+
+function updateCoverage() {
+  const {map, error, selected, overlay} = view;
+  const omitted = map?.omissions ?? 0;
+  const unresolved = map?.unresolved ?? 0;
+  const other = omitted - unresolved;
+  const inputs = [method.label, selected?.label, overlay?.label, bindings && 'Variables supplied'];
+  get('coverage-info').close();
+  get('coverage-reasons').replaceChildren();
+  get('empty-actions').hidden = !main.hidden;
+  (main.hidden ? get('empty-actions') : legend).append(coverageButton);
+  coverageButton.textContent = unresolved ? 'Coverage · ' + unresolved + ' unresolved' : 'Coverage';
+  get('stats').textContent = inputs.filter(Boolean).join(' · ') + ' · Capture ' + view.snapshot.slice(0, 8);
+  get('visibility-stats').hidden = main.hidden;
+  if (main.hidden) get('visibility-stats').textContent = '';
+  get('omissions').textContent = map
+    ? Object.keys(map.nodes).length + ' nodes · ' + map.links.length + ' matched references · ' +
+      unresolved + (unresolved === 1 ? ' unresolved reference' : ' unresolved references') +
+      ' · ' + other + (other === 1 ? ' other omission' : ' other omissions')
+    : error ?? 'No eligible inputs. Check which files were captured and whether the workspace excludes them.';
+  get('empty').hidden = !main.hidden || Boolean(error);
+  get('empty').textContent = selected
+    ? 'No supported declarations in this selection. ' + omitted + (omitted === 1 ? ' entry' : ' entries') +
+      ' left unmapped, including ' + unresolved + (unresolved === 1 ? ' unresolved reference. ' : ' unresolved references. ') + method.help
+    : method.empty;
+}
+
+function showCoverage() {
+  const reasons = get('coverage-reasons');
+  reasons.replaceChildren();
+  for (const {label, action, count, locations} of Object.values(view.coverage)) {
+    const details = element('details');
+    const summary = element('summary');
+    summary.append(element('strong', '', count), element('span', '', label));
+    const body = element('div');
+    body.append(element('p', '', action));
+    const list = element('ul');
+    for (const site of locations) {
+      const text = site.line ? site.path + ' · line ' + site.line : site.path;
+      const row = element('li');
+      row.append(element('span', '', text));
+      if (site.line) {
+        const link = sourceLink('Open in Browse', site.line, site);
+        link.setAttribute('aria-label', 'Open ' + text + ' in Browse');
+        row.append(link);
+      }
+      list.append(row);
+    }
+    if (locations.length) body.append(list);
+    if (locations.length && locations.length < count) {
+      body.append(element('small', '', locations.length === 1
+        ? 'Showing one example location.' : 'Showing ' + locations.length + ' distinct example locations.'));
+    }
+    details.append(summary, body);
+    reasons.append(details);
+  }
+  const dialog = get('coverage-info');
+  dialog.showModal();
+  dialog.scrollTop = 0;
 }
 
 async function load(snapshot, file, overlay, variables, requested = view?.provider ?? 'auto') {
@@ -124,13 +186,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       format = 'diagram';
     }
     main.hidden = !hasNodes(view);
-    get('empty').hidden = !main.hidden || Boolean(view.error);
-    const omitted = view.map?.omissions ?? 0;
-    const unresolved = view.map?.unresolved ?? 0;
-    const coverage = omitted + (omitted === 1 ? ' entry' : ' entries') + ' left unmapped, including ' +
-      unresolved + (unresolved === 1 ? ' unresolved reference.' : ' unresolved references.');
-    get('empty').textContent = view.selected
-      ? 'No supported declarations in this selection. ' + coverage + ' ' + method.help : method.empty;
+    updateCoverage();
     if (main.hidden) return;
     const { nodes, links } = view.map;
     shown = visibleMap(Object.keys(nodes), links, hidden);
@@ -155,11 +211,6 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     if (!degree.has(focusId)) focusId = [...degree].sort((a,b) => b[1] - a[1])[0][0];
     expanded.add(focusId);
     get('total').textContent = degree.size;
-    get('stats').textContent = method.label + ' · ' + degree.size + ' nodes and ' + links.length + ' matched references.';
-    const other = omitted - unresolved;
-    get('omissions').textContent = unresolved + (unresolved === 1 ? ' unresolved reference' : ' unresolved references') +
-      ' · ' + other + (other === 1 ? ' other omission' : ' other omissions');
-    get('coverage').textContent = view.map.unresolved ? 'Coverage · ' + view.map.unresolved + ' unresolved' : 'Coverage';
     render({landing: !keepFocus});
   } catch (error) {
     if (view) provider.value = view.provider;
@@ -791,7 +842,7 @@ get('center').onclick = () => {
 };
 get('collapse').onclick = collapseBranches;
 direction.onchange = () => { summary = {}; render(); };
-get('coverage').onclick = () => get('coverage-info').showModal();
+coverageButton.onclick = showCoverage;
 get('out').onclick = () => changeZoom(Math.max(0.3, scale / 1.2));
 get('in').onclick = () => changeZoom(Math.min(2, scale * 1.2));
 get('fit').onclick = () => {

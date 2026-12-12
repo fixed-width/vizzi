@@ -137,6 +137,122 @@ test('unsupported Kubernetes manifests show omissions in the empty selection', a
   assert.match(await empty.innerText(), /1 entr(y|ies) left unmapped/);
 });
 
+async function coverage(page) {
+  const button = page.getByRole('button', {name:/^Coverage/});
+  assert.equal(await button.count(), 1, 'Coverage is available for this selection');
+  await button.click();
+  return page.getByRole('dialog', {name:'Service map coverage'});
+}
+
+test('coverage distinguishes an unbound Compose setting from an unknown target without exposing values', async t => {
+  const {page, click, root} = await fixture(t, {
+    'compose.yaml': 'services:\n  api: {environment: [DEST=http://worker]}\n  worker: {}',
+    'compose.overlay.yaml': 'services:\n  api:\n    environment:\n      - DEST\n      - HOST\n      - MODE=opaque',
+  });
+  await click('Configuration');
+  await page.getByRole('dialog').getByLabel('Overlay').selectOption({label:'compose.overlay.yaml'});
+  await page.getByLabel('Variables file').setInputFiles({
+    name:'example.env',mimeType:'text/plain',buffer:Buffer.from('HOST=http://private-name:80/key?token=confidential'),
+  });
+  const applied = page.waitForResponse(r => r.url().includes('/api/service-map?') && r.request().method() === 'POST');
+  await click('Apply configuration');
+  const response = await applied;
+  const data = await response.json();
+  assert.doesNotMatch(JSON.stringify(data), /private-name|confidential|opaque/);
+  const dialog = await coverage(page);
+  await dialog.getByText('Missing variable binding', {exact:true}).click();
+  await dialog.getByText(/sanitised variables file/).waitFor();
+  const open = dialog.getByRole('link', {name:/compose\.overlay\.yaml.*line 4/});
+  const position = new URLSearchParams((await open.getAttribute('href')).split('#')[1]);
+  assert.equal(position.get('editor-file'), data.overlay.id);
+  assert.equal(position.get('snapshot'), data.snapshot);
+  assert.equal(position.get('line'), '4');
+  await dialog.getByText('No destination in this selection', {exact:true}).click();
+  await dialog.getByRole('link', {name:/compose\.overlay\.yaml.*line 5/}).waitFor();
+  await dialog.getByText(/does not establish an external service/).waitFor();
+  await dialog.getByText('Setting has no recognised address', {exact:true}).waitFor();
+  assert.doesNotMatch(await dialog.textContent(), /private-name|confidential|opaque/);
+  const [source] = await Promise.all([page.waitForEvent('popup'), open.click()]);
+  await source.locator('#file-title').getByText('compose.overlay.yaml', {exact:true}).waitFor();
+  await source.close();
+  await writeFile(join(root, 'change.py'), 'pass');
+  await page.getByText('Refresh to latest').waitFor();
+  assert.equal(await dialog.getByRole('link').count(), 0);
+  await dialog.getByText(/compose\.overlay\.yaml.*line 4/).first().waitFor();
+});
+
+test('coverage links each indirect setting and separates unsupported Compose entries', async t => {
+  const {page, click} = await fixture(t, {
+    'compose.yaml': `services:
+  api:
+    env_file:
+      - first.env
+      - path: second.env
+    depends_on: ["\${TARGET}"]
+    environment: [SERVICE-URL]`,
+    'k8s/services.yaml': `apiVersion: v1
+kind: Pod
+metadata: {name: api}
+spec:
+  containers:
+    - envFrom:
+        - secretRef: {name: first}
+        - configMapRef: {name: second}`,
+  });
+  const checkSettings = async (dialog, label, lines) => {
+    const group = dialog.locator('details').filter({hasText:label});
+    await group.locator('summary').click();
+    assert.equal(await group.locator('strong').textContent(), '2');
+    const links = await group.getByRole('link').evaluateAll(nodes => nodes.map(n => n.href));
+    assert.deepEqual(links.map(url => new URLSearchParams(new URL(url).hash.slice(1)).get('line')), lines);
+  };
+  const dialog = await coverage(page);
+  await checkSettings(dialog, 'Compose env_file', ['4', '5']);
+  await dialog.getByText('Unsupported pass-through name', {exact:true}).click();
+  await dialog.getByRole('link', {name:/compose\.yaml.*line 7/}).waitFor();
+  await dialog.getByText('Unsupported Compose declaration', {exact:true}).click();
+  await dialog.getByRole('link', {name:/compose\.yaml.*line 6/}).waitFor();
+  assert.doesNotMatch(await dialog.textContent(), /Missing variable binding|No destination in this selection/);
+  await click('Close coverage');
+  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await click('Selectors');
+  await checkSettings(await coverage(page), 'Kubernetes envFrom', ['7', '8']);
+});
+
+test('empty Kubernetes coverage separates oversized files, unsupported resources and invalid YAML', async t => {
+  const {page} = await fixture(t, {
+    'k8s/big.yaml':'#' + 'a'.repeat(1024*1024),
+    'k8s/bad.yaml':'broken: [',
+  });
+  await page.setViewportSize({width:390,height:800});
+  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await page.locator('#empty').waitFor();
+  const dialog = await coverage(page);
+  await dialog.getByText('File exceeds 1 MiB',{exact:true}).click();
+  await dialog.getByText('k8s/big.yaml',{exact:true}).waitFor();
+  await dialog.getByText('Invalid YAML',{exact:true}).waitFor();
+  await dialog.getByText('Unsupported Kubernetes resource',{exact:true}).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /hidden pair|matching pairs/);
+  assert.equal(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth), true);
+});
+
+test('rejected inputs show the competing declarations and clear them on scope change', async t => {
+  const {page, click} = await fixture(t, {
+    'broken/compose.yaml':'services:\n  cart: {}\n  cart: {}',
+  });
+  const file = page.getByLabel('Compose file');
+  await file.selectOption({label:'broken/compose.yaml'});
+  await page.getByRole('alert').getByText(/Duplicate service name/).waitFor();
+  const dialog = await coverage(page);
+  await dialog.getByText('Conflicting declarations',{exact:true}).click();
+  assert.equal(await dialog.getByRole('link',{name:/broken\/compose\.yaml.*line [23]/}).count(), 2);
+  await click('Close coverage');
+  await file.selectOption({label:'compose.yaml'});
+  await page.getByRole('button',{name:'Focus worker'}).waitFor();
+  await coverage(page);
+  assert.doesNotMatch(await dialog.textContent(), /Conflicting|broken\/compose/);
+});
+
 test('an empty folder that gains resources starts with all relationships visible', async t => {
   const {page, click, root} = await fixture(t);
   await page.getByLabel('Discovery method').selectOption('kubernetes');

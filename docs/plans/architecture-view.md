@@ -115,6 +115,9 @@ references and other omissions. Repeat on a narrow screen.
 
 ### A6. Explain gaps in the picture
 
+Implemented in [Coverage](../how-to/inspect-services.md#when-a-connection-is-missing).
+See the [discovery coverage checks](../development/service-map-evidence.md#discovery-coverage).
+
 Extend today's Coverage totals with reasons and safe source locations. Distinguish
 missing inputs, unsupported syntax, unresolved destinations, competing targets
 and exhausted budgets. Offer a next action where possible. Keep an unknown

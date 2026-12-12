@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Open **Architecture → Coverage** to see why declarations or connections
+  are missing, where to look in the captured files and what to check next.
+  Coverage stays available on empty maps and rejected selections.
 - Architecture starts in **Overview**. Busy maps open a searchable
   **Summary** of incoming and outgoing neighbours. Hide shared services
   with the inventory eye controls and see how many connections were hidden.

@@ -60,6 +60,29 @@ Otherwise the view opens the target node's declaration. Set `lookup` only when
 an observed setting and host can seed [operation matching](../how-to/inspect-services.md#follow-an-address-into-code).
 The host can differ from the node key. Never copy variable values into evidence.
 
+## Report gaps
+
+Define each [reason](../../crates/vizzi-core/src/architecture/coverage.rs)
+with a stable code, a short label and an action. Use static text. Pass
+`input.coverage.record(reason, document, Some(line))` for a one-based source
+location, or `None` for a whole file. Use `input.coverage.note(reason)` when
+there is no captured document, such as a rejected transient configuration.
+Keep raw values, expanded addresses and parser excerpts out of every reason.
+
+Count one occurrence per omitted entry, including repeated entries on one
+line. Record each Compose `env_file` or Kubernetes `envFrom` item at its own
+source line. Empty lists contribute zero and a scalar `env_file` counts once.
+Check that a reference uses supported syntax before reporting a missing
+binding or destination.
+
+The shared collector retains up to eight distinct locations per code and
+checks them against the selected snapshot. For a successful projection
+the sum of reason counts should equal `graph.omissions`. Record a rejected
+input before returning `Error::Data` so the reader can investigate it even
+when no graph can be published. A missing destination alone provides no
+evidence that a peer is external. Preserve all matches for relationships
+that allow multiple targets.
+
 ## Register and verify
 
 Register the adapter in `architecture::providers()`. Registry order determines

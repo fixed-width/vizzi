@@ -297,6 +297,11 @@ try {
     await page.getByRole('button', {name: 'Refresh', exact: true}).waitFor();
   }
   await page.getByText(/No Compose files in this capture/).waitFor();
+  await click('Coverage');
+  const emptyCoverage = page.getByRole('dialog', {name:'Service map coverage'});
+  await emptyCoverage.getByText(/No eligible inputs/).waitFor();
+  assert.equal(await emptyCoverage.getByRole('link').count(), 0);
+  await click('Close coverage');
   await writeFile(join(input.root, 'compose.yaml'), manifest);
   await click('Refresh to latest');
   await click('Focus orders');
