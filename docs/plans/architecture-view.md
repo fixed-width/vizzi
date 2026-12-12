@@ -21,10 +21,10 @@ check for the whole workflow and individual checks for its items. Use the
 
 ## Starting point
 
-[The current view](https://github.com/fixed-width/vizzi/pull/144) opens on
+[The initial view](https://github.com/fixed-width/vizzi/pull/144) opened on
 the node with the most incoming and outgoing references combined in one Docker
-Compose project or Kubernetes manifest folder. The graph shows one neighbourhood.
-**Overview** lists outgoing pairs in a table. Readers can filter, inspect
+Compose project or Kubernetes manifest folder. The graph showed one neighbourhood.
+**Overview** listed outgoing pairs in a table. Readers can filter, inspect
 references, revisit pairs, pin one excerpt and search a configured address for
 HTTP and gRPC candidates. A refresh clears the pairs and pin.
 
@@ -65,6 +65,9 @@ the same overview. They can distinguish a hidden connection from an unresolved
 one and find any worker in the 102-node example at a readable size.
 
 ### A1. Open a visual overview of the selected system
+
+Implemented in [Architecture → Overview](../how-to/inspect-services.md).
+See the [diagram checks and timing baseline](../development/service-map-evidence.md#visual-overview-baseline).
 
 Add a diagram to **Overview**. Show the selected scope, configuration and
 capture. Reuse the [nodes and written references](../development/architecture-discovery.md)

@@ -210,6 +210,65 @@ and [DNS naming conventions](https://kubernetes.io/docs/concepts/services-networ
 motivate the provider's namespace and matching checks. See the
 [provider guide](architecture-discovery.md) for the shared validation contract.
 
+## Visual overview baseline
+
+For [A1](../plans/architecture-view.md#a1-open-a-visual-overview-of-the-selected-system)
+we opened the packaged Architecture view with the pinned inputs above. The
+OpenTelemetry Demo base diagram showed 20 services and 46 directed pairs.
+With the full overlay and the explicitly selected example bindings it showed
+23 services and 60 pairs, of which 41 had address evidence. The Online Boutique
+diagram showed 24 nodes and 28 pairs. We followed the checkout address to the
+Payment Service and its selector to the Deployment, then switched to the table.
+The Service and Deployment retained separate identities throughout.
+
+For a timing baseline we used all 717 regular files in the OpenTelemetry
+Demo source archive at `a099e92e`, the base Compose selection and no variables
+file. Five runs used a fresh Vizzi process, empty cache and new page each
+time. The host ran the optimized Linux build with two workers on a Core
+i7-13700H. Headless Chromium 156 used a 1440 × 900 viewport.
+
+| Measurement | Median | Range |
+| --- | ---: | ---: |
+| Navigate to `/architecture` until the inventory appears | 722.5 ms | 672.4–756.1 ms |
+| Open Overview from the initial neighbourhood | 33.3 ms | 33.2–33.4 ms |
+| Select the highlighted node to open its neighbourhood | 33.4 ms | 33.2–33.5 ms |
+| Refresh the diagram against the same capture | 50.0 ms | 49.8–50.3 ms |
+| Native process peak resident memory | 71.6 MiB | 71.5–71.6 MiB |
+
+The navigation measurement starts after the host announces its URL. The
+interaction measurements start at a programmatic click. Each ends after
+two animation frames following the DOM update. Frame waits dominate the
+short interactions. Opening Overview and focusing a node triggered no new
+map or code search requests. Refresh requested the map again. Memory comes
+from the host's Linux `VmHWM` and excludes the browser. These samples cover
+one repository and do not measure physical presentation or edit latency.
+
+We also tried the [102-node example](../plans/architecture-view.md#a-layout-problem-to-reproduce)
+in the new diagram. All nodes and 100 arrows were present. **Fit** reduced
+the scale to 7.1%, so labels required zooming or switching to **Table**.
+Readable summaries for busy nodes remain part of A3.
+
+### Checking the overview layout
+
+The [layout tests](../../crates/vizzi/web/service-overview.test.js) exercise
+arrow direction, independent cycles, loops, isolated nodes and label clearance.
+The [browser test](../../experiments/browser/service-map.test.mjs) follows
+the evidence in both providers and checks that filters leave nodes in place.
+The [regression tests](../../experiments/browser/service-map-regressions.test.mjs)
+click six adjacent arrowheads and verify the source for each one. They also
+check node positions with no matching pairs and the stability of the diagram
+when a pointer or keyboard selects a long connection name.
+
+With the original and instrumented tests passing, the serial Stryker run
+on [the layout module](../../crates/vizzi/web/service-overview.js) caught
+237 of 245 mutations by test failure. Two timed out after removing the loop
+body or the deletion that advances it. Six survived and were equivalent for
+valid inputs. Three changed strict comparisons where ties were already handled
+or connected endpoints necessarily occupy distinct columns. One divided by
+the direction sign instead of multiplying by it. The other two swapped the
+names of the port groups or indexed each gap by its right column, preserving
+the same groups. No mutants were excluded from the run.
+
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
 [client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145

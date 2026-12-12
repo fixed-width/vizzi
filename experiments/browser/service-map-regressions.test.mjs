@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { browser, buildHost, startHost, workspace } from './support.mjs';
+import { browser, buildHost, paint, startHost, workspace } from './support.mjs';
 
 const longLine = '    depends_on: [worker] # ' + 'keep this identifier intact '.repeat(10);
 const excerpt = [longLine, '  worker: {}', ''].join('\r\n');
@@ -14,10 +14,11 @@ before(async () => {
 });
 after(async () => chrome?.close());
 
-async function fixture(t) {
+async function fixture(t, files = {}) {
   const input = await workspace({ files: {
     'compose.yaml': compose,
     'k8s/services.yaml': 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ignored}\n',
+    ...files,
   } });
   const host = await startHost(input, 1);
   const page = await chrome.newPage({viewport: {width: 1100, height: 800}});
@@ -35,6 +36,84 @@ async function fixture(t) {
   await click('Startup order');
   return {page, click, root:input.root};
 }
+
+test('crowded arrowheads describe and open the reference under the pointer', async t => {
+  const sources = Array.from({length: 6}, (_, i) => 'source' + i);
+  const {page, click} = await fixture(t, {
+    'compose.yaml': ['services:', '  worker: {}',
+      ...sources.map(id => '  ' + id + ': {depends_on: [worker]}')].join('\n'),
+  });
+  await click('Overview');
+  const heads = page.locator('#graph .wires .head');
+  assert.equal(await heads.count(), sources.length);
+  const boxes = await heads.evaluateAll(items =>
+    items.map(item => item.getBoundingClientRect().toJSON()).sort((a, b) => a.y - b.y));
+  for (let i = 1; i < boxes.length; i++) {
+    assert.ok(boxes[i-1].bottom <= boxes[i].top, 'each painted tip fits its own pointer target');
+  }
+  for (const id of sources) {
+    // Use the painted arrowhead's centre, not the much larger label button.
+    const key = await page.getByRole('button', {name: id + ' to worker', exact: true}).getAttribute('data-key');
+    const {x, y} = await heads.evaluateAll((items, key) => {
+      const head = items.find(node => node.closest('[data-key]').dataset.key === key);
+      const box = head.getBoundingClientRect();
+      return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+    }, key);
+    await page.mouse.move(x, y);
+    assert.equal(await page.locator('#connection-hint').innerText(), id + ' → worker · Startup');
+    await page.mouse.click(x, y);
+    await page.getByRole('article', {name: id, exact: true}).getByText(/depends_on/).first().waitFor();
+    await click('Close ' + id + ' → worker · Startup');
+    await paint(page);
+  }
+});
+
+test('filtering out the last pair preserves every node position', async t => {
+  const {page, click} = await fixture(t);
+  await click('All');
+  await click('Overview');
+  const boxes = () => page.locator('#graph .node').evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().toJSON()));
+  const before = await boxes();
+  assert.equal(before.length, 2);
+  await click('Addresses');
+  await paint(page);
+  assert.equal(await page.locator('#graph .edge').count(), 0);
+  await page.getByText(/No matching connections/).waitFor();
+  assert.deepEqual(await boxes(), before);
+  await click('All');
+  await paint(page);
+  assert.deepEqual(await boxes(), before);
+});
+
+test('long qualified Kubernetes names leave the diagram and Coverage control in place', async t => {
+  const namespace = 'tenant-' + 'x'.repeat(48);
+  const pod = 'publisher-' + 'a'.repeat(48);
+  const service = 'destination-' + 'b'.repeat(48);
+  const {page, click} = await fixture(t, {'k8s/services.yaml': `apiVersion: v1
+kind: Service
+metadata: {name: ${service}, namespace: ${namespace}}
+spec: {selector: {role: worker}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ${pod}, namespace: ${namespace}, labels: {role: worker}}
+`});
+  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await click('Selectors');
+  await click('Overview');
+  const edge = page.locator('#graph .edge');
+  const bounds = () => Promise.all([edge.boundingBox(), page.locator('#coverage').boundingBox()]);
+  const before = await bounds();
+  await edge.hover();
+  await paint(page);
+  assert.deepEqual(await bounds(), before);
+  assert.ok((await page.locator('#connection-hint').textContent()).includes(pod));
+  await page.mouse.move(0, 0);
+  await edge.focus();
+  await paint(page);
+  assert.deepEqual(await bounds(), before);
+});
 
 test('old service map links open Architecture, and Dependencies still opens the matrix', async t => {
   const {page, click} = await fixture(t);

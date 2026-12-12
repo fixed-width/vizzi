@@ -76,29 +76,48 @@ function layout(edges, focus, customLayout) {
   return { points, width: 32 + step * (center + Number(!!outgoing.length)) + boxWidth, height, dense };
 }
 
+function focusedRoute(edge, focus, points) {
+  const incoming = edge.to === focus && edge.from !== focus;
+  const a = points.get(!focus ? edge.from : incoming ? "from/" + edge.from : pivot);
+  const b = points.get(!focus ? edge.to : incoming ? pivot : "to/" + edge.to);
+  const start = a.x + boxWidth, end = b.x;
+  const turn = incoming ? end - 33 : start + 33;
+  const cy = incoming ? a.y : b.y;
+  const d = `M${start} ${a.y} H${incoming ? end - 69 : start} ` +
+    `C${turn} ${a.y} ${turn} ${b.y} ${incoming ? end : start + 69} ${b.y} H${end}`;
+  return { d, x: start + (incoming ? 54 : gap - 62), y: cy, tip: { x: end, y: b.y, angle: 0 } };
+}
+
 function drawGraph(container, edges, focus, navigate, inspect, roles, customLayout) {
-  const { points, width, height, dense } = layout(edges, focus, customLayout);
+  const { points, routes, width, height, dense, origin } = layout(edges, focus, customLayout);
   const frame = element("div", "frame");
   const scene = element("div", "scene");
   if (dense) scene.classList.add("dense");
+  if (routes) scene.classList.add("overview");
   scene.style.width = width + "px";
   scene.style.height = height + "px";
   const wires = svg("svg", { width, height, class: "wires", "aria-hidden": true });
   scene.append(wires);
+  const portHits = document.createDocumentFragment();
   for (const edge of edges) {
-    const incoming = edge.to === focus && edge.from !== focus;
-    const a = points.get(!focus ? edge.from : incoming ? "from/" + edge.from : pivot);
-    const b = points.get(!focus ? edge.to : incoming ? pivot : "to/" + edge.to);
-    const start = a.x + boxWidth, end = b.x;
-    const turn = incoming ? end - 33 : start + 33;
-    const cy = incoming ? a.y : b.y;
-    const d = `M${start} ${a.y} H${incoming ? end - 69 : start} ` +
-      `C${turn} ${a.y} ${turn} ${b.y} ${incoming ? end : start + 69} ${b.y} H${end}`;
+    const { d, x, y, tip, ports = [] } = routes ? routes.get(edge.id) : focusedRoute(edge, focus, points);
     const line = svg("g", { "data-key": edge.id, "data-kind": edge.kind });
     const hit = svg("path", { d, class: "hit" });
-    hit.addEventListener("click", () => inspect(edge));
+    // Keep the wide pointer target along the curve. At a shared endpoint,
+    // give each straight segment its own strip above all overlapping curves.
+    const targets = [hit];
+    for (const port of ports) {
+      if (!port.spacing) continue;
+      const strip = svg("path", { class: "hit", "data-key": edge.id,
+        d: `M${port.x} ${port.y} h${port.length}` });
+      strip.style.strokeWidth = port.spacing;
+      portHits.append(strip);
+      targets.push(strip);
+    }
     const stroke = svg("path", { d, class: edge.diagram ? "documented" : "" });
-    const head = svg("path", { d: "M" + end + " " + b.y + "l-9 -5v10z", class: "head" });
+    const half = tip.spacing ? Math.min(5, tip.spacing * 0.4) : 5;
+    const head = svg("path", { d: `M0 0L-9 ${-half}V${half}Z`, class: "head",
+      transform: `translate(${tip.x} ${tip.y}) rotate(${tip.angle})` });
     line.append(stroke, head, hit);
     wires.append(line);
 
@@ -106,25 +125,31 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
     label.className = "edge";
     label.dataset.key = edge.id;
     label.dataset.kind = edge.kind;
+    label.setAttribute("aria-description", edge.label);
+    if (routes) label.dataset.direction = tip.angle === 0 ? 'right' : tip.angle === 180 ? 'left' : 'loop';
     label.title = edge.name + " · " + edge.kind + " · " + (edge.diagram ? "Diagram only" : edge.label);
-    label.style.left = (start + (incoming ? 54 : gap - 62)) + "px";
-    label.style.top = cy + "px";
-    for (const target of [label, hit]) {
+    label.style.left = x + "px";
+    label.style.top = y + "px";
+    label.addEventListener("focus", () => line.classList.add("hot"));
+    label.addEventListener("blur", () => line.classList.remove("hot"));
+    for (const target of targets) target.addEventListener("click", () => inspect(edge));
+    for (const target of [label, ...targets]) {
       target.addEventListener("pointerenter", () => line.classList.add("hot"));
       target.addEventListener("pointerleave", () => line.classList.remove("hot"));
     }
     scene.append(label);
   }
+  wires.append(portHits);
   for (const [key, { id, x, y }] of points) {
     const node = serviceButton(id, navigate, roles);
-    node.classList.toggle("origin", key === (focus ? pivot : points.keys().next().value));
+    node.classList.toggle("origin", key === (origin ?? (focus ? pivot : points.keys().next().value)));
     node.style.left = x + "px";
     node.style.top = y + "px";
     scene.append(node);
   }
   frame.append(scene);
   container.append(frame);
-  if (!edges.length) container.append(element("p", "empty", "No matching connections in this view. Coverage is limited to this snapshot."));
+  if (!edges.length && !routes) container.append(element("p", "empty", "No matching connections in this view. Coverage is limited to this snapshot."));
 
   return function scaleGraph(zoom) {
     const ratio = Math.min(container.clientWidth / width, container.clientHeight / height, 1.3);

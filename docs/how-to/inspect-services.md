@@ -7,17 +7,25 @@ preferring Compose if both are available. You can explore saved files without
 a build, language servers, Docker or cluster access. Changing methods clears
 the previous configuration, open pairs and pin.
 
-1. Open **Overview** to see every declared service and its outgoing links.
-   Select a service name or use **Find service** to focus on its neighbours.
-   **Open declaration** takes you to the selected service in Browse.
+1. Open **Overview**. **Diagram** shows each service or workload in the
+   selection once, including those with no connections. The blue node marks
+   the service you were inspecting. Hover over an arrow or tab to its label
+   to see both ends below the diagram. Choose **Table** for a list of
+   outgoing links by node. Both views use the same capture and evidence.
+   Select a node or use **Find service or workload** to focus on its neighbours.
+   **Open declaration** takes you to the focused service in Browse.
 2. Choose **Incoming only** to find services referencing this one, or
    **Outgoing only** to follow its own references. Use **Fit** to see the
-   whole neighbourhood. Zoom in and scroll for crowded services.
+   whole neighbourhood or the overview diagram. Zoom in and scroll for
+   crowded services.
 3. Choose **Addresses** for environment settings such as
    `PAYMENT_URL=http://payment:8080` or `BROKER=kafka:9092` that refer to
    services in the selection. **Startup order** shows Compose `depends_on`
    declarations. **Selectors** shows Kubernetes label matches.
-   **All** combines occurrences for each directed pair.
+   **All** combines occurrences for each directed pair. For example,
+   **Mixed × 2** can mean a startup prerequisite and a configured address
+   pointing to the same destination. A reference in the opposite direction
+   gets a separate arrow. Filtering keeps the diagram's nodes in place.
 4. Select an arrow or a link in Overview. Compare the written reference on
    the left with the destination evidence on the right. When several
    entries refer to the same destination, use the dropdown to change the

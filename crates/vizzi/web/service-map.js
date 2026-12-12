@@ -5,11 +5,14 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
+import { overviewLayout } from '/service-overview.js';
 import { createSourceExcerpt } from '/source-layout.js';
 
 // The hosted view and the local experiment both use service-graph.js.
 const get = id => document.getElementById(id);
 const graph = get('graph');
+const hint = get('connection-hint');
+const guidance = hint.textContent;
 const files = get('file');
 const provider = get('provider');
 const config = get('config');
@@ -27,11 +30,11 @@ installCodeLayout(get('code-layout'), enabled => {
 installWorkspaceDelivery({ mode: 'architecture', ready: () => true, prepare: async () => ({ commit() {} }) });
 
 let latest, view, method, loading, initial, selection, focusId, roles;
-let filter = 'all', overview = false;
+let filter = 'all', overview = false, format = 'diagram';
 let scaleGraph, zoom, scale, fit;
 let pinRequest;
 let bindings;
-const pairs = new Map();
+let diagramLayout, pairs = new Map();
 const open = new Map();
 
 function report(error) {
@@ -55,7 +58,7 @@ function updateStatus() {
   get('refresh').disabled = Boolean(loading) || (!latest && (!initial?.action || initial.busy));
   get('refresh').textContent = old ? 'Refresh to latest' : initial?.action ?? 'Refresh';
   get('status').textContent = loading ? 'Reading service declarations…'
-    : old ? 'New source is available'
+    : old ? 'New source is available · Showing ' + view.snapshot.slice(0, 8)
     : initial?.label ?? (view ? 'Captured source ' + view.snapshot.slice(0, 8) : 'Waiting for capture…');
 }
 
@@ -81,6 +84,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     }
     const keepFocus = view?.provider === result.provider && view.selected?.id === result.selected?.id;
     view = result;
+    diagramLayout = null;
     method = selected;
     provider.replaceChildren(...view.providers.map(item => new Option(item.label, item.id)));
     provider.value = method.id;
@@ -103,6 +107,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       focusId = null;
       direction.value = 'both';
       overview = false;
+      format = 'diagram';
     }
     main.hidden = !view.map || !Object.keys(view.map.nodes).length;
     get('empty').hidden = !main.hidden || Boolean(view.error);
@@ -124,7 +129,10 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       return [id, {name: node.label, detail, qualified}];
     }));
     get('filters').replaceChildren(...[{id:'all',filter:'All'}, ...method.relations].map(relation => {
-      const button = action(relation.filter, relation.filter, () => { filter = relation.id; render(); });
+      const button = action(relation.filter, relation.filter, () => {
+        filter = relation.id;
+        render({keepDiagramPosition: true});
+      });
       button.dataset.filter = relation.id;
       return button;
     }));
@@ -172,7 +180,7 @@ function inventory() {
   if (!list.childElementCount) list.append(element('p', 'empty', 'No matching services.'));
 }
 
-function overviewTable() {
+function overviewTable(pairs) {
   const table = element('table');
   const head = table.createTHead().insertRow();
   for (const name of ['Node', 'Outgoing relationships']) head.append(element('th', '', name));
@@ -214,11 +222,11 @@ function changeZoom(value) {
 
 function qualifiedName(id) { return roles[id].qualified; }
 
-function render() {
-  pairs.clear();
+function groupPairs(evidenceType) {
+  const pairs = new Map();
   for (const link of view.map.links) {
     const kind = link.kind;
-    if (filter !== 'all' && filter !== kind) continue;
+    if (evidenceType !== 'all' && evidenceType !== kind) continue;
     const { from, to } = link;
     const id = JSON.stringify([from, to]);
     if (!pairs.has(id)) pairs.set(id, {id, from, to, kind, name: qualifiedName(from) + ' to ' + qualifiedName(to), links: []});
@@ -228,31 +236,71 @@ function render() {
     pair.label = method.relations.find(item => item.id === pair.kind)?.label ?? 'Mixed';
     if (pair.links.length > 1) pair.label += ' × ' + pair.links.length;
   }
+  return pairs;
+}
+
+function systemLayout(edges, place, points, step, width) {
+  // Filter the arrows after layout so every service stays in the same place.
+  if (!diagramLayout) {
+    const all = filter === 'all' ? edges : [...groupPairs('all').values()];
+    diagramLayout = overviewLayout(Object.keys(roles), all, step, width);
+  }
+  return {...diagramLayout, origin: focusId};
+}
+
+// An arrow can span several screens. Name both ends in the fixed legend.
+function describeConnection(event) {
+  const pair = pairs.get(event?.target.closest('[data-key]')?.dataset.key);
+  if (pair) hint.textContent = qualifiedName(pair.from) + ' → ' + qualifiedName(pair.to) + ' · ' + pair.label;
+  else hint.textContent = overview && !pairs.size ? 'No matching connections in this view. Coverage is limited to this snapshot.' : guidance;
+}
+graph.addEventListener('pointerover', describeConnection);
+graph.addEventListener('focusin', describeConnection);
+graph.addEventListener('pointerleave', () => describeConnection());
+graph.addEventListener('focusout', () => describeConnection());
+
+function render({keepDiagramPosition = false} = {}) {
+  pairs = groupPairs(filter);
   inventory();
   for (const button of get('filters').children) button.setAttribute('aria-pressed', filter === button.dataset.filter);
   get('overview').setAttribute('aria-pressed', overview);
   get('center').setAttribute('aria-pressed', !overview);
   get('center').textContent = qualifiedName(focusId);
   get('center').title = qualifiedName(focusId);
-  get('zoom').hidden = direction.hidden = overview;
+  const tabular = overview && format === 'table';
+  describeConnection();
+  get('overview-format').hidden = !overview;
+  get('diagram').setAttribute('aria-pressed', format === 'diagram');
+  get('table').setAttribute('aria-pressed', format === 'table');
+  direction.hidden = overview;
+  get('zoom').hidden = tabular;
   get('declaration').replaceChildren();
   const declaration = view.map.nodes[focusId].source;
   if (!overview) get('declaration').append(sourceLink('Open declaration', declaration.line, declaration));
-  graph.classList.toggle('overview', overview);
+  const keep = keepDiagramPosition && overview && !tabular;
+  const left = graph.scrollLeft, top = graph.scrollTop;
+  graph.classList.toggle('tabular', tabular);
   graph.replaceChildren();
   graph.scrollTo(0, 0);
-  scaleGraph = zoom = null;
+  scaleGraph = null;
+  if (!keep) zoom = null;
   const visible = [...pairs.values()].filter(pair => overview ||
     (pair.from === focusId && direction.value !== 'in') ||
     (pair.to === focusId && direction.value !== 'out'));
-  get('count').textContent = visible.length + ' of ' + pairs.size + ' matching pairs';
-  if (overview) {
-    overviewTable();
+  const nodeCount = Object.keys(roles).length;
+  get('count').textContent = overview
+    ? nodeCount + (nodeCount === 1 ? ' node' : ' nodes') +
+      ' · ' + pairs.size + (pairs.size === 1 ? ' directed pair' : ' directed pairs')
+    : visible.length + ' of ' + pairs.size + ' matching pairs';
+  if (tabular) {
+    overviewTable(pairs);
   } else {
-    scaleGraph = drawGraph(graph, visible, focusId, focusService, inspect, roles);
+    scaleGraph = drawGraph(graph, visible, overview ? null : focusId, focusService, inspect, roles,
+      overview ? systemLayout : undefined);
     resize();
     const center = graph.querySelector('.origin');
-    graph.scrollTo((center.offsetLeft + center.offsetWidth / 2) * scale - graph.clientWidth / 2,
+    if (keep) graph.scrollTo(left, top);
+    else graph.scrollTo((center.offsetLeft + center.offsetWidth / 2) * scale - graph.clientWidth / 2,
       center.offsetTop * scale - graph.clientHeight / 2);
   }
   highlight();
@@ -299,7 +347,7 @@ function inspect(pair) {
     const fullTitle = qualifiedName(pair.from) + ' → ' + qualifiedName(pair.to) + ' · ' + pair.label;
     const activate = action('Revisit ' + fullTitle, title, () => {
       selection = open.get(key);
-      ({ overview, focusId, filter } = selection);
+      ({ overview, format, focusId, filter } = selection);
       direction.value = selection.direction;
       render();
     });
@@ -318,7 +366,7 @@ function inspect(pair) {
       (selection?.activate ?? get('center')).focus();
     }));
     trail.append(tab);
-    const entry = { pair, filter, overview, focusId, direction: direction.value, activate, panel };
+    const entry = { pair, filter, overview, format, focusId, direction: direction.value, activate, panel };
     open.set(key, entry);
     const header = element('div', 'pair-head');
     const occurrence = element('select');
@@ -472,6 +520,9 @@ config.onclose = () => {
 get('clear').onclick = () => load(view.snapshot, view.selected.id);
 get('search').oninput = inventory;
 get('overview').onclick = () => { overview = true; render(); };
+for (const name of ['diagram', 'table']) {
+  get(name).onclick = () => { format = name; render(); };
+}
 get('center').onclick = () => focusService(focusId);
 direction.onchange = () => render();
 get('coverage').onclick = () => get('coverage-info').showModal();

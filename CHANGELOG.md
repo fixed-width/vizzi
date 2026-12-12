@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Switch between **Diagram** and **Table** in Architecture’s **Overview**.
+  Inspect directed connections across the selected system, including repeated
+  references, and keep services in place while filtering.
 - Open **Architecture** in the main header to explore services at `/architecture`.
   Existing `/dependencies/services` links still work. **Dependencies** opens the
   file and directory matrix.

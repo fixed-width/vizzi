@@ -56,14 +56,25 @@ aside h2 { margin:15px 14px 0 }
 .reading,.legend { color:var(--muted); font-size:11px; background:var(--background); flex-wrap:wrap }
 .reading select,.reading button,.legend button { padding:4px 8px }
 #zoom,#coverage { margin-left:auto }
-#coverage { color:var(--link) }
+.legend { flex-wrap:nowrap }
+#coverage { color:var(--link); flex:none }
+#connection-hint { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 [data-kind] { --ink:var(--muted) }
 [data-kind=selector] { --ink:var(--number) }
 [data-kind=address] { --ink:var(--type) }
 [data-kind=both] { --ink:var(--keyword) }
 #graph .edge[aria-pressed=true] { background:var(--ink); color:var(--paper) }
 .empty { text-align:center; color:var(--muted); padding:12px }
-#graph.overview { background:var(--paper) }
+#overview-format { display:flex }
+#overview-format button:first-child { border-radius:5px 0 0 5px }
+#overview-format button:last-child { border-radius:0 5px 5px 0; margin-left:-1px }
+#overview-format button[aria-pressed=true] { border-color:var(--accent-fill); position:relative }
+#graph.tabular { background:var(--paper) }
+.overview .edge { white-space:nowrap; max-width:112px; overflow:hidden; text-overflow:ellipsis }
+.overview .edge[data-direction=left]::before { content:"← " }
+.overview .edge[data-direction=right]::after { content:" →" }
+.overview .edge[data-direction=loop]::before { content:"↻ " }
+.overview .wires:has(.hot) g:not(.hot) { opacity:0.25 }
 table { border-collapse:separate; border-spacing:0; text-align:left; width:100% }
 th { position:sticky; top:0; background:var(--surface); z-index:1; font-size:12px }
 td, th { padding:7px 12px; border-bottom:1px solid var(--faint-border); vertical-align:top }

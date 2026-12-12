@@ -44,6 +44,10 @@
       <div class="filters" id="filters" role="group" aria-label="Evidence type"></div>
     </div>
     <div class="reading">
+      <div id="overview-format" role="group" aria-label="Overview format" hidden>
+        <button id="diagram">Diagram</button>
+        <button id="table">Table</button>
+      </div>
       <span id="count" role="status"></span>
       <span id="declaration"></span>
       <select id="direction" aria-label="Direction">
@@ -59,7 +63,7 @@
     </div>
     <section id="graph" aria-label="Connections" tabindex="0"></section>
     <div class="legend">
-      <span>Select a connection to inspect the supporting declarations.</span>
+      <span id="connection-hint">Select a connection to inspect the supporting declarations.</span>
       <button id="coverage" aria-haspopup="dialog">Coverage</button>
     </div>
     <section id="evidence" aria-label="Source evidence">
