@@ -89,7 +89,7 @@ function focusedRoute(edge, focus, points) {
 }
 
 function drawGraph(container, edges, focus, navigate, inspect, roles, customLayout) {
-  const { points, routes, width, height, dense, origin } = layout(edges, focus, customLayout);
+  const { points, routes, width, height, dense, origin, bounds } = layout(edges, focus, customLayout);
   const frame = element("div", "frame");
   const scene = element("div", "scene");
   if (dense) scene.classList.add("dense");
@@ -152,11 +152,12 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
   if (!edges.length && !routes) container.append(element("p", "empty", "No matching connections in this view. Coverage is limited to this snapshot."));
 
   return function scaleGraph(zoom) {
-    const ratio = Math.min(container.clientWidth / width, container.clientHeight / height, 1.3);
+    const ratio = Math.min(container.clientWidth / (bounds?.width ?? width),
+      container.clientHeight / (bounds?.height ?? height), 1.3);
     const scale = zoom ?? Math.max(0.78, ratio);
     frame.style.width = Math.ceil(width * scale) + "px";
     frame.style.height = Math.ceil(height * scale) + "px";
     scene.style.transform = "scale(" + scale + ")";
-    return { scale, ratio };
+    return { scale, ratio, bounds };
   };
 }

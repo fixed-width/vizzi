@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Expand neighbouring services in place in **Architecture**, preview their
+  declarations and return to the same Overview with filters, position,
+  selected reference and pinned source restored.
 - Switch between **Diagram** and **Table** in Architecture’s **Overview**.
   Inspect directed connections across the selected system, including repeated
   references, and keep services in place while filtering.

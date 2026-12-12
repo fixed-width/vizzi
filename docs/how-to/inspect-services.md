@@ -13,11 +13,10 @@ the previous configuration, open pairs and pin.
    to see both ends below the diagram. Choose **Table** for a list of
    outgoing links by node. Both views use the same capture and evidence.
    Select a node or use **Find service or workload** to focus on its neighbours.
-   **Open declaration** takes you to the focused service in Browse.
-2. Choose **Incoming only** to find services referencing this one, or
-   **Outgoing only** to follow its own references. Use **Fit** to see the
-   whole neighbourhood or the overview diagram. Zoom in and scroll for
-   crowded services.
+2. Choose **Incoming only** to find references to the focused service or
+   **Outgoing only** to follow its own references. With several branches
+   open, the direction applies to each expanded service. The counts above
+   the graph describe the visible connections of the blue node.
 3. Choose **Addresses** for environment settings such as
    `PAYMENT_URL=http://payment:8080` or `BROKER=kafka:9092` that refer to
    services in the selection. **Startup order** shows Compose `depends_on`
@@ -34,8 +33,38 @@ the previous configuration, open pairs and pin.
    Previews and pins follow [the workspace code layout](../reference/workspace.md).
    Revisit earlier pairs in **Source evidence** or open a location in Browse.
 5. After a saved edit, the map stays on its original capture. **Refresh to
-   latest** loads the new capture. Changing file or refreshing clears open
-   pairs and the pin. Browse links are available for the current capture only.
+   latest** loads the new capture. Changing the scope or configuration, or
+   refreshing, clears the branches, saved overview, open pairs and pin.
+   Browse links are available for the current capture only.
+
+## Explore a branch and return
+
+1. In **Overview**, select a service in the diagram or table. The file and
+   line above the graph open a declaration preview. Press **Escape** to close
+   it. **Open declaration** takes you to the same location in Browse.
+   A suggested folder, when available, gives you a starting point for
+   [finding code](#follow-an-address-into-code).
+2. Select a neighbour marked **+** to reveal its connections in place.
+   The plus appears when there is more to show under the current filters.
+   The new focus turns blue. Previously expanded services stay highlighted,
+   so you can open another branch from the same starting point.
+3. Use **Fit** to see all open branches. Select an arrow to inspect the
+   reference. Its **Source evidence** tab lets you revisit the branches
+   that were open when you first inspected the pair. **Collapse branches**
+   keeps just the current service and its immediate neighbours under the
+   selected direction and evidence filters. Selecting a service in the
+   inventory starts a fresh neighbourhood with both directions visible.
+4. Select **← Overview** or press **Escape** with focus in the diagram.
+   Vizzi returns to the diagram or table you left, including its filters,
+   zoom, scroll position, selected reference and original pin. If you
+   changed the written reference on a branch, the original preview and
+   code search settings return with the overview. Other pairs you inspected
+   remain available in **Source evidence**.
+
+Use **Tab** to move between controls and **Enter** to select a node,
+connection or declaration. Returning to Overview puts keyboard focus back
+on the node, inventory entry, toolbar button or evidence tab you used to
+open the neighbourhood.
 
 ## Follow a Kubernetes address to a workload
 
@@ -50,7 +79,9 @@ the previous configuration, open pairs and pin.
    namespace. A missing namespace is treated as `default`. If a YAML merge
    could supply the namespace, Vizzi skips the resource unless it declares
    its namespace directly.
-3. Focus that Service and choose **Selectors**. Inspect a connection to
+3. Choose **All** and select that Service in the graph to keep the
+   configured address visible alongside the matching workloads. Choose
+   **Selectors** to narrow the view to label matches. Inspect a connection to
    compare its selector with the labels on a Pod or a workload's Pod template.
    Every selector entry must match in the same namespace. A Service may match
    several workloads. An empty or absent selector creates no links.

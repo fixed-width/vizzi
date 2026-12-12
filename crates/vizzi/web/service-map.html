@@ -39,8 +39,9 @@
   </aside>
   <div id="scene">
     <div class="tools">
-      <button id="overview">Overview</button>
+      <button id="overview" aria-label="Overview">Overview</button>
       <button id="center" aria-label="Focused service"></button>
+      <button id="collapse" title="Keep only neighbours of the focused service">Collapse branches</button>
       <div class="filters" id="filters" role="group" aria-label="Evidence type"></div>
     </div>
     <div class="reading">
@@ -72,6 +73,11 @@
     </section>
   </div>
 </main>
+<dialog id="declaration-preview" aria-labelledby="declaration-title">
+  <form method="dialog"><button aria-label="Close declaration">×</button></form>
+  <h2 id="declaration-title">Service declaration</h2>
+  <div id="declaration-source"></div>
+</dialog>
 <template id="operations-controls">
   <form class="code-search">
     <label>Client folder <input name="client" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>

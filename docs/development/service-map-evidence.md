@@ -269,6 +269,38 @@ the direction sign instead of multiplying by it. The other two swapped the
 names of the port groups or indexed each gap by its right column, preserving
 the same groups. No mutants were excluded from the run.
 
+## Neighbourhood exploration
+
+For [A2](../plans/architecture-view.md#a2-inspect-a-services-neighbours-and-come-back)
+we started with the same pinned Online Boutique manifest. In the packaged
+Chromium view we selected the Checkout Deployment, expanded the Payment
+Service and followed the selector to the Payment Deployment. The neighbourhood
+contained nine nodes and eight directed pairs. We opened the declaration
+preview, closed it and returned to the 24-node overview. The Checkout node
+regained keyboard focus at its original screen coordinates.
+
+The [browser checks](../../experiments/browser/service-neighbourhood.test.mjs)
+exercise two Compose branches, a reverse link, suggested folders from Go
+and Python sources and a Kubernetes workload with a same-named counterpart
+in another namespace. They check the return to both overview formats,
+including a zoomed and scrolled diagram with a selected occurrence and a
+replaced pin. Restoring that diagram issued no API requests. A second test
+switches occurrences in the same pair and returns to the last row of a
+scrolled table without rereading the original source windows. The checks
+also exercise automatic zoom when evidence takes vertical space, collapsing
+with direction filters and keyboard return to toolbar and evidence controls.
+
+In the 102-node example we also opened the last worker from the scrolled
+table, expanded the collector and inspected an incoming reference. Returning
+restored the same table row, scroll offset and keyboard focus. Refresh
+cleared the branches and return location. Retaining branches through edits
+remains part of A8.
+
+After adding the neighbourhood tests, the serial layout mutation run caught
+304 of 312 mutations. The same two timeouts and six equivalent survivors
+described above remained. Browser automation tests navigation and placement.
+The effect on reader comprehension still needs a trial.
+
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
 [client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145

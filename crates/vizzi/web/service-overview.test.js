@@ -1,6 +1,59 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { overviewLayout } from './service-overview.js';
+import { branchConnections, neighbourhood, overviewLayout } from './service-overview.js';
+
+test('expansion follows direction and only marks visible neighbours with another step', () => {
+  const edges = [
+    {from:'start',to:'api'}, {from:'api',to:'worker'}, {from:'worker',to:'end'},
+    {from:'external',to:'start'}, {from:'other',to:'island'},
+  ];
+  const open = new Set(['api']);
+  assert.deepEqual(branchConnections(edges, open, 'in'), {visible:[edges[0]], more:new Set(['start'])});
+  assert.deepEqual(branchConnections(edges, open, 'out'), {visible:[edges[1]], more:new Set(['worker'])});
+  assert.deepEqual(branchConnections(edges, open, 'both'),
+    {visible:edges.slice(0,2), more:new Set(['start','worker'])});
+  open.add('worker');
+  assert.deepEqual(branchConnections(edges, open, 'both'),
+    {visible:edges.slice(0,3), more:new Set(['start'])});
+  open.add('start');
+  assert.deepEqual(branchConnections(edges, open, 'both'),
+    {visible:edges.slice(0,4), more:new Set()});
+});
+
+test('fit includes open nodes, loops and shortcuts without moving landmarks or fitting disconnected groups', () => {
+  const ids = ['start','next','end', ...Array.from({length:40}, (_, i) => 'other'+i)];
+  const edges = [['start','next'],['next','end'],['start','end'],['next','next']]
+    .map(([from, to], id) => ({from,to,id}));
+  const map = overviewLayout(ids, edges, 334, 176);
+  const first = neighbourhood(map, edges.slice(0,1), new Set(['start']), 176);
+  assert.deepEqual([...first.points.keys()].sort(), ['next','start']);
+  const {points, bounds} = neighbourhood(map, edges, new Set(['start','next']), 176);
+  assert.equal(points.size, 3);
+  assert.deepEqual(points.get('next'), first.points.get('next'));
+  assert.ok(bounds.height < map.height && bounds.width > first.bounds.width);
+  for (const {x,y} of points.values()) {
+    assert.ok(bounds.x - bounds.width/2 < x && bounds.x + bounds.width/2 > x+176);
+    assert.ok(bounds.y - bounds.height/2 < y-30 && bounds.y + bounds.height/2 > y+30);
+  }
+  for (const {y} of map.routes.values()) assert.ok(Math.abs(y-bounds.y) + 14 < bounds.height/2);
+  const empty = neighbourhood(map, [], new Set(['next']), 176);
+  assert.deepEqual([...empty.points.keys()], ['next']);
+  assert.equal(empty.bounds.x, points.get('next').x+88);
+  assert.equal(empty.bounds.y, points.get('next').y);
+  assert.equal(empty.bounds.width, 176 + 40, 'leave 20px clearance on each side of a lone node');
+  assert.equal(empty.bounds.height, 60 + 40);
+  const incoming = neighbourhood(map, edges.slice(1,2), new Set(['end']), 176);
+  assert.ok(incoming.points.has('next'), 'incoming references reveal the source');
+});
+
+test('fit includes the outermost labels on a dense set of incoming links', () => {
+  const ids = ['a','b','c','d','e','f','g','h'];
+  const edges = ids.slice(0,4).flatMap(from => ids.slice(4).map(to => ({id:from+to,from,to})));
+  const map = overviewLayout(ids, edges, 334, 176);
+  const {bounds} = neighbourhood(map, edges, new Set(ids.slice(4)), 176);
+  assert.equal(bounds.height, map.height);
+  assert.equal(bounds.y, map.height / 2);
+});
 
 // Inspect the control polygon of the SVG path. Curves must progress towards
 // their destination without doubling back behind an adjacent service.

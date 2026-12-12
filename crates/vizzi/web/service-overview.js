@@ -34,6 +34,52 @@ const margin = 20;
 const labelPitch = 36;
 const nodePitch = 88;
 
+// A pair is visible if any open branch admits it. Its endpoints can only
+// offer expansion when opening them would reveal another matching pair.
+export function branchConnections(pairs, expanded, direction) {
+  const visible = [], more = new Set();
+  const neighbours = new Set();
+  const outgoing = direction !== 'in', incoming = direction !== 'out';
+  for (const pair of pairs) {
+    if ((outgoing && expanded.has(pair.from)) || (incoming && expanded.has(pair.to))) {
+      visible.push(pair);
+      neighbours.add(pair.from);
+      neighbours.add(pair.to);
+    } else {
+      if (outgoing) more.add(pair.from);
+      if (incoming) more.add(pair.to);
+    }
+  }
+  for (const id of more) if (!neighbours.has(id)) more.delete(id);
+  return {visible, more};
+}
+
+// Keep the original coordinates and routes as the reader opens branches.
+// Fit only needs to cover the visible nodes and any loops or shortcuts above them.
+export function neighbourhood(diagram, edges, expanded, width) {
+  const visible = new Set(expanded);
+  let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+  for (const {from, to, id} of edges) {
+    visible.add(from);
+    visible.add(to);
+    const {y} = diagram.routes.get(id);
+    top = Math.min(top, y - labelPitch / 2);
+    bottom = Math.max(bottom, y + labelPitch / 2);
+  }
+  const points = new Map();
+  for (const id of visible) {
+    const point = diagram.points.get(id);
+    points.set(id, point);
+    top = Math.min(top, point.y - 30);
+    bottom = Math.max(bottom, point.y + 30);
+    left = Math.min(left, point.x);
+    right = Math.max(right, point.x + width);
+  }
+  const bounds = {x: (left + right) / 2, y: (top + bottom) / 2,
+    width: right - left + 2 * margin, height: bottom - top + 2 * margin};
+  return {...diagram, points, bounds};
+}
+
 // Spread incoming and outgoing arrow ends together on each side of a node.
 function ports(node, side) {
   side.sort((a, b) => a.y - b.y);

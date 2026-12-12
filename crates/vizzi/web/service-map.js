@@ -5,14 +5,14 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
-import { overviewLayout } from '/service-overview.js';
+import { branchConnections, neighbourhood, overviewLayout } from '/service-overview.js';
 import { createSourceExcerpt } from '/source-layout.js';
 
 // The hosted view and the local experiment both use service-graph.js.
 const get = id => document.getElementById(id);
 const graph = get('graph');
 const hint = get('connection-hint');
-const guidance = hint.textContent;
+const overviewHelp = hint.textContent;
 const files = get('file');
 const provider = get('provider');
 const config = get('config');
@@ -31,8 +31,9 @@ installWorkspaceDelivery({ mode: 'architecture', ready: () => true, prepare: asy
 
 let latest, view, method, loading, initial, selection, focusId, roles;
 let filter = 'all', overview = false, format = 'diagram';
-let scaleGraph, zoom, scale, fit;
-let pinRequest;
+let scaleGraph, zoom, scale, fit, bounds, graphWidth, guidance;
+let pinRequest, pinnedEvidence, returnView;
+let expanded = new Set();
 let bindings;
 let diagramLayout, pairs = new Map();
 const open = new Map();
@@ -85,6 +86,8 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     const keepFocus = view?.provider === result.provider && view.selected?.id === result.selected?.id;
     view = result;
     diagramLayout = null;
+    discardOverview();
+    expanded.clear();
     method = selected;
     provider.replaceChildren(...view.providers.map(item => new Option(item.label, item.id)));
     provider.value = method.id;
@@ -137,6 +140,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       return button;
     }));
     if (!degree.has(focusId)) focusId = [...degree].sort((a,b) => b[1] - a[1])[0][0];
+    expanded.add(focusId);
     get('total').textContent = degree.size;
     get('stats').textContent = method.label + ' · ' + degree.size + ' nodes and ' + links.length + ' matched references.';
     get('omissions').textContent = coverage;
@@ -156,12 +160,85 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
   }
 }
 
-function focusService(id) {
+function camera() {
+  return {left: graph.scrollLeft, top: graph.scrollTop, zoom};
+}
+
+function navigation() {
+  return {overview, format, filter, focusId, expanded: new Set(expanded),
+    direction: direction.value, camera: camera()};
+}
+
+function restore(state) {
+  ({overview, format, filter, focusId} = state);
+  expanded = new Set(state.expanded);
+  direction.value = state.direction;
+  render({position: state.camera});
+}
+
+// Only the current capture and configuration can own a return destination.
+function rememberOverview(origin, id) {
+  if (!overview) return;
+  const list = get('inventory');
+  returnView = {state: navigation(), origin, id, pin: pinnedEvidence,
+    entry: selection, content: selection?.content,
+    occurrence: selection?.occurrence.selectedIndex, search: get('search').value,
+    top: list.scrollTop, left: list.scrollLeft, trail: trail.scrollLeft};
+}
+
+function discardOverview() {
+  if (returnView?.content && returnView.content !== returnView.entry.content) {
+    returnView.content.request.abort();
+  }
+  returnView = null;
+}
+
+function showOverview() {
+  if (!returnView) {
+    overview = true;
+    render();
+    return;
+  }
+  const saved = returnView;
+  get('search').value = saved.search;
+  selection = saved.entry;
+  if (selection && selection.occurrence.selectedIndex !== saved.occurrence) {
+    selection.occurrence.selectedIndex = saved.occurrence;
+    selection.occurrence.onchange();
+  }
+  discardOverview();
+  if (pinnedEvidence !== saved.pin) setPin(saved.pin);
+  restore(saved.state);
+  const list = get('inventory');
+  list.scrollTo(saved.left, saved.top);
+  trail.scrollLeft = saved.trail;
+  // Inventory and graph buttons are recreated by render. The toolbar and
+  // evidence tabs survive unless the reader explicitly closed a tab.
+  const button = saved.origin === list || saved.origin === graph
+    ? [...saved.origin.querySelectorAll('[data-service]')].find(item => item.dataset.service === saved.id)
+    : saved.origin;
+  (button?.isConnected ? button : get('overview')).focus({preventScroll:true});
+}
+
+function focusService(id, origin = graph) {
+  rememberOverview(origin, id);
   focusId = id;
   overview = false;
   direction.value = 'both';
+  collapseBranches();
+}
+
+function collapseBranches() {
+  expanded = new Set([focusId]);
   render();
-  graph.focus({ preventScroll: true });
+  graph.querySelector('.origin').focus({preventScroll:true});
+}
+
+function expandService(id) {
+  focusId = id;
+  expanded.add(id);
+  render({keepDiagramPosition:true});
+  graph.querySelector('.origin').focus({preventScroll:true});
 }
 
 function inventory() {
@@ -171,7 +248,8 @@ function inventory() {
   for (const id of Object.keys(roles)) {
     const {name, detail, qualified} = roles[id];
     if (!qualified.toLowerCase().includes(search)) continue;
-    const button = action('Focus ' + qualified, '', () => focusService(id));
+    const button = action('Focus ' + qualified, '', () => focusService(id, list));
+    button.dataset.service = id;
     button.title = qualified + ' · ' + view.map.nodes[id].source.path;
     button.append(icon(), element('span', '', name), element('small', '', detail));
     button.setAttribute('aria-pressed', !overview && id === focusId);
@@ -190,7 +268,9 @@ function overviewTable(pairs) {
     const row = body.insertRow();
     const name = row.insertCell();
     name.className = 'name';
-    name.append(action('Explore ' + label, label, () => focusService(id)), element('small', '', 'Line ' + view.map.nodes[id].source.line));
+    const button = action('Explore ' + label, label, () => focusService(id));
+    button.dataset.service = id;
+    name.append(button, element('small', '', 'Line ' + view.map.nodes[id].source.line));
     const targets = row.insertCell();
     for (const pair of bySource.get(id) ?? []) {
       const button = action(pair.name, qualifiedName(pair.to) + ' · ' + pair.label, () => inspect(pair));
@@ -205,16 +285,19 @@ function overviewTable(pairs) {
 
 function resize() {
   if (!scaleGraph) return;
+  graphWidth = graph.clientWidth;
   const size = scaleGraph(zoom);
   scale = size.scale;
   fit = size.ratio;
+  bounds = size.bounds;
   get('in').disabled = scale >= 2;
   get('out').disabled = scale <= 0.3;
 }
 
 function changeZoom(value) {
-  const x = (graph.scrollLeft + graph.clientWidth / 2) / scale;
-  const y = (graph.scrollTop + graph.clientHeight / 2) / scale;
+  const frame = graph.querySelector('.frame');
+  const x = (graph.scrollLeft + graph.clientWidth / 2 - frame.offsetLeft) / scale;
+  const y = (graph.scrollTop + graph.clientHeight / 2 - frame.offsetTop) / scale;
   zoom = value;
   resize();
   graph.scrollTo(x * scale - graph.clientWidth / 2, y * scale - graph.clientHeight / 2);
@@ -242,68 +325,123 @@ function groupPairs(evidenceType) {
 function systemLayout(edges, place, points, step, width) {
   // Filter the arrows after layout so every service stays in the same place.
   if (!diagramLayout) {
-    const all = filter === 'all' ? edges : [...groupPairs('all').values()];
+    const all = overview && filter === 'all' ? edges : [...groupPairs('all').values()];
     diagramLayout = overviewLayout(Object.keys(roles), all, step, width);
   }
-  return {...diagramLayout, origin: focusId};
+  const layout = overview ? diagramLayout : neighbourhood(diagramLayout, edges, expanded, width);
+  return {...layout, origin: focusId};
 }
 
 // An arrow can span several screens. Name both ends in the fixed legend.
 function describeConnection(event) {
   const pair = pairs.get(event?.target.closest('[data-key]')?.dataset.key);
   if (pair) hint.textContent = qualifiedName(pair.from) + ' → ' + qualifiedName(pair.to) + ' · ' + pair.label;
-  else hint.textContent = overview && !pairs.size ? 'No matching connections in this view. Coverage is limited to this snapshot.' : guidance;
+  else hint.textContent = guidance;
 }
 graph.addEventListener('pointerover', describeConnection);
 graph.addEventListener('focusin', describeConnection);
 graph.addEventListener('pointerleave', () => describeConnection());
 graph.addEventListener('focusout', () => describeConnection());
+graph.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && returnView) {
+    event.preventDefault();
+    showOverview();
+  }
+});
 
-function render({keepDiagramPosition = false} = {}) {
+function markBranches(more) {
+  for (const node of graph.querySelectorAll('[data-service]')) {
+    const id = node.dataset.service;
+    node.classList.toggle('expanded', expanded.has(id));
+    node.classList.toggle('neighbour', more.has(id));
+    const help = more.has(id) ? 'Expand neighbours in place' : 'Show service details';
+    node.setAttribute('aria-description', help);
+    node.title += ' · ' + help;
+  }
+}
+
+function serviceDetails() {
+  const {source, root} = view.map.nodes[focusId];
+  const site = source.path + ' · line ' + source.line;
+  const preview = action('Preview declaration', site, () => {
+    const dialog = get('declaration-preview');
+    const request = new AbortController();
+    const body = get('declaration-source');
+    body.replaceChildren(excerpt(qualifiedName(focusId), source, request.signal));
+    if (root) body.append(element('p', 'folder', 'Suggested folder · ' + root));
+    dialog.addEventListener('close', () => {
+      request.abort();
+      body.replaceChildren();
+    }, {once:true});
+    dialog.showModal();
+  });
+  preview.title = 'Preview declaration · ' + site;
+  preview.setAttribute('aria-haspopup', 'dialog');
+  const details = get('declaration');
+  details.append(preview, sourceLink('Open declaration', source.line, source));
+  if (root) {
+    const folder = element('span', 'folder', 'Suggested folder · ' + root);
+    folder.title = folder.textContent;
+    details.append(folder);
+  }
+}
+
+function render({keepDiagramPosition = false, position} = {}) {
   pairs = groupPairs(filter);
   inventory();
   for (const button of get('filters').children) button.setAttribute('aria-pressed', filter === button.dataset.filter);
+  get('overview').textContent = returnView ? '← Overview' : 'Overview';
+  get('overview').title = returnView ? 'Return to overview (Escape in the diagram)' : 'Show the full selection';
   get('overview').setAttribute('aria-pressed', overview);
+  get('collapse').hidden = overview;
+  get('collapse').disabled = expanded.size < 2;
   get('center').setAttribute('aria-pressed', !overview);
   get('center').textContent = qualifiedName(focusId);
   get('center').title = qualifiedName(focusId);
   const tabular = overview && format === 'table';
-  describeConnection();
   get('overview-format').hidden = !overview;
   get('diagram').setAttribute('aria-pressed', format === 'diagram');
   get('table').setAttribute('aria-pressed', format === 'table');
   direction.hidden = overview;
   get('zoom').hidden = tabular;
   get('declaration').replaceChildren();
-  const declaration = view.map.nodes[focusId].source;
-  if (!overview) get('declaration').append(sourceLink('Open declaration', declaration.line, declaration));
-  const keep = keepDiagramPosition && overview && !tabular;
-  const left = graph.scrollLeft, top = graph.scrollTop;
+  if (!overview) serviceDetails();
+  if (keepDiagramPosition && !tabular) position = {...camera(), zoom:scale};
   graph.classList.toggle('tabular', tabular);
   graph.replaceChildren();
   graph.scrollTo(0, 0);
   scaleGraph = null;
-  if (!keep) zoom = null;
-  const visible = [...pairs.values()].filter(pair => overview ||
-    (pair.from === focusId && direction.value !== 'in') ||
-    (pair.to === focusId && direction.value !== 'out'));
+  zoom = position?.zoom ?? null;
+  const {visible, more} = overview ? {visible: [...pairs.values()]} :
+    branchConnections(pairs.values(), expanded, direction.value);
+  guidance = !visible.length ? 'No matching connections in this view. Coverage is limited to this snapshot.'
+    : more?.size ? 'Select a + node to expand its neighbours or an arrow to inspect the reference.' : overviewHelp;
+  describeConnection();
   const nodeCount = Object.keys(roles).length;
   get('count').textContent = overview
     ? nodeCount + (nodeCount === 1 ? ' node' : ' nodes') +
       ' · ' + pairs.size + (pairs.size === 1 ? ' directed pair' : ' directed pairs')
-    : visible.length + ' of ' + pairs.size + ' matching pairs';
+    : visible.filter(pair => pair.to === focusId).length + ' incoming · ' +
+      visible.filter(pair => pair.from === focusId).length + ' outgoing';
+  showEvidence();
   if (tabular) {
     overviewTable(pairs);
   } else {
-    scaleGraph = drawGraph(graph, visible, overview ? null : focusId, focusService, inspect, roles,
-      overview ? systemLayout : undefined);
+    scaleGraph = drawGraph(graph, visible, null, overview ? focusService : expandService, inspect, roles, systemLayout);
+    if (!overview) markBranches(more);
     resize();
-    const center = graph.querySelector('.origin');
-    if (keep) graph.scrollTo(left, top);
-    else graph.scrollTo((center.offsetLeft + center.offsetWidth / 2) * scale - graph.clientWidth / 2,
-      center.offsetTop * scale - graph.clientHeight / 2);
   }
+  if (position) graph.scrollTo(position.left, position.top);
+  else if (!tabular) centreGraph();
   highlight();
+}
+
+function centreGraph() {
+  const node = graph.querySelector('.origin');
+  const fits = bounds && scale <= fit;
+  const x = fits ? bounds.x : node.offsetLeft + node.offsetWidth / 2;
+  const y = fits ? bounds.y : node.offsetTop;
+  graph.scrollTo(x * scale - graph.clientWidth / 2, y * scale - graph.clientHeight / 2);
 }
 
 function highlight() {
@@ -312,6 +450,9 @@ function highlight() {
     node.classList.toggle('selected', selected);
     if (node.matches('button')) node.setAttribute('aria-pressed', selected);
   }
+}
+
+function showEvidence() {
   for (const entry of open.values()) {
     entry.activate.setAttribute('aria-pressed', entry === selection);
     entry.panel.hidden = entry !== selection;
@@ -319,8 +460,9 @@ function highlight() {
 }
 
 function resetEvidence() {
-  unpin();
-  for (const entry of open.values()) entry.request?.abort();
+  get('declaration-preview').close();
+  setPin(null);
+  for (const entry of open.values()) entry.content.request.abort();
   open.clear();
   selection = null;
   trail.replaceChildren(element('h2', '', 'Source evidence'));
@@ -337,6 +479,27 @@ function resolution(link) {
   return info.join(' · ');
 }
 
+function referenceContent(pair, link, target) {
+  const request = new AbortController();
+  const search = element('div');
+  const fragments = element('div', 'fragments');
+  let preview;
+  request.signal.addEventListener('abort', () => preview?.abort(), {once:true});
+  function showPair(leftName, left, rightName, right) {
+    preview?.abort();
+    preview = new AbortController();
+    fragments.replaceChildren(
+      excerpt(leftName, left, preview.signal),
+      excerpt(rightName, right, preview.signal));
+  }
+  const declarations = () => showPair(qualifiedName(pair.from), link.source, qualifiedName(pair.to), target);
+  declarations();
+  if (link.lookup) codeSearch(search, {
+    link, view, transport, showPair, declarations, signal: request.signal,
+  });
+  return {request, search, fragments};
+}
+
 function inspect(pair) {
   const key = filter + '/' + pair.id;
   if (!open.has(key)) {
@@ -346,64 +509,60 @@ function inspect(pair) {
     const tab = element('span');
     const fullTitle = qualifiedName(pair.from) + ' → ' + qualifiedName(pair.to) + ' · ' + pair.label;
     const activate = action('Revisit ' + fullTitle, title, () => {
-      selection = open.get(key);
-      ({ overview, format, focusId, filter } = selection);
-      direction.value = selection.direction;
-      render();
+      const entry = open.get(key);
+      if (entry.state.overview) discardOverview();
+      else rememberOverview(activate);
+      selection = entry;
+      restore(entry.state);
     });
     activate.title = fullTitle;
     tab.append(activate, action('Close ' + fullTitle, '×', () => {
       const entry = open.get(key);
-      entry.request?.abort();
+      entry.content.request.abort();
+      if (returnView?.entry === entry) {
+        returnView.content.request.abort();
+        returnView.entry = returnView.content = null;
+      }
       tab.remove();
       panel.remove();
       open.delete(key);
       if (selection === entry) {
-        selection = null;
-        [...open.values()].at(-1)?.activate.click();
+        selection = [...open.values()].at(-1);
+        showEvidence();
       }
       highlight();
       (selection?.activate ?? get('center')).focus();
     }));
     trail.append(tab);
-    const entry = { pair, filter, overview, format, focusId, direction: direction.value, activate, panel };
-    open.set(key, entry);
     const header = element('div', 'pair-head');
     const occurrence = element('select');
+    const entry = {pair, filter, state: navigation(), occurrence, activate, panel};
+    open.set(key, entry);
     occurrence.setAttribute('aria-label', 'Written reference');
     for (const link of pair.links) occurrence.add(new Option(link.label + ' · line ' + link.source.line));
-    const fragments = element('div', 'fragments');
     const origin = element('span', 'resolution');
     const destination = element('span');
     header.append(occurrence, origin, destination);
-    const search = element('div');
-    panel.append(header, search, fragments);
+    const body = element('div');
+    panel.append(header, body);
     occurrence.onchange = () => {
-      entry.request?.abort();
-      entry.request = new AbortController();
+      // Retain just the overview's occurrence. Reattaching its source and
+      // form before restoring scroll avoids a temporary loading layout.
+      const saved = returnView?.entry === entry ? returnView : null;
+      if (entry.content && entry.content !== saved?.content) entry.content.request.abort();
       const link = pair.links[occurrence.selectedIndex];
       origin.textContent = resolution(link);
-      search.replaceChildren();
       const target = link.target ?? view.map.nodes[pair.to].source;
       destination.textContent = '→ ' + target.path + ' · line ' + target.line;
-      let preview;
-      entry.request.signal.addEventListener('abort', () => preview?.abort(), {once:true});
-      function showPair(leftName, left, rightName, right) {
-        preview?.abort();
-        preview = new AbortController();
-        fragments.replaceChildren(
-          excerpt(leftName, left, preview.signal),
-          excerpt(rightName, right, preview.signal));
-      }
-      const declarations = () => showPair(qualifiedName(pair.from), link.source, qualifiedName(pair.to), target);
-      declarations();
-      if (link.lookup) codeSearch(search, {
-        link, view, transport, showPair, declarations, signal: entry.request.signal,
-      });
+      const reuse = saved?.occurrence === occurrence.selectedIndex;
+      entry.content = reuse ? saved.content : referenceContent(pair, link, target);
+      body.replaceChildren(entry.content.search, entry.content.fragments);
+      if (reuse) updateStatus();
     };
     occurrence.onchange();
   }
   selection = open.get(key);
+  showEvidence();
   highlight();
   const tab = selection.activate.parentElement;
   if (tab.offsetLeft < trail.scrollLeft || tab.offsetLeft + tab.offsetWidth > trail.scrollLeft + trail.clientWidth) {
@@ -411,11 +570,15 @@ function inspect(pair) {
   }
 }
 
-function unpin() {
+function setPin(record) {
   pinRequest?.abort();
-  pinRequest = null;
-  get('pinned').hidden = true;
-  get('pinned').replaceChildren();
+  pinnedEvidence = record;
+  const container = get('pinned');
+  container.hidden = !record;
+  container.replaceChildren();
+  if (!record) return;
+  pinRequest = new AbortController();
+  container.append(excerpt(record.name, record.descriptor, pinRequest.signal, record.source));
 }
 
 function sourceLink(label, line, {file, version}) {
@@ -442,14 +605,10 @@ function excerpt(name, descriptor, signal, pinnedWindow) {
   card.setAttribute('aria-label', heading);
   const verb = pinned ? 'Unpin' : 'Pin';
   const pin = action(verb + ' ' + name, verb, () => {
-    unpin();
+    setPin(pinned ? null : {name, descriptor, source: verified});
     if (pinned) {
       (selection?.activate ?? get('center')).focus();
-      return;
     }
-    pinRequest = new AbortController();
-    get('pinned').hidden = false;
-    get('pinned').append(excerpt(name, descriptor, pinRequest.signal, verified));
   });
   pin.disabled = !pinned;
   header.append(element('strong', '', heading));
@@ -519,14 +678,20 @@ config.onclose = () => {
 };
 get('clear').onclick = () => load(view.snapshot, view.selected.id);
 get('search').oninput = inventory;
-get('overview').onclick = () => { overview = true; render(); };
+get('overview').onclick = showOverview;
 for (const name of ['diagram', 'table']) {
   get(name).onclick = () => { format = name; render(); };
 }
-get('center').onclick = () => focusService(focusId);
+get('center').onclick = () => overview ? focusService(focusId, get('center')) : centreGraph();
+get('collapse').onclick = collapseBranches;
 direction.onchange = () => render();
 get('coverage').onclick = () => get('coverage-info').showModal();
 get('out').onclick = () => changeZoom(Math.max(0.3, scale / 1.2));
 get('in').onclick = () => changeZoom(Math.min(2, scale * 1.2));
-get('fit').onclick = () => changeZoom(fit);
-new ResizeObserver(resize).observe(graph);
+get('fit').onclick = () => { changeZoom(fit); centreGraph(); };
+new ResizeObserver(() => {
+  const widthChanged = graphWidth !== graph.clientWidth;
+  const previousScale = scale;
+  resize();
+  if ((widthChanged || scale !== previousScale) && !overview && scaleGraph && !main.hidden) centreGraph();
+}).observe(graph);

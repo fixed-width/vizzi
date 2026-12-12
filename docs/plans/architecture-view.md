@@ -82,6 +82,9 @@ both views.
 
 ### A2. Inspect a service's neighbours and come back
 
+Implemented in [Explore a branch and return](../how-to/inspect-services.md#explore-a-branch-and-return).
+See the [neighbourhood checks](../development/service-map-evidence.md#neighbourhood-exploration).
+
 Select a service in A1 to reveal its declaration, any suggested source folders
 and incoming and outgoing neighbours by relationship type. Expand a neighbour
 in place, then inspect a connection. Keep the route back visible. Restore
