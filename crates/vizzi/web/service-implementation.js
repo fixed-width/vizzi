@@ -1,3 +1,5 @@
+import { componentMap } from '/service-components.js';
+
 // A choice belongs to one reader, role, configuration and capture. The map stays mounted.
 const get = name => document.getElementById('impl-' + name);
 const displayName = item => item.name + (item.name_truncated ? '…' : '');
@@ -47,12 +49,31 @@ export function implementationPicker({transport, qualifiedName, preview}) {
     get('context').textContent = [...context.filter(Boolean), 'Capture ' + capture.slice(0,8)].join(' · ');
 
     let roleKey, saved, selection, editing, kind, request, source, timer, page, within, current;
+    let disposeMap;
+    const toggle = get('toggle-map');
+    function returnToSource() {
+      disposeMap?.();
+      disposeMap = null;
+      get('map').hidden = true;
+      dialog.querySelector('.impl-layout').hidden = false;
+      toggle.textContent = 'Component map';
+    }
+    toggle.onclick = () => {
+      if (disposeMap) return returnToSource();
+      get('map').hidden = false;
+      dialog.querySelector('.impl-layout').hidden = true;
+      toggle.textContent = 'Back to source';
+      disposeMap = componentMap(get('map'), {
+        transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
+      });
+    };
     function clearPreview() {
       source?.abort();
       current = null;
       get('preview').replaceChildren();
     }
     function cancel() {
+      returnToSource();
       clearTimeout(timer);
       request?.abort();
       clearPreview();
@@ -91,6 +112,7 @@ export function implementationPicker({transport, qualifiedName, preview}) {
       within = null;
       selection = [...items];
       get('edit').hidden = edit;
+      toggle.hidden = edit;
       get('apply').hidden = !edit;
       get('cancel').hidden = !edit || !saved;
       kinds[0].hidden = !edit;

@@ -350,3 +350,6 @@ fn display_limits_keep_complete_names_searchable_and_distinct() {
         filtered["items"]
     );
 }
+
+#[path = "implementation/components.rs"]
+mod components;

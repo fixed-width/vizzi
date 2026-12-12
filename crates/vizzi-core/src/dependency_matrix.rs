@@ -38,6 +38,64 @@ pub(crate) fn source_grammar(doc: &Document) -> Option<tree_sitter::Language> {
     semantic::LanguageRules::for_document(doc).map(|rule| rule.grammar())
 }
 
+/// Resolve written occurrences before any grouping into matrix axes or cells.
+pub(crate) struct SourceReferences<'a> {
+    snapshot: &'a Snapshot,
+    go: go::Imports<'a>,
+}
+
+impl<'a> SourceReferences<'a> {
+    pub(crate) fn new(snapshot: &'a Snapshot) -> Self {
+        Self {
+            snapshot,
+            go: go::Imports::new(snapshot),
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        doc: &Document,
+        reference: &references::Reference,
+        text: &str,
+    ) -> TargetMatch<'a> {
+        if reference.kind == Kind::GoImport {
+            self.go.target(doc.path(), reference.spelling(text))
+        } else {
+            reference.captured_target(self.snapshot, doc.path(), text)
+        }
+    }
+
+    /// Returns whether the scan was complete. Unresolved or ambiguous paths have no target.
+    pub(crate) fn visit(
+        &mut self,
+        doc: &Document,
+        tree: &tree_sitter::Tree,
+        text: &str,
+        mut visit: impl FnMut(Kind, std::ops::Range<usize>, Option<&str>),
+    ) -> bool {
+        let Some(written) = doc
+            .classification()
+            .assigned_language()
+            .and_then(Rules::for_language)
+            .and_then(|rule| rule.scan(tree, text, &|| false))
+        else {
+            return false;
+        };
+        for reference in &written.items {
+            let target = self.resolve(doc, reference, text);
+            visit(
+                reference.kind,
+                reference.span.clone(),
+                match target {
+                    TargetMatch::Matched(path) => Some(path),
+                    _ => None,
+                },
+            );
+        }
+        !written.truncated && !written.recovered
+    }
+}
+
 /// Coverage and display limits for a workspace's Dependency matrix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -543,7 +601,7 @@ fn project_page<'a>(
         }
         None => BTreeMap::new(),
     };
-    let mut go_imports = go::Imports::new(snapshot);
+    let mut source_references = SourceReferences::new(snapshot);
     let mut extra_samples = EXTRA_SAMPLES;
     let mut evidence = EvidenceBuilder::default();
     for (row, group) in groups.into_iter().enumerate() {
@@ -845,11 +903,7 @@ fn project_page<'a>(
                         if verified.contains(&(reference.span.start, reference.span.end)) {
                             continue;
                         }
-                        let target = if reference.kind == Kind::GoImport {
-                            go_imports.target(doc.path(), reference.spelling(text))
-                        } else {
-                            reference.captured_target(snapshot, doc.path(), text)
-                        };
+                        let target = source_references.resolve(doc, reference, text);
                         match target {
                             TargetMatch::Matched(target) => {
                                 let column = column_of(target);

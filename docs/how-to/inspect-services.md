@@ -142,6 +142,44 @@ file keeps separate choices. The standalone application has its own choice.
 Changing captures or reloading the page clears them. If newer source arrives,
 close the dialog and refresh Architecture before opening the new version in Browse.
 
+## Inspect the component map
+
+After [opening an implementation](#choose-an-implementation), choose
+**Component map**. Start with **By module** for a package spread across
+files. Try **By declaration** to see the functions of a single-file
+application and the calls between them.
+
+1. Select a node or expand its name in the list. Each group explains its
+   boundary and shows the source root or declaration location. **Captured
+   file** groups code without a known module and references to an entire
+   file that spans several groups. For example, a top-level Ruby call can
+   belong to the file while its possible target belongs to a module.
+2. Select a file, declaration or type count to inspect its members. **Types
+   & interfaces** includes classes, traits, type aliases, C# delegates and
+   Java annotation interfaces.
+   Use **Next** and **Previous** to see the members beyond the current page.
+   Select a row to preview its source or **Open in Browse** for more context.
+3. Follow an arrow from the referring group to its destination. A loop stays
+   inside one group. The list below the diagram breaks down **Mixed**
+   connections by evidence kind. Select a count, then an occurrence. For a
+   matched call, switch between **Call site** and **Target declaration**.
+   Choose **Connections** to return to the list.
+4. Use **Find component** to locate a shared helper or an isolated file.
+   Busy diagrams focus on one group and up to twelve connections. The
+   list includes every group and its incoming, outgoing and unmatched
+   references. Select another group to bring it into view.
+5. Choose **Back to source** to return to your files. If a selection is too
+   large, choose **Edit selection** and narrow it to a folder or a few files.
+
+**Call candidate** means exactly one compatible declaration name matched
+within the selection. Other code or a different receiver can change the
+answer. Clear **Show call candidates** to hide these links while keeping
+the other evidence. **Bound call** has source-local binding evidence. Neither establishes
+that a call ran. File-level imports appear only **By module** and require
+the referring file to be in scope. Selecting one declaration from a file
+includes its own calls. A missing match can reflect an ambiguous name,
+an external target or incomplete analysis.
+
 ## Follow a Kubernetes address to a workload
 
 1. Choose the folder with the manifests for one environment. Vizzi reads

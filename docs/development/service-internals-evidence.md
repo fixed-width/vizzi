@@ -128,6 +128,44 @@ After the picker review, a third serial run passed its unmodified baseline
 and caught all 25 selected mutations in source eligibility, filtering,
 declaration positions and window handling. None timed out or failed to build.
 
+## Component map
+
+For [S2](../plans/architecture-view.md#s2-map-the-internal-components) we
+opened Vizzi's own `crates/vizzi-core/src/architecture` folder in a local
+release build. The map found ten Rust modules across ten files. Four files
+reported incomplete call evidence. We expanded the Kubernetes module, opened
+calls to possible peers and switched to the declaration view. We checked the
+map in Chromium at 1,500 and 390 pixels wide.
+
+The folder also demonstrates a limitation of name matching. A collection
+call named `push` can match the same name on an unrelated local type.
+**Show call candidates** controls these links. A count refers to written
+sites, and the source preview lets readers check the receiver. A component
+with incoming and outgoing links provides no proof of a path through it.
+
+The [component fixtures](../../crates/vizzi-core/tests/implementation/components.rs)
+check written references and candidate calls across all 11 analyzers,
+including a Go package split across files. They cover a shared helper, cycles,
+an isolate, ambiguous names, source-only files, repeated occurrences, paging
+and cache invalidation. A matrix projection made before component selection
+matched one made afterwards. The [browser checks](../../experiments/browser/service-implementation.test.mjs)
+cover a standalone Python program, a Compose role and a Kubernetes Service
+with a choice of workloads. A focused serial cargo-mutants run passed the
+unmodified baseline and caught all 33 selected changes to grouping, scope,
+call selection and relationship kinds. None timed out or failed to build.
+
+The review fixtures check type counts against their detail pages for C,
+C++, C# and Java. C++ candidates use the parsed terminal identifier even
+after comments or a long qualifier. A second matching definition leaves the
+call unresolved. Chromium followed a C# directive inside a conditional
+namespace block, a Java annotation import, a Ruby reference to a file with
+several groups and a top-level Ruby call into a module.
+
+The focused review run passed its unmodified baseline. Tests caught 26 of
+28 selected mutations. Reversing either the first-child or next-sibling
+check in the directive walker caused a 23-second timeout. Neither timeout
+counts as a caught mutation. No mutations survived or failed to build.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

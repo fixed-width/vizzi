@@ -157,6 +157,9 @@ Service with two matching workloads lets the reader choose which to inspect.
 
 ### S2. Map the internal components
 
+Implemented in [Component map](../how-to/inspect-services.md#inspect-the-component-map).
+See the [component checks](../development/service-internals-evidence.md#component-map).
+
 Start with declared modules, packages and explicit component definitions
 where available. Show the basis of each boundary. Fall back to clearly
 labelled file groups or individual declarations. Expand a group in place to

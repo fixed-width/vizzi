@@ -441,3 +441,69 @@ async fn implementation_selection_uses_the_requested_capture_without_a_deploymen
         400
     );
 }
+
+#[tokio::test]
+async fn component_map_and_evidence_are_bound_to_the_same_capture_and_selection() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use serde_json::json;
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("commands.py"),
+        "def run():\n    handle()\ndef handle(): pass",
+    )
+    .unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("analysis")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("components".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap();
+    let router = server::router(app.clone());
+    let request = async |query: Value| {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post("/api/architecture/components")
+                    .header("content-type", "application/json")
+                    .body(Body::from(query.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), 16384).await.unwrap();
+        (
+            status,
+            serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
+        )
+    };
+    let mut query = json!({"snapshot":snapshot.id(),"roots":[{"folder":"."}]});
+    let (status, overview) = request(query.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(overview["groups"][0]["declarations"], 2);
+    assert_eq!(overview["edges"][0]["count"], 1);
+    fs::write(root.path().join("commands.py"), "").unwrap();
+    query["detail"] = json!({"kind":"occurrences","index":0});
+    let (status, details) = request(query.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(details["snapshot"], snapshot.id().as_str());
+    assert_eq!(details["items"][0]["source"]["line"], 2);
+    assert_eq!(details["items"][0]["target"]["line"], 3);
+    query["detail"]["index"] = json!(1);
+    assert_eq!(request(query.clone()).await.0, 400);
+    query["roots"] = json!([]);
+    assert_eq!(request(query.clone()).await.0, 400);
+    query["snapshot"] = json!("expired");
+    assert_eq!(request(query).await.0, 409);
+}

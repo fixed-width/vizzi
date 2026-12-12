@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/app-header.css">
   <link rel="stylesheet" href="/service-graph.css">
   <link rel="stylesheet" href="/service-map.css">
+  <link rel="stylesheet" href="/service-components.css">
   <script defer src="/service-graph.js"></script>
   <script type="module" src="/service-map.js"></script>
 </head>
@@ -99,11 +100,38 @@
         <section id="impl-roots" aria-label="Selected source"></section>
       </div>
       <div class="impl-actions">
+        <button id="impl-toggle-map" hidden>Component map</button>
         <button id="impl-cancel">Cancel changes</button>
         <button id="impl-edit">Edit selection</button>
         <button id="impl-apply">Open implementation</button>
       </div>
     </div>
+    <section id="impl-map" aria-label="Internal components" hidden>
+      <div class="component-toolbar">
+        <div role="group" aria-label="Group components">
+          <button id="by-module">By module</button>
+          <button id="by-declaration">By declaration</button>
+        </div>
+        <label><input id="component-candidates" type="checkbox" checked> Show call candidates</label>
+        <span id="component-status" role="status"></span>
+        <div>
+          <button id="component-out" aria-label="Zoom component map out">−</button>
+          <button id="component-fit">Fit</button>
+          <button id="component-in" aria-label="Zoom component map in">+</button>
+        </div>
+      </div>
+      <div class="component-workspace">
+        <div class="component-library">
+          <input type="search" id="component-search" placeholder="Find component" aria-label="Find component">
+          <div id="component-groups"></div>
+        </div>
+        <div class="component-inspector">
+          <section id="component-diagram" aria-label="Component diagram" tabindex="0"></section>
+          <section id="component-evidence" aria-label="Component evidence"></section>
+        </div>
+      </div>
+      <div id="component-coverage"></div>
+    </section>
     <div class="impl-layout">
       <div class="impl-library">
         <div id="impl-kinds" role="group" aria-label="Source type">

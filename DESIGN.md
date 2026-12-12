@@ -124,6 +124,13 @@ Provider hints and reader choices remain separate. Several roles can share
 code, and a role with multiple candidate implementations keeps every choice
 available. The tab scopes selections to the role, configuration and capture.
 
+The [component map](docs/how-to/inspect-services.md#inspect-the-component-map)
+projects that selection by language module, with a file fallback, or by
+declaration. It reuses module identities, written source references and call
+facts. Each relationship retains its source occurrences. Candidate matches
+stay distinct from source-local call bindings. This projection is independent
+of the file and directory axes in Dependencies.
+
 An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
 The reader controls the client and server folders. Build paths suggest where
 to look, without assigning ownership. On demand, the native host binds both

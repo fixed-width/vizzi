@@ -301,3 +301,143 @@ test('a truncated name can be found by its suffix and selected without a large l
   assert.match(await roots.innerText(), /a…/);
   assert.match(await preview.locator('strong').innerText(), /a…$/);
 });
+
+test('component map opens a package in place and separates imports from calls', async t => {
+  const {page,click,choose,dialog,results} = await fixture(t, {
+    'compose.yaml':'services: {app: {build: ./src}}',
+    'src/go.mod':'module example.com/sample\n',
+    'src/api/app.go':'package api\nimport "example.com/sample/store"\nfunc Run() { store.Write(); store.Write() }',
+    'src/store/ports.go':'package store\ntype Writer interface { Write() }\n',
+    'src/store/work.go':'package store\nfunc Write() { }',
+    'src/idle.h':'int noop();',
+  });
+  const reads = [];
+  page.on('request',r => {if(r.url().endsWith('/api/architecture/components')) reads.push(r.postDataJSON());});
+  await choose('app');
+  await click('Open implementation');
+  await results.getByText('src/api/app.go',{exact:true}).waitFor();
+  assert.equal(reads.length,0);
+  await click('Component map');
+  const diagram = dialog.getByRole('region',{name:'Component diagram'});
+  const evidence = dialog.getByRole('region',{name:'Component evidence'});
+  const node = diagram.getByRole('button',{name:'Explore example.com/sample/store'});
+  await node.waitFor();
+  assert.equal(reads.length,1);
+  assert.equal(await diagram.locator('.node').count(),3);
+  assert.equal(await node.locator('strong').innerText(),'store');
+  assert.match(await node.getAttribute('title'),/example\.com\/sample\/store/);
+  assert.match(await evidence.innerText(),/Import × 1/);
+  assert.match(await evidence.innerText(),/Call candidate × 2/);
+  const box = await node.boundingBox();
+  await node.click();
+  const group = dialog.locator('details[open]');
+  await group.getByText('Go package',{exact:true}).waitFor();
+  await click('2 files in example.com/sample/store');
+  await evidence.getByText('src/store/work.go',{exact:true}).first().waitFor();
+  await click('1 type or interface in example.com/sample/store');
+  await evidence.locator('.reference-line').getByText(/Writer/).first().waitFor();
+  assert.deepEqual(await node.boundingBox(),box);
+  await diagram.getByRole('button',{name:'example.com/sample/api to example.com/sample/store'}).click();
+  await evidence.getByRole('button',{name:'Import × 1'}).click();
+  await evidence.locator('.reference-line').getByText(/import/).first().waitFor();
+  await evidence.getByRole('button',{name:'Call candidate × 2'}).click();
+  await evidence.getByText(/call target is unverified/).waitFor();
+  const calls = evidence.getByRole('button',{name:/^Inspect store.Write/});
+  await calls.nth(1).click();
+  assert.notEqual(await calls.first().getAttribute('aria-label'),await calls.nth(1).getAttribute('aria-label'));
+  await click('Target declaration');
+  await evidence.locator('.reference-line').getByText(/func Write/).first().waitFor();
+  const candidates = dialog.getByRole('checkbox',{name:'Show call candidates'});
+  await candidates.uncheck();
+  assert.match(await diagram.innerText(),/Import × 1/);
+  assert.doesNotMatch(await dialog.innerText(),/Call candidate ×|Target declaration|Call site/);
+  assert.equal(await diagram.locator('.node').count(),3);
+  await candidates.check();
+  assert.match(await diagram.innerText(),/Mixed × 3/);
+  await evidence.getByRole('button',{name:/^Inspect Import × 1/}).click();
+  await evidence.locator('.reference-line').getByText(/import/).first().waitFor();
+  await click('Back to source');
+  await results.getByText('src/api/app.go',{exact:true}).waitFor();
+  await click('Close implementation');
+  await page.getByRole('button',{name:'Implementation',exact:true}).waitFor();
+});
+
+test('single-file component map opens a declaration cycle, hidden members and an isolate', async t => {
+  const code='def run():\n    save()\ndef save():\n    run()\n' +
+    Array.from({length:36},(_,i)=>'def task'+i+'(): pass').join('\n');
+  const {click,dialog} = await fixture(t, {'command.py':code},390);
+  await click('Open application');
+  await click('Files');
+  await click('Add command.py');
+  await click('Open implementation');
+  await click('Component map');
+  const diagram=dialog.getByRole('region',{name:'Component diagram'});
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  await diagram.getByRole('button',{name:'Explore command'}).press('Enter');
+  await click('38 declarations in command');
+  await evidence.getByText(/6 hidden/).waitFor();
+  await click('Next members');
+  await evidence.getByRole('button',{name:/^Inspect task35 /}).click();
+  await evidence.locator('.reference-line').getByText(/task35/).first().waitFor();
+  await click('By declaration');
+  await diagram.getByRole('button',{name:'run to save'}).waitFor();
+  await diagram.getByRole('button',{name:'save to run'}).waitFor();
+  await dialog.getByRole('searchbox',{name:'Find component'}).fill('task35');
+  await dialog.locator('summary').filter({hasText:'task35'}).click();
+  await diagram.getByRole('button',{name:'Explore task35'}).waitFor();
+  assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+  await click('By module');
+  await diagram.getByRole('button',{name:'Explore command'}).waitFor();
+});
+
+test('switching Kubernetes workloads closes component details and keeps source choices separate',async t=>{
+  const pod=name=>'apiVersion: v1\nkind: Pod\nmetadata: {name: '+name+', labels: {role: runner}}';
+  const {page,click,dialog}=await fixture(t,{
+    'k8s/app.yaml':['apiVersion: v1\nkind: Service\nmetadata: {name: jobs}\nspec: {selector: {role: runner}}',pod('first'),pod('second')].join('\n---\n'),
+    'lib/worker.rb':'module Tasks\n def run; end\nend',
+    'other/thing.c':'void task() {}',
+  });
+  await page.getByRole('button',{name:/^Focus jobs/}).click();
+  await click('Implementation');
+  for (const [role,folder,name] of [['first','lib','Tasks'],['second','other','other/thing.c']]){
+    await dialog.getByRole('button',{name:new RegExp('^Inspect '+role)}).click();
+    await click('Add '+folder);
+    await click('Open implementation');
+    await click('Component map');
+    const diagram=dialog.getByRole('region',{name:'Component diagram'});
+    await diagram.getByRole('button',{name:'Explore '+name}).click();
+    assert.equal(await diagram.locator('.node').count(),1);
+    await click('Change role');
+    assert.equal(await diagram.count(),0);
+  }
+});
+
+test('component evidence follows nested imports, annotation types and file-level Ruby references', async t => {
+  const {click,dialog} = await fixture(t, {
+    'src/Front.cs':'namespace Front {\n#if LOCAL\n using Back;\n#endif\n class Client {}\n}',
+    'src/Back.cs':'namespace Back { public delegate void Notify(); }',
+    'src/views/Page.java':'package views;\nimport tags.Visible;\nclass Page {}',
+    'src/tags/Visible.java':'package tags;\npublic @interface Visible {}',
+    'src/start.rb':"require_relative 'jobs'\nmodule Boot\n def self.launch; end\nend\nBoot.launch()",
+    'src/jobs.rb':'module Jobs\nend\ndef helper; end',
+  });
+  await click('Open application');
+  await click('Add src');
+  await click('Open implementation');
+  await click('Component map');
+  const diagram = dialog.getByRole('region',{name:'Component diagram'});
+  const evidence = dialog.getByRole('region',{name:'Component evidence'});
+  const inspect = async (name,pattern) => {
+    await diagram.getByRole('button',{name,exact:true}).click();
+    await evidence.locator('.reference-line').getByText(pattern).first().waitFor();
+  };
+  await inspect('Front to Back', /using/);
+  await inspect('views to tags', /import/);
+  await click('Explore tags');
+  await click('1 type or interface in tags');
+  await evidence.locator('.reference-line').getByText(/Visible/).first().waitFor();
+  await inspect('src/start.rb to src/jobs.rb', /require_relative/);
+  await inspect('src/start.rb to Boot', /launch/);
+  await click('Target declaration');
+  await evidence.locator('.reference-line').getByText(/def/).first().waitFor();
+});

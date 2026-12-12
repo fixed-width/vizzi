@@ -29,6 +29,28 @@ pub(super) struct Sources {
     query: implementation::Query,
 }
 
+#[derive(Deserialize)]
+pub(super) struct Components {
+    snapshot: String,
+    #[serde(flatten)]
+    query: implementation::components::Query,
+}
+
+pub(super) async fn components(
+    State(app): State<Arc<Application>>,
+    axum::Extension(catalog): axum::Extension<Arc<implementation::components::Catalog>>,
+    Json(request): Json<Components>,
+) -> Result<Json<implementation::components::Reply>, ApiError> {
+    let snapshot = app.pinned(&request.snapshot).ok_or((
+        StatusCode::CONFLICT,
+        "Capture expired. Close the implementation and refresh Architecture.".into(),
+    ))?;
+    source_work(move || Ok(catalog.read(&snapshot, &request.query)))
+        .await?
+        .map(Json)
+        .map_err(|message| (StatusCode::BAD_REQUEST, message.into()))
+}
+
 pub(super) async fn sources(
     State(app): State<Arc<Application>>,
     Json(request): Json<Sources>,

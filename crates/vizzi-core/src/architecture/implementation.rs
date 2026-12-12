@@ -1,4 +1,6 @@
 //! Paged implementation choices over existing capture metadata. No source reads or builds.
+pub mod components;
+
 use super::Site;
 use crate::{
     model::{
@@ -20,7 +22,7 @@ enum Kind {
     Declarations,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
 enum Root {
     Folder {
@@ -61,6 +63,12 @@ enum Item {
         line: Option<usize>,
         language: String,
         target: Option<&'static str>,
+    },
+    Reference {
+        #[serde(flatten)]
+        site: Site,
+        column: usize,
+        spelling: String,
     },
     Declaration {
         #[serde(flatten)]
@@ -171,6 +179,60 @@ impl Root {
     }
 }
 
+fn membership<'a>(roots: &'a [Root], doc: &Document) -> Option<(bool, Vec<&'a str>)> {
+    let mut selected = Vec::new();
+    for root in roots.iter().filter(|root| root.includes(doc)) {
+        match root {
+            Root::File {
+                entity: Some(id), ..
+            } => selected.push(id.as_str()),
+            _ => return Some((true, Vec::new())),
+        }
+    }
+    (roots.is_empty() || !selected.is_empty()).then_some((roots.is_empty(), selected))
+}
+
+fn file_item(doc: &Document, language: &str, target: Option<&'static str>) -> Item {
+    Item::File {
+        file: doc.id().clone(),
+        version: doc.version().clone(),
+        path: doc.path().into(),
+        encoding: doc.encoding(),
+        line: (doc.captured().line_count() > 0).then_some(1),
+        language: language.into(),
+        target,
+    }
+}
+
+fn position(doc: &Document, span: &std::ops::Range<usize>) -> (Site, usize) {
+    let line = doc.lines(span).start;
+    let range = doc
+        .captured()
+        .line_range(line)
+        .expect("validated source span");
+    (Site::at(doc, line), span.start - range.start)
+}
+
+fn declaration_item(
+    doc: &Document,
+    index: usize,
+    analysis: &crate::model::Analysis,
+    fact: &crate::model::Fact,
+) -> Item {
+    let entry = doc.entry(index).expect("captured declaration ordinal");
+    let (site, column) = position(doc, fact.name_span.as_ref().unwrap_or(&fact.span));
+    Item::Declaration {
+        site,
+        column,
+        name: entry.name,
+        name_truncated: entry.name_truncated,
+        kind: entry.kind,
+        kind_truncated: entry.kind_truncated,
+        language: analysis.context.language.clone(),
+        entity: entry.id,
+    }
+}
+
 /// Project paths, execution landmarks or declarations without invoking project tools.
 pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> {
     if query.filter.len() > 256 || query.roots.len() > 16 {
@@ -198,19 +260,9 @@ pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> 
         let Some(language) = source_language(doc) else {
             continue;
         };
-        let mut whole = query.roots.is_empty();
-        let mut selected = Vec::new();
-        for root in query.roots.iter().filter(|root| root.includes(doc)) {
-            match root {
-                Root::File {
-                    entity: Some(id), ..
-                } => selected.push(id.as_str()),
-                _ => whole = true,
-            }
-        }
-        if !whole && selected.is_empty() {
+        let Some((whole, selected)) = membership(&query.roots, doc) else {
             continue;
-        }
+        };
         page.files += 1;
         if doc
             .analyses()
@@ -246,15 +298,7 @@ pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> 
             Kind::Files | Kind::Targets => {
                 let target = target(doc);
                 if (query.kind == Kind::Files || target.is_some() && whole) && matches(path) {
-                    page.add(offset, || Item::File {
-                        file: doc.id().clone(),
-                        version: doc.version().clone(),
-                        path: path.into(),
-                        encoding: doc.encoding(),
-                        line: (doc.captured().line_count() > 0).then_some(1),
-                        language: language.into(),
-                        target,
-                    });
+                    page.add(offset, || file_item(doc, language, target));
                 }
             }
             Kind::Declarations => {
@@ -270,25 +314,7 @@ pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> 
                     if !whole && !selected.contains(&doc.entity_id(analysis, fact).as_str()) {
                         continue;
                     }
-                    page.add(offset, || {
-                        let entry = doc.entry(index).expect("captured declaration ordinal");
-                        let span = fact.name_span.as_ref().unwrap_or(&fact.span);
-                        let line = doc.lines(span).start;
-                        let range = doc
-                            .captured()
-                            .line_range(line)
-                            .expect("validated source span");
-                        Item::Declaration {
-                            site: Site::at(doc, line),
-                            column: span.start - range.start,
-                            name: entry.name,
-                            name_truncated: entry.name_truncated,
-                            kind: entry.kind,
-                            kind_truncated: entry.kind_truncated,
-                            language: analysis.context.language.clone(),
-                            entity: entry.id,
-                        }
-                    });
+                    page.add(offset, || declaration_item(doc, index, analysis, fact));
                 }
             }
         }

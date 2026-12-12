@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Open **Component map** inside an implementation to explore modules,
+  packages, files and declarations. Follow imports and possible calls to
+  their source, including repeated references and calls within one file.
 - In **Architecture**, open a standalone application or choose a focused
   service’s **Implementation**. Combine captured folders, entry files and
   declarations, preview the source and reuse separate choices for each role.

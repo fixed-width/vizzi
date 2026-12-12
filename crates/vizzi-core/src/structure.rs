@@ -249,7 +249,7 @@ pub struct CallLookup {
 
 type LanguageNames = BTreeMap<String, BTreeMap<String, Vec<usize>>>;
 
-fn call_language(language: &str) -> &str {
+pub(crate) fn call_language(language: &str) -> &str {
     if crate::analysis::ECMASCRIPT_LANGUAGES.contains(&language) {
         "javascript"
     } else if language == "cpp" {
@@ -344,8 +344,12 @@ fn bounded(text: &str) -> String {
 }
 
 fn call_candidate(symbol: &Symbol) -> bool {
+    callable_kind(&symbol.kind)
+}
+
+pub(crate) fn callable_kind(kind: &str) -> bool {
     matches!(
-        symbol.kind.as_str(),
+        kind,
         "function" | "struct" | "enum" | "type" | "class" | "record"
     )
 }
