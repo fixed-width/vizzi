@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Architecture starts in **Overview**. Busy maps open a searchable
+  **Summary** of incoming and outgoing neighbours. Hide shared services
+  with the inventory eye controls and see how many connections were hidden.
 - Expand neighbouring services in place in **Architecture**, preview their
   declarations and return to the same Overview with filters, position,
   selected reference and pinned source restored.

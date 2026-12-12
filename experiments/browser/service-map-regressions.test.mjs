@@ -44,6 +44,7 @@ test('crowded arrowheads describe and open the reference under the pointer', asy
       ...sources.map(id => '  ' + id + ': {depends_on: [worker]}')].join('\n'),
   });
   await click('Overview');
+  await click('Diagram');
   const heads = page.locator('#graph .wires .head');
   assert.equal(await heads.count(), sources.length);
   const boxes = await heads.evaluateAll(items =>

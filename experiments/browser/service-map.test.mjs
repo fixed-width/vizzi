@@ -126,7 +126,9 @@ try {
   await click('Close orders → gateway · Address');
   assert.deepEqual(mapRequests, ['/api/service-map']);
   await edge('Explore gateway').click();
-  assert.equal(await diagram.count(), 0);
+  assert.equal(await page.getByRole('button', {name:'Table', exact:true}).count(), 0);
+  assert.equal(await diagram.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('button', {name:'Overview'}).getAttribute('aria-pressed'), 'false');
   await edge('gateway to orders').click();
   const browse = evidence.getByRole('link', {name: 'Open in Browse'}).first();
   assert.match(await browse.getAttribute('href'), /snapshot=.+&version=.+&line=6$/);

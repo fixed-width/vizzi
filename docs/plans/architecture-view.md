@@ -98,6 +98,9 @@ resources in different namespaces stay distinct.
 
 ### A3. Keep busy maps readable
 
+Implemented in [Read a busy map](../how-to/inspect-services.md#read-a-busy-map).
+See the [busy map checks](../development/service-map-evidence.md#busy-map-summaries).
+
 Summarise large neighbour sets by direction and relationship with a count
 and searchable members. Let the reader hide and restore shared infrastructure.
 Have **Fit** switch to summaries at the normal label size when individual

@@ -246,7 +246,7 @@ one repository and do not measure physical presentation or edit latency.
 We also tried the [102-node example](../plans/architecture-view.md#a-layout-problem-to-reproduce)
 in the new diagram. All nodes and 100 arrows were present. **Fit** reduced
 the scale to 7.1%, so labels required zooming or switching to **Table**.
-Readable summaries for busy nodes remain part of A3.
+The [A3 checks](#busy-map-summaries) repeat this case with summaries.
 
 ### Checking the overview layout
 
@@ -300,6 +300,45 @@ After adding the neighbourhood tests, the serial layout mutation run caught
 304 of 312 mutations. The same two timeouts and six equivalent survivors
 described above remained. Browser automation tests navigation and placement.
 The effect on reader comprehension still needs a trial.
+
+## Busy map summaries
+
+The [A3 browser checks](../../experiments/browser/service-summary.test.mjs)
+use 100 workers, a collector and an isolated node. The Compose fixture uses
+services and the Kubernetes fixture uses Deployments addressing a Service
+in their namespace. Both ran in the packaged app at 1440 and 390 pixels wide.
+The initial Overview and **Fit** both produced a single group of 100 incoming
+address neighbours. We could search for one worker, inspect the setting,
+open its neighbourhood and return to the search without another discovery
+or code search request. The isolated node remained accessible.
+
+In a separate visual check the Compose worker name stayed at 13 CSS pixels
+on both screens. Hiding the collector removed 100 directed pairs. Restoring
+it brought all 100 back. In the pinned OpenTelemetry Demo with the full
+overlay and explicitly supplied example bindings, the collector had 17
+incoming address neighbours, 15 incoming startup neighbours and two outgoing
+address neighbours. Hiding it removed 20 distinct pairs, leaving 40 visible.
+The 19 unresolved references remained separate. Restoring the collector
+returned the total to 60.
+
+The [summary model](../../crates/vizzi/web/service-summary.js) visits the
+focused participant first in a neighbourhood, even if a filter removes
+all its connections. It then considers other participants in descending
+order of incident pairs and skips rows whose pairs have already appeared.
+Each displayed row includes every matching connection
+of its participant, so a pair between two busy services can appear in
+both rows. A repeated reference of the same type contributes one neighbour.
+The model retains the original directed pairs and evidence sites.
+
+The browser checks also cover returning to an isolated focus, using both
+declaration controls with hidden nodes at widths from 390 to 1440 pixels,
+and refreshing an empty or invalid selection into its first populated map.
+
+The [model tests](../../crates/vizzi/web/service-summary.test.js) also cover
+self-references, reversed links, overlapping groups, repeated settings and
+hiding both endpoints. After passing the unmodified and instrumented baselines,
+the serial Stryker run caught all 76 mutations in this module. This measures
+the grouping tests separately from the browser interactions.
 
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145

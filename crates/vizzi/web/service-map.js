@@ -6,6 +6,8 @@ import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
 import { branchConnections, neighbourhood, overviewLayout } from '/service-overview.js';
+import { visibleMap } from '/service-summary.js';
+import { drawSummary } from '/service-summary-view.js';
 import { createSourceExcerpt } from '/source-layout.js';
 
 // The hosted view and the local experiment both use service-graph.js.
@@ -19,6 +21,8 @@ const config = get('config');
 const main = document.querySelector('main');
 const trail = get('trail');
 const direction = get('direction');
+// The diagram uses 13px node names. Below 12px, fit by grouping instead.
+const minimumDiagramScale = 12 / 13;
 installAppHeader(document.querySelector('header'));
 installAppearance(get('theme'));
 const excerpts = new Set();
@@ -30,7 +34,8 @@ installCodeLayout(get('code-layout'), enabled => {
 installWorkspaceDelivery({ mode: 'architecture', ready: () => true, prepare: async () => ({ commit() {} }) });
 
 let latest, view, method, loading, initial, selection, focusId, roles;
-let filter = 'all', overview = false, format = 'diagram';
+let filter = 'all', overview = true, format = 'diagram';
+let hidden = new Set(), shown, summary = {};
 let scaleGraph, zoom, scale, fit, bounds, graphWidth, guidance;
 let pinRequest, pinnedEvidence, returnView;
 let expanded = new Set();
@@ -63,6 +68,10 @@ function updateStatus() {
     : initial?.label ?? (view ? 'Captured source ' + view.snapshot.slice(0, 8) : 'Waiting for capture…');
 }
 
+function hasNodes(result) {
+  return !!result?.map && Object.keys(result.map.nodes).length > 0;
+}
+
 async function load(snapshot, file, overlay, variables, requested = view?.provider ?? 'auto') {
   if (loading) return;
   loading = true;
@@ -83,9 +92,11 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
         (result.overlay?.id ?? '') !== (overlay || '')) {
       throw new Error('The service map differs from the requested capture.');
     }
-    const keepFocus = view?.provider === result.provider && view.selected?.id === result.selected?.id;
+    const keepFocus = hasNodes(view) && view.provider === result.provider && view.selected?.id === result.selected?.id;
     view = result;
     diagramLayout = null;
+    hidden.clear();
+    summary = {};
     discardOverview();
     expanded.clear();
     method = selected;
@@ -109,10 +120,10 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       filter = 'all';
       focusId = null;
       direction.value = 'both';
-      overview = false;
+      overview = true;
       format = 'diagram';
     }
-    main.hidden = !view.map || !Object.keys(view.map.nodes).length;
+    main.hidden = !hasNodes(view);
     get('empty').hidden = !main.hidden || Boolean(view.error);
     const omitted = view.map?.omissions ?? 0;
     const unresolved = view.map?.unresolved ?? 0;
@@ -122,6 +133,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       ? 'No supported declarations in this selection. ' + coverage + ' ' + method.help : method.empty;
     if (main.hidden) return;
     const { nodes, links } = view.map;
+    shown = visibleMap(Object.keys(nodes), links, hidden);
     const degree = new Map(Object.keys(nodes).map(id => [id, 0]));
     for (const { from, to } of links) {
       for (const id of [from, to]) degree.set(id, degree.get(id) + 1);
@@ -134,6 +146,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     get('filters').replaceChildren(...[{id:'all',filter:'All'}, ...method.relations].map(relation => {
       const button = action(relation.filter, relation.filter, () => {
         filter = relation.id;
+        summary = {};
         render({keepDiagramPosition: true});
       });
       button.dataset.filter = relation.id;
@@ -143,9 +156,11 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     expanded.add(focusId);
     get('total').textContent = degree.size;
     get('stats').textContent = method.label + ' · ' + degree.size + ' nodes and ' + links.length + ' matched references.';
-    get('omissions').textContent = coverage;
+    const other = omitted - unresolved;
+    get('omissions').textContent = unresolved + (unresolved === 1 ? ' unresolved reference' : ' unresolved references') +
+      ' · ' + other + (other === 1 ? ' other omission' : ' other omissions');
     get('coverage').textContent = view.map.unresolved ? 'Coverage · ' + view.map.unresolved + ' unresolved' : 'Coverage';
-    render();
+    render({landing: !keepFocus});
   } catch (error) {
     if (view) provider.value = view.provider;
     if (view?.selected) files.value = view.selected.id;
@@ -166,21 +181,24 @@ function camera() {
 
 function navigation() {
   return {overview, format, filter, focusId, expanded: new Set(expanded),
+    hidden: new Set(hidden), summary: {...summary},
     direction: direction.value, camera: camera()};
 }
 
 function restore(state) {
   ({overview, format, filter, focusId} = state);
   expanded = new Set(state.expanded);
+  summary = {...state.summary};
+  setVisibility(new Set(state.hidden));
   direction.value = state.direction;
   render({position: state.camera});
 }
 
 // Only the current capture and configuration can own a return destination.
-function rememberOverview(origin, id) {
+function rememberOverview(origin, id, member = false) {
   if (!overview) return;
   const list = get('inventory');
-  returnView = {state: navigation(), origin, id, pin: pinnedEvidence,
+  returnView = {state: navigation(), origin, id, member, pin: pinnedEvidence,
     entry: selection, content: selection?.content,
     occurrence: selection?.occurrence.selectedIndex, search: get('search').value,
     top: list.scrollTop, left: list.scrollLeft, trail: trail.scrollLeft};
@@ -215,30 +233,63 @@ function showOverview() {
   // Inventory and graph buttons are recreated by render. The toolbar and
   // evidence tabs survive unless the reader explicitly closed a tab.
   const button = saved.origin === list || saved.origin === graph
-    ? [...saved.origin.querySelectorAll('[data-service]')].find(item => item.dataset.service === saved.id)
+    ? [...saved.origin.querySelectorAll('[data-service]')].find(item =>
+      item.dataset.service === saved.id && item.hasAttribute('data-member') === saved.member)
     : saved.origin;
   (button?.isConnected ? button : get('overview')).focus({preventScroll:true});
 }
 
-function focusService(id, origin = graph) {
-  rememberOverview(origin, id);
+function focusService(id, origin = graph, member = false) {
+  rememberOverview(origin, id, member);
   focusId = id;
   overview = false;
+  format = 'diagram';
+  summary = {};
   direction.value = 'both';
   collapseBranches();
 }
 
 function collapseBranches() {
   expanded = new Set([focusId]);
+  format = 'diagram';
   render();
   graph.querySelector('.origin').focus({preventScroll:true});
 }
 
 function expandService(id) {
+  const keepDiagramPosition = format === 'diagram';
+  format = 'diagram';
   focusId = id;
   expanded.add(id);
-  render({keepDiagramPosition:true});
+  render({keepDiagramPosition});
   graph.querySelector('.origin').focus({preventScroll:true});
+}
+
+function setVisibility(next) {
+  hidden = next;
+  diagramLayout = null;
+  shown = visibleMap(Object.keys(roles), view.map.links, hidden);
+}
+
+function changeVisibility(id) {
+  const next = new Set(hidden);
+  if (id === undefined) next.clear();
+  else if (next.has(id)) next.delete(id);
+  else next.add(id);
+  setVisibility(next);
+  summary = {};
+  if (!shown.ids.includes(focusId)) {
+    focusId = shown.ids[0];
+    expanded.clear();
+    if (focusId !== undefined) expanded.add(focusId);
+    overview = true;
+    discardOverview();
+  }
+  expanded.delete(id);
+  render();
+  const target = [...get('inventory').querySelectorAll('[data-visibility]')]
+    .find(b => b.dataset.visibility === id);
+  (target ?? get('overview')).focus({preventScroll:true});
 }
 
 function inventory() {
@@ -248,12 +299,24 @@ function inventory() {
   for (const id of Object.keys(roles)) {
     const {name, detail, qualified} = roles[id];
     if (!qualified.toLowerCase().includes(search)) continue;
+    const row = element('div', 'inventory-row');
+    const suppressed = hidden.has(id);
+    const label = (suppressed ? 'Restore ' : 'Hide ') + qualified;
+    const toggle = action(label, '', () => changeVisibility(id));
+    toggle.dataset.visibility = id;
+    toggle.title = label;
+    const eye = svg('svg', {viewBox:'0 0 24 24', class:'icon', 'aria-hidden':true});
+    eye.append(svg('path', {d:'M2 12 Q12 -3 22 12 Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0'}));
+    if (suppressed) eye.append(svg('path', {d:'M3 3L21 21'}));
+    toggle.append(eye);
     const button = action('Focus ' + qualified, '', () => focusService(id, list));
+    button.disabled = suppressed;
     button.dataset.service = id;
     button.title = qualified + ' · ' + view.map.nodes[id].source.path;
     button.append(icon(), element('span', '', name), element('small', '', detail));
     button.setAttribute('aria-pressed', !overview && id === focusId);
-    list.append(button);
+    row.append(button, toggle);
+    list.append(row);
   }
   if (!list.childElementCount) list.append(element('p', 'empty', 'No matching services.'));
 }
@@ -264,7 +327,8 @@ function overviewTable(pairs) {
   for (const name of ['Node', 'Outgoing relationships']) head.append(element('th', '', name));
   const body = table.createTBody();
   const bySource = Map.groupBy(pairs.values(), pair => pair.from);
-  for (const [id, {qualified: label}] of Object.entries(roles)) {
+  for (const id of shown.ids) {
+    const label = qualifiedName(id);
     const row = body.insertRow();
     const name = row.insertCell();
     name.className = 'name';
@@ -307,7 +371,7 @@ function qualifiedName(id) { return roles[id].qualified; }
 
 function groupPairs(evidenceType) {
   const pairs = new Map();
-  for (const link of view.map.links) {
+  for (const link of shown.links) {
     const kind = link.kind;
     if (evidenceType !== 'all' && evidenceType !== kind) continue;
     const { from, to } = link;
@@ -326,7 +390,7 @@ function systemLayout(edges, place, points, step, width) {
   // Filter the arrows after layout so every service stays in the same place.
   if (!diagramLayout) {
     const all = overview && filter === 'all' ? edges : [...groupPairs('all').values()];
-    diagramLayout = overviewLayout(Object.keys(roles), all, step, width);
+    diagramLayout = overviewLayout(shown.ids, all, step, width);
   }
   const layout = overview ? diagramLayout : neighbourhood(diagramLayout, edges, expanded, width);
   return {...layout, origin: focusId};
@@ -386,9 +450,30 @@ function serviceDetails() {
   }
 }
 
-function render({keepDiagramPosition = false, position} = {}) {
+function updateCounts(visible) {
+  const nodeCount = shown.ids.length;
+  get('count').textContent = overview
+    ? nodeCount + (nodeCount === 1 ? ' node' : ' nodes') +
+      ' · ' + pairs.size + (pairs.size === 1 ? ' directed pair' : ' directed pairs')
+    : visible.filter(pair => pair.to === focusId).length + ' incoming · ' +
+      visible.filter(pair => pair.from === focusId).length + ' outgoing';
+  const visibility = get('visibility');
+  visibility.hidden = !hidden.size;
+  const hiddenText = hidden.size + (hidden.size === 1 ? ' hidden node' : ' hidden nodes') + ' · ' +
+    shown.hiddenPairs + (shown.hiddenPairs === 1 ? ' hidden pair' : ' hidden pairs');
+  visibility.querySelector('span').textContent = hiddenText;
+  const filtered = filter === 'all' ? 0 : groupPairs('all').size - pairs.size;
+  get('visibility-stats').textContent = hiddenText + ' · ' + filtered +
+    (filtered === 1 ? ' more pair' : ' more pairs') + ' excluded by evidence type.';
+}
+
+function render({keepDiagramPosition = false, position, landing = false} = {}) {
   pairs = groupPairs(filter);
   inventory();
+  const nodeCount = shown.ids.length;
+  const {visible, more} = overview ? {visible: [...pairs.values()]} :
+    branchConnections(pairs.values(), expanded, direction.value);
+  updateCounts(visible);
   for (const button of get('filters').children) button.setAttribute('aria-pressed', filter === button.dataset.filter);
   get('overview').textContent = returnView ? '← Overview' : 'Overview';
   get('overview').title = returnView ? 'Return to overview (Escape in the diagram)' : 'Show the full selection';
@@ -396,43 +481,54 @@ function render({keepDiagramPosition = false, position} = {}) {
   get('collapse').hidden = overview;
   get('collapse').disabled = expanded.size < 2;
   get('center').setAttribute('aria-pressed', !overview);
-  get('center').textContent = qualifiedName(focusId);
-  get('center').title = qualifiedName(focusId);
+  get('center').hidden = !nodeCount;
+  get('center').textContent = nodeCount ? qualifiedName(focusId) : '';
+  get('center').title = get('center').textContent;
   const tabular = overview && format === 'table';
-  get('overview-format').hidden = !overview;
-  get('diagram').setAttribute('aria-pressed', format === 'diagram');
-  get('table').setAttribute('aria-pressed', format === 'table');
+  get('table').hidden = !overview;
   direction.hidden = overview;
-  get('zoom').hidden = tabular;
   get('declaration').replaceChildren();
   if (!overview) serviceDetails();
-  if (keepDiagramPosition && !tabular) position = {...camera(), zoom:scale};
+  get('zoom').hidden = format !== 'diagram' || !nodeCount;
+  if (landing && nodeCount) {
+    // Measure the whole selection before creating individual controls.
+    const size = layout(visible, null, systemLayout);
+    if (Math.min(graph.clientWidth / size.width, graph.clientHeight / size.height) < minimumDiagramScale) {
+      format = 'summary';
+      get('zoom').hidden = true;
+    }
+  }
+  for (const button of get('overview-format').children) button.setAttribute('aria-pressed', button.id === format);
+  if (keepDiagramPosition && format === 'diagram') position = {...camera(), zoom:scale};
   graph.classList.toggle('tabular', tabular);
+  graph.classList.toggle('summary', format === 'summary');
   graph.replaceChildren();
   graph.scrollTo(0, 0);
   scaleGraph = null;
   zoom = position?.zoom ?? null;
-  const {visible, more} = overview ? {visible: [...pairs.values()]} :
-    branchConnections(pairs.values(), expanded, direction.value);
   guidance = !visible.length ? 'No matching connections in this view. Coverage is limited to this snapshot.'
+    : format === 'summary' ? 'Choose a count to find a neighbour and inspect its reference.'
     : more?.size ? 'Select a + node to expand its neighbours or an arrow to inspect the reference.' : overviewHelp;
   describeConnection();
-  const nodeCount = Object.keys(roles).length;
-  get('count').textContent = overview
-    ? nodeCount + (nodeCount === 1 ? ' node' : ' nodes') +
-      ' · ' + pairs.size + (pairs.size === 1 ? ' directed pair' : ' directed pairs')
-    : visible.filter(pair => pair.to === focusId).length + ' incoming · ' +
-      visible.filter(pair => pair.from === focusId).length + ' outgoing';
   showEvidence();
-  if (tabular) {
+  if (!nodeCount) {
+    graph.append(element('p', 'empty', 'All nodes are hidden. Restore a node from the inventory or choose Restore all.'));
+  } else if (tabular) {
     overviewTable(pairs);
+  } else if (format === 'summary') {
+    const ids = overview ? shown.ids : [...new Set([...expanded, ...visible.flatMap(p => [p.from, p.to])])];
+    drawSummary(graph, {ids, pairs:visible, focus:overview ? null : focusId, roles, relations:method.relations,
+      state: summary, inspect, highlight, navigate: (id, button) => {
+        if (overview) focusService(id, graph, button.hasAttribute('data-member'));
+        else expandService(id);
+      }});
   } else {
     scaleGraph = drawGraph(graph, visible, null, overview ? focusService : expandService, inspect, roles, systemLayout);
     if (!overview) markBranches(more);
     resize();
   }
   if (position) graph.scrollTo(position.left, position.top);
-  else if (!tabular) centreGraph();
+  else if (scaleGraph) centreGraph();
   highlight();
 }
 
@@ -446,7 +542,8 @@ function centreGraph() {
 
 function highlight() {
   for (const node of graph.querySelectorAll('[data-key]')) {
-    const selected = node.dataset.key === selection?.pair.id && selection.filter === filter;
+    const selected = node.dataset.key === selection?.pair.id && selection.filter === filter &&
+      (format !== 'summary' || node.dataset.kind === selection.pair.links[selection.occurrence.selectedIndex].kind);
     node.classList.toggle('selected', selected);
     if (node.matches('button')) node.setAttribute('aria-pressed', selected);
   }
@@ -500,7 +597,7 @@ function referenceContent(pair, link, target) {
   return {request, search, fragments};
 }
 
-function inspect(pair) {
+function inspect(pair, kind) {
   const key = filter + '/' + pair.id;
   if (!open.has(key)) {
     const panel = element('div');
@@ -558,10 +655,14 @@ function inspect(pair) {
       entry.content = reuse ? saved.content : referenceContent(pair, link, target);
       body.replaceChildren(entry.content.search, entry.content.fragments);
       if (reuse) updateStatus();
+      if (format === 'summary' && entry === selection) highlight();
     };
-    occurrence.onchange();
   }
   selection = open.get(key);
+  if (kind && pair.links[selection.occurrence.selectedIndex].kind !== kind) {
+    selection.occurrence.selectedIndex = pair.links.findIndex(link => link.kind === kind);
+    selection.occurrence.onchange();
+  } else if (!selection.content) selection.occurrence.onchange();
   showEvidence();
   highlight();
   const tab = selection.activate.parentElement;
@@ -679,16 +780,30 @@ config.onclose = () => {
 get('clear').onclick = () => load(view.snapshot, view.selected.id);
 get('search').oninput = inventory;
 get('overview').onclick = showOverview;
-for (const name of ['diagram', 'table']) {
+for (const name of ['diagram', 'summary', 'table']) {
   get(name).onclick = () => { format = name; render(); };
 }
-get('center').onclick = () => overview ? focusService(focusId, get('center')) : centreGraph();
+get('restore-all').onclick = () => changeVisibility();
+get('center').onclick = () => {
+  if (overview) focusService(focusId, get('center'));
+  else if (scaleGraph) centreGraph();
+  else graph.querySelector('.hub.origin')?.scrollIntoView({block:'center', inline:'nearest'});
+};
 get('collapse').onclick = collapseBranches;
-direction.onchange = () => render();
+direction.onchange = () => { summary = {}; render(); };
 get('coverage').onclick = () => get('coverage-info').showModal();
 get('out').onclick = () => changeZoom(Math.max(0.3, scale / 1.2));
 get('in').onclick = () => changeZoom(Math.min(2, scale * 1.2));
-get('fit').onclick = () => { changeZoom(fit); centreGraph(); };
+get('fit').onclick = () => {
+  if (fit < minimumDiagramScale) {
+    format = 'summary';
+    render();
+    get('summary').focus();
+  } else {
+    changeZoom(fit);
+    centreGraph();
+  }
+};
 new ResizeObserver(() => {
   const widthChanged = graphWidth !== graph.clientWidth;
   const previousScale = scale;

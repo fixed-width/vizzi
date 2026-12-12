@@ -7,12 +7,13 @@ preferring Compose if both are available. You can explore saved files without
 a build, language servers, Docker or cluster access. Changing methods clears
 the previous configuration, open pairs and pin.
 
-1. Open **Overview**. **Diagram** shows each service or workload in the
-   selection once, including those with no connections. The blue node marks
-   the service you were inspecting. Hover over an arrow or tab to its label
-   to see both ends below the diagram. Choose **Table** for a list of
-   outgoing links by node. Both views use the same capture and evidence.
-   Select a node or use **Find service or workload** to focus on its neighbours.
+1. Start in **Overview**. Small maps open as a **Diagram**. Busy maps open
+   a [searchable summary](#read-a-busy-map). The diagram shows each visible
+   participant once, including those with no connections. The blue node marks
+   the current focus. Hover over an arrow or tab to its label to see both
+   ends below the diagram. **Table** lists outgoing links by node. All three
+   formats use the same capture and evidence. Select a node or use **Find
+   service or workload** to focus on its neighbours.
 2. Choose **Incoming only** to find references to the focused service or
    **Outgoing only** to follow its own references. With several branches
    open, the direction applies to each expanded service. The counts above
@@ -34,12 +35,42 @@ the previous configuration, open pairs and pin.
    Revisit earlier pairs in **Source evidence** or open a location in Browse.
 5. After a saved edit, the map stays on its original capture. **Refresh to
    latest** loads the new capture. Changing the scope or configuration, or
-   refreshing, clears the branches, saved overview, open pairs and pin.
+   refreshing, clears hidden nodes, branches, saved overview, open pairs and pin.
    Browse links are available for the current capture only.
+
+## Read a busy map
+
+Choose **Summary** in Overview or in an open neighbourhood. **Fit** switches
+to Summary if fitting the diagram would shrink node names below 12 pixels.
+Choose **Diagram** to go back to individual arrows and zoom or scroll manually.
+The first populated map uses the same size check, even if the selection
+was previously empty or invalid. Later refreshes keep your chosen format.
+
+In a neighbourhood, the focused service stays highlighted at the top of
+Summary even when it has no matching connections. Select its name in the
+toolbar to bring it back into view.
+
+1. Find a busy service. Each row groups its incoming and outgoing neighbours
+   by relationship. For example, **100 incoming Addresses** on a collector
+   means 100 distinct participants have settings pointing to it.
+2. Select a count and type a name in **Find a neighbour**. The results show
+   the direction of each connection. Select the arrow to inspect the written
+   reference of that type, or select a service to open its neighbourhood.
+   Services with no matching connections remain available below the rows.
+3. To set aside a collector, database or other shared service, select the
+   eye beside it in **Inventory**. Its connections disappear from all three
+   formats. Use the same control to restore it or select **Restore all**.
+   Hidden services stay searchable in the inventory.
+
+Use the directed pair total above the map to count connections. Summary
+counts can overlap when both endpoints have a row or the same pair has
+several kinds of evidence. Hiding both endpoints removes their pair only
+once. **Coverage** separates hidden pairs, additional pairs excluded by
+the evidence filter, unresolved references and other omissions.
 
 ## Explore a branch and return
 
-1. In **Overview**, select a service in the diagram or table. The file and
+1. In **Overview**, select a service in any format. The file and
    line above the graph open a declaration preview. Press **Escape** to close
    it. **Open declaration** takes you to the same location in Browse.
    A suggested folder, when available, gives you a starting point for
@@ -55,8 +86,9 @@ the previous configuration, open pairs and pin.
    selected direction and evidence filters. Selecting a service in the
    inventory starts a fresh neighbourhood with both directions visible.
 4. Select **← Overview** or press **Escape** with focus in the diagram.
-   Vizzi returns to the diagram or table you left, including its filters,
-   zoom, scroll position, selected reference and original pin. If you
+   Vizzi restores the format, visibility choices, filters, zoom, scroll
+   position, selected reference and original pin. In Summary, the open
+   group and its search are restored too. If you
    changed the written reference on a branch, the original preview and
    code search settings return with the overview. Other pairs you inspected
    remain available in **Source evidence**.

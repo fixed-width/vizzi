@@ -45,11 +45,16 @@
       <div class="filters" id="filters" role="group" aria-label="Evidence type"></div>
     </div>
     <div class="reading">
-      <div id="overview-format" role="group" aria-label="Overview format" hidden>
+      <div id="overview-format" role="group" aria-label="Map format">
         <button id="diagram">Diagram</button>
+        <button id="summary">Summary</button>
         <button id="table">Table</button>
       </div>
       <span id="count" role="status"></span>
+      <div id="visibility" hidden>
+        <span role="status"></span>
+        <button id="restore-all">Restore all</button>
+      </div>
       <span id="declaration"></span>
       <select id="direction" aria-label="Direction">
         <option value="both">Both directions</option>
@@ -112,6 +117,7 @@
   <form method="dialog"><button aria-label="Close coverage">×</button></form>
   <h2 id="coverage-title">Service map coverage</h2>
   <p id="stats"></p>
+  <p id="visibility-stats"></p>
   <p id="method-help"></p>
   <p id="omissions"></p>
   <p>A reference does not establish that a request happened or that a service failure will propagate.</p>
