@@ -41,7 +41,8 @@ Use the shared header:
 
 - **Browse** shows the repository map, files and declaration outlines.
 - **Explore** keeps functions, branches and result stacks together on a canvas.
-- **Dependencies** shows [which captured paths refer to one another](inspect-dependencies.md).
+- **Dependencies** shows [which captured paths refer to one another](inspect-dependencies.md)
+  and links to the [service map](inspect-services.md).
 - **Compare** shows changes against a working tree or between two Git commits.
 - **Saved locations** holds source anchors, notes and reader-authored connections.
 

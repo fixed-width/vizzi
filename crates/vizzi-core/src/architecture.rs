@@ -1,0 +1,436 @@
+//! Architecture discovery over immutable source captures.
+pub mod compose;
+mod kubernetes;
+mod yaml;
+
+use crate::model::{Document, DocumentVersion, FileId, Snapshot, SnapshotId, SourceReadError};
+use regex::Regex;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+/// Identity and line of a captured source fragment.
+#[derive(Clone, Debug, Serialize)]
+pub struct Site {
+    /// Captured document identity.
+    pub file: FileId,
+    /// Immutable version of the document.
+    pub version: DocumentVersion,
+    /// Workspace-relative path for display.
+    pub path: String,
+    /// One-based position.
+    pub line: usize,
+}
+impl Site {
+    /// Bind a one-based line to this document.
+    pub fn at(doc: &Document, line: usize) -> Self {
+        Self {
+            file: doc.id().clone(),
+            version: doc.version().clone(),
+            path: doc.path().to_owned(),
+            line,
+        }
+    }
+}
+
+pub(crate) fn identifier(name: &str) -> bool {
+    name.len() <= 256
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+
+fn address(value: &str) -> Option<&str> {
+    static ENDPOINT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A(?:[a-zA-Z][a-zA-Z0-9+.-]*://([a-zA-Z0-9_.-]+)(?::[0-9]+)?(?:[/?#][^\s]*)?|([a-zA-Z0-9_.-]+):[0-9]+)\z").unwrap()
+    });
+    let parts = ENDPOINT.captures(value)?;
+    Some(parts.get(1).or_else(|| parts.get(2))?.as_str())
+}
+
+/// A provider declares the meaning of an edge once, for all map views.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Relation {
+    /// Stable key within this provider.
+    pub id: &'static str,
+    /// Name of the relationship filter.
+    pub filter: &'static str,
+    /// Short directional label for an arrow.
+    pub label: &'static str,
+}
+
+impl Relation {
+    /// Define a filter and arrow label for the same evidence.
+    pub const fn new(id: &'static str, filter: &'static str, label: &'static str) -> Self {
+        Self { id, filter, label }
+    }
+}
+
+/// Describes a discovery method independently of its parser and active snapshot.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Info {
+    /// Stable provider identifier.
+    pub id: &'static str,
+    /// Display name.
+    pub label: &'static str,
+    /// What a scope means to this method.
+    pub scope_label: &'static str,
+    /// How to interpret the evidence and its limitations.
+    pub help: &'static str,
+    /// Guidance for captures with no eligible inputs.
+    pub empty: &'static str,
+    /// Available kinds of directed relationships.
+    pub relations: &'static [Relation],
+    /// Accepts an optional overlay scope and explicit variable bindings.
+    pub configuration: bool,
+}
+
+/// A provider-defined selection, such as a directory, a document or a workspace.
+#[derive(Debug, Clone, Serialize)]
+pub struct Scope<'a> {
+    /// Stable within the provider. Used to retain the selection on refresh.
+    pub id: String,
+    /// Reader-facing name, independent of identity.
+    pub label: String,
+    /// Captured inputs for this scope. Contents never enter the inventory response.
+    #[serde(skip)]
+    pub documents: Vec<&'a Document>,
+}
+
+impl<'a> Scope<'a> {
+    /// Group documents without inferring relationships from folder membership.
+    pub fn new(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        documents: Vec<&'a Document>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            documents,
+        }
+    }
+}
+
+/// A source-backed participant, keyed separately from its label in a graph.
+#[derive(Debug, Serialize)]
+pub struct Node {
+    /// Provider-defined role or resource kind.
+    pub kind: &'static str,
+    /// Name shown to the reader.
+    pub label: String,
+    /// Qualifier for names reused across groups, such as a namespace.
+    pub context: Option<String>,
+    /// Where this participant is declared.
+    pub source: Site,
+    /// Optional suggested search scope for operation matching.
+    pub root: Option<String>,
+}
+
+impl Node {
+    /// Make a node without assuming source ownership.
+    pub fn new(kind: &'static str, label: impl Into<String>, doc: &Document, line: usize) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            context: None,
+            source: Site::at(doc, line),
+            root: None,
+        }
+    }
+}
+
+/// Optional code-search evidence. A graph key need not be a DNS hostname.
+#[derive(Debug, Serialize)]
+pub struct Lookup {
+    /// Host referenced by the application.
+    pub host: String,
+    /// Setting used by the client.
+    pub setting: String,
+}
+
+/// A single written relationship. Parallel occurrences remain distinct.
+#[derive(Debug, Serialize)]
+pub struct Link {
+    /// Source node key.
+    pub from: String,
+    /// Destination node key.
+    pub to: String,
+    /// One of the provider's declared relation IDs.
+    pub kind: &'static str,
+    /// Short description of the specific observation.
+    pub label: String,
+    /// Source of this relationship, potentially in a third document.
+    pub source: Site,
+    /// Destination evidence when more specific than the declaration.
+    pub target: Option<Site>,
+    /// Only address evidence with a usable hostname and setting supports code lookup.
+    pub lookup: Option<Lookup>,
+    /// Contributing lines of any explicit bindings, without their contents.
+    pub variable_lines: Vec<usize>,
+    /// Whether resolving this reference used a fallback.
+    pub used_default: bool,
+}
+
+/// All facts belong to one provider, selection and immutable capture.
+#[derive(Debug, Default, Serialize)]
+pub struct Graph {
+    /// Keys are opaque and local to this selection.
+    pub nodes: BTreeMap<String, Node>,
+    /// Ordered observations behind the rendered connections.
+    pub links: Vec<Link>,
+    /// Inputs or constructs not included in the result.
+    pub omissions: usize,
+    /// References that could not be resolved within the scope.
+    pub unresolved: usize,
+}
+
+impl Graph {
+    /// Reject duplicate identities instead of silently adopting one declaration.
+    pub fn add_node(&mut self, id: impl Into<String>, node: Node) -> Result<(), Error> {
+        let id = id.into();
+        if id.is_empty() || self.nodes.contains_key(&id) {
+            return Err(Error::Data("Duplicate or empty architecture identifier"));
+        }
+        if self.nodes.len() >= 512 {
+            return Err(Error::Data("Map exceeds 512 nodes"));
+        }
+        self.nodes.insert(id, node);
+        Ok(())
+    }
+
+    /// Record one evidence site. Endpoints can be added later, before publication.
+    pub fn connect(
+        &mut self,
+        from: &str,
+        to: &str,
+        kind: &'static str,
+        label: &str,
+        doc: &Document,
+        line: usize,
+    ) -> Result<&mut Link, Error> {
+        if self.links.len() >= 4096 {
+            return Err(Error::Data("Map exceeds 4096 references"));
+        }
+        self.links.push(Link {
+            from: from.into(),
+            to: to.into(),
+            kind,
+            label: label.into(),
+            source: Site::at(doc, line),
+            target: None,
+            lookup: None,
+            variable_lines: Vec::new(),
+            used_default: false,
+        });
+        Ok(self.links.last_mut().expect("just inserted link"))
+    }
+
+    fn validate(&self, snapshot: &Snapshot, info: Info) -> Result<(), Error> {
+        let valid = |site: &Site| {
+            snapshot.file_by_path(&site.path).is_some_and(|doc| {
+                doc.id() == &site.file
+                    && doc.version() == &site.version
+                    && (1..=doc.captured().line_count()).contains(&site.line)
+            })
+        };
+        if self.nodes.len() > 512
+            || self.links.len() > 4096
+            || self
+                .nodes
+                .iter()
+                .any(|(id, node)| id.is_empty() || !valid(&node.source))
+            || self.links.iter().any(|link| {
+                !self.nodes.contains_key(&link.from)
+                    || !self.nodes.contains_key(&link.to)
+                    || !info.relations.iter().any(|r| r.id == link.kind)
+                    || !valid(&link.source)
+                    || !link.target.as_ref().is_none_or(valid)
+            })
+        {
+            return Err(Error::Data(
+                "Invalid architecture evidence for this capture",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Provider input after scope selection and capability checks.
+pub struct Input<'a> {
+    /// All available evidence is bound to this snapshot.
+    pub snapshot: &'a Snapshot,
+    /// Selected input set from the provider's inventory.
+    pub scope: &'a Scope<'a>,
+    /// Optional secondary selection from the same inventory.
+    pub overlay: Option<&'a Scope<'a>>,
+    /// Request-local bindings. Never serialised.
+    pub bindings: &'a str,
+}
+
+/// A discovery adapter needs no access to the host, browser or filesystem.
+pub trait Provider: Sync {
+    /// Stable identity, capabilities and relationship semantics.
+    fn info(&self) -> Info;
+    /// List independently selectable scopes in default order without reading contents.
+    fn scopes<'a>(&self, snapshot: &'a Snapshot) -> Vec<Scope<'a>>;
+    /// Produce evidence for just the selected scope.
+    fn discover(&self, input: Input<'_>) -> Result<Graph, Error>;
+}
+
+/// Errors retained separately from a successful empty projection.
+#[derive(Debug)]
+pub enum Error {
+    /// Invalid selection or incompatible settings.
+    Invalid(&'static str),
+    /// Unknown provider or an input no longer present.
+    Missing(&'static str),
+    /// Unusable input. Preserve the inventory so another selection remains possible.
+    Data(&'static str),
+    /// Failed to read immutable captured bytes.
+    Read(SourceReadError),
+}
+impl From<SourceReadError> for Error {
+    fn from(error: SourceReadError) -> Self {
+        Self::Read(error)
+    }
+}
+
+/// Transport-independent request. Omitted provider selects the first available one.
+#[derive(Default)]
+pub struct Query<'a> {
+    /// Provider ID, if selected.
+    pub provider: Option<&'a str>,
+    /// Scope ID, if selected.
+    pub scope: Option<&'a str>,
+    /// Optional overlay scope ID.
+    pub overlay: Option<&'a str>,
+    /// Explicit, transient settings.
+    pub bindings: &'a str,
+}
+
+/// One response for the inventory, selection and graph.
+#[derive(Debug, Serialize)]
+pub struct View<'a> {
+    /// Source capture shared by all sites.
+    pub snapshot: SnapshotId,
+    /// Available discovery methods, including ones with an empty inventory.
+    pub providers: Vec<Info>,
+    /// Selected discovery method.
+    pub provider: &'static str,
+    /// Available scopes for this provider.
+    pub scopes: Vec<Scope<'a>>,
+    /// Primary scope.
+    pub selected: Option<Scope<'a>>,
+    /// Secondary scope.
+    pub overlay: Option<Scope<'a>>,
+    /// Absent for empty inventories or invalid input.
+    pub map: Option<Graph>,
+    /// Diagnostic for a rejected input.
+    pub error: Option<&'static str>,
+}
+
+/// Built-in adapters in default selection order.
+pub fn providers() -> &'static [&'static dyn Provider] {
+    static ALL: [&dyn Provider; 2] = [&compose::Compose, &kubernetes::Kubernetes];
+    &ALL
+}
+
+/// Select a provider and scope before reading data. Validation is shared by all adapters.
+pub fn discover<'a>(
+    snapshot: &'a Snapshot,
+    registry: &[&dyn Provider],
+    query: Query<'_>,
+) -> Result<View<'a>, Error> {
+    let mut providers = Vec::new();
+    let mut ids = BTreeSet::new();
+    let mut selection: Option<(&dyn Provider, Vec<Scope<'a>>)> = None;
+    for provider in registry {
+        let info = provider.info();
+        if matches!(info.id, "" | "auto") || !ids.insert(info.id) {
+            return Err(Error::Invalid("Invalid or duplicate discovery provider"));
+        }
+        let mut relations = BTreeSet::new();
+        if info
+            .relations
+            .iter()
+            .any(|r| matches!(r.id, "" | "all" | "both") || !relations.insert(r.id))
+        {
+            return Err(Error::Invalid("Invalid or duplicate relationship type"));
+        }
+        providers.push(info);
+        if query.provider.is_some_and(|id| id != info.id) {
+            continue;
+        }
+        if selection
+            .as_ref()
+            .is_some_and(|(_, scopes)| !scopes.is_empty())
+        {
+            continue;
+        }
+        let scopes = provider.scopes(snapshot);
+        if selection.is_none() || !scopes.is_empty() {
+            selection = Some((*provider, scopes));
+        }
+    }
+    let (provider, scopes) = selection.ok_or(Error::Missing("Unknown discovery provider"))?;
+    let info = provider.info();
+    let mut keys = BTreeSet::new();
+    if scopes
+        .iter()
+        .any(|s| s.id.is_empty() || !keys.insert(&s.id))
+    {
+        return Err(Error::Invalid("Duplicate or empty discovery scope"));
+    }
+    let find = |key: &str| {
+        scopes
+            .iter()
+            .find(|s| s.id == key)
+            .ok_or(Error::Missing("Unknown discovery scope"))
+    };
+    let selected = match query.scope {
+        Some(id) => Some(find(id)?),
+        None => scopes.first(),
+    };
+    if (query.overlay.is_some() || !query.bindings.is_empty())
+        && (!info.configuration || query.scope.is_none())
+    {
+        return Err(Error::Invalid(
+            "Unsupported configuration or missing base scope",
+        ));
+    }
+    let overlay = query.overlay.map(find).transpose()?;
+    if query.overlay.is_some() && query.overlay == query.scope {
+        return Err(Error::Invalid("Choose a distinct overlay"));
+    }
+    let mut view = View {
+        snapshot: snapshot.id().clone(),
+        providers,
+        provider: info.id,
+        selected: selected.cloned(),
+        overlay: overlay.cloned(),
+        scopes,
+        map: None,
+        error: None,
+    };
+    if let Some(scope) = &view.selected {
+        let input = Input {
+            snapshot,
+            scope,
+            overlay: view.overlay.as_ref(),
+            bindings: query.bindings,
+        };
+        match provider.discover(input).and_then(|graph| {
+            graph.validate(snapshot, info)?;
+            Ok(graph)
+        }) {
+            Ok(graph) => view.map = Some(graph),
+            Err(Error::Data(message)) => view.error = Some(message),
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(view)
+}

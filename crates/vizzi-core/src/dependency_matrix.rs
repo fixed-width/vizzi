@@ -33,6 +33,11 @@ const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const CELL_SAMPLES: usize = 12;
 const EXTRA_SAMPLES: usize = 1024;
 
+/// Use the same language assignments for both on-demand dependency views.
+pub(crate) fn source_grammar(doc: &Document) -> Option<tree_sitter::Language> {
+    semantic::LanguageRules::for_document(doc).map(|rule| rule.grammar())
+}
+
 /// Coverage and display limits for a workspace's Dependency matrix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]

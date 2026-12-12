@@ -1,0 +1,178 @@
+use super::{ApiError, Application, source_work};
+use axum::{
+    Json,
+    extract::{DefaultBodyLimit, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{MethodRouter, get},
+};
+use serde::Deserialize;
+use std::sync::Arc;
+use vizzi_core::{
+    architecture::{self, Error, Scope},
+    service_map,
+};
+
+#[derive(Deserialize)]
+struct Selection {
+    snapshot: String,
+    provider: Option<String>,
+    #[serde(alias = "file")]
+    scope: Option<String>,
+    overlay: Option<String>,
+}
+
+pub(super) fn routes() -> MethodRouter<Arc<Application>> {
+    get(
+        |State(app): State<Arc<Application>>, Query(selection): Query<Selection>| {
+            load(app, selection, String::new())
+        },
+    )
+    .post(
+        |State(app): State<Arc<Application>>,
+         Query(selection): Query<Selection>,
+         bindings: String| load(app, selection, bindings),
+    )
+    .layer(DefaultBodyLimit::max(service_map::MAX_VARIABLE_BYTES))
+}
+
+async fn load(
+    app: Arc<Application>,
+    selection: Selection,
+    bindings: String,
+) -> Result<Response, ApiError> {
+    let snapshot = app.pinned(&selection.snapshot).ok_or((
+        StatusCode::CONFLICT,
+        "Capture expired. Refresh the service map.".into(),
+    ))?;
+    source_work(move || {
+        let query = architecture::Query {
+            provider: match selection.provider.as_deref() {
+                None => Some("compose"),
+                Some("auto") => None,
+                other => other,
+            },
+            scope: selection.scope.as_deref(),
+            overlay: selection.overlay.as_deref(),
+            bindings: &bindings,
+        };
+        Ok(
+            match architecture::discover(&snapshot, architecture::providers(), query) {
+                Ok(view) if selection.provider.is_none() => Ok(legacy(view)),
+                Ok(view) => Ok(Json(view).into_response()),
+                Err(Error::Read(error)) => return Err(error),
+                Err(Error::Missing(reason)) => Err((StatusCode::NOT_FOUND, reason.into())),
+                Err(Error::Invalid(reason) | Error::Data(reason)) => {
+                    Err((StatusCode::BAD_REQUEST, reason.into()))
+                }
+            },
+        )
+    })
+    .await?
+}
+
+// Requests without a provider predate the discovery interface. Keep the original
+// wire shape here so new providers never need to model Compose file ownership.
+fn legacy(view: architecture::View<'_>) -> Response {
+    use serde_json::json;
+    let descriptor = |scope: &Scope<'_>| {
+        let doc = scope.documents[0];
+        json!({"path":doc.path(),"file":doc.id(),"version":doc.version()})
+    };
+    let added = |path: &str| {
+        view.overlay
+            .as_ref()
+            .is_some_and(|scope| scope.label == path)
+    };
+    let map = view.map.map(|graph| {
+        let mut map = service_map::ServiceMap {
+            omissions: graph.omissions,
+            unresolved: graph.unresolved,
+            ..Default::default()
+        };
+        for (id, node) in graph.nodes {
+            if added(&node.source.path) {
+                map.overlay_services.insert(id.clone());
+            }
+            if let Some(root) = node.root {
+                map.source_roots.insert(id.clone(), root);
+            }
+            map.services.insert(id, node.source.line);
+        }
+        map.links = graph
+            .links
+            .into_iter()
+            .map(|link| service_map::Link {
+                from: link.from,
+                to: link.to,
+                setting: link.lookup.map(|l| l.setting),
+                overlay: added(&link.source.path),
+                line: link.source.line,
+                variable_lines: link.variable_lines,
+                used_default: link.used_default,
+            })
+            .collect();
+        map
+    });
+    Json(json!({"snapshot":view.snapshot,"files":view.scopes.iter().map(descriptor).collect::<Vec<_>>(),
+        "selected":view.selected.as_ref().map(descriptor),"overlay":view.overlay.as_ref().map(descriptor),
+        "map":map,"error":view.error
+    })).into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct Search {
+    snapshot: String,
+    from_root: String,
+    to_root: String,
+    host: String,
+    setting: String,
+}
+
+pub(super) async fn code(
+    State(app): State<Arc<Application>>,
+    Query(search): Query<Search>,
+) -> Result<Json<service_map::operations::Results>, ApiError> {
+    let snapshot = app.pinned(&search.snapshot).ok_or((
+        StatusCode::CONFLICT,
+        "Capture expired. Refresh the service map.".into(),
+    ))?;
+    for folder in [&search.from_root, &search.to_root] {
+        if folder != "."
+            && (folder.len() > 4096
+                || folder.contains('\\')
+                || folder
+                    .split('/')
+                    .any(|part| matches!(part, "" | "." | "..")))
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Use a workspace-relative folder or . for the workspace root.".into(),
+            ));
+        }
+    }
+    for value in [&search.host, &search.setting] {
+        if value.is_empty()
+            || value.len() > 256
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Expected a service name and environment key.".into(),
+            ));
+        }
+    }
+    source_work(move || {
+        service_map::operations::find(
+            &snapshot,
+            &search.from_root,
+            &search.to_root,
+            &search.host,
+            &search.setting,
+        )
+        .map(Json)
+    })
+    .await
+}

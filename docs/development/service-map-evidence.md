@@ -1,0 +1,251 @@
+# What a service map can recover from public repositories
+
+This record supports the [architecture visualisation research](../explanation/service-maps.md).
+On 11 December 2026 we compared checked-in declarations, one published diagram and
+selected source paths. We used the repositories as data, without starting services,
+running builds or collecting traffic. These examples test assumptions about arrows
+and boundaries. They provide no measure of Vizzi's extraction accuracy.
+
+## OpenTelemetry Demo
+
+Consider a reader reviewing an order confirmation change. Which other services
+handle an order, and which failures reach Checkout's caller? Here is a reconstruction
+of selected paths in [release 3.2.0](https://github.com/open-telemetry/opentelemetry-demo/releases/tag/3.2.0)
+with the full Compose layer and the [repository's example addresses][addresses]. Follow the
+arrows in the direction of requests, messages and writes. Branches show possible
+interactions, with no claim about execution order or delivery.
+
+```mermaid
+flowchart LR
+    C["Checkout (Go)"] -->|"gRPC · Charge"| P["Payment (JavaScript)"]
+    C -->|"HTTP · POST confirmation"| E["Email (Ruby)"]
+    C -->|"HTTP · POST /get-quote"| S["Shipping (Rust)"]
+    S -->|"HTTP · POST /getquote"| Q["Quote (PHP)"]
+    C -->|"Publishes OrderResult"| K["Kafka topic · orders"]
+    K -->|"Read by"| A["Accounting (C#)"]
+    K -->|"Read by"| F["Fraud detection (Kotlin)"]
+    A -->|"Writes if configured"| D[("PostgreSQL")]
+```
+
+### What supports each arrow?
+
+- **Payment.** Compose passes [the target addresses][targets] to Checkout.
+  [Go constructs a payment client][client] and [invokes Charge][charge].
+  [The protobuf operation][rpc] matches [the JavaScript server registration][server].
+  Even this match is conditional. A [feature flag][flag] can redirect that same
+  call to a bad address.
+- **Email.** The same [Go setup][client] constructs an email client, and
+  [the schema][email-rpc] declares an RPC. But the confirmation function
+  [sends an HTTP POST][post] to [a Ruby route][email]. Counting clients as calls
+  would add a spurious gRPC path here.
+- **Failure handling.** Compose [waits for both services to be healthy][startup].
+  In the body of `PlaceOrder`, [a charge error returns a failure][abort] while
+  [a confirmation error logs a warning and processing continues][continue].
+  Answering the reader's second question requires looking inside the caller.
+- **Shipping.** [Go posts to `/get-quote`][go-quote]. The [Rust handler][rust-handler]
+  [calls a helper][helper] that [posts to `/getquote`][rust-post] on the
+  [PHP service][php]. The spelling changes at the second hop. Shipping
+  [receives `QUOTE_ADDR`][shipping-config] but lists no startup dependency on
+  Quote. A route search across the entire repository could easily miss the hop.
+- **Orders.** The [full layer][overlay] supplies Kafka settings to Checkout.
+  With a broker address, [the Go branch][continue] [serialises and publishes][publish]
+  to [a configured topic][topic]. With [the example settings][settings],
+  [C#][csharp] and [Kotlin][kotlin] subscribe to `orders` on the same broker.
+  The C# consumer [can persist the decoded order][persist] using
+  [its configured database][database]. The broker mediates both paths.
+  Neither subscription establishes a direct call from Checkout to the consumer.
+
+### How far would a Compose-only map get?
+
+We parsed the YAML as data, counted distinct keys under `services` and collected
+distinct ordered pairs of (service, named prerequisite) from `depends_on`.
+The second row is the union of declarations in the two files. It counts patches
+to existing services once and excludes other overlays. It describes the text
+before any environment-specific rendering.
+
+| Inputs | Service keys | Startup pairs | Pairs targeting the telemetry collector |
+| --- | ---: | ---: | ---: |
+| [Core][core] | 20 | 46 | 13 |
+| Core plus [full][full] | 23 | 51 | 15 |
+
+For comparison, the [maintainers' service diagram][diagram] has 44 distinct
+directed pairs. We counted solid and dashed arrows in the first diagram only,
+ignoring protocol labels, and mapped `cache`, `queue` and `postgresql` to
+`valkey-cart`, `kafka` and `astronomy-db`. Eight pairs involve at least one node
+outside the selected 23 services, including an external client and optional services.
+
+Of the **36 comparable diagram pairs**, 27 have a startup pair in the same
+direction, three only in reverse and six in neither direction. The reverse cases
+are Kafka to each consumer and the load generator to the frontend proxy.
+Accounting can wait for Kafka at startup while messages flow from Kafka to Accounting.
+Shipping to Quote and Accounting to PostgreSQL illustrate the six missing pairs.
+
+These counts compare two independently versioned descriptions with different scopes.
+[Compose controls startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/).
+The diagram describes communication. Treating their overlap as precision or recall
+would assume they answer the same question.
+
+## PostHog
+
+Does a build target identify a service? At revision `91bf421c`, the
+[base file][base] contains 61 service keys. The [full development file][dev]
+has 30 and the [hobby file][hobby] has 54. These are separate inventories with
+shared definitions via `extends`. Adding them would double count services.
+None is a production census.
+
+[Three development services][extends] use [one Rust build target and image][capture].
+They even listen on the same container port. The [proxy matchers][match]
+and [upstreams][route] distinguish them. The table shows example paths and
+the base file's configured values.
+
+| HTTP path | Upstream | `CAPTURE_MODE` | `KAFKA_TOPIC` |
+| --- | --- | --- | --- |
+| `/e` | `capture:3000` | `events` | `events_plugin_ingestion` |
+| `/s` | `replay-capture:3000` | `recordings` | `session_recording_snapshot_item_events` |
+| `/i/v1/ai/events` | `capture-ai:3000` | `ai` | `events_plugin_ingestion_ai` |
+
+A review of the shared binary should surface all three roles. A review of the
+replay route can focus on one. The configuration alone cannot establish which
+messages the running binary emits. For instance, the [base file names a consumer][consumer]
+for the first topic that [the hobby configuration includes][hobby-consumer].
+That consumer has no service key in the full development file. Combining every
+file would invent a subscriber in that view.
+
+## Live Compose map check
+
+After the inspection above, we opened the same five pinned descriptors together
+in a temporary workspace with the native Vizzi host and Chromium. We selected
+each file separately through [Service map](../how-to/inspect-services.md) and
+counted the returned declarations and individual references before the browser
+grouped repeated references to a destination.
+
+| File | Services | Startup references | Literal address references |
+| --- | ---: | ---: | ---: |
+| OpenTelemetry [core][core] | 20 | 46 | 0 |
+| OpenTelemetry [full layer][full] alone | 5 | 5 | 0 |
+| PostHog [base][base] | 61 | 8 | 50 |
+| PostHog [full development][dev] | 30 | 41 | 5 |
+| PostHog [hobby][hobby] | 54 | 129 | 32 |
+
+The full layer includes two patches to existing services. The core file passes
+names such as `PAYMENT_ADDR` without their values. Recovering the payment call
+in this example needed the additional evidence described above. The PostHog
+base file gives literal addresses for
+several settings. Multiple settings can identify the same peer.
+
+### Selecting an overlay and explicit bindings
+
+We repeated the OpenTelemetry check with [core][core] as the base file,
+[full][full] as the overlay and the demo's [example settings][settings]
+as the explicitly selected variables file. The live map counted 23 services,
+51 startup references and 41 address references. The combined view contained
+60 distinct directed pairs. Coverage reported 19 unresolved settings.
+
+For example, [Checkout's Kafka setting][overlay] now resolves to the broker.
+The evidence identifies the overlay reference at line 141 and the port, host
+and address assignments on lines 158–160 of the variables file. The service
+map can establish that Checkout has a configured address. It still needs the
+publisher and subscriber code above to establish the direction of message flow.
+
+The implementation covers a subset of [Compose merge rules](https://docs.docker.com/reference/compose-file/merge/)
+and [variable substitution](https://docs.docker.com/reference/compose-file/interpolation/).
+It resolves references against a single explicitly supplied set of bindings
+and keeps only direct service keys, prerequisites and environment settings.
+It leaves unknown values unresolved even where Compose could substitute an
+empty string. See the [configuration limits](../how-to/inspect-services.md#when-a-connection-is-missing).
+
+The [live browser test](../../experiments/browser/service-map.test.mjs)
+checks a deterministic Go and Python workspace, including capture changes,
+source navigation and filtering. The [standalone experiment](../../experiments/service-map/README.md)
+continues to demonstrate the eight hand-checked interactions. Neither check
+measures discovery accuracy, production traffic or reader performance.
+
+### Following configured addresses into source
+
+We included the release's `src` and `pb` directories alongside the two Compose
+files. With the same explicit variables file, we focused Checkout, selected
+**Addresses** and ran **Find code** on six connections. We left the suggested
+folders unchanged. These are the eight candidates we inspected. The client
+column links to Go source and the RPC entries link to their protobuf contracts.
+
+| Destination | Client lines | Operation | Server declaration or registration | Skipped server files |
+| --- | --- | --- | --- | ---: |
+| Email | [534][post] | HTTP POST `/send_order_confirmation` | [Ruby route][email] | 0 |
+| Shipping | [424][go-quote], [561](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L561) | HTTP POST `/get-quote`, `/ship-order` | [Rust quote][rust-handler] and [shipment](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/shipping/src/shipping_service.rs#L68) | 0 |
+| Payment | [512][charge] | [PaymentService/Charge][rpc] | [JavaScript registration][server] | 0 |
+| Currency | [493](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L493) | [CurrencyService/Convert](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L142) | [C++ method](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/currency/src/server.cpp#L205) | 4 |
+| Product catalog | [476](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L476) | [ProductCatalogService/GetProduct](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L73) | [Go method](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/product-catalog/main.go#L388) | 2 |
+| Cart | [458 and 466](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L458-L466) | [CartService/GetCart and EmptyCart](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L25-L26) | [C# methods](https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/cart/src/services/CartService.cs#L48-L74) | 0 |
+
+Each search skipped two generated client files. Initially the catalog search
+also returned methods in shared generated bindings, including methods belonging
+to other services. Recognising common generated filenames and header comments
+removed those results. A [regression test](../../crates/vizzi-core/tests/service_operations.rs)
+checks the same issue with an unrelated contract and service names.
+
+The Go client constructs stubs for several services. A method name in that file
+cannot prove which stub received the call. The reader can inspect the setting
+mention, invocation and contract separately. The search found the email POST
+without adding a call for the unused email RPC. We did not assess every
+operation, receiver or possible framework in this repository.
+
+## Kubernetes discovery in Online Boutique
+
+We loaded Google's [pinned Online Boutique release manifest](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml)
+by itself into a fresh workspace. Vizzi selected Kubernetes automatically.
+An independent YAML inventory counted 12 Deployments, 12 Services and 11
+ServiceAccounts. The live map showed 24 nodes, omitted the ServiceAccounts,
+matched 12 selectors and resolved 16 of 17 host-and-port references. The
+manifest names `shoppingassistantservice` without declaring that Service.
+
+From `checkoutservice` we followed the [payment address](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L215-L216)
+to the Payment Service. Selecting its [selector](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L969-L970)
+opened the matching [Pod template labels](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L918-L922)
+in the Deployment. The two resources share a name and have different identities.
+The second arrow describes label matching. No cluster was queried.
+
+The [Kubernetes Service documentation](https://kubernetes.io/docs/concepts/services-networking/service/)
+explains selectorless Services. The [label selector rules](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#label-selectors)
+and [DNS naming conventions](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
+motivate the provider's namespace and matching checks. See the
+[provider guide](architecture-discovery.md) for the shared validation contract.
+
+[addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
+[targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
+[client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145
+[charge]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L503-L519
+[rpc]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L177-L179
+[server]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/payment/index.js#L39-L60
+[flag]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/flagd/demo.flagd.json#L170-L178
+[email-rpc]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/pb/demo.proto#L199-L201
+[post]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L522-L546
+[email]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/email/email_server.rb#L60-L70
+[startup]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L159-L175
+[abort]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L259-L272
+[continue]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L326-L347
+[go-quote]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L415-L431
+[rust-handler]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/shipping/src/shipping_service.rs#L29-L39
+[helper]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/shipping/src/shipping_service/quote.rs#L23-L30
+[rust-post]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/shipping/src/shipping_service/quote.rs#L48-L73
+[php]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/quote/app/routes.php#L51-L60
+[shipping-config]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L660-L697
+[overlay]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.full.yaml#L138-L149
+[publish]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L594-L618
+[topic]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/kafka/producer.go#L16-L26
+[settings]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L157-L162
+[csharp]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/accounting/Consumer.cs#L29-L50
+[kotlin]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/fraud-detection/src/main/kotlin/frauddetection/main.kt#L29-L71
+[persist]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/accounting/Consumer.cs#L83-L130
+[database]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.full.yaml#L25-L44
+[core]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml
+[full]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.full.yaml
+[diagram]: https://github.com/open-telemetry/opentelemetry.io/blob/65ec5b460ccbd23520ef93673218059e094dc314/content/en/docs/demo/architecture.md#L12-L98
+[base]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.base.yml
+[dev]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.dev-full.yml
+[hobby]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.hobby.yml
+[extends]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.dev-full.yml#L161-L187
+[capture]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.base.yml#L560-L616
+[match]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.base.yml#L68-L97
+[route]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.base.yml#L153-L163
+[consumer]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.base.yml#L919-L926
+[hobby-consumer]: https://github.com/PostHog/posthog/blob/91bf421c3992a75773e7b2a5194978f76b57fa22/docker-compose.hobby.yml#L498-L513

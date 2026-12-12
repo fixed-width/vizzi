@@ -101,6 +101,28 @@ See [dependency source](docs/visual/DEPENDENCIES_TECH.md).
 The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured paths at
 directory boundaries and projects typed written references. Language rules define which
 relationships the snapshot supports. Counts and cycles remain tied to that coverage.
+The [service map](docs/how-to/inspect-services.md) uses
+[architecture discovery providers](docs/development/architecture-discovery.md).
+Each provider defines its own selectable scopes and relationship semantics.
+One provider, scope and immutable source capture determine a graph. Each node
+and written relationship carries its own source location. An identity is local
+to its provider and selection. Names alone cannot join projects or environments.
+The shared layer checks evidence and endpoints before publication. The browser
+uses the same inventory, filters, graph and working set for every provider.
+
+Docker Compose projects a file and optional overlay. Explicit, request-local
+variable bindings stay outside repository capture and persistence. Kubernetes
+projects manifests together within a selected folder, distinguishing Services,
+workloads, namespace, selectors and configured addresses. Neither provider
+establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
+explores how to extend this model across service boundaries.
+
+An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
+The reader controls the client and server folders. Build paths suggest where
+to look, without assigning ownership. On demand, the native host binds both
+scopes and protobuf contracts to one retained capture. Shared syntax rules
+produce candidate pairs with file, version and line evidence. These stay
+separate from observed traffic and from provider-verified symbol definitions.
 
 Native module/package identity uses captured project configuration and language declarations.
 Its labels, accents and optional contours are independent of reader-authored groups and

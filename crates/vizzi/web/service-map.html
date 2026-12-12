@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vizzi · Service map</title>
+  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/reflow-text.css">
+  <link rel="stylesheet" href="/app-header.css">
+  <link rel="stylesheet" href="/service-graph.css">
+  <link rel="stylesheet" href="/service-map.css">
+  <script defer src="/service-graph.js"></script>
+  <script type="module" src="/service-map.js"></script>
+</head>
+<body>
+<header data-app-view="matrix">
+  <div data-header-controls>
+    <a href="/dependencies">Dependency matrix</a>
+    <h1>Service map</h1>
+    <label>Discovery method <select id="provider" disabled></select></label>
+    <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
+    <button id="configure" aria-haspopup="dialog" disabled>Configuration</button>
+    <span id="configuration"></span>
+    <button id="clear" hidden>Clear configuration</button>
+    <button id="refresh" disabled>Refresh</button>
+    <span id="status" role="status" data-header-status>Connecting to workspace…</span>
+  </div>
+  <template data-header-settings>
+    <label>Code layout<select id="code-layout" aria-label="Code layout"><option value="smart">Smart reflow</option><option value="original">Original lines</option></select></label>
+  </template>
+</header>
+<div id="error" role="alert" hidden><span></span></div>
+<p id="empty" hidden></p>
+<main hidden>
+  <aside aria-label="Service inventory">
+    <h2>Inventory <span id="total"></span></h2>
+    <input id="search" type="search" aria-label="Find service or workload" placeholder="Find service or workload">
+    <div id="inventory"></div>
+  </aside>
+  <div id="scene">
+    <div class="tools">
+      <button id="overview">Overview</button>
+      <button id="center" aria-label="Focused service"></button>
+      <div class="filters" id="filters" role="group" aria-label="Evidence type"></div>
+    </div>
+    <div class="reading">
+      <span id="count" role="status"></span>
+      <span id="declaration"></span>
+      <select id="direction" aria-label="Direction">
+        <option value="both">Both directions</option>
+        <option value="in">Incoming only</option>
+        <option value="out">Outgoing only</option>
+      </select>
+      <div id="zoom">
+        <button id="out" aria-label="Zoom out">−</button>
+        <button id="fit">Fit</button>
+        <button id="in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <section id="graph" aria-label="Connections" tabindex="0"></section>
+    <div class="legend">
+      <span>Select a connection to inspect the supporting declarations.</span>
+      <button id="coverage" aria-haspopup="dialog">Coverage</button>
+    </div>
+    <section id="evidence" aria-label="Source evidence">
+      <div id="trail"></div>
+      <div id="cards"><div id="pinned" hidden></div><div id="inspect"></div></div>
+    </section>
+  </div>
+</main>
+<template id="operations-controls">
+  <form class="code-search">
+    <label>Client folder <input name="client" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
+    <label>Server folder <input name="server" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
+    <button type="submit">Find code</button>
+    <button type="button" name="back" hidden>Map evidence</button>
+    <small role="status">Check the suggested folders or enter paths relative to the workspace.</small>
+  </form>
+  <div class="code-results" hidden>
+    <select aria-label="Code candidate"></select>
+    <button data-site="client">Client call</button>
+    <button data-site="binding">Setting mention</button>
+    <button data-site="contract">RPC contract</button>
+    <small></small>
+  </div>
+</template>
+<dialog id="config" aria-labelledby="config-title">
+  <form method="dialog">
+    <h2 id="config-title">Map configuration</h2>
+    <p>Apply an optional overlay to <strong id="base-name"></strong>. Check Coverage for the selected method’s rules.</p>
+    <label>Overlay<select id="overlay"></select></label>
+    <label>Variables file<input type="file" id="bindings" aria-describedby="privacy"></label>
+    <label id="reuse" hidden><input type="checkbox" id="keep"><span></span></label>
+    <p id="privacy">Use a small, sanitised dotenv file. Applying or refreshing sends its contents to the local Vizzi process. Vizzi keeps the file selection in this tab only. It never reads your shell environment.</p>
+    <div class="actions">
+      <button value="cancel">Cancel</button>
+      <button value="apply">Apply configuration</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="coverage-info" aria-labelledby="coverage-title">
+  <form method="dialog"><button aria-label="Close coverage">×</button></form>
+  <h2 id="coverage-title">Service map coverage</h2>
+  <p id="stats"></p>
+  <p id="method-help"></p>
+  <p id="omissions"></p>
+  <p>A reference does not establish that a request happened or that a service failure will propagate.</p>
+  <p><b>Find code</b> looks for HTTP methods and literal paths, or matching protobuf RPC, client and server names. Folders suggested from build paths can contain unrelated code. Candidates do not establish a specific runtime target. Dynamic paths, generated code, wrappers and unrecognised frameworks can hide matches.</p>
+</dialog>
+</body>
+</html>

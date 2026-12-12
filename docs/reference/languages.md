@@ -205,6 +205,25 @@ do not want in the reading scope. Cargo lockfiles and Python project settings pa
 in change detection. Ruby lockfiles and runtime selection metadata are captured as
 project context without execution.
 
+Vizzi also captures Compose text for browsing and the [service map](../how-to/inspect-services.md).
+This covers `compose` and `docker-compose` with a lowercase `.yaml` or `.yml`
+extension, including variants such as `compose.dev.yaml` and `docker-compose-test.yml`.
+Kubernetes discovery includes lowercase `.yaml` and `.yml` files under folders
+named `k8s`, `kubernetes` or `kubernetes-manifests`. Elsewhere the filename stem
+must end with `.k8s` or `.kubernetes` or be one of `k8s`, `kubernetes`,
+`kubernetes-manifests`, `service`, `pod`, `deployment`, `replicaset`, `statefulset`
+or `daemonset`. Compose names retain their Compose classification.
+
+These rules apply before opening the service map. Captured YAML is browsable
+even when it contains resources that discovery skips, including Secrets.
+Use `--exclude-source` to omit sensitive files or directories before capture.
+Environment files are not automatically selected.
+
+Vizzi captures `.proto` files as browsable source. The service map reads service
+and RPC declarations on demand. [Find code](../how-to/inspect-services.md#follow-an-address-into-code)
+uses the built-in syntax grammars across supported source languages, independently
+of whether a language server or editor supplies semantic navigation.
+
 Vizzi captures `.json` files by default and colors keys, strings, numbers, booleans, and
 `null`. Comments are colored in JSON configuration files that use them. Known project
 files such as `package.json` and `tsconfig.json` also supply project context.

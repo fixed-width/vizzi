@@ -9,6 +9,7 @@ For people extending Vizzi or investigating its implementation. The
 - [Current project direction and architecture](../../DESIGN.md)
 - [Domain language](../../CONTEXT.md) and [contributor standards](../../AGENTS.md)
 - [Dependency matrix behaviour](../visual/DEPENDENCY_MATRIX_PRODUCT.md) and [architecture](../visual/DEPENDENCY_MATRIX_TECH.md)
+- [Add an architecture discovery provider](architecture-discovery.md)
 - [Visual workspace behaviour](../visual/PRODUCT.md) and [architecture](../visual/TECH.md)
 - [Live source](../visual/LIVE_TECH.md), [Rust navigation](../visual/SEMANTIC_TECH.md),
   [dependency source](../visual/DEPENDENCIES_TECH.md), [modules](../visual/MODULES_TECH.md),
@@ -49,6 +50,9 @@ experiments; use DESIGN.md and the current user guides to determine the active s
 
 ## Verification and research
 
+- [Visualising services across a polyglot monorepo](../explanation/service-maps.md)
+  with [source evidence from OpenTelemetry Demo, PostHog and Online Boutique](service-map-evidence.md)
+  and the [interactive service map experiment](../../experiments/service-map/README.md)
 - [CI, action locking and release protections](ci.md)
 - [Publish a release](../how-to/release.md)
 

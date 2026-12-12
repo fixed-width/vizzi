@@ -13,6 +13,45 @@ pub const CSHARP_PROJECT_METADATA: &str = "csharp-project";
 /// Captured module and workspace descriptors for Go.
 pub const GO_PROJECT_METADATA: &str = "go-project";
 
+/// Compose descriptors are captured as inert text, including named variants.
+pub fn is_compose(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let Some((stem, "yaml" | "yml")) = name.rsplit_once('.') else {
+        return false;
+    };
+    ["compose", "docker-compose"].iter().any(|prefix| {
+        stem == *prefix
+            || stem
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.len() > 1 && suffix.starts_with(['.', '-']))
+    })
+}
+
+/// Match conventional manifest names or Kubernetes directories without
+/// admitting arbitrary YAML elsewhere in a workspace.
+pub fn is_kubernetes(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let file = parts.next().unwrap_or_default();
+    let Some((stem, "yaml" | "yml")) = file.rsplit_once('.') else {
+        return false;
+    };
+    !is_compose(file)
+        && (matches!(
+            stem,
+            "deployment"
+                | "service"
+                | "statefulset"
+                | "daemonset"
+                | "replicaset"
+                | "pod"
+                | "kubernetes"
+                | "k8s"
+                | "kubernetes-manifests"
+        ) || stem.ends_with(".k8s")
+            || stem.ends_with(".kubernetes")
+            || parts.any(|s| matches!(s, "k8s" | "kubernetes" | "kubernetes-manifests")))
+}
+
 struct DefaultSourceRules {
     language: &'static str,
     suffixes: &'static [&'static str],
@@ -419,6 +458,14 @@ impl SourcePolicy {
         }
         let filename = path.rsplit('/').next().unwrap_or(path);
         let filename_provenance = || Provenance::ExplicitScope { scope: path.into() };
+        let schema = has_suffix(filename, "proto");
+        if schema || is_compose(filename) || is_kubernetes(path) {
+            return Ok(Some(Classification::SourceOnly {
+                language: Some(if schema { "protobuf" } else { "yaml" }.into()),
+                provenance: filename_provenance(),
+                reason: SourceOnlyReason::AnalysisNotRequested,
+            }));
+        }
         if is_readme(filename) {
             return Ok(Some(Classification::SourceOnly {
                 language: None,

@@ -1,6 +1,7 @@
 //! Immutable source-backed models and analysis, independent of native hosts.
 
 pub mod analysis;
+pub mod architecture;
 pub mod c_family;
 pub mod calls;
 pub mod capture;
@@ -28,6 +29,7 @@ pub mod ruby;
 mod ruby_calls;
 pub mod rust;
 mod rust_calls;
+pub mod service_map;
 pub mod structure;
 mod structure_search;
 mod syntax;

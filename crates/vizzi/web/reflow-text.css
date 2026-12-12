@@ -18,3 +18,9 @@
 .reflow-wrap-space { display: inline-block; width: 0; height: 0; overflow: hidden; }
 .source-margin { display: none; }
 .source-margin-remainder { display: inline-block; height: 0; }
+
+.evidence-line { display:block; position:relative; width:max-content; min-width:100%; padding-inline:calc(var(--evidence-line-digits) * 1ch + 20px) 6px; }
+.evidence-line.reference-line { background:var(--selected-bg); }
+.evidence-line-number { position:absolute; left:6px; width:calc(var(--evidence-line-digits) * 1ch); text-align:right; color:var(--gutter); user-select:none; }
+.reference-line .evidence-line-number { color:var(--selected-text); }
+.evidence-line .reflow-marker { left:-13px; font-size:inherit; }
