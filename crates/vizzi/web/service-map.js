@@ -24,7 +24,7 @@ installCodeLayout(get('code-layout'), enabled => {
   reflow = enabled;
   for (const excerpt of excerpts) excerpt.setReflow(enabled);
 }, report);
-installWorkspaceDelivery({ mode: 'matrix', ready: () => true, prepare: async () => ({ commit() {} }) });
+installWorkspaceDelivery({ mode: 'architecture', ready: () => true, prepare: async () => ({ commit() {} }) });
 
 let latest, view, method, loading, initial, selection, focusId, roles;
 let filter = 'all', overview = false;

@@ -68,8 +68,14 @@ try {
   page.setDefaultTimeout(6000);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const edge = name => page.getByRole('region', { name: 'Connections' }).getByRole('button', { name, exact: true });
-  await page.goto(host.url + '/dependencies');
-  await page.getByRole('link', {name: 'Service map'}).click();
+  await page.goto(host.url + '/browse');
+  const navigation = page.getByRole('navigation', {name: 'View modes'});
+  const architecture = navigation.getByRole('link', {name: 'Architecture', exact: true});
+  await architecture.click();
+  await page.waitForURL(host.url + '/architecture');
+  assert.equal(await architecture.getAttribute('aria-current'), 'page');
+  assert.equal(await page.title(), 'Vizzi · Architecture');
+  assert.equal(await page.getByRole('group', {name: 'Architecture controls'}).count(), 1);
   await click('Focus gateway');
   await edge('gateway to orders').click();
   const evidence = page.getByRole('region', {name: 'Source evidence'});

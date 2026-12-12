@@ -58,6 +58,8 @@ integration is required for these lessons.
   for Python, Rust, Ruby, Go, C/C++, Java, C#, JavaScript and TypeScript.
 - Arrange related views into groups and save browser-local tasks. Follow saved file changes
   live or pin an earlier source view.
+- Open [Architecture](docs/how-to/inspect-services.md) to map Docker Compose or
+  Kubernetes services and inspect possible HTTP and gRPC calls across languages.
 - Browse source, compare Git revisions or working changes, and keep source locations and
   notes. Hand off a current location to VS Code or Neovim when you want to work on it.
 

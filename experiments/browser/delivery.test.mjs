@@ -7,7 +7,7 @@ async function mountEditorFrame(tab, height) {
  const fixture=host.url+'/editor-fixture';
  await tab.route(fixture,route=>route.fulfill({contentType:'text/html',body:
   `<iframe title="Vizzi" width="1250" height="${height}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>`}));
- const views=new Set(['/', '/present', '/browse', '/dependencies', '/explore']);
+ const views=new Set(['/', '/present', '/browse', '/architecture', '/dependencies', '/explore']);
  await tab.route(url=>url.origin===host.url && views.has(url.pathname),async route=>{
   const response=await route.fetch();
   const headers=response.headers();
@@ -55,7 +55,7 @@ async function verifyShallowReveal() {
  } finally {await tab.close();}
 }
 
-async function verifyMatrixDelivery(call, snapshot) {
+async function verifyMapAndMatrixDelivery(call, snapshot) {
  const tab=await chrome.newPage({viewport:{width:1300,height:920}});
  tab.setDefaultTimeout(5000);
  let matrixRequests=0;
@@ -65,6 +65,16 @@ async function verifyMatrixDelivery(call, snapshot) {
   const deliver=action=>tab.evaluate(action=>window.deliver(action),action);
   assert.deepEqual(await deliver({kind:'reveal'}),{state:'applied'});
   const matrixLink=frame.getByRole('link',{name:'Dependencies',exact:true});
+  const architecture=frame.getByRole('link',{name:'Architecture',exact:true});
+  const openArchitecture=async()=>{
+   await architecture.click();
+   await tab.waitForFunction(()=>window.editorMode==='architecture',{},{timeout:3000});
+   assert.equal(await architecture.getAttribute('aria-current'),'page');
+  };
+  await openArchitecture();
+  assert.deepEqual(await deliver({kind:'reveal'}),{state:'applied'});
+  assert.equal(await architecture.getAttribute('aria-current'),'page');
+  assert.equal(matrixRequests,0);
   const openMatrix=async()=>{
    await matrixLink.click();
    await tab.waitForFunction(()=>window.editorMode==='matrix',{},{timeout:3000});
@@ -95,12 +105,14 @@ async function verifyMatrixDelivery(call, snapshot) {
   await frame.getByRole('link',{name:'Open util.py in Browse',exact:true}).click();
   await frame.locator('#file-title').getByText('util.py',{exact:true}).waitFor();
 
-  await openMatrix();
-  assert.deepEqual(await deliver(fileAction),{state:'applied'});
-  await title.waitFor();
-  await openMatrix();
-  assert.deepEqual(await deliver({kind:'call',snapshot,call}),{state:'applied'});
-  await frame.locator('[data-name="first_leaf"] .code-line').first().waitFor();
+  for(const open of [openMatrix,openArchitecture]){
+   await open();
+   assert.deepEqual(await deliver(fileAction),{state:'applied'});
+   await title.waitFor();
+   await open();
+   assert.deepEqual(await deliver({kind:'call',snapshot,call}),{state:'applied'});
+   await frame.locator('[data-name="first_leaf"] .code-line').first().waitFor();
+  }
 
   const legacy=await chrome.newPage();
   try {
@@ -129,7 +141,7 @@ try {
  do{status=await fetch(host.url+'/api/status').then(r=>r.json());assert.ok(Date.now()<deadline);if(status.pending)await new Promise(r=>setTimeout(r,20));}while(status.pending);
  async function call(name){const functions=await post('/api/structure',{snapshot:status.snapshot,query:{kind:'inventory',area:'a.py',search:name,offset:0,functions_only:true}});const symbol=functions.items.map(x=>x.symbol).find(s=>s.name===name);assert.ok(symbol);const result=await post('/api/structure',{snapshot:status.snapshot,query:{kind:'calls',symbol:symbol.id,area:'a.py',offset:0}});return result.items[0].id;}
  const first=await call('first'),second=await call('second');
- await verifyMatrixDelivery(first,status.snapshot);
+ await verifyMapAndMatrixDelivery(first,status.snapshot);
  const link=call=>'#editor-call='+call+'&snapshot='+status.snapshot;
  const direct=await chrome.newPage(),directErrors=[];
  direct.on('pageerror',error=>directErrors.push(error.message));
@@ -151,5 +163,5 @@ try {
  await manual.evaluate(hash=>{location.hash=hash;},link(first));await waiting;
  await manual.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).click();await manual.getByLabel('Find a function',{exact:true}).fill('second');await manual.getByRole('button',{name:'Find functions',exact:true}).click();await manual.locator('[data-add-symbol][data-name="second"]').click();manualRelease();
  await manual.locator('[data-name="second"] .code-line').first().waitFor();await manual.waitForTimeout(100);assert.equal(await manual.locator('[data-name="first"]').count(),0);assert.equal(await manual.locator('#visual-error').isVisible(),false);assert.deepEqual(manual.errors,[]);await manual.close();
- console.log('browser delivery: shallow editor reveal, matrix evidence and editor routing, newest legacy action and manual navigation cancellation');
+ console.log('browser delivery: shallow editor reveal, matrix evidence, architecture and matrix routing, newest legacy action and manual navigation cancellation');
 } finally {await chrome?.close();await host?.close();await input.close();}

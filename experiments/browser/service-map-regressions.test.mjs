@@ -30,11 +30,24 @@ async function fixture(t) {
     await input.close();
     assert.deepEqual(errors, []);
   });
-  await page.goto(host.url + '/dependencies/services');
+  await page.goto(host.url + '/architecture');
   const click = name => page.getByRole('button', { name, exact: true }).click();
   await click('Startup order');
   return {page, click, root:input.root};
 }
+
+test('old service map links open Architecture, and Dependencies still opens the matrix', async t => {
+  const {page, click} = await fixture(t);
+  await page.goto(new URL('/dependencies/services', page.url()).href);
+  await click('Startup order');
+  const current = page.locator('.view-navigation [aria-current="page"]');
+  assert.equal(await current.innerText(), 'Architecture');
+  assert.equal(await current.getAttribute('href'), '/architecture');
+  await page.getByRole('link', {name: 'Dependencies', exact:true}).click();
+  await page.locator('#matrix-scroll').waitFor({state:'attached'});
+  assert.equal(await current.innerText(), 'Dependencies');
+  assert.equal(await page.getByRole('link',{name:'Service map'}).count(), 0);
+});
 
 test('unsupported Kubernetes manifests show omissions in the empty selection', async t => {
   const {page} = await fixture(t);

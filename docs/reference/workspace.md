@@ -7,17 +7,19 @@ and Settings menu across views; each view's controls occupy the row below it.
 | --- | --- | --- |
 | Browse | `/browse` or `/` | Repository map, file and declaration search, captured source |
 | Explore | `/explore` | Source bubbles, call trails, result stacks and tasks |
+| Architecture | `/architecture` | [Service map](../how-to/inspect-services.md), deployment evidence and candidate HTTP and gRPC calls |
 | Dependencies | `/dependencies` | File and directory relationships with source evidence |
 | Compare | `/compare` | A scoped Git comparison and paired source |
 | Saved locations | `/investigate#saved` | Source anchors, notes and reader connections |
 
-`/investigate` also opens Saved locations. The contributor structural trial is available
+`/dependencies/services` still opens Architecture. `/investigate` also opens Saved locations.
+The contributor structural trial is available
 at `/investigate?trial=structure`.
 
 ## Settings
 
 **Theme** is available in every view. **Code layout** is shared by Browse, Explore,
-both Compare source panes, Dependencies source previews and the Saved source section
+Architecture and Dependencies source previews, both Compare source panes and the Saved source section
 of the Saved locations inspector.
 **Smart reflow** wraps at syntax-aware break points where available and at spaces and tabs
 in plain text, including saved excerpts with a matching capture. **Original lines** displays

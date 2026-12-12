@@ -1,6 +1,6 @@
 # Inspect services in Docker Compose and Kubernetes
 
-Open **Dependencies → Service map**. Under **Discovery method** choose
+Open **Architecture** in the workspace header. Under **Discovery method** choose
 **Docker Compose** and a **Compose file**, or **Kubernetes** and a
 **Manifest folder**. Vizzi opens the first method with eligible inputs,
 preferring Compose if both are available. You can explore saved files without

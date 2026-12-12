@@ -28,8 +28,9 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
-The [service map](../how-to/inspect-services.md) at `/dependencies/services` uses the
-same retained snapshot and source windows as Browse. Send `provider=auto` to
+The [Architecture view](../how-to/inspect-services.md) at `/architecture` uses the
+same retained snapshot and source windows as Browse. The previous
+`/dependencies/services` path serves the same page. Send `provider=auto` to
 start with the first available [discovery provider](../development/architecture-discovery.md),
 or choose `provider=compose` or `provider=kubernetes`. The response gives
 `providers` with relationship definitions and capabilities, the active
