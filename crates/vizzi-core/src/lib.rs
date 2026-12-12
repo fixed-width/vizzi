@@ -1,6 +1,7 @@
 //! Immutable source-backed models and analysis, independent of native hosts.
 
 pub mod analysis;
+pub mod architecture;
 pub mod c_family;
 pub mod calls;
 pub mod capture;

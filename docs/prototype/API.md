@@ -23,13 +23,30 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/matches` | Required `snapshot`. Optional `filter`, `search_directory`, `types`, `search_regex`, `search_case_sensitive`, and `results_offset` | Schema 1 with `snapshot` and the same ranked `matches` page as the linked view |
 | `GET /api/window` | Required `snapshot`, `file`, `version`; optional source/outline ranges | Bounded text fragments, declaration page, and logical cursor from that exact pin |
 | `GET /api/source` | Required `snapshot`, `file` | Captured source from the requested retained observation |
-| `GET /api/service-map` | Required `snapshot`, optional Compose `file` ID and `overlay` ID | Descriptor inventory, selected files and versions, local service declarations and references, omissions or a file diagnostic |
-| `POST /api/service-map` | Same query with explicit `file`, raw UTF-8 dotenv body up to 256 KiB | Same projection using request-local variable bindings |
+| `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope` and `overlay` IDs | Provider metadata, available scopes, selected graph or diagnostic |
+| `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
 The [service map](../how-to/inspect-services.md) at `/dependencies/services` uses the
-same retained snapshot and source windows as Browse. Without a file ID, the host
+same retained snapshot and source windows as Browse. Send `provider=auto` to
+start with the first available [discovery provider](../development/architecture-discovery.md),
+or choose `provider=compose` or `provider=kubernetes`. The response gives
+`providers` with relationship definitions and capabilities, the active
+`provider`, its `scopes` and the `selected` and optional `overlay` scopes.
+Use their opaque `id` values for subsequent requests. Unknown providers or
+scopes return **404**. Unsupported configuration returns **400**. An expired
+snapshot returns **409**. A rejected input preserves the inventory and returns
+`error` with `map: null`.
+
+`map.nodes` associates local IDs with a kind, display label, optional context,
+source site and optional source folder. `map.links` contains individual
+relationships with `from`, `to`, `kind`, `label`, `source` and an optional
+`target` site. Only links with `lookup` provide a host and setting for code
+search. The browser never derives either from a graph ID.
+
+Omitting `provider` retains the original Compose response and accepts `file`
+as an alias for `scope`. Without a file ID, the host
 prefers a conventional root Compose file, then path order. An overlay requires
 an explicit, distinct base file from the same capture. A missing capture gives
 **409** and a file outside the Compose inventory gives **404**. An empty inventory

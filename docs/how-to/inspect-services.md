@@ -1,8 +1,11 @@
-# Inspect services and their connections in Docker Compose
+# Inspect services in Docker Compose and Kubernetes
 
-Open **Dependencies → Service map**. Choose a **Compose file** from the captured
-workspace. Vizzi starts with that file alone. You can use this view without
-Docker, a build or language servers.
+Open **Dependencies → Service map**. Under **Discovery method** choose
+**Docker Compose** and a **Compose file**, or **Kubernetes** and a
+**Manifest folder**. Vizzi opens the first method with eligible inputs,
+preferring Compose if both are available. You can explore saved files without
+a build, language servers, Docker or cluster access. Changing methods clears
+the previous configuration, open pairs and pin.
 
 1. Open **Overview** to see every declared service and its outgoing links.
    Select a service name or use **Find service** to focus on its neighbours.
@@ -10,18 +13,42 @@ Docker, a build or language servers.
 2. Choose **Incoming only** to find services referencing this one, or
    **Outgoing only** to follow its own references. Use **Fit** to see the
    whole neighbourhood. Zoom in and scroll for crowded services.
-3. Choose **Startup order** for `depends_on` declarations. Choose **Addresses**
-   for environment settings such as `PAYMENT_URL=http://payment:8080`
-   or `BROKER=kafka:9092` whose host matches a service key in this selection.
+3. Choose **Addresses** for environment settings such as
+   `PAYMENT_URL=http://payment:8080` or `BROKER=kafka:9092` that refer to
+   services in the selection. **Startup order** shows Compose `depends_on`
+   declarations. **Selectors** shows Kubernetes label matches.
    **All** combines occurrences for each directed pair.
 4. Select an arrow or a link in Overview. Compare the written reference on
-   the left with the target service declaration on the right. When several
+   the left with the destination evidence on the right. When several
    entries refer to the same destination, use the dropdown to change the
    occurrence. Select **Pin** to keep one fragment beside the next pair.
    Revisit earlier pairs in **Source evidence** or open a location in Browse.
 5. After a saved edit, the map stays on its original capture. **Refresh to
    latest** loads the new capture. Changing file or refreshing clears open
    pairs and the pin. Browse links are available for the current capture only.
+
+## Follow a Kubernetes address to a workload
+
+1. Choose the folder with the manifests for one environment. Vizzi reads
+   matching files directly in that folder, including multi-document YAML.
+   Each nested folder is a separate selection. Avoid mixing clusters or
+   environments in the same folder. Duplicate resources with the same
+   namespace, kind and name prevent the map from loading.
+2. Focus a Deployment and choose **Addresses**. For example, a container
+   setting of `http://items.sales:8080` points to the Service named `items`
+   in namespace `sales`. A short name like `items` uses the workload's
+   namespace. A missing namespace is treated as `default`.
+3. Focus that Service and choose **Selectors**. Inspect a connection to
+   compare its selector with the labels on a Pod or a workload's Pod template.
+   Every selector entry must match in the same namespace. A Service may match
+   several workloads. An empty or absent selector creates no links.
+
+Vizzi recognises v1 Services and Pods and apps/v1 Deployments, StatefulSets,
+DaemonSets and ReplicaSets. It reads literal container environment values.
+Service names can also use `name.namespace.svc` or
+`name.namespace.svc.cluster.local`. The map does not render templates,
+follow ConfigMaps or Secrets, or inspect running Pods. A selector match
+does not establish that a workload is serving traffic.
 
 ## Follow an address into code
 
@@ -30,7 +57,8 @@ Docker, a build or language servers.
    prerequisite alone supplies no client address.
 2. Check **Client folder** and **Server folder**. Vizzi suggests captured
    folders from Compose build contexts or the directory containing a named
-   Dockerfile. A shared build can cover several services. Narrow either
+   Dockerfile. For Kubernetes, enter the folders containing the application
+   code. A shared build can cover several services. Narrow either
    folder to the relevant code. Use workspace-relative paths such as
    `services/billing`, or `.` to search the workspace.
 3. Select **Find code**. Choose a candidate to compare the client call on
@@ -40,7 +68,7 @@ Docker, a build or language servers.
 4. Use **Setting mention** when available to see the source associated with
    the environment key. For gRPC, **RPC contract** shows the operation in its
    `.proto` file. **Client call** returns to the invocation. You can pin any
-   fragment, open it in Browse or return to **Compose evidence**.
+   fragment, open it in Browse or return to **Map evidence**.
 
 HTTP matches use the verb and literal path. For example, a client that adds
 `"/active"` to a configured address in a GET request can match a Python
@@ -58,7 +86,7 @@ workspace-wide schema scan gets a budget of 128 files and 4 MiB, with at most
 256 KiB per file. Recognised generated bindings are skipped. Vizzi shows up to
 64 candidate pairs and reports when a result limit is reached.
 
-## Resolve addresses and compare configurations
+## Resolve Compose addresses and compare configurations
 
 If a service passes through `PAYMENT_ADDR` or uses a placeholder such as
 `http://payment:${PORT}`, open **Configuration**.
@@ -95,7 +123,7 @@ fallback in `${NAME:-fallback}` applies when the variable is absent or empty.
 
 ## When a connection is missing
 
-Open **Coverage** to check unresolved values and other omissions. The map
+Open **Coverage** to check unresolved values and other omissions. The Compose map
 reads direct declarations. It does not follow includes, `extends`, `env_file`,
 network aliases or YAML aliases. Nested defaults, multiline assignments and
 escaped quotes are unsupported. An unsupported override can prevent the map
@@ -107,9 +135,10 @@ never be used. Neither establishes a call to a particular handler. To inspect
 written code references, return to the [dependency matrix](inspect-dependencies.md).
 
 If the file selector is empty, check the [capture rules and exclusions](../reference/languages.md#shared-limits).
-Compose files can contain credentials. Exclude files that should stay outside
-Vizzi's source capture. Each Compose document can contain up to 1 MiB of UTF-8
-text. The combined map accepts up to 512 services and 4,096 matched references.
+Manifests can contain credentials. Exclude sensitive files before capture.
+Each input file can contain up to 1 MiB of UTF-8 text. Kubernetes discovery
+checks up to 128 files and 4 MiB in a folder. A map accepts up to 512 nodes
+and 4,096 relationships.
 The variables file can contain up to 256 KiB of UTF-8 text. Expansion is bounded
 to 4,096 bytes and 64 contributing lines per value and 1 MiB of expanded
 bindings in total.

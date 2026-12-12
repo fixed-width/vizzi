@@ -1,5 +1,8 @@
 const byId = id => document.getElementById(id);
 const graph = byId("graph");
+const graphRoles = Object.fromEntries(Object.entries(roles).map(
+  ([id, [name, detail, type]]) => [id, { name, detail, type }]
+));
 const inventory = byId("services");
 const main = document.querySelector("main");
 const workspace = workingSet(restore);
@@ -109,7 +112,7 @@ function render(active = workspace.current) {
     drawOverview(graph, edges, inspect, active);
     byId("legend").textContent = "Rows point to columns. Each count represents distinct service pairs in this configuration.";
   } else {
-    scaleGraph = drawGraph(graph, visible, view === "focus" ? focusId : null, focusService, inspect, roles, orderLayout);
+    scaleGraph = drawGraph(graph, visible, view === "focus" ? focusId : null, focusService, inspect, graphRoles, orderLayout);
     resize();
     if (view === "focus") {
       const center = graph.querySelector(".origin");

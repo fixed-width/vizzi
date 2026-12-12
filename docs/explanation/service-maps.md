@@ -11,10 +11,10 @@ client, contract, routing configuration and handler into the same working set.
 
 This is a research proposal for Vizzi contributors, dated 11 December 2026.
 It draws on a targeted literature search, published tool behaviour and
-[two repository inspections](../development/service-map-evidence.md).
+[repository inspections](../development/service-map-evidence.md).
 The [standalone reading experiment](../../experiments/service-map/README.md)
 demonstrates the interaction on a fixed snapshot. Vizzi now also has a
-[live Compose view](../how-to/inspect-services.md) with an on-demand search for
+[live service map](../how-to/inspect-services.md) with an on-demand search for
 possible HTTP and gRPC operations. A reader study and evaluation of matching
 accuracy remain open.
 
@@ -186,7 +186,7 @@ same available files in both conditions. A scripted walkthrough can check the
 links but cannot establish a comprehension benefit.
 
 Automated recovery would need a separate evaluation. The [current capture rules](../../crates/vizzi-core/src/policy.rs)
-include named Compose files and protobuf schemas. Environment files require
+include named Compose files, Kubernetes manifests and protobuf schemas. Environment files require
 an explicit selection in the map. The example also
 contains Kotlin and PHP outside [current language support](../reference/languages.md).
 Keep configuration inputs explicit and avoid collecting secrets. Test shared

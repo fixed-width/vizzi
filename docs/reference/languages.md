@@ -208,8 +208,16 @@ project context without execution.
 Vizzi also captures Compose text for browsing and the [service map](../how-to/inspect-services.md).
 This covers `compose` and `docker-compose` with a lowercase `.yaml` or `.yml`
 extension, including variants such as `compose.dev.yaml` and `docker-compose-test.yml`.
-It does not add general YAML or environment-file discovery. Use `--exclude-source`
-for descriptors you want to keep out of the capture.
+Kubernetes discovery includes lowercase `.yaml` and `.yml` files under folders
+named `k8s`, `kubernetes` or `kubernetes-manifests`. Elsewhere the filename stem
+must end with `.k8s` or `.kubernetes` or be one of `k8s`, `kubernetes`,
+`kubernetes-manifests`, `service`, `pod`, `deployment`, `replicaset`, `statefulset`
+or `daemonset`. Compose names retain their Compose classification.
+
+These rules apply before opening the service map. Captured YAML is browsable
+even when it contains resources that discovery skips, including Secrets.
+Use `--exclude-source` to omit sensitive files or directories before capture.
+Environment files are not automatically selected.
 
 Vizzi captures `.proto` files as browsable source. The service map reads service
 and RPC declarations on demand. [Find code](../how-to/inspect-services.md#follow-an-address-into-code)

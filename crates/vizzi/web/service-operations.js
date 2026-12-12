@@ -1,5 +1,5 @@
 // Each search belongs to a specific written address in an open evidence pair.
-export function codeSearch(root, { link, view, transport, excerpt, fragments, compose, signal }) {
+export function codeSearch(root, { link, view, transport, excerpt, fragments, declarations, signal }) {
   root.append(document.getElementById('operations-controls').content.cloneNode(true));
   const form = root.querySelector('form');
   const { client, server, back } = form.elements;
@@ -8,9 +8,9 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, co
   const picker = results.querySelector('select');
   const tabs = results.querySelectorAll('button');
   const initial = status.textContent;
-  const folders = view.map.source_roots;
-  client.value = Object.hasOwn(folders, link.from) ? folders[link.from] : '';
-  server.value = Object.hasOwn(folders, link.to) ? folders[link.to] : '';
+  const nodes = view.map.nodes;
+  client.value = nodes[link.from].root ?? '';
+  server.value = nodes[link.to].root ?? '';
 
   let request, preview, matches;
   function cancel() {
@@ -21,7 +21,7 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, co
 
   function restore() {
     cancel();
-    if (!results.hidden) compose();
+    if (!results.hidden) declarations();
     back.hidden = results.hidden = true;
     status.textContent = initial;
   }
@@ -37,11 +37,11 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, co
       button.hidden = !match[site];
       button.setAttribute('aria-pressed', site === which);
     }
-    const labels = { client: link.from, binding: 'Setting mention', contract: 'RPC contract' };
+    const labels = { client: nodes[link.from].label, binding: 'Setting mention', contract: 'RPC contract' };
     const left = match[which];
     fragments.replaceChildren(
       excerpt(labels[which], left.line, left, preview.signal),
-      excerpt(link.to, match.server.line, match.server, preview.signal),
+      excerpt(nodes[link.to].label, match.server.line, match.server, preview.signal),
     );
     results.querySelector('small').textContent = match.contract
       ? 'Candidate from RPC, service and method names. The setting appears in the caller file. The receiver is unverified.'
@@ -57,7 +57,7 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, co
     request = new AbortController();
     const { signal: pending } = request;
     const params = new URLSearchParams({
-      snapshot: view.snapshot, host: link.to, setting: link.setting,
+      snapshot: view.snapshot, host: link.lookup.host, setting: link.lookup.setting,
       from_root: client.value, to_root: server.value,
     });
     status.textContent = 'Checking calls, registrations and protobuf contracts…';

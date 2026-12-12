@@ -40,23 +40,25 @@ function icon(type = "service") {
 }
 
 function serviceButton(id, navigate, roles) {
-  const [name, language, type] = roles[id];
-  const node = action("Explore " + name, "", () => navigate(id));
+  const { name, detail, type, qualified = name } = roles[id];
+  const node = action("Explore " + qualified, "", () => navigate(id));
   node.className = "node";
   node.dataset.service = id;
-  node.title = name + " · " + language;
-  node.append(icon(type), element("strong", "", name), element("small", "", language));
+  node.title = name + " · " + detail;
+  node.append(icon(type), element("strong", "", name), element("small", "", detail));
   return node;
 }
 
 const boxWidth = 176;
 const gap = 158;
 const step = boxWidth + gap;
+// Never split provider IDs or assume a reserved prefix for one direction.
+const pivot = Symbol("focused node");
 
 function layout(edges, focus, customLayout) {
   const points = new Map();
-  function place(key, column, y) {
-    points.set(key, { x: 16 + column * step, y });
+  function place(key, column, y, id = key) {
+    points.set(key, { id, x: 16 + column * step, y });
   }
   if (!focus) return customLayout(edges, place, points, step, boxWidth);
   const incoming = edges.filter(edge => edge.to === focus && edge.from !== focus);
@@ -66,10 +68,10 @@ function layout(edges, focus, customLayout) {
   const pitch = dense ? 54 : 78;
   const height = rows * pitch + 16;
   const center = incoming.length ? 1 : 0;
-  place(focus, center, height / 2);
+  place(pivot, center, height / 2, focus);
   for (const [index, list] of [incoming, outgoing].entries()) {
     list.forEach((edge, i) => place(index ? "to/" + edge.to : "from/" + edge.from, index ? center + 1 : 0,
-      height / 2 + (i - (list.length - 1) / 2) * pitch));
+      height / 2 + (i - (list.length - 1) / 2) * pitch, index ? edge.to : edge.from));
   }
   return { points, width: 32 + step * (center + Number(!!outgoing.length)) + boxWidth, height, dense };
 }
@@ -85,8 +87,8 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
   scene.append(wires);
   for (const edge of edges) {
     const incoming = edge.to === focus && edge.from !== focus;
-    const a = points.get(incoming ? "from/" + edge.from : edge.from);
-    const b = points.get(focus && !incoming ? "to/" + edge.to : edge.to);
+    const a = points.get(!focus ? edge.from : incoming ? "from/" + edge.from : pivot);
+    const b = points.get(!focus ? edge.to : incoming ? pivot : "to/" + edge.to);
     const start = a.x + boxWidth, end = b.x;
     const turn = incoming ? end - 33 : start + 33;
     const cy = incoming ? a.y : b.y;
@@ -113,10 +115,9 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
     }
     scene.append(label);
   }
-  for (const [key, { x, y }] of points) {
-    const id = key.slice(key.indexOf("/") + 1);
+  for (const [key, { id, x, y }] of points) {
     const node = serviceButton(id, navigate, roles);
-    node.classList.toggle("origin", key === (focus || points.keys().next().value));
+    node.classList.toggle("origin", key === (focus ? pivot : points.keys().next().value));
     node.style.left = x + "px";
     node.style.top = y + "px";
     scene.append(node);

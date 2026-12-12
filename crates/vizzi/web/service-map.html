@@ -17,7 +17,8 @@
   <div data-header-controls>
     <a href="/dependencies">Dependency matrix</a>
     <h1>Service map</h1>
-    <label>Compose file <select id="file" disabled></select></label>
+    <label>Discovery method <select id="provider" disabled></select></label>
+    <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
     <button id="configure" aria-haspopup="dialog" disabled>Configuration</button>
     <span id="configuration"></span>
     <button id="clear" hidden>Clear configuration</button>
@@ -32,19 +33,15 @@
 <p id="empty" hidden></p>
 <main hidden>
   <aside aria-label="Service inventory">
-    <h2>Services <span id="total"></span></h2>
-    <input id="search" type="search" aria-label="Find service" placeholder="Find service">
+    <h2>Inventory <span id="total"></span></h2>
+    <input id="search" type="search" aria-label="Find service or workload" placeholder="Find service or workload">
     <div id="inventory"></div>
   </aside>
   <div id="scene">
     <div class="tools">
       <button id="overview">Overview</button>
       <button id="center" aria-label="Focused service"></button>
-      <div class="filters" role="group" aria-label="Evidence type">
-        <button id="all">All</button>
-        <button id="startup">Startup order</button>
-        <button id="address">Addresses</button>
-      </div>
+      <div class="filters" id="filters" role="group" aria-label="Evidence type"></div>
     </div>
     <div class="reading">
       <span id="count" role="status"></span>
@@ -62,7 +59,7 @@
     </div>
     <section id="graph" aria-label="Connections" tabindex="0"></section>
     <div class="legend">
-      <span>Arrows point to prerequisites or configured hosts. Select a link to see the declarations.</span>
+      <span>Select a connection to inspect the supporting declarations.</span>
       <button id="coverage" aria-haspopup="dialog">Coverage</button>
     </div>
     <section id="evidence" aria-label="Source evidence">
@@ -76,8 +73,8 @@
     <label>Client folder <input name="client" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
     <label>Server folder <input name="server" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
     <button type="submit">Find code</button>
-    <button type="button" name="back" hidden>Compose evidence</button>
-    <small role="status">Check the suggested build folders or enter paths relative to the workspace.</small>
+    <button type="button" name="back" hidden>Map evidence</button>
+    <small role="status">Check the suggested folders or enter paths relative to the workspace.</small>
   </form>
   <div class="code-results" hidden>
     <select aria-label="Code candidate"></select>
@@ -90,7 +87,7 @@
 <dialog id="config" aria-labelledby="config-title">
   <form method="dialog">
     <h2 id="config-title">Map configuration</h2>
-    <p>Apply one optional overlay to <strong id="base-name"></strong>. Entries for the same environment key or prerequisite replace earlier ones.</p>
+    <p>Apply an optional overlay to <strong id="base-name"></strong>. Check Coverage for the selected method’s rules.</p>
     <label>Overlay<select id="overlay"></select></label>
     <label>Variables file<input type="file" id="bindings" aria-describedby="privacy"></label>
     <label id="reuse" hidden><input type="checkbox" id="keep"><span></span></label>
@@ -105,9 +102,9 @@
   <form method="dialog"><button aria-label="Close coverage">×</button></form>
   <h2 id="coverage-title">Service map coverage</h2>
   <p id="stats"></p>
-  <p>A service is a key under <code>services</code>. Startup links come from <code>depends_on</code>. Addresses are URLs or host and port pairs in <code>environment</code> that name a service in this selection.</p>
+  <p id="method-help"></p>
   <p id="omissions"></p>
-  <p>Configuration uses direct declarations, simple variable substitutions and literal defaults. Vizzi does not run Compose, expand YAML aliases, load files automatically or check network reachability. A reference does not establish that a request happened or that a service failure will propagate.</p>
+  <p>A reference does not establish that a request happened or that a service failure will propagate.</p>
   <p><b>Find code</b> looks for HTTP methods and literal paths, or matching protobuf RPC, client and server names. Folders suggested from build paths can contain unrelated code. Candidates do not establish a specific runtime target. Dynamic paths, generated code, wrappers and unrecognised frameworks can hide matches.</p>
 </dialog>
 </body>

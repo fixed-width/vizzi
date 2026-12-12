@@ -1,4 +1,4 @@
-# What a service map can recover from two public repositories
+# What a service map can recover from public repositories
 
 This record supports the [architecture visualisation research](../explanation/service-maps.md).
 On 11 December 2026 we compared checked-in declarations, one published diagram and
@@ -188,6 +188,27 @@ cannot prove which stub received the call. The reader can inspect the setting
 mention, invocation and contract separately. The search found the email POST
 without adding a call for the unused email RPC. We did not assess every
 operation, receiver or possible framework in this repository.
+
+## Kubernetes discovery in Online Boutique
+
+We loaded Google's [pinned Online Boutique release manifest](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml)
+by itself into a fresh workspace. Vizzi selected Kubernetes automatically.
+An independent YAML inventory counted 12 Deployments, 12 Services and 11
+ServiceAccounts. The live map showed 24 nodes, omitted the ServiceAccounts,
+matched 12 selectors and resolved 16 of 17 host-and-port references. The
+manifest names `shoppingassistantservice` without declaring that Service.
+
+From `checkoutservice` we followed the [payment address](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L215-L216)
+to the Payment Service. Selecting its [selector](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L969-L970)
+opened the matching [Pod template labels](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L918-L922)
+in the Deployment. The two resources share a name and have different identities.
+The second arrow describes label matching. No cluster was queried.
+
+The [Kubernetes Service documentation](https://kubernetes.io/docs/concepts/services-networking/service/)
+explains selectorless Services. The [label selector rules](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#label-selectors)
+and [DNS naming conventions](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
+motivate the provider's namespace and matching checks. See the
+[provider guide](architecture-discovery.md) for the shared validation contract.
 
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145

@@ -3,48 +3,23 @@ use axum::{
     Json,
     extract::{DefaultBodyLimit, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
     routing::{MethodRouter, get},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::sync::Arc;
 use vizzi_core::{
-    model::{Document, DocumentVersion, FileId, SnapshotId},
-    policy::is_compose,
-    service_map::{self, ServiceMap},
+    architecture::{self, Error, Scope},
+    service_map,
 };
 
 #[derive(Deserialize)]
-pub(super) struct Selection {
+struct Selection {
     snapshot: String,
-    file: Option<String>,
+    provider: Option<String>,
+    #[serde(alias = "file")]
+    scope: Option<String>,
     overlay: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Descriptor {
-    path: String,
-    file: FileId,
-    version: DocumentVersion,
-}
-
-impl From<&Document> for Descriptor {
-    fn from(doc: &Document) -> Self {
-        Self {
-            path: doc.path().to_owned(),
-            file: doc.id().clone(),
-            version: doc.version().clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub(super) struct View {
-    snapshot: SnapshotId,
-    files: Vec<Descriptor>,
-    selected: Option<Descriptor>,
-    overlay: Option<Descriptor>,
-    map: Option<ServiceMap>,
-    error: Option<&'static str>,
 }
 
 pub(super) fn routes() -> MethodRouter<Arc<Application>> {
@@ -65,87 +40,84 @@ async fn load(
     app: Arc<Application>,
     selection: Selection,
     bindings: String,
-) -> Result<Json<View>, ApiError> {
-    if selection.file.is_none() && (selection.overlay.is_some() || !bindings.is_empty()) {
-        return Err((StatusCode::BAD_REQUEST, "Select a base file first".into()));
-    }
+) -> Result<Response, ApiError> {
     let snapshot = app.pinned(&selection.snapshot).ok_or((
         StatusCode::CONFLICT,
         "Capture expired. Refresh the service map.".into(),
     ))?;
     source_work(move || {
-        let mut files: Vec<_> = snapshot
-            .documents()
-            .iter()
-            .filter(|doc| is_compose(doc.path()))
-            .map(Arc::as_ref)
-            .collect();
-        // Prefer the conventional root file over a named override.
-        files.sort_by_key(|doc| {
-            !matches!(
-                doc.path(),
-                "compose.yaml" | "compose.yml" | "docker-compose.yaml" | "docker-compose.yml"
-            )
-        });
-        let find = |id: &str| files.iter().copied().find(|doc| doc.id().as_str() == id);
-        let selected = selection
-            .file
-            .as_deref()
-            .map_or_else(|| files.first().copied(), find);
-        let overlay = selection.overlay.as_deref().and_then(find);
-        if (selection.file.is_some() && selected.is_none())
-            || (selection.overlay.is_some() && overlay.is_none())
-        {
-            return Ok(Err((
-                StatusCode::NOT_FOUND,
-                "Compose file absent from this capture".into(),
-            )));
-        }
-        if selection.file.is_some() && selection.file == selection.overlay {
-            return Ok(Err((
-                StatusCode::BAD_REQUEST,
-                "Choose a different overlay file".into(),
-            )));
-        }
-        let projection = match selected {
-            None => Ok(None),
-            Some(doc)
-                if doc.captured().len() > service_map::MAX_BYTES
-                    || overlay.is_some_and(|d| d.captured().len() > service_map::MAX_BYTES) =>
-            {
-                Err("Compose file exceeds 1 MiB")
-            }
-            Some(doc) => {
-                let base = doc.captured().read_text(service_map::MAX_BYTES)?;
-                let extra = overlay
-                    .map(|d| d.captured().read_text(service_map::MAX_BYTES))
-                    .transpose()?;
-                match (base, extra) {
-                    (None, _) | (_, Some(None)) => Err("Compose file is not UTF-8"),
-                    (Some(base), extra) => service_map::configured_in(
-                        &base,
-                        extra.flatten().as_deref(),
-                        &bindings,
-                        Some((&snapshot, doc.path())),
-                    )
-                    .map(Some),
+        let query = architecture::Query {
+            provider: match selection.provider.as_deref() {
+                None => Some("compose"),
+                Some("auto") => None,
+                other => other,
+            },
+            scope: selection.scope.as_deref(),
+            overlay: selection.overlay.as_deref(),
+            bindings: &bindings,
+        };
+        Ok(
+            match architecture::discover(&snapshot, architecture::providers(), query) {
+                Ok(view) if selection.provider.is_none() => Ok(legacy(view)),
+                Ok(view) => Ok(Json(view).into_response()),
+                Err(Error::Read(error)) => return Err(error),
+                Err(Error::Missing(reason)) => Err((StatusCode::NOT_FOUND, reason.into())),
+                Err(Error::Invalid(reason) | Error::Data(reason)) => {
+                    Err((StatusCode::BAD_REQUEST, reason.into()))
                 }
-            }
-        };
-        let (map, error) = match projection {
-            Ok(map) => (map, None),
-            Err(error) => (None, Some(error)),
-        };
-        Ok(Ok(Json(View {
-            snapshot: snapshot.id().clone(),
-            selected: selected.map(Descriptor::from),
-            overlay: overlay.map(Descriptor::from),
-            files: files.into_iter().map(Descriptor::from).collect(),
-            map,
-            error,
-        })))
+            },
+        )
     })
     .await?
+}
+
+// Requests without a provider predate the discovery interface. Keep the original
+// wire shape here so new providers never need to model Compose file ownership.
+fn legacy(view: architecture::View<'_>) -> Response {
+    use serde_json::json;
+    let descriptor = |scope: &Scope<'_>| {
+        let doc = scope.documents[0];
+        json!({"path":doc.path(),"file":doc.id(),"version":doc.version()})
+    };
+    let added = |path: &str| {
+        view.overlay
+            .as_ref()
+            .is_some_and(|scope| scope.label == path)
+    };
+    let map = view.map.map(|graph| {
+        let mut map = service_map::ServiceMap {
+            omissions: graph.omissions,
+            unresolved: graph.unresolved,
+            ..Default::default()
+        };
+        for (id, node) in graph.nodes {
+            if added(&node.source.path) {
+                map.overlay_services.insert(id.clone());
+            }
+            if let Some(root) = node.root {
+                map.source_roots.insert(id.clone(), root);
+            }
+            map.services.insert(id, node.source.line);
+        }
+        map.links = graph
+            .links
+            .into_iter()
+            .map(|link| service_map::Link {
+                from: link.from,
+                to: link.to,
+                setting: link.lookup.map(|l| l.setting),
+                overlay: added(&link.source.path),
+                line: link.source.line,
+                variable_lines: link.variable_lines,
+                used_default: link.used_default,
+            })
+            .collect();
+        map
+    });
+    Json(json!({"snapshot":view.snapshot,"files":view.scopes.iter().map(descriptor).collect::<Vec<_>>(),
+        "selected":view.selected.as_ref().map(descriptor),"overlay":view.overlay.as_ref().map(descriptor),
+        "map":map,"error":view.error
+    })).into_response()
 }
 
 #[derive(Deserialize)]

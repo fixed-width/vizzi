@@ -36,6 +36,26 @@ class Reader(InventoryServicer):
   'compose.runtime.yaml': 'services:\n  gateway:\n    environment: [ORDERS_URL]\n  ledger:\n    depends_on: [orders]\n',
   'dev/docker-compose.yml': 'services: {gateway: {}, staging: {depends_on: [gateway]}}',
   'compose.invalid.yml': 'services: [',
+  'k8s/local/app.yaml': `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway}
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env: [{name: ORDERS_URL, value: "http://orders:5000"}]`,
+  'k8s/local/service.yaml': `apiVersion: v1
+kind: Service
+metadata: {name: orders}
+spec:
+  selector: {app: worker}`,
+  'k8s/local/backend.yaml': `apiVersion: v1
+kind: Pod
+metadata:
+  name: orders
+  labels: {app: worker}`,
+  'k8s/stage/service.yaml': 'apiVersion: v1\nkind: Service\nmetadata: {name: staging}',
   '.env': 'PASSWORD=private',
 }});
 let host, chrome;
@@ -95,7 +115,7 @@ try {
   await targetFolder.fill('python');
   await click('Find code');
   await candidate.waitFor();
-  await click('Compose evidence');
+  await click('Map evidence');
   await evidence.getByText(/ORDERS_URL=http/).waitFor();
   await click('Pin gateway');
   await click('Addresses');
@@ -150,6 +170,39 @@ try {
   assert.equal(await config.getByLabel('Overlay').inputValue(), '');
   assert.equal(await config.getByLabel('Variables file').inputValue(), '');
   await click('Cancel');
+  const provider = page.getByLabel('Discovery method');
+  assert.equal(await provider.inputValue(), 'compose');
+  await provider.selectOption('kubernetes');
+  const folder = page.getByLabel('Manifest folder');
+  await folder.waitFor();
+  assert.equal(await folder.locator('option').count(), 2);
+  assert.equal(await page.getByRole('button', {name: 'Configuration'}).count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'Startup order'}).count(), 0);
+  await click('Focus orders · default/Service');
+  const focused = page.getByRole('button', {name:'Explore orders · default/Service',exact:true});
+  assert.equal(await focused.locator('strong').innerText(), 'orders');
+  assert.match(await focused.locator('small').innerText(), /Service · default/);
+  await click('Selectors');
+  await edge('orders · default/Service to orders · default/Pod').click();
+  await evidence.getByText(/selector: \{app: worker\}/).waitFor();
+  await evidence.getByText(/labels: \{app: worker\}/).waitFor();
+  assert.equal(await evidence.getByRole('button', {name:'Find code'}).count(),0);
+  const [pod] = await Promise.all([page.waitForEvent('popup'), links.last().click()]);
+  await pod.locator('#file-title').getByText('k8s/local/backend.yaml', {exact:true}).waitFor();
+  await pod.close();
+  await click('Addresses');
+  await edge('gateway · default/Deployment to orders · default/Service').click();
+  await evidence.getByLabel('Client folder').fill('go');
+  await evidence.getByLabel('Server folder').fill('python');
+  await click('Find code');
+  await candidate.waitFor();
+  assert.equal(await candidate.locator('option').count(),2);
+  await click('Overview');
+  await page.getByRole('table').getByText('orders · default/Pod', {exact:true}).waitFor();
+  await folder.selectOption({label:'k8s/stage'});
+  await click('Focus staging · default/Service');
+  assert.equal(await candidate.count(),0);
+  await provider.selectOption('compose');
   await click('Focus isolated');
   assert.match(await page.getByRole('link', {name: 'Open declaration'}).getAttribute('href'), /line=13$/);
   await click('Overview');

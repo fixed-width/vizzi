@@ -101,12 +101,19 @@ See [dependency source](docs/visual/DEPENDENCIES_TECH.md).
 The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured paths at
 directory boundaries and projects typed written references. Language rules define which
 relationships the snapshot supports. Counts and cycles remain tied to that coverage.
-The [service map](docs/how-to/inspect-services.md) projects a captured Compose
-file and an optional overlay from the same snapshot. Explicit, request-local
-variable bindings stay outside repository capture and persistence. Declaration
-links retain their originating file, line, variable line numbers and use of defaults.
-Deployment roles are independent of source modules, languages and providers.
-Startup prerequisites and configured hosts retain separate evidence. Neither
+The [service map](docs/how-to/inspect-services.md) uses
+[architecture discovery providers](docs/development/architecture-discovery.md).
+Each provider defines its own selectable scopes and relationship semantics.
+One provider, scope and immutable source capture determine a graph. Each node
+and written relationship carries its own source location. An identity is local
+to its provider and selection. Names alone cannot join projects or environments.
+The shared layer checks evidence and endpoints before publication. The browser
+uses the same inventory, filters, graph and working set for every provider.
+
+Docker Compose projects a file and optional overlay. Explicit, request-local
+variable bindings stay outside repository capture and persistence. Kubernetes
+projects manifests together within a selected folder, distinguishing Services,
+workloads, namespace, selectors and configured addresses. Neither provider
 establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
 

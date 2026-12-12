@@ -2,8 +2,9 @@
 //! These are reading candidates. No runtime or type-resolution claims are made.
 mod syntax;
 
-use super::identifier;
-use crate::model::{Document, DocumentVersion, FileId, Snapshot, SnapshotId, SourceReadError};
+pub use crate::architecture::Site;
+use crate::architecture::identifier;
+use crate::model::{Document, Snapshot, SnapshotId, SourceReadError};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use syntax::{Bindings, Invocation, part, visit};
@@ -14,29 +15,6 @@ const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SITES: usize = 512;
 const MAX_MATCHES: usize = 64;
-
-/// Identity and line of a captured source fragment.
-#[derive(Clone, Debug, Serialize)]
-pub struct Site {
-    /// Captured document identity.
-    pub file: FileId,
-    /// Immutable version of the document.
-    pub version: DocumentVersion,
-    /// Workspace-relative path for display.
-    pub path: String,
-    /// One-based position.
-    pub line: usize,
-}
-impl Site {
-    fn at(doc: &Document, line: usize) -> Self {
-        Self {
-            file: doc.id().clone(),
-            version: doc.version().clone(),
-            path: doc.path().to_owned(),
-            line,
-        }
-    }
-}
 
 /// One client and one possible server registration or implementation.
 #[derive(Debug, Serialize)]

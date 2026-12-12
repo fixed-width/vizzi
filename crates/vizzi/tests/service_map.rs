@@ -264,3 +264,82 @@ async fn operation_search_preserves_each_capture_and_cannot_escape_it() {
         409
     );
 }
+
+#[tokio::test]
+async fn discovery_uses_only_registered_scopes_from_one_capture() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("k8s")).unwrap();
+    let svc = root.path().join("k8s/item.yaml");
+    fs::write(
+        &svc,
+        "apiVersion: v1\nkind: Service\nmetadata: {name: data}\nspec: {selector: {pool: store}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("k8s/pod.yaml"),
+        "apiVersion: v1\nkind: Pod\nmetadata: {name: data, labels: {pool: store}}\n",
+    )
+    .unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("analysis")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("maps".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap();
+    let request = async |query: &str| {
+        server::diagnostic(
+            server::router(app.clone()),
+            Value::Null,
+            &format!(
+                "/api/service-map?snapshot={}&{query}",
+                snapshot.id().as_str()
+            ),
+        )
+        .await
+        .unwrap()
+    };
+    fs::write(svc, "changed: true").unwrap();
+    let response = request("provider=auto").await;
+    assert_eq!(response.status, 200);
+    let data: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(data["provider"], "kubernetes");
+    assert_eq!(data["selected"]["id"], "k8s");
+    assert_eq!(
+        data["map"]["nodes"]["default/Service/data"]["source"]["path"],
+        "k8s/item.yaml"
+    );
+    let link = &data["map"]["links"][0];
+    assert_eq!(link["kind"], "selector");
+    assert_eq!(link["source"]["line"], 4);
+    assert_eq!(link["target"]["line"], 3);
+    assert_eq!(
+        link["target"]["version"],
+        snapshot
+            .file_by_path("k8s/pod.yaml")
+            .unwrap()
+            .version()
+            .as_str()
+    );
+    assert_eq!(
+        request("provider=kubernetes&file=missing").await.status,
+        404
+    );
+    assert_eq!(request("provider=missing").await.status, 404);
+    assert_eq!(
+        request("provider=kubernetes&file=k8s&overlay=other")
+            .await
+            .status,
+        400
+    );
+    let empty = request("provider=compose").await;
+    let data: Value = serde_json::from_str(&empty.body).unwrap();
+    assert!(data["map"].is_null() && data["selected"].is_null());
+    assert_eq!(data["scopes"], serde_json::json!([]));
+}

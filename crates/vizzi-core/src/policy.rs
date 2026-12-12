@@ -27,6 +27,31 @@ pub fn is_compose(path: &str) -> bool {
     })
 }
 
+/// Match conventional manifest names or Kubernetes directories without
+/// admitting arbitrary YAML elsewhere in a workspace.
+pub fn is_kubernetes(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let file = parts.next().unwrap_or_default();
+    let Some((stem, "yaml" | "yml")) = file.rsplit_once('.') else {
+        return false;
+    };
+    !is_compose(file)
+        && (matches!(
+            stem,
+            "deployment"
+                | "service"
+                | "statefulset"
+                | "daemonset"
+                | "replicaset"
+                | "pod"
+                | "kubernetes"
+                | "k8s"
+                | "kubernetes-manifests"
+        ) || stem.ends_with(".k8s")
+            || stem.ends_with(".kubernetes")
+            || parts.any(|s| matches!(s, "k8s" | "kubernetes" | "kubernetes-manifests")))
+}
+
 struct DefaultSourceRules {
     language: &'static str,
     suffixes: &'static [&'static str],
@@ -434,7 +459,7 @@ impl SourcePolicy {
         let filename = path.rsplit('/').next().unwrap_or(path);
         let filename_provenance = || Provenance::ExplicitScope { scope: path.into() };
         let schema = has_suffix(filename, "proto");
-        if schema || is_compose(filename) {
+        if schema || is_compose(filename) || is_kubernetes(path) {
             return Ok(Some(Classification::SourceOnly {
                 language: Some(if schema { "protobuf" } else { "yaml" }.into()),
                 provenance: filename_provenance(),
