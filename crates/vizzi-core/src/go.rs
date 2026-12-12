@@ -76,7 +76,7 @@ fn package_name(node: Node<'_>) -> Option<Node<'_>> {
         .find(|child| child.kind() == "package_identifier" && !child.is_missing())
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     node.kind() == "function_declaration"
         && node
             .child_by_field_name("name")
@@ -224,6 +224,10 @@ fn literal_binding(node: Node<'_>) -> Option<Node<'_>> {
     (name.kind() == "identifier" && !name.is_missing()).then_some(name)
 }
 
+pub(crate) fn owns_calls(kind: &str) -> bool {
+    kind == "function"
+}
+
 fn collect(node: Node<'_>, text: &str, output: &mut Vec<Declaration>) {
     if let Some(name) =
         literal_binding(node).filter(|name| text.get(name.byte_range()) != Some("_"))
@@ -242,7 +246,7 @@ fn collect(node: Node<'_>, text: &str, output: &mut Vec<Declaration>) {
             .is_some_and(|parent| parent.kind() == "argument_list")
     {
         let mut declaration = Declaration::at(node, "callback", "callback".into());
-        declaration.owns_calls = false;
+        declaration.owns_calls = owns_calls(declaration.kind);
         output.push(declaration);
         return;
     }
@@ -268,7 +272,7 @@ fn collect(node: Node<'_>, text: &str, output: &mut Vec<Declaration>) {
         if node.kind() == "method_declaration" {
             declaration.identity = Some(identity(node, name, text));
         }
-        declaration.owns_calls = kind == "function";
+        declaration.owns_calls = owns_calls(kind);
         output.push(declaration);
     }
 }

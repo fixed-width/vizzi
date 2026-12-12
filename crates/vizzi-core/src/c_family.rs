@@ -104,7 +104,7 @@ fn context(language: &str, description: &str) -> Context {
     }
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if node.kind() != "function_definition" || node.child_by_field_name("body").is_none() {
         return false;
     }

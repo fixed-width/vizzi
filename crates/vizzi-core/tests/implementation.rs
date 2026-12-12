@@ -353,3 +353,6 @@ fn display_limits_keep_complete_names_searchable_and_distinct() {
 
 #[path = "implementation/components.rs"]
 mod components;
+
+#[path = "implementation/boundaries.rs"]
+mod boundaries;

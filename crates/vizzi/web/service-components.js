@@ -1,4 +1,5 @@
 import { overviewLayout } from '/service-overview.js';
+import { kinds, categoryFilter, renderBoundary } from '/service-boundaries.js';
 
 const labels = {
   import:'Import', re_export:'Re-export', include:'Include', require:'Require', module:'Module',
@@ -40,7 +41,8 @@ function connections(groups, edges, visible) {
   return [...pairs.values()];
 }
 
-export function componentMap(root, {snapshot,roots,transport,preview,displayName,position}) {
+export function componentMap(root, {snapshot,roots,transport,preview,displayName,position,addresses,qualifiedName,openPeer}) {
+  const peers = addresses.slice(0,128).map(link=>link.lookup);
   const get = name => root.querySelector('#component-' + name);
   const diagram = get('diagram'), list = get('groups'), search = get('search');
   const evidence = get('evidence'), status = get('status');
@@ -54,7 +56,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
   function read(signal, params = {}) {
     return transport('/api/architecture/components', {
       method:'POST', signal, headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({snapshot, roots, by_declaration:byDeclaration, ...params}),
+      body:JSON.stringify({snapshot, roots, peers, by_declaration:byDeclaration, ...params}),
     }).then(data => {
       if (data.snapshot !== snapshot) throw new Error('Component evidence belongs to a different capture.');
       return data;
@@ -158,13 +160,16 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
       row.append(summary);
       const basis = element('div','boundary',group.root);
       const counts = element('div','component-counts');
-      for (const [kind,one,many] of [['files','file','files'],['declarations','declaration','declarations'],['types','type or interface','types & interfaces']]) {
+      for (const [kind,one,many] of [['entries','entry point','entry points'],['exits','exit','exits'],
+        ['files','file','files'],['declarations','declaration','declarations'],['types','type or interface','types & interfaces']]) {
         if (!group[kind]) continue;
         const text = describe(group[kind],one,many);
-        counts.append(action(text + ' in ' + group.qualified,text,() => {
+        const button = action(text + ' in ' + group.qualified,text,() => {
           select(id,false);
           openMembers(index,kind);
-        }));
+        });
+        button.dataset.list = kind;
+        counts.append(button);
       }
       row.append(basis,counts);
       const related = element('div','component-links');
@@ -223,9 +228,12 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
 
   function openMembers(index,kind) {
     resetEvidence();
-    const title = {files:'Files', declarations:'Declarations', types:'Types & interfaces'}[kind];
-    evidenceHeading(title + ' · ' + groups[index].qualified);
-    loadPage({kind,index});
+    const title = {entries:'Entry points',exits:'Exits',files:'Files', declarations:'Declarations', types:'Types & interfaces'}[kind];
+    const heading = evidenceHeading(title + ' · ' + (groups[index]?.qualified ?? 'All components'));
+    if (kind === 'entries' || kind === 'exits') {
+      const populate = categoryFilter(heading,kind,category=>loadPage({kind,index,category}));
+      loadPage({kind,index},0,populate);
+    } else loadPage({kind,index});
   }
 
   function openPair(indices,chosen = indices[0]) {
@@ -252,7 +260,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
     activate(chosen);
   }
 
-  async function loadPage(query,offset = 0) {
+  async function loadPage(query,offset = 0,populate) {
     detail?.abort();
     fragment?.abort();
     detail = new AbortController();
@@ -263,6 +271,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
     try {
       const page = await read(signal,{detail:query,offset});
       if (signal.aborted) return;
+      populate?.(page.categories ?? {});
       if (!page.items.length) throw new Error('No entries for this selection.');
       const members = element('div','component-members');
       const reader = element('div','component-preview');
@@ -275,26 +284,35 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
       members.append(items,paging);
       body.replaceChildren(members,reader);
       const name = item => item.entity ? displayName(item) : (item.spelling || item.path);
-      const show = (entry,i,target=false) => {
+      const showSource = (container,item) => {
         fragment?.abort();
         fragment = new AbortController();
+        container.replaceChildren(item.encoding === 'unsupported'
+          ? element('p','','Source is not UTF-8. Text preview is unavailable.')
+          : preview(name(item),item,fragment.signal));
+      };
+      const show = (entry,i,target=false) => {
         for (const [n,row] of [...items.children].entries()) row.setAttribute('aria-pressed',n===i);
         const item = target ? entry.target : entry.source;
         reader.replaceChildren();
+        reader.scrollTop = 0;
+        if (entry.boundary) {
+          select(String(entry.boundary.group),false);
+          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName});
+          return;
+        }
         if (entry.target) {
           const switchTo = target ? 'Call site' : 'Target declaration';
           reader.append(action(switchTo,switchTo,() => show(entry,i,!target)));
         }
-        if (item.encoding === 'unsupported') {
-          reader.append(element('p','','Source is not UTF-8. Text preview is unavailable.'));
-        } else {
-          reader.append(preview(name(item),item,fragment.signal));
-        }
+        const container = element('div');
+        reader.append(container);
+        showSource(container,item);
       };
       for (const [i,entry] of page.items.entries()) {
         const item = entry.source;
         const site = item.column == null ? item.language : position(item);
-        const label = name(item);
+        const label = entry.boundary ? kinds[entry.boundary.kind] + ' · ' + name(item) : name(item);
         const button = action('Inspect ' + label + ' · ' + site,'',() => show(entry,i));
         button.append(element('strong','',label),element('small','',(item.kind ? item.kind + ' · ' : '') + site));
         items.append(button);
@@ -337,6 +355,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
     scaleGraph = null;
     active = null;
     candidates.disabled = true;
+    for (const kind of ['entries','exits']) get(kind).disabled = true;
     search.value = '';
     search.disabled = true;
     list.classList.remove('no-match');
@@ -361,12 +380,20 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
       project();
       candidates.disabled = false;
       search.disabled = false;
-      const {partial, unavailable, calls_limited, imports_limited} = data.coverage;
+      for (const kind of ['entries','exits']) {
+        const count = groups.reduce((sum,group) => sum + group[kind],0);
+        get(kind).textContent = (kind === 'entries' ? 'Entry points' : 'Exits') + ' · ' + count;
+        get(kind).disabled = !count;
+        get(kind).onclick = () => openMembers(undefined,kind);
+      }
+      const {partial, unavailable, calls_limited, imports_limited,boundaries_limited} = data.coverage;
       get('coverage').textContent = [
         byDeclaration ? 'Calls only. Imports belong to files.' : 'File groups fill gaps in module information.',
         'Call candidates match a unique name in this selection. Runtime targets may differ.',
         partial && 'Some syntax is incomplete.',unavailable && 'Some files lack syntax.',
         calls_limited && 'Some call evidence is missing.',imports_limited && 'Some import scans are incomplete.',
+        boundaries_limited && 'Some entry and exit evidence is missing.',
+        addresses.length > peers.length && 'Only the first 128 configured addresses were checked.',
       ].filter(Boolean).join(' ');
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
@@ -384,5 +411,6 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
     diagram.replaceChildren();
     modules.onclick = declarations.onclick = search.oninput = candidates.onchange = null;
     get('in').onclick = get('out').onclick = get('fit').onclick = null;
+    get('entries').onclick = get('exits').onclick = null;
   };
 }

@@ -163,7 +163,8 @@ impl Node {
 }
 
 /// Optional code-search evidence. A graph key need not be a DNS hostname.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Lookup {
     /// Host referenced by the application.
     pub host: String,

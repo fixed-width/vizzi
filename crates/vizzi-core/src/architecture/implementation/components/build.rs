@@ -1,5 +1,5 @@
 use super::super::{membership, source_language};
-use super::{Coverage, Edge, Group, Map, Member, Occurrence, Query, Result, imports};
+use super::{Coverage, Edge, Group, Map, Member, Occurrence, Query, Result, boundaries, imports};
 use crate::{
     model::{Analysis, Coverage as Syntax, Document, Fact, Snapshot},
     modules::{Module, ModuleCache, ModuleIndex},
@@ -121,6 +121,8 @@ impl Groups {
                 files: vec![],
                 declarations: vec![],
                 types: vec![],
+                entries: vec![],
+                exits: vec![],
             });
             self.entries.len() - 1
         });
@@ -261,7 +263,12 @@ impl File<'_> {
                     Occurrence {
                         doc: self.index,
                         span: call.name_span.as_ref().unwrap_or(&call.span).clone(),
-                        spelling: call.spelling.clone(),
+                        spelling: if call.spelling.contains(['(', '[', '"', '\'', '`']) {
+                            call.name.clone().unwrap_or_else(|| "Call".into())
+                        } else {
+                            call.spelling.clone()
+                        },
+                        terminal: call.name.clone(),
                         target: destination.map(|d| d.member),
                     },
                 )?;
@@ -282,6 +289,14 @@ fn facts(doc: &Document) -> impl Iterator<Item = (usize, usize, &Analysis, &Fact
 }
 
 pub(super) fn project(snapshot: &Snapshot, query: &Query) -> Result<Map> {
+    if query.peers.len() > 128
+        || query.peers.iter().any(|peer| {
+            !crate::architecture::identifier(&peer.host)
+                || !crate::architecture::identifier(&peer.setting)
+        })
+    {
+        return Err("Choose up to 128 captured address references.");
+    }
     if query.roots.is_empty()
         || query.roots.len() > 16
         || !query.roots.iter().all(|root| root.valid(snapshot))
@@ -371,6 +386,7 @@ pub(super) fn project(snapshot: &Snapshot, query: &Query) -> Result<Map> {
     for file in &files {
         file.calls(&names, &mut groups, &mut links, &mut coverage)?;
     }
+    let mut inventory = boundaries::Inventory::new(&query.peers, &files);
     imports::collect(
         snapshot,
         &files,
@@ -378,9 +394,12 @@ pub(super) fn project(snapshot: &Snapshot, query: &Query) -> Result<Map> {
         &mut links,
         &mut coverage,
         query.by_declaration,
+        &mut inventory,
     )?;
+    inventory.finish(snapshot, &mut groups, &links.edges, &mut coverage);
     Ok(Map {
         snapshot: snapshot.id().clone(),
+        peers: query.peers.clone(),
         roots: query.roots.clone(),
         by_declaration: query.by_declaration,
         groups: groups.entries,

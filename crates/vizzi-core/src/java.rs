@@ -72,7 +72,7 @@ impl LanguageAdapter for JavaAdapter {
     }
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if node.kind() != "method_declaration"
         || node
             .child_by_field_name("name")

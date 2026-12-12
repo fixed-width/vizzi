@@ -1,6 +1,6 @@
 //! Bounded syntax matches between two selected source directories in one capture.
 //! These are reading candidates. No runtime or type-resolution claims are made.
-mod syntax;
+pub(crate) mod syntax;
 
 pub use crate::architecture::Site;
 use crate::architecture::identifier;

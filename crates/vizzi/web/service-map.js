@@ -45,7 +45,7 @@ let expanded = new Set();
 let bindings;
 let diagramLayout, pairs = new Map();
 const open = new Map();
-const implementations = implementationPicker({transport, qualifiedName,
+const implementations = implementationPicker({transport, qualifiedName, openPeer,
   preview: (name, site, signal) => excerpt(name, site, signal, null, true)});
 
 function report(error) {
@@ -654,7 +654,21 @@ function referenceContent(pair, link, target) {
   return {request, search, fragments};
 }
 
-function inspect(pair, kind) {
+function openPeer(capture, link) {
+  if (view !== capture || !view.map.links.includes(link)) return;
+  const next = new Set(hidden);
+  next.delete(link.from);
+  next.delete(link.to);
+  setVisibility(next);
+  filter = link.kind;
+  focusService(link.from);
+  const pair = pairs.get(JSON.stringify([link.from,link.to]));
+  inspect(pair, link.kind, link);
+  selection.state = navigation();
+  selection.occurrence.focus();
+}
+
+function inspect(pair, kind, reference) {
   const key = filter + '/' + pair.id;
   if (!open.has(key)) {
     const panel = element('div');
@@ -716,7 +730,10 @@ function inspect(pair, kind) {
     };
   }
   selection = open.get(key);
-  if (kind && pair.links[selection.occurrence.selectedIndex].kind !== kind) {
+  if (reference && pair.links[selection.occurrence.selectedIndex] !== reference) {
+    selection.occurrence.selectedIndex = pair.links.indexOf(reference);
+    selection.occurrence.onchange();
+  } else if (kind && pair.links[selection.occurrence.selectedIndex].kind !== kind) {
     selection.occurrence.selectedIndex = pair.links.findIndex(link => link.kind === kind);
     selection.occurrence.onchange();
   } else if (!selection.content) selection.occurrence.onchange();

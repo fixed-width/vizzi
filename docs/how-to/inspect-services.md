@@ -180,6 +180,43 @@ the referring file to be in scope. Selecting one declaration from a file
 includes its own calls. A missing match can reflect an ambiguous name,
 an external target or incomplete analysis.
 
+## Locate entry points and exits
+
+Open the [component map](#inspect-the-component-map). **Entry points** and
+**Exits** above the diagram cover the selected implementation. Expand a
+group and choose its own entry or exit count to inspect just that group.
+
+1. Choose **Entry points** and filter by kind. For a command, look for an
+   execution landmark. For a worker without an HTTP listener, try
+   **Subscription** or **Callback registration**. The preview shows the
+   written registration and the reason it was included. When several HTTP
+   methods share a route, select each method to inspect its own handler.
+2. Use **Related source** to switch between the registration and an inline
+   callback, a marked implementation or a possible target. Compare all the
+   alternatives before attributing behaviour to a plugin. For example, a
+   Python **Hook contract** can have several marked implementations. Which
+   plugins are active depends on the running application.
+3. If a registration refers to code in another group by name, look for
+   **Possible registered target** in that group to return to the registration.
+   **Unresolved callback** means the registration is visible but Vizzi
+   couldn't identify its implementation in the selection.
+4. Choose **Exits**. Filter for network requests, possible publications,
+   data access or possible outgoing calls. Check the highlighted expression.
+   A method named `publish` is a clue. An address for a broker alone provides
+   no publication evidence. Unresolved calls may turn out to be local.
+5. For a deployed role, **Open peer** returns to the system map and selects
+   the specific address setting that matched the request. For a Kubernetes
+   Service, the chosen workload supplies the outgoing settings. Standalone
+   applications have no configured peers. A request can have a known address
+   even when its HTTP method depends on runtime options. In that case
+   **Open peer** can work while **Find code** has no operation match.
+
+These lists use captured syntax, names and conventions. Visibility rules,
+wrappers, dynamic registration and runtime configuration can change what
+actually runs. The preview offers up to eight matching declarations per site
+and reports additional matches. Narrow the selection to inspect alternatives
+outside that set. If scans reached a limit, try a smaller selection.
+
 ## Follow a Kubernetes address to a workload
 
 1. Choose the folder with the manifests for one environment. Vizzi reads

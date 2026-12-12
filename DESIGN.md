@@ -131,6 +131,12 @@ facts. Each relationship retains its source occurrences. Candidate matches
 stay distinct from source-local call bindings. This projection is independent
 of the file and directory axes in Dependencies.
 
+[Entry points and exits](docs/how-to/inspect-services.md#locate-entry-points-and-exits)
+stay attached to the selected implementation and its source evidence. A
+registration, a declaration and a possible target have distinct roles.
+Network sites can refer back to the selected deployment's address evidence.
+Neither a role assignment nor a configured address proves execution.
+
 An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
 The reader controls the client and server folders. Build paths suggest where
 to look, without assigning ownership. On demand, the native host binds both

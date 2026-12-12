@@ -1,10 +1,13 @@
 //! Structural maps for one explicit implementation. Cached coordinates never retain source.
+mod boundaries;
 mod build;
 mod imports;
 
 use super::{Item, Root, declaration_item, file_item, position, source_language, target};
+use crate::architecture::Lookup;
 use crate::model::{Snapshot, SnapshotId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{
     ops::Range,
     sync::{Arc, Mutex},
@@ -36,6 +39,8 @@ fn type_kind(kind: &str) -> bool {
 pub struct Query {
     roots: Vec<Root>,
     #[serde(default)]
+    peers: Vec<Lookup>,
+    #[serde(default)]
     by_declaration: bool,
     detail: Option<Detail>,
     #[serde(default)]
@@ -45,10 +50,26 @@ pub struct Query {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Detail {
-    Files { index: usize },
-    Declarations { index: usize },
-    Types { index: usize },
-    Occurrences { index: usize },
+    Files {
+        index: usize,
+    },
+    Declarations {
+        index: usize,
+    },
+    Types {
+        index: usize,
+    },
+    Occurrences {
+        index: usize,
+    },
+    Entries {
+        index: Option<usize>,
+        category: Option<String>,
+    },
+    Exits {
+        index: Option<usize>,
+        category: Option<String>,
+    },
 }
 
 /// One projection per workspace router. The host must still pin every request.
@@ -60,6 +81,8 @@ struct Map {
     snapshot: SnapshotId,
     #[serde(skip)]
     roots: Vec<Root>,
+    #[serde(skip)]
+    peers: Vec<Lookup>,
     by_declaration: bool,
     groups: Vec<Group>,
     edges: Vec<Edge>,
@@ -73,6 +96,7 @@ struct Coverage {
     unavailable: usize,
     calls_limited: usize,
     imports_limited: usize,
+    boundaries_limited: usize,
 }
 
 #[derive(Serialize)]
@@ -87,6 +111,10 @@ struct Group {
     declarations: Vec<Member>,
     #[serde(serialize_with = "count")]
     types: Vec<Member>,
+    #[serde(serialize_with = "count")]
+    entries: Vec<boundaries::Point>,
+    #[serde(serialize_with = "count")]
+    exits: Vec<boundaries::Point>,
 }
 
 fn count<S: serde::Serializer, T>(
@@ -126,6 +154,7 @@ struct Occurrence {
     doc: usize,
     span: Range<usize>,
     spelling: String,
+    terminal: Option<String>,
     target: Option<Member>,
 }
 
@@ -133,6 +162,8 @@ struct Occurrence {
 struct Row {
     source: Item,
     target: Option<Item>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary: Option<boundaries::Evidence>,
 }
 
 #[derive(Serialize)]
@@ -142,6 +173,8 @@ struct Page {
     previous: usize,
     next: Option<usize>,
     items: Vec<Row>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    categories: BTreeMap<&'static str, usize>,
 }
 
 /// Summary or a bounded page of the exact contributing source occurrences.
@@ -164,6 +197,7 @@ impl Catalog {
                 .filter(|map| {
                     map.snapshot == *snapshot.id()
                         && map.roots == query.roots
+                        && map.peers == query.peers
                         && map.by_declaration == query.by_declaration
                 })
                 .cloned()
@@ -181,6 +215,21 @@ impl Catalog {
             return Ok(Reply(Body::Overview(map)));
         };
         let page = match *detail {
+            Detail::Entries {
+                index,
+                ref category,
+            }
+            | Detail::Exits {
+                index,
+                ref category,
+            } => boundaries::page(
+                snapshot,
+                &map.groups,
+                index,
+                matches!(detail, Detail::Entries { .. }),
+                category.as_deref(),
+                query.offset,
+            )?,
             Detail::Occurrences { index } => {
                 let edge = map
                     .edges
@@ -190,6 +239,7 @@ impl Catalog {
                     let doc = &snapshot.documents()[site.doc];
                     let (site_ref, column) = position(doc, &site.span);
                     Row {
+                        boundary: None,
                         source: Item::Reference {
                             site: site_ref,
                             column,
@@ -204,6 +254,7 @@ impl Catalog {
                 Page::new(snapshot, &group.files, query.offset, |&i| {
                     let doc = &snapshot.documents()[i];
                     Row {
+                        boundary: None,
                         source: file_item(
                             doc,
                             source_language(doc).expect("selected source"),
@@ -221,6 +272,7 @@ impl Catalog {
                     &group.declarations
                 };
                 Page::new(snapshot, members, query.offset, |member| Row {
+                    boundary: None,
                     source: member.item(snapshot),
                     target: None,
                 })
@@ -235,6 +287,7 @@ impl Page {
         let offset = offset.min(entries.len());
         let end = (offset + super::PAGE).min(entries.len());
         Self {
+            categories: BTreeMap::new(),
             snapshot: snapshot.id().clone(),
             matching: entries.len(),
             previous: offset.saturating_sub(super::PAGE),

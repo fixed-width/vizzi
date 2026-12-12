@@ -175,6 +175,9 @@ the Dependencies matrix.
 
 ### S3. Locate entry points and exits
 
+Implemented in [Entry points and exits](../how-to/inspect-services.md#locate-entry-points-and-exits).
+See the [entry and exit checks](../development/service-internals-evidence.md#entry-points-and-exits).
+
 Show how work enters each part and where it can leave. Include commands,
 public functions, registered handlers, subscribers and callbacks when evidence
 exists. Link outgoing calls, published messages and data access to their

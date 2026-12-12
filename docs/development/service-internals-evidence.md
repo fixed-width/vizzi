@@ -166,6 +166,75 @@ The focused review run passed its unmodified baseline. Tests caught 26 of
 check in the directive walker caused a 23-second timeout. Neither timeout
 counts as a caught mutation. No mutations survived or failed to build.
 
+## Entry points and exits
+
+For [S3](../plans/architecture-view.md#s3-locate-entry-points-and-exits)
+we selected `crates/vizzi/src/server.rs` and
+`crates/vizzi/src/server/service_map.rs` in Vizzi's own release build.
+The **Handler registration** list showed separate locations for chained
+routes, including three on a single line. In Chromium we followed
+`GET /api/service-map/code` to the possible `code` target in the second
+module. Selecting **Possible registered target** there returned to the
+same route. The call inventory reported incomplete evidence for both
+files. We checked the layout at 1,480 and 390 pixels wide.
+
+The [native fixtures](../../crates/vizzi-core/tests/implementation/boundaries.rs)
+exercise commands, function visibility, subscriptions, publication, data
+access and address matching across all 11 analyzers. The [browser checks](../../experiments/browser/service-implementation.test.mjs)
+include a non-HTTP worker, an unresolved callback, a hook contract with two
+marked implementations, and competing same-name targets. A Compose test
+distinguishes two settings for the same destination. A Kubernetes test
+opens one of two selected workloads and follows its own address back to
+the peer. A broker address with no publication produces no publication site.
+
+These are syntax checks. Language conventions provide different evidence
+for public functions, from explicit exports to a naming convention.
+Registration and exit recognition depends on supported calls and markers.
+For plugin hooks, `hookspec` and `hookimpl` markers share a name, optionally
+supplied by a literal `specname`. Ordinary functions sharing that name
+do not count as marked implementations. Name-based callback candidates
+can include unrelated functions. Receivers, active plugins, data flow
+through wrappers and deployment state require separate verification.
+
+Two focused serial cargo-mutants runs passed their unmodified baselines.
+The first caught all 32 selected mutations. The second caught 18 of 20.
+One replacement used an invalid Rust let chain. The survivor introduced
+duplicate reverse entries for local callbacks and hook declarations.
+The strengthened tests caught it on a separate rerun with a passing
+baseline. No mutations timed out.
+
+The [review regressions](../../crates/vizzi-core/tests/implementation/boundaries/regressions.rs)
+check declaration ownership through a 180-route chain, transparent callback
+scopes, exact callee locations, safe labels and address shadowing. In the
+release build, selecting the `router` declaration in `crates/vizzi/src/server.rs`
+and selecting the entire file both yielded 110 handler registrations owned
+by `router`. Both included `GET /api/service-map/code` on line 118. In
+`server/companion.rs`, `GET` and `POST` on line 80 appeared separately.
+Including the rest of that file exposed `view` and `edit` as their respective
+possible targets.
+
+Two serial review runs passed their unmodified baselines. The first caught
+26 mutations in ownership, registration, visibility and address handling.
+The second caught five more in parameter binding, nested writes and request
+address extraction. Neither run had timeouts or build failures.
+
+### Ruby visibility cost
+
+We timed local component overview requests in the release build after the
+source capture was ready. Each fixture contained one Ruby class with the
+indicated number of empty public methods. We alternated folders to avoid
+reusing the last projection and checked the entry count on each response.
+The figures are medians of three requests per size in milliseconds.
+
+| Methods | Scanning preceding siblings per method | Tracking visibility in source order |
+| ---: | ---: | ---: |
+| 1,000 | 502 | 9.4 |
+| 2,000 | 2,037 | 17.4 |
+| 4,000 | 8,512 | 36.2 |
+
+These local timings include the HTTP round trip and JSON decoding. They
+exclude workspace startup, capture and browser rendering.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

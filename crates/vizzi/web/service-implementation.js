@@ -23,7 +23,7 @@ function participants(view, role) {
   return matches;
 }
 
-export function implementationPicker({transport, qualifiedName, preview}) {
+export function implementationPicker({transport, qualifiedName, preview, openPeer}) {
   const dialog = document.getElementById('implementation');
   const input = get('search');
   const results = get('results');
@@ -49,7 +49,7 @@ export function implementationPicker({transport, qualifiedName, preview}) {
     get('context').textContent = [...context.filter(Boolean), 'Capture ' + capture.slice(0,8)].join(' · ');
 
     let roleKey, saved, selection, editing, kind, request, source, timer, page, within, current;
-    let disposeMap;
+    let disposeMap, role;
     const toggle = get('toggle-map');
     function returnToSource() {
       disposeMap?.();
@@ -63,8 +63,14 @@ export function implementationPicker({transport, qualifiedName, preview}) {
       get('map').hidden = false;
       dialog.querySelector('.impl-layout').hidden = true;
       toggle.textContent = 'Back to source';
+      const addresses = deployed ? view.map.links.filter(link => link.from === role && link.lookup) : [];
       disposeMap = componentMap(get('map'), {
         transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
+        addresses, qualifiedName,
+        openPeer(link) {
+          dialog.close();
+          openPeer(view,link);
+        },
       });
     };
     function clearPreview() {
@@ -80,6 +86,7 @@ export function implementationPicker({transport, qualifiedName, preview}) {
     }
 
     function chooseRole(id) {
+      role = id;
       roleKey = deployed ? JSON.stringify([view.provider, view.selected.id,
         view.overlay?.id, configurations.get(bindings), id]) : 'standalone';
       saved = choices.get(roleKey);

@@ -174,7 +174,7 @@ fn collect_nested_macro(bang: Node<'_>, text: &str, owners: &ScopeFacts, output:
     );
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if node.kind() != "function_item"
         || node
             .child_by_field_name("name")

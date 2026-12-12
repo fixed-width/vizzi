@@ -71,3 +71,14 @@
   .component-items { flex:auto; max-height:21dvh }
   .component-preview { max-height:40dvh }
 }
+
+#component-entries,.component-counts [data-list=entries] { color:var(--link) }
+#component-exits,.component-counts [data-list=exits] { color:var(--type) }
+.boundary-note { display:block; margin-bottom:6px; font-size:12px }
+.boundary-actions { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; font-size:12px }
+.boundary-actions select,.evidence-heading select { max-width:100%; min-width:0; padding:4px 6px }
+.boundary-actions button { color:var(--link); overflow-wrap:anywhere }
+.component-toolbar > div { flex:none }
+@media (max-width:550px) {
+  .component-toolbar > div { flex-wrap:wrap; flex-shrink:1 }
+}

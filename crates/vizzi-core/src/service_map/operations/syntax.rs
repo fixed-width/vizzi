@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
-pub(super) fn visit(root: Node<'_>, mut inspect: impl FnMut(Node<'_>)) {
+pub(crate) fn visit(root: Node<'_>, mut inspect: impl FnMut(Node<'_>)) {
     let mut cursor = root.walk();
     loop {
         let node = cursor.node();
@@ -21,7 +21,7 @@ pub(super) fn visit(root: Node<'_>, mut inspect: impl FnMut(Node<'_>)) {
     }
 }
 
-pub(super) fn part<'s>(text: &'s str, node: Node<'_>) -> &'s str {
+pub(crate) fn part<'s>(text: &'s str, node: Node<'_>) -> &'s str {
     &text[node.byte_range()]
 }
 
@@ -29,11 +29,11 @@ fn word(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-pub(super) fn terminal(s: &str) -> &str {
+pub(crate) fn terminal(s: &str) -> &str {
     s.rsplit(['.', '>', ':']).next().unwrap_or_default().trim()
 }
 
-pub(super) fn literal<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
+pub(crate) fn literal<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
     let s = part(text, node);
     let quote = s.chars().next()?;
     if !matches!(quote, '"' | '\'' | '`') {
@@ -43,7 +43,7 @@ pub(super) fn literal<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
     (!value.contains([quote, '\\', '\n'])).then_some(value)
 }
 
-pub(super) fn identifier(node: Node<'_>) -> bool {
+pub(crate) fn identifier(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
         "identifier"
@@ -72,9 +72,11 @@ pub(super) fn qualified_marker<'s>(text: &'s str, node: Node<'_>) -> Option<(&'s
     word(owner).then_some((owner, member))
 }
 
-pub(super) struct Invocation<'a, 's> {
+pub(crate) struct Invocation<'a, 's> {
     pub name: &'s str,
     pub args: Vec<Node<'a>>,
+    pub callee: Node<'a>,
+    pub truncated: bool,
     pub node: Node<'a>,
 }
 
@@ -104,13 +106,30 @@ impl<'a, 's> Invocation<'a, 's> {
         let args = field("arguments").or_else(|| {
             node.named_children(&mut node.walk())
                 .find(|n| matches!(n.kind(), "attribute_argument_list" | "token_tree"))
-        })?;
-        let args = args
-            .named_children(&mut args.walk())
-            .filter(|n| !n.is_extra())
-            .take(6)
-            .collect();
-        Some(Self { name, args, node })
+        });
+        let mut args: Vec<_> = match args {
+            Some(list) => list
+                .named_children(&mut list.walk())
+                .filter(|n| !n.is_extra())
+                .take(7)
+                .collect(),
+            None if node.kind() == "call" && field("block").is_some() => Vec::new(),
+            None => return None,
+        };
+        let truncated = args.len() > 6;
+        args.truncate(6);
+        Some(Self {
+            name,
+            args,
+            node,
+            callee: target,
+            truncated,
+        })
+    }
+
+    pub fn name_range(&self, text: &str) -> std::ops::Range<usize> {
+        let end = self.callee.start_byte() + part(text, self.callee).trim_end().len();
+        end - self.name.len()..end
     }
 }
 
@@ -198,7 +217,7 @@ fn verb(name: &str) -> Option<&'static str> {
     }
 }
 
-fn http(method: &str, path: &str) -> Option<String> {
+pub(crate) fn http(method: &str, path: &str) -> Option<String> {
     if !path.starts_with('/')
         || path.len() > 512
         || path.contains("//")
@@ -211,7 +230,7 @@ fn http(method: &str, path: &str) -> Option<String> {
     Some(format!("{method} {path}"))
 }
 
-pub(super) fn route(text: &str, call: &Invocation<'_, '_>) -> Option<String> {
+pub(crate) fn route(text: &str, call: &Invocation<'_, '_>) -> Option<String> {
     let first = literal(text, *call.args.first()?)?;
     if matches!(call.name, "Handle" | "HandleFunc") {
         let (method, path) = first.split_once(' ')?;
@@ -264,7 +283,7 @@ fn fetch_method(text: &str, options: Node<'_>) -> Option<&'static str> {
 
 // The first operand can be an address expression. Every subsequent operand
 // must be literal, including inside parenthesised additions.
-fn url_parts<'a>(text: &str, url: Node<'a>) -> Option<(Node<'a>, String)> {
+pub(crate) fn url_parts<'a>(text: &str, url: Node<'a>) -> Option<(Node<'a>, String)> {
     let mut pending = vec![url];
     let mut base = None;
     let mut suffix = String::new();
@@ -287,13 +306,10 @@ fn url_parts<'a>(text: &str, url: Node<'a>) -> Option<(Node<'a>, String)> {
     Some((base?, suffix))
 }
 
-pub(super) fn request(
+pub(crate) fn request_url<'tree>(
     text: &str,
-    call: &Invocation<'_, '_>,
-    host: &str,
-    key: &str,
-    bindings: &Bindings<'_>,
-) -> Option<(String, Option<usize>)> {
+    call: &Invocation<'tree, '_>,
+) -> Option<(&'static str, Node<'tree>)> {
     let arg = |i| call.args.get(i).copied();
     let (method, url) = match call.name {
         "NewRequestWithContext" => (verb(literal(text, arg(1)?)?)?, arg(2)?),
@@ -316,6 +332,17 @@ pub(super) fn request(
     } else {
         url
     };
+    Some((method, url))
+}
+
+pub(super) fn request(
+    text: &str,
+    call: &Invocation<'_, '_>,
+    host: &str,
+    key: &str,
+    bindings: &Bindings<'_>,
+) -> Option<(String, Option<usize>)> {
+    let (method, url) = request_url(text, call)?;
     let (base, suffix) = url_parts(text, url)?;
     if let Some(raw) = literal(text, base) {
         let raw = format!("{raw}{suffix}");

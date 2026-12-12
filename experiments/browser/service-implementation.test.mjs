@@ -441,3 +441,144 @@ test('component evidence follows nested imports, annotation types and file-level
   await click('Target declaration');
   await evidence.locator('.reference-line').getByText(/def/).first().waitFor();
 });
+
+test('entry points keep registrations, unresolved callbacks and multiple hook implementations inspectable',async t=>{
+  const {click,dialog}=await fixture(t,{
+    'src/worker.py':"def accept(event):\n    producer.publish('sent',event)\nqueue.subscribe('jobs', accept)\nloop.set_callback(resolve())\nif __name__ == '__main__':\n    loop.run()",
+    'src/contract.py':'@hookspec\ndef process(item): pass',
+    'src/a.py':'@hookimpl\ndef process(item): return item',
+    'src/b.py':'@hookimpl(specname="process")\ndef other(item): return item',
+  },390);
+  await click('Open application');
+  await click('Add src');
+  await click('Open implementation');
+  await click('Component map');
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  const filter=evidence.getByRole('combobox',{name:'Filter entry points'});
+  const source=evidence.getByRole('combobox',{name:'Related source'});
+  await click('Entry points');
+  await filter.selectOption('hook_contract');
+  await evidence.locator('.reference-line').getByText(/hookspec/).first().waitFor();
+  assert.equal(await source.locator('option').count(),3);
+  await source.selectOption('2');
+  await evidence.locator('.reference-line').getByText(/other/).first().waitFor();
+  await filter.selectOption('subscriber');
+  await evidence.locator('.reference-line').getByText(/subscribe/).first().waitFor();
+  await source.selectOption('1');
+  await evidence.locator('.reference-line').getByText(/def accept/).first().waitFor();
+  await filter.selectOption('callback');
+  await evidence.getByText(/Unresolved callback/).waitFor();
+  assert.equal(await source.count(),0);
+  await click('Exits');
+  await evidence.getByRole('combobox',{name:'Filter exits'}).selectOption('publication');
+  await evidence.locator('.reference-line').getByText(/publish/).first().waitFor();
+  assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+});
+
+test('a network exit opens the exact configured peer, and a broker setting alone supplies no publication',async t=>{
+  const {page,click,choose,dialog}=await fixture(t,{
+    'compose.yaml':"services:\n  web:\n    build: ./src\n    environment:\n      - OTHER=http://catalog\n      - API=http://catalog\n      - BROKER=events:9092\n  catalog: {}\n  events: {}",
+    'src/web.js':"export function load(){fetch(process.env.API + '/items');}",
+  });
+  await choose('web');
+  await click('Open implementation');
+  await click('Component map');
+  await click('Exits');
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  await evidence.getByRole('combobox',{name:'Filter exits'}).selectOption('network');
+  await evidence.getByRole('button',{name:'Open peer catalog · API'}).waitFor();
+  assert.doesNotMatch(await evidence.textContent(),/Publication|OTHER|BROKER/);
+  await click('Open peer catalog · API');
+  await page.getByRole('combobox',{name:'Written reference'}).waitFor();
+  assert.match(await page.locator('#inspect option:checked').first().innerText(),/API · line 6/);
+  await page.getByRole('article',{name:'catalog',exact:true}).waitFor();
+});
+
+test('a Kubernetes implementation uses the chosen workload’s addresses, even under a selector filter',async t=>{
+  const pod=(name,destination)=>'apiVersion: v1\nkind: Pod\nmetadata: {name: '+name+', labels: {job: sync}}\nspec:\n  containers:\n    - env: [{name: ENDPOINT, value: "http://'+destination+':8000"}]';
+  const service=name=>'apiVersion: v1\nkind: Service\nmetadata: {name: '+name+'}';
+  const {page,dialog,click}=await fixture(t,{
+    'k8s/app.yaml':[service('front')+'\nspec: {selector: {job: sync}}',pod('blue','west'),pod('green','east'),service('west'),service('east')].join('\n---\n'),
+    'src/worker.py':"def sync(): requests.get(os.getenv('ENDPOINT') + '/items')",
+  });
+  await page.getByRole('button',{name:/^Focus front/}).click();
+  await click('Selectors');
+  await click('Implementation');
+  await dialog.getByRole('button',{name:/^Inspect green/}).click();
+  await click('Add src');
+  await click('Open implementation');
+  await click('Component map');
+  await click('Exits');
+  const peer=dialog.getByRole('button',{name:/^Open peer east/});
+  await peer.waitFor();
+  assert.equal(await dialog.getByRole('button',{name:/^Open peer west/}).count(),0);
+  await peer.click();
+  await page.getByRole('article',{name:/^east/}).waitFor();
+  await page.getByRole('article',{name:/^green/}).waitFor();
+});
+
+test('a handler lists competing targets and each target can reopen the registration',async t=>{
+  const {click,dialog}=await fixture(t,{
+    'src/install.js':"router.post('/save', save);",
+    'src/first.js':'function save() { return 1; }',
+    'src/second.js':'function save() { return 2; }',
+  });
+  await click('Open application');
+  await click('Add src');
+  await click('Open implementation');
+  await click('Component map');
+  await click('Entry points');
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  await evidence.getByRole('combobox',{name:'Filter entry points'}).selectOption('handler');
+  await evidence.getByText('2 possible targets',{exact:true}).waitFor();
+  await click('Explore src/first.js');
+  await click('1 entry point in src/first.js');
+  await evidence.getByText(/registration in another component/).waitFor();
+  await evidence.getByRole('combobox',{name:'Related source'}).selectOption('1');
+  await evidence.locator('.reference-line').getByText(/router/).first().waitFor();
+});
+
+test('method routers preserve each registration and the selected function owns the entire chain', async t => {
+  const routes=Array.from({length:140},(_,n)=>'.route("/item/'+n+'", get(view))').join('\n');
+  const {click,dialog}=await fixture(t,{
+    'app.rs':'fn router(){ app\n.route("/work", get(view).post(edit))\n'+routes+'; }\nfn view() {}\nfn edit() {}',
+  });
+  await click('Open application');
+  await click('Declarations');
+  const results=dialog.getByRole('region',{name:'Source results'});
+  for (const name of ['router','view','edit']) {
+    await results.getByRole('button',{name:new RegExp('^Add '+name+' ·')}).click();
+  }
+  await click('Open implementation');
+  await click('Component map');
+  await click('By declaration');
+  await click('Explore router');
+  await click('142 entry points in router');
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  const related=evidence.getByRole('combobox',{name:'Related source'});
+  await evidence.getByRole('button',{name:/^Inspect Handler registration · GET \/work/}).click();
+  assert.match(await related.innerText(),/Possible target · view/);
+  await evidence.getByRole('button',{name:/^Inspect Handler registration · POST \/work/}).click();
+  assert.match(await related.innerText(),/Possible target · edit/);
+  await related.selectOption('1');
+  await evidence.locator('.reference-line').getByText(/edit/).first().waitFor();
+});
+
+test('exits keep the peer for fetch with dynamic options but hide the URL in chained labels',async t=>{
+  const {page,click,choose,dialog}=await fixture(t,{
+    'compose.yaml':'services: {app: {build: ./src, environment: {API: "https://store"}}, store: {}}',
+    'src/client.js':"function load(opts){fetch('https://store/items?token=private', opts).then(done);}",
+  });
+  await choose('app');
+  await click('Open implementation');
+  await click('Component map');
+  const pending=page.waitForResponse(r=>r.url().endsWith('/api/architecture/components')&&r.request().postDataJSON().detail?.kind==='exits');
+  await click('Exits');
+  const data=await (await pending).json();
+  assert.doesNotMatch(JSON.stringify(data),/private|https:/);
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  await evidence.getByRole('button',{name:/^Inspect Possible outgoing call · then/}).waitFor();
+  await evidence.getByRole('button',{name:/^Inspect Network request · fetch/}).click();
+  await click('Open peer store · API');
+  await page.getByRole('article',{name:'store',exact:true}).waitFor();
+});

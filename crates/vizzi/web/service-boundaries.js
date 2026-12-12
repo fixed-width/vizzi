@@ -1,0 +1,69 @@
+// Boundary evidence is local to a component selection. A peer index is meaningful
+// only against the ordered address occurrences supplied with this request.
+export const kinds = {
+  command:'Command', public_function:'Public function', handler:'Handler registration',
+  subscriber:'Subscription', callback:'Callback registration', hook_contract:'Hook contract',
+  hook_implementation:'Hook implementation', registered_target:'Possible registered target',
+  call:'Possible outgoing call', network:'Network request',
+  publication:'Possible publication', data_access:'Possible data access',
+};
+
+const targets = {
+  candidate:'Possible target', bound:'Bound target', inline:'Inline callback',
+  contract:'Hook contract', implementation:'Implementation', registration:'Registration',
+};
+
+export function categoryFilter(heading, kind, reload) {
+  const picker = element('select');
+  picker.setAttribute('aria-label',kind === 'entries' ? 'Filter entry points' : 'Filter exits');
+  picker.onchange = () => reload(picker.value || undefined);
+  heading.append(picker);
+  return categories => {
+    const value = picker.value;
+    picker.replaceChildren(new Option('All kinds',''));
+    for (const [key,count] of Object.entries(categories)) {
+      picker.add(new Option(kinds[key] + ' · ' + count,key));
+    }
+    picker.value = value;
+  };
+}
+
+export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName}) {
+  const {kind,explanation,targets:choices,additional,peers} = entry.boundary;
+  reader.append(element('small','boundary-note',explanation));
+  const controls = element('div','boundary-actions');
+  const preview = element('div');
+  if (choices.length) {
+    if (choices.length > 1) {
+      const noun = choices[0].kind === 'implementation' ? 'marked implementations'
+        : choices[0].kind === 'contract' ? 'matching contracts' : 'possible targets';
+      controls.append(element('strong','', (choices.length + additional) + ' ' + noun));
+    }
+    const picker = element('select');
+    picker.setAttribute('aria-label','Related source');
+    picker.add(new Option(kinds[kind] + ' · ' + entry.source.path,'0'));
+    for (const [i,choice] of choices.entries()) {
+      const item = choice.source;
+      const label = [targets[choice.kind],item.entity && displayName(item),item.path,'line ' + item.line].filter(Boolean);
+      picker.add(new Option(label.join(' · '),String(i+1)));
+    }
+    picker.onchange = () => showSource(preview,choices[picker.selectedIndex-1]?.source ?? entry.source);
+    controls.append(picker);
+    if (additional) controls.append(element('small','',additional + ' more matches. Narrow the selection to inspect them.'));
+  } else if (['handler','subscriber','callback'].includes(kind)) {
+    controls.append(element('strong','','Unresolved callback in this selection'));
+  } else if (kind === 'hook_contract') {
+    controls.append(element('strong','','No marked implementation in this selection'));
+  }
+  for (const index of peers) {
+    const link = addresses[index];
+    if (!link) continue;
+    const name = qualifiedName(link.to) + ' · ' + link.lookup.setting;
+    const button = action('Open peer ' + name,'Open peer · ' + name,() => openPeer(link));
+    button.title = link.source.path + ' · line ' + link.source.line;
+    controls.append(button);
+  }
+  if (controls.childElementCount) reader.append(controls);
+  reader.append(preview);
+  showSource(preview,entry.source);
+}

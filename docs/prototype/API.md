@@ -97,6 +97,27 @@ that projection. Each page returns up to 32 `items` with a `source` and an
 optional call `target`, plus `matching`, `previous`, `next` and `snapshot`.
 Source coordinates work with the same pinned windows as the picker.
 
+Each group also reports `entries` and `exits`. Use `"detail":{"kind":"entries"}`
+or `"detail":{"kind":"exits"}` for the entire selection. Set `detail.index`
+to a group index to narrow the list. Optional `detail.category` filters the
+page by evidence kind. The `categories` object gives counts before category
+filtering and is absent when there are no results.
+
+For these pages, `item.boundary` gives the group index, kind, explanation,
+`targets`, the number of `additional` matches and `peers`. Each target
+includes its own source and role. The maximum is eight targets per site.
+The projection admits up to 16,384 entry and exit records in total.
+`coverage.boundaries_limited` counts unavailable scans and a reached record
+limit. Syntax scans share the byte allowances below with import discovery.
+
+The optional top-level `peers` array accepts up to 128 ordered
+`{"host":"…","setting":"…"}` pairs from the selected role's outgoing
+`lookup` records. Repeat the same list on every detail request. The cache
+key includes these pairs. Network evidence returns only matching array
+indices in `boundary.peers`. The browser retains the original link, provider
+identity and configuration, including which occurrence supplied the address.
+No variables file is sent to the component endpoint.
+
 The map accepts up to 1,024 files, 512 groups, 16,384 declarations,
 4,096 typed edges and 16,384 occurrences. Invalid or oversized selections
 and unknown indices return **400**. Expired captures return **409**.

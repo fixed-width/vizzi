@@ -145,11 +145,8 @@ pub(super) fn collect(
     links: &mut Links,
     coverage: &mut Coverage,
     by_declaration: bool,
+    inventory: &mut super::boundaries::Inventory<'_>,
 ) -> Result<()> {
-    // Imports belong to files. They cannot establish a link between specific declarations.
-    if by_declaration {
-        return Ok(());
-    }
     let paths: BTreeMap<_, _> = files
         .iter()
         .filter(|file| file.whole)
@@ -177,13 +174,21 @@ pub(super) fn collect(
     let mut remaining = BYTES;
     let mut references = SourceReferences::new(snapshot);
     let mut parser = tree_sitter::Parser::new();
-    for file in files.iter().filter(|file| file.whole) {
+    // Keep the original import budget available to whole files first.
+    for file in files
+        .iter()
+        .filter(|file| file.whole)
+        .chain(files.iter().filter(|file| !file.whole))
+    {
         let doc = file.doc;
+        let module_entry = inventory.filename_entry(file, groups)?;
+        let include_imports = file.whole && !by_declaration;
         let Some(text) = doc
             .resident_source()
             .filter(|s| s.len() <= FILE_BYTES && s.len() <= remaining)
         else {
-            coverage.imports_limited += 1;
+            coverage.imports_limited += usize::from(include_imports);
+            coverage.boundaries_limited += 1;
             continue;
         };
         let Some(language) = doc.classification().assigned_language() else {
@@ -194,9 +199,14 @@ pub(super) fn collect(
             .and_then(|grammar| parser.set_language(&grammar).ok())
             .and_then(|()| parser.parse(text, None))
         else {
-            coverage.imports_limited += 1;
+            coverage.imports_limited += usize::from(include_imports);
+            coverage.boundaries_limited += 1;
             continue;
         };
+        inventory.scan(file, groups, &tree, text, language, module_entry)?;
+        if !include_imports {
+            continue;
+        }
         let mut found = Vec::new();
         let complete = if matches!(language, "java" | "csharp") {
             names.visit(language, &tree, text, |span, to| {
@@ -253,6 +263,7 @@ pub(super) fn collect(
                     doc: file.index,
                     span,
                     spelling,
+                    terminal: None,
                     target: None,
                 },
             )?;

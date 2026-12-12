@@ -125,6 +125,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/service-map.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-map.js")) }))
         .route("/service-implementation.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-implementation.js")) }))
         .route("/service-components.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-components.js")) }))
+        .route("/service-boundaries.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-boundaries.js")) }))
         .route("/service-components.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/service-components.css")) }))
         .route("/service-overview.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-overview.js")) }))
         .route("/service-summary.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-summary.js")) }))
