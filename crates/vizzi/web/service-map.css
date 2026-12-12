@@ -6,7 +6,6 @@ body {
   font: 13px/1.45 "Noto Sans","DejaVu Sans",sans-serif;
 }
 h1,h2 { margin:0; font-size:14px }
-h1 { padding-left:14px; border-left:1px solid var(--border) }
 a { color:var(--link); text-underline-offset:3px }
 button, input, select {
   font:inherit; font-size:12px; color:inherit; border:1px solid var(--border);

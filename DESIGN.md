@@ -7,8 +7,8 @@ Contributor standards belong in [AGENTS.md](AGENTS.md).
 
 ## Product role
 
-Browse opens at the launch URL. The shared header links to Browse, Explore, Dependencies,
-Compare, and Saved locations in that order.
+Browse opens at the launch URL. The shared header links to Browse, Explore,
+Architecture, Dependencies, Compare, and Saved locations in that order.
 See the [header contract](docs/visual/HEADER_PRODUCT.md).
 
 Vizzi is a visual workspace beside an editor for understanding unfamiliar source and
@@ -101,7 +101,7 @@ See [dependency source](docs/visual/DEPENDENCIES_TECH.md).
 The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured paths at
 directory boundaries and projects typed written references. Language rules define which
 relationships the snapshot supports. Counts and cycles remain tied to that coverage.
-The [service map](docs/how-to/inspect-services.md) uses
+The [Architecture view](docs/how-to/inspect-services.md) presents a service map using
 [architecture discovery providers](docs/development/architecture-discovery.md).
 Each provider defines its own selectable scopes and relationship semantics.
 One provider, scope and immutable source capture determine a graph. Each node

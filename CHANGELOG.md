@@ -8,10 +8,13 @@ remains in Git and the project documentation.
 
 ### Added
 
-- Choose **Kubernetes** in the service map to inspect manifest folders, follow
+- Open **Architecture** in the main header to explore services at `/architecture`.
+  Existing `/dependencies/services` links still work. **Dependencies** opens the
+  file and directory matrix.
+- Choose **Kubernetes** in Architecture to inspect manifest folders, follow
   configured addresses to Services and see which Pods or workload templates
   match their selectors. No cluster access is needed.
-- Open **Dependencies → Service map** to explore startup prerequisites and
+- Choose **Docker Compose** in Architecture to explore startup prerequisites and
   configured service addresses in a Docker Compose file. Inspect both declarations
   side by side with smart reflow and pin a loaded fragment while following another connection.
 - Choose a Compose overlay and a variables file to resolve service addresses.

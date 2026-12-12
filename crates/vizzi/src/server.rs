@@ -116,7 +116,8 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/dependency-matrix", get(dependency_matrix::load))
         .route("/api/service-map", service_map::routes())
         .route("/api/service-map/code", get(service_map::code))
-        .route("/dependencies/services", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/service-map.html")) }))
+        .route("/architecture", get(architecture_page))
+        .route("/dependencies/services", get(architecture_page))
         .route("/service-map.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-map.js")) }))
         .route("/service-operations.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/service-operations.js")) }))
         .route("/service-map.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/service-map.css")) }))
@@ -219,6 +220,12 @@ async fn visual_workspace() -> Response {
     asset(
         "text/html; charset=utf-8",
         include_str!("../web/visual.html"),
+    )
+}
+async fn architecture_page() -> Response {
+    asset(
+        "text/html; charset=utf-8",
+        include_str!("../web/service-map.html"),
     )
 }
 async fn compare_page() -> Response {
@@ -558,6 +565,8 @@ mod tests {
             "/",
             "/browse",
             "/explore",
+            "/architecture",
+            "/dependencies/services",
             "/dependencies",
             "/compare",
             "/investigate",
@@ -594,10 +603,12 @@ mod tests {
             ("/", "id=\"map\""),
             ("/browse", "id=\"map\""),
             ("/explore", "id=\"workspace-canvas\""),
+            ("/architecture", "data-app-view=\"architecture\""),
             ("/dependencies", "id=\"matrix-scroll\""),
             ("/compare", "id=\"review-workspace\""),
             ("/investigate", "id=\"saved-workspace\""),
             ("/workspace", "id=\"workspace-canvas\""),
+            ("/dependencies/services", "data-app-view=\"architecture\""),
             ("/dependency-matrix", "id=\"matrix-scroll\""),
             ("/review", "id=\"review-workspace\""),
         ] {
