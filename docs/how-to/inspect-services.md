@@ -1,4 +1,9 @@
-# Inspect services in Docker Compose and Kubernetes
+# Inspect services and applications in Architecture
+
+To start directly from source, [choose an implementation](#choose-an-implementation).
+To start from a deployment, select the configuration you want to inspect.
+
+## Open a system map
 
 Open **Architecture** in the workspace header. Under **Discovery method** choose
 **Docker Compose** and a **Compose file**, or **Kubernetes** and a
@@ -97,6 +102,45 @@ Use **Tab** to move between controls and **Enter** to select a node,
 connection or declaration. Returning to Overview puts keyboard focus back
 on the node, inventory entry, toolbar button or evidence tab you used to
 open the neighbourhood.
+
+## Choose an implementation
+
+Open **Architecture → Open application** to start from source. This works
+even without deployment files. To associate source with a role, focus a
+service or workload on the map and choose **Implementation** below the
+diagram. For a Kubernetes Service with selector matches, choose a matching
+workload. Use **Change role** to inspect another match.
+
+1. Review any suggested folder. Compose uses the Dockerfile directory or
+   build context when it contains captured code. A build may include shared
+   files. Remove an unsuitable suggestion with **×**.
+2. Select a folder name to look inside it, or choose **Add** to include the
+   entire subtree. **All folders** returns to the workspace. Combine up to
+   16 choices. **Use only** replaces the current selection with one choice.
+3. To narrow the selection, use **Targets**, **Files** or **Declarations**.
+   Filter by path or declaration name. Select a result to preview its source.
+   Targets are files with [execution entry-point landmarks](../reference/languages.md#execution-entry-point-landmarks).
+   Vizzi does not build or run the program. For several commands in one
+   file, add the specific declarations you want.
+4. Choose **Open implementation**. Switch between files, targets and
+   declarations within the selection. Overlapping folders count each file
+   once. A declaration alone includes only that declaration in the list.
+   Adding its whole file or a containing folder includes the other declarations too.
+   For declarations on the same line, compare the byte positions. The first
+   byte is 1. An ellipsis marks a shortened label. Filtering still searches
+   the complete name.
+5. Choose **Open in Browse** to read the surrounding code, or **Edit selection**
+   to change what you included. Press **Escape** to return to the map.
+
+Files without a language analyzer remain selectable, though declaration
+results can be incomplete. For a file with **Unsupported encoding**, use
+a UTF-8 copy to enable previews.
+
+Reopening the same role in this tab and capture restores its selection.
+Roles can share source. Each provider, scope, overlay and selected variables
+file keeps separate choices. The standalone application has its own choice.
+Changing captures or reloading the page clears them. If newer source arrives,
+close the dialog and refresh Architecture before opening the new version in Browse.
 
 ## Follow a Kubernetes address to a workload
 

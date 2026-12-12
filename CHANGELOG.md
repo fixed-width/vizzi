@@ -8,6 +8,9 @@ remains in Git and the project documentation.
 
 ### Added
 
+- In **Architecture**, open a standalone application or choose a focused
+  service’s **Implementation**. Combine captured folders, entry files and
+  declarations, preview the source and reuse separate choices for each role.
 - Open **Architecture → Coverage** to see why declarations or connections
   are missing, where to look in the captured files and what to check next.
   Coverage stays available on empty maps and rejected selections.

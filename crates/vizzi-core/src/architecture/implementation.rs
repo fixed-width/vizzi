@@ -1,0 +1,297 @@
+//! Paged implementation choices over existing capture metadata. No source reads or builds.
+use super::Site;
+use crate::{
+    model::{
+        Coverage, Document, DocumentVersion, EntityId, FileId, Snapshot, SnapshotId, SourceEncoding,
+    },
+    policy::{Classification, SourceOnlyReason},
+    query::LandmarkKind,
+};
+use serde::{Deserialize, Serialize};
+
+const PAGE: usize = 32;
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Folders,
+    Files,
+    Targets,
+    Declarations,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Root {
+    Folder {
+        folder: String,
+    },
+    File {
+        file: FileId,
+        version: DocumentVersion,
+        entity: Option<EntityId>,
+    },
+}
+
+/// Empty roots search the whole capture. Overlapping roots form a union.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Query {
+    kind: Kind,
+    #[serde(default)]
+    roots: Vec<Root>,
+    #[serde(default)]
+    filter: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+/// A target is an entry file recognized by Browse. Its build status is unknown.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Item {
+    Folder {
+        path: String,
+    },
+    File {
+        file: FileId,
+        version: DocumentVersion,
+        path: String,
+        encoding: SourceEncoding,
+        line: Option<usize>,
+        language: String,
+        target: Option<&'static str>,
+    },
+    Declaration {
+        #[serde(flatten)]
+        site: Site,
+        column: usize,
+        language: String,
+        name: String,
+        name_truncated: bool,
+        kind: String,
+        kind_truncated: bool,
+        entity: EntityId,
+    },
+}
+
+/// Bounded matches with coverage of the selected source before text filtering.
+#[derive(Serialize)]
+pub struct Page {
+    snapshot: SnapshotId,
+    files: usize,
+    partial: usize,
+    unavailable: usize,
+    matching: usize,
+    items: Vec<Item>,
+    previous: usize,
+    next: Option<usize>,
+}
+
+impl Page {
+    fn add(&mut self, offset: usize, item: impl FnOnce() -> Item) {
+        if self.matching >= offset {
+            if self.items.len() < PAGE {
+                self.items.push(item());
+            } else {
+                self.next = Some(offset + PAGE);
+            }
+        }
+        self.matching += 1;
+    }
+}
+
+pub(super) fn source_language(doc: &Document) -> Option<&str> {
+    match doc.classification() {
+        Classification::Assigned { language, .. } => Some(language),
+        Classification::SourceOnly {
+            language, reason, ..
+        } if *reason == SourceOnlyReason::AnalyzerUnavailable
+            || doc.classification().is_c_family() =>
+        {
+            Some(language.as_deref().unwrap_or("source only"))
+        }
+        _ => None,
+    }
+}
+
+fn target(doc: &Document) -> Option<&'static str> {
+    (LandmarkKind::for_document(doc) == Some(LandmarkKind::EntryPoint)).then(|| {
+        if doc.analyses().iter().any(|a| a.has_entry_point) {
+            "Entry point in captured syntax"
+        } else {
+            "Entry module filename"
+        }
+    })
+}
+
+impl Root {
+    fn valid(&self, snapshot: &Snapshot) -> bool {
+        match self {
+            Self::Folder { folder } => {
+                let prefix = if folder == "." {
+                    String::new()
+                } else {
+                    format!("{folder}/")
+                };
+                let docs = snapshot.documents();
+                let start = docs.partition_point(|d| d.path() < prefix.as_str());
+                docs[start..]
+                    .iter()
+                    .take_while(|d| d.path().starts_with(&prefix))
+                    .any(|d| source_language(d).is_some())
+            }
+            Self::File {
+                file,
+                version,
+                entity,
+            } => snapshot.file(file.as_str()).is_some_and(|doc| {
+                source_language(doc).is_some()
+                    && doc.version() == version
+                    && entity.as_ref().is_none_or(|id| {
+                        doc.analyses()
+                            .iter()
+                            .any(|a| a.facts.iter().any(|f| doc.entity_id(a, f) == *id))
+                    })
+            }),
+        }
+    }
+
+    fn includes(&self, doc: &Document) -> bool {
+        match self {
+            Self::Folder { folder } => {
+                folder == "."
+                    || doc
+                        .path()
+                        .strip_prefix(folder)
+                        .is_some_and(|s| s.starts_with('/'))
+            }
+            Self::File { file, .. } => doc.id() == file,
+        }
+    }
+}
+
+/// Project paths, execution landmarks or declarations without invoking project tools.
+pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> {
+    if query.filter.len() > 256 || query.roots.len() > 16 {
+        return Err("Choose up to 16 roots and use a filter of at most 256 bytes.");
+    }
+    if !query.roots.iter().all(|root| root.valid(snapshot)) {
+        return Err("Choose captured source folders, files or declarations from this capture.");
+    }
+
+    let mut page = Page {
+        snapshot: snapshot.id().clone(),
+        files: 0,
+        partial: 0,
+        unavailable: 0,
+        matching: 0,
+        items: Vec::new(),
+        previous: query.offset.saturating_sub(PAGE),
+        next: None,
+    };
+    let filter = query.filter.to_lowercase();
+    let matches = |s: &str| filter.is_empty() || s.to_lowercase().contains(&filter);
+    let mut previous = "";
+    let offset = query.offset;
+    for doc in snapshot.documents() {
+        let Some(language) = source_language(doc) else {
+            continue;
+        };
+        let mut whole = query.roots.is_empty();
+        let mut selected = Vec::new();
+        for root in query.roots.iter().filter(|root| root.includes(doc)) {
+            match root {
+                Root::File {
+                    entity: Some(id), ..
+                } => selected.push(id.as_str()),
+                _ => whole = true,
+            }
+        }
+        if !whole && selected.is_empty() {
+            continue;
+        }
+        page.files += 1;
+        if doc
+            .analyses()
+            .iter()
+            .any(|a| a.coverage == Coverage::Partial)
+        {
+            page.partial += 1;
+        } else if !doc
+            .analyses()
+            .iter()
+            .any(|a| a.coverage == Coverage::Syntax)
+        {
+            page.unavailable += 1;
+        }
+
+        let path = doc.path();
+        match query.kind {
+            Kind::Folders => {
+                // Descendants are contiguous in a path-sorted snapshot.
+                if previous.is_empty() && matches(".") {
+                    page.add(offset, || Item::Folder { path: ".".into() });
+                }
+                for (index, _) in path.match_indices('/') {
+                    let folder = &path[..index];
+                    if !previous.starts_with(&path[..=index]) && matches(folder) {
+                        page.add(offset, || Item::Folder {
+                            path: folder.into(),
+                        });
+                    }
+                }
+                previous = path;
+            }
+            Kind::Files | Kind::Targets => {
+                let target = target(doc);
+                if (query.kind == Kind::Files || target.is_some() && whole) && matches(path) {
+                    page.add(offset, || Item::File {
+                        file: doc.id().clone(),
+                        version: doc.version().clone(),
+                        path: path.into(),
+                        encoding: doc.encoding(),
+                        line: (doc.captured().line_count() > 0).then_some(1),
+                        language: language.into(),
+                        target,
+                    });
+                }
+            }
+            Kind::Declarations => {
+                let path_matches = matches(path);
+                let facts = doc
+                    .analyses()
+                    .iter()
+                    .flat_map(|analysis| analysis.facts.iter().map(move |fact| (analysis, fact)));
+                for (index, (analysis, fact)) in facts.enumerate() {
+                    if !path_matches && !matches(&fact.name) {
+                        continue;
+                    }
+                    if !whole && !selected.contains(&doc.entity_id(analysis, fact).as_str()) {
+                        continue;
+                    }
+                    page.add(offset, || {
+                        let entry = doc.entry(index).expect("captured declaration ordinal");
+                        let span = fact.name_span.as_ref().unwrap_or(&fact.span);
+                        let line = doc.lines(span).start;
+                        let range = doc
+                            .captured()
+                            .line_range(line)
+                            .expect("validated source span");
+                        Item::Declaration {
+                            site: Site::at(doc, line),
+                            column: span.start - range.start,
+                            name: entry.name,
+                            name_truncated: entry.name_truncated,
+                            kind: entry.kind,
+                            kind_truncated: entry.kind_truncated,
+                            language: analysis.context.language.clone(),
+                            entity: entry.id,
+                        }
+                    });
+                }
+            }
+        }
+    }
+    Ok(page)
+}

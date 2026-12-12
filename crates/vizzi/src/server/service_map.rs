@@ -9,7 +9,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 use vizzi_core::{
-    architecture::{self, Error, Scope},
+    architecture::{self, Error, Scope, implementation},
     service_map,
 };
 
@@ -20,6 +20,27 @@ struct Selection {
     #[serde(alias = "file")]
     scope: Option<String>,
     overlay: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Sources {
+    snapshot: String,
+    #[serde(flatten)]
+    query: implementation::Query,
+}
+
+pub(super) async fn sources(
+    State(app): State<Arc<Application>>,
+    Json(request): Json<Sources>,
+) -> Result<Json<implementation::Page>, ApiError> {
+    let snapshot = app.pinned(&request.snapshot).ok_or((
+        StatusCode::CONFLICT,
+        "Capture expired. Close the implementation and refresh Architecture.".into(),
+    ))?;
+    source_work(move || Ok(implementation::select(&snapshot, &request.query)))
+        .await?
+        .map(Json)
+        .map_err(|message| (StatusCode::BAD_REQUEST, message.into()))
 }
 
 pub(super) fn routes() -> MethodRouter<Arc<Application>> {

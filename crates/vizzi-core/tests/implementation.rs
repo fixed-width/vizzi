@@ -1,0 +1,352 @@
+//! Source selection is independent of deployment and uses captured metadata only.
+use serde_json::{Value, json};
+use std::sync::Arc;
+use vizzi_core::{
+    analysis::Languages,
+    architecture::implementation,
+    capture::CapturePlan,
+    model::{Document, Snapshot, WorkspaceId},
+    policy::PolicyConfig,
+};
+
+fn capture(files: &[(&str, &str)]) -> Snapshot {
+    let workspace = WorkspaceId::derive(&[b"implementation"]);
+    let languages = Languages::builtin().unwrap();
+    let plan = CapturePlan::new(PolicyConfig::default(), &languages).unwrap();
+    let documents = files
+        .iter()
+        .map(|&(path, text)| {
+            let classification = plan.policy().classify(path).unwrap().unwrap();
+            let analyses = classification
+                .assigned_language()
+                .map(|language| {
+                    languages
+                        .select(language)
+                        .unwrap()
+                        .create()
+                        .unwrap()
+                        .analyze(text.as_bytes())
+                        .unwrap()
+                })
+                .into_iter()
+                .collect();
+            Arc::new(
+                Document::capture(
+                    workspace.clone(),
+                    path.into(),
+                    text.as_bytes(),
+                    analyses,
+                    classification,
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    plan.snapshot(workspace, documents).unwrap()
+}
+
+fn page(snapshot: &Snapshot, query: Value) -> Value {
+    serde_json::to_value(
+        implementation::select(snapshot, &serde_json::from_value(query).unwrap()).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn targets_follow_execution_landmarks_across_the_builtin_analyzers() {
+    let files = [
+        ("app.rs", "fn main() {}"),
+        ("go/run.go", "package main\nfunc main() {}"),
+        ("main.c", "int main(void) { return 0; }"),
+        ("main.cpp", "int main() { return 0; }"),
+        (
+            "Launcher.java",
+            "class Launcher { public static void main(String[] args) {} }",
+        ),
+        ("Tool.cs", "class Tool { static void Main() {} }"),
+        ("runner/__main__.py", "def run(): pass"),
+        ("tool.rb", "if __FILE__ == $0\n  run\nend"),
+        ("start.js", "if (require.main === module) run();"),
+        ("start.ts", "if (import.meta.main) run();"),
+        ("start.tsx", "if (import.meta.main) run();"),
+        ("library/main.rs", "mod test { fn main() {} }"),
+        ("compose.yaml", "services: {}"),
+    ];
+    let snapshot = capture(&files);
+    let targets = page(&snapshot, json!({"kind":"targets"}));
+    let rows = targets["items"].as_array().unwrap();
+    for (path, _) in &files[..11] {
+        let item = rows
+            .iter()
+            .find(|row| row["path"] == *path)
+            .unwrap_or_else(|| panic!("{path}"));
+        assert_eq!(
+            item["version"],
+            snapshot.file_by_path(path).unwrap().version().as_str()
+        );
+        assert_eq!(
+            item["target"],
+            if path.ends_with(".py") {
+                "Entry module filename"
+            } else {
+                "Entry point in captured syntax"
+            }
+        );
+    }
+    assert_eq!(targets["matching"], 11);
+    assert_eq!(targets["files"], 12);
+}
+
+#[test]
+fn overlapping_roots_do_not_duplicate_files_or_leak_siblings() {
+    let snapshot = capture(&[
+        ("app/run.py", "def run(): pass"),
+        ("app/lib/ops.rs", "fn detail() {}"),
+        ("app-next/job.go", "package job\nfunc Send() {}"),
+        ("other/job.go", "package job\nfunc Send() {}"),
+        ("compose.yaml", "services: {}"),
+    ]);
+    let folders = page(&snapshot, json!({"kind":"folders","filter":"APP"}));
+    assert_eq!(folders["matching"], 3);
+    assert_eq!(folders["items"][2]["path"], "app/lib");
+    let job = snapshot.file_by_path("other/job.go").unwrap();
+    let roots =
+        json!([{"folder":"app"},{"folder":"app/lib"},{"file":job.id(),"version":job.version()}]);
+    let files = page(&snapshot, json!({"kind":"files","roots":roots}));
+    assert_eq!(files["matching"], 3);
+    assert_eq!(files["items"][2]["path"], "other/job.go");
+    let declarations = page(
+        &snapshot,
+        json!({"kind":"declarations","roots":roots,"filter":"SEND"}),
+    );
+    assert_eq!(declarations["matching"], 1);
+    assert_eq!(declarations["items"][0]["line"], 2);
+    assert_eq!(declarations["items"][0]["language"], "go");
+}
+
+#[test]
+fn declarations_in_the_same_file_can_be_chosen_individually_or_combined() {
+    let snapshot = capture(&[(
+        "tools.py",
+        "def first(): pass\ndef second(): pass\ndef third(): pass",
+    )]);
+    let doc = snapshot.file_by_path("tools.py").unwrap();
+    let all = page(&snapshot, json!({"kind":"declarations"}));
+    let root = |i: usize| json!({"file":doc.id(),"version":doc.version(),"entity":all["items"][i]["entity"]});
+    let one = page(&snapshot, json!({"kind":"declarations","roots":[root(1)]}));
+    assert_eq!(one["matching"], 1);
+    assert_eq!(one["items"][0]["name"], "second");
+    assert_eq!(one["items"][0]["line"], 2);
+    let two = page(
+        &snapshot,
+        json!({"kind":"declarations","roots":[root(0),root(2)]}),
+    );
+    assert_eq!(two["matching"], 2);
+    assert_eq!(two["files"], 1);
+    assert_eq!(
+        page(
+            &snapshot,
+            json!({"kind":"declarations","roots":[root(0),{"folder":"."}]})
+        )["matching"],
+        3
+    );
+    for invalid in [
+        json!({"file":doc.id(),"version":doc.version(),"entity":"missing"}),
+        json!({"file":doc.id(),"version":"other"}),
+        json!({"file":"unknown","version":doc.version()}),
+        json!({"folder":"tool"}),
+        json!({"folder":""}),
+    ] {
+        let query =
+            serde_json::from_value(json!({"kind":"files","roots":[{"folder":"."},invalid]}))
+                .unwrap();
+        assert!(implementation::select(&snapshot, &query).is_err());
+    }
+}
+
+#[test]
+fn paging_is_over_matched_items_and_rejects_oversized_requests() {
+    let source: String = (0..65)
+        .map(|i| format!("fn action_{i}() {{}}\nfn other_{i}() {{}}\n"))
+        .collect();
+    let snapshot = capture(&[("src/commands.rs", &source)]);
+    let query = |offset: usize| {
+        page(
+            &snapshot,
+            json!({"kind":"declarations","filter":"action_","offset":offset}),
+        )
+    };
+    let first = query(0);
+    assert_eq!(first["matching"], 65);
+    assert_eq!(first["items"].as_array().unwrap().len(), 32);
+    assert_eq!(first["next"], 32);
+    assert_eq!(first["previous"], 0);
+    assert_eq!(query(64)["previous"], 32);
+    assert_eq!(query(32)["items"][0]["name"], "action_32");
+    assert_eq!(query(33)["next"], Value::Null);
+    let last = query(64);
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["name"], "action_64");
+    assert!(last["next"].is_null());
+    assert_eq!(query(usize::MAX)["items"], json!([]));
+    for (count, bytes, valid) in [(16, 256, true), (17, 0, false), (1, 257, false)] {
+        let query = serde_json::from_value(json!({"kind":"files","roots":vec![json!({"folder":"."});count],"filter":"a".repeat(bytes)})).unwrap();
+        assert_eq!(implementation::select(&snapshot, &query).is_ok(), valid);
+    }
+}
+
+#[test]
+fn filters_keep_coverage_and_distinguish_entry_files_from_a_chosen_declaration() {
+    let snapshot = capture(&[
+        ("src/main.rs", "fn main() {}\nfn helper() {}"),
+        ("src/nested/part.rs", "fn ok() {}\nfn bad( {"),
+        ("src/nested/header.h", "void helper();"),
+        ("src/nested/tool.go", "package main\nfunc main() {}"),
+    ]);
+    let files = page(&snapshot, json!({"kind":"files","filter":"nested"}));
+    assert_eq!(files["matching"], 3);
+    assert_eq!(files["files"], 4);
+    assert_eq!(files["partial"], 1);
+    assert_eq!(files["unavailable"], 1);
+    let folders = page(&snapshot, json!({"kind":"folders"}));
+    assert_eq!(folders["matching"], 3);
+    assert_eq!(folders["items"][0]["path"], ".");
+    assert_eq!(
+        page(&snapshot, json!({"kind":"targets","filter":"tool"}))["matching"],
+        1
+    );
+    let declarations = page(&snapshot, json!({"kind":"declarations","filter":"main.rs"}));
+    assert_eq!(declarations["matching"], 2);
+    let helper = &declarations["items"][1];
+    let chosen =
+        json!({"file":helper["file"],"version":helper["version"],"entity":helper["entity"]});
+    assert_eq!(
+        page(&snapshot, json!({"kind":"targets","roots":[chosen]}))["matching"],
+        0
+    );
+    assert_eq!(
+        page(&snapshot, json!({"kind":"files","roots":[chosen]}))["matching"],
+        1
+    );
+}
+
+#[test]
+fn declaration_positions_use_byte_offsets_within_the_name_line() {
+    let prefix = format!("/*{}*/ function ", "é".repeat(850));
+    let text = format!("// heading\r\n{prefix}run() {{}}\n");
+    let snapshot = capture(&[("cli.js", &text), ("lib.rs", "fn read() {}")]);
+    let rows = page(&snapshot, json!({"kind":"declarations"}));
+    let js = &rows["items"][0];
+    assert_eq!(js["name"], "run");
+    assert_eq!(js["line"], 2);
+    assert_eq!(js["column"], prefix.len());
+    assert_eq!(rows["items"][1]["column"], 3);
+}
+
+fn without_analyzers(files: &[(&str, &[u8])]) -> Snapshot {
+    let workspace = WorkspaceId::derive(&[b"no-analyzers"]);
+    let plan = CapturePlan::new(PolicyConfig::default(), &Languages::new(vec![]).unwrap()).unwrap();
+    let documents = files
+        .iter()
+        .map(|&(path, bytes)| {
+            let classification = plan.policy().classify(path).unwrap().unwrap();
+            Arc::new(
+                Document::capture(
+                    workspace.clone(),
+                    path.into(),
+                    bytes,
+                    vec![],
+                    classification,
+                )
+                .unwrap(),
+            )
+        })
+        .collect();
+    plan.snapshot(workspace, documents).unwrap()
+}
+
+#[test]
+fn missing_analyzers_keep_entry_modules_files_and_folder_suggestions() {
+    let snapshot = without_analyzers(&[
+        ("bin/__main__.py", b"run()"),
+        ("bin/job.rs", b"fn main() {}"),
+        ("compose.yaml", b"services: {job: {build: ./bin}}"),
+        ("config/Cargo.toml", b"[package]"),
+    ]);
+    let targets = page(&snapshot, json!({"kind":"targets"}));
+    assert_eq!(targets["files"], 2);
+    assert_eq!(targets["unavailable"], 2);
+    assert_eq!(targets["matching"], 1);
+    let target = &targets["items"][0];
+    assert_eq!(target["path"], "bin/__main__.py");
+    assert_eq!(target["target"], "Entry module filename");
+    assert_eq!(target["encoding"], "utf8");
+    assert_eq!(target["line"], 1);
+    let selection = json!({"file":target["file"], "version":target["version"]});
+    assert_eq!(
+        page(&snapshot, json!({"kind":"files","roots":[selection]}))["matching"],
+        1
+    );
+    let folder = page(
+        &snapshot,
+        json!({"kind":"files","roots":[{"folder":"bin"}]}),
+    );
+    assert_eq!(folder["matching"], 2);
+    assert_eq!(folder["items"][1]["language"], "rust");
+    let declarations = page(&snapshot, json!({"kind":"declarations"}));
+    assert_eq!(declarations["matching"], 0);
+    let map = vizzi_core::architecture::discover(
+        &snapshot,
+        vizzi_core::architecture::providers(),
+        Default::default(),
+    )
+    .unwrap()
+    .map
+    .unwrap();
+    assert_eq!(map.nodes["job"].root.as_deref(), Some("bin"));
+}
+
+#[test]
+fn unavailable_text_stays_selectable_without_inventing_a_line() {
+    let snapshot = without_analyzers(&[("bin/__main__.py", b"\xff"), ("main.c", b"\xff")]);
+    for kind in ["files", "targets"] {
+        let selected = page(&snapshot, json!({"kind":kind}));
+        let item = &selected["items"][0];
+        assert_eq!(item["path"], "bin/__main__.py");
+        assert_eq!(item["encoding"], "unsupported");
+        assert!(item["line"].is_null());
+        let scope = json!({"file":item["file"],"version":item["version"]});
+        let files = page(&snapshot, json!({"kind":"files","roots":[scope]}));
+        assert_eq!(files["matching"], 1);
+        assert_eq!(files["unavailable"], 1);
+    }
+}
+
+#[test]
+fn display_limits_keep_complete_names_searchable_and_distinct() {
+    let common = format!("{}{}", "a".repeat(127), "é".repeat(1024));
+    let text = format!(
+        "def {common}begin(): pass\ndef {common}finish(): pass\ndef {}(): pass",
+        "b".repeat(128)
+    );
+    let snapshot = capture(&[("jobs.py", &text)]);
+    let result = page(&snapshot, json!({"kind":"declarations"}));
+    let rows = result["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for item in &rows[..2] {
+        assert_eq!(item["name"].as_str().unwrap().len(), 127);
+        assert_eq!(item["name_truncated"], true);
+    }
+    assert_eq!(rows[2]["name"].as_str().unwrap().len(), 128);
+    assert_eq!(rows[2]["name_truncated"], false);
+    assert_ne!(rows[0]["entity"], rows[1]["entity"]);
+    let filtered = page(&snapshot, json!({"kind":"declarations","filter":"FINISH"}));
+    assert_eq!(filtered["matching"], 1);
+    assert_eq!(filtered["items"][0], rows[1]);
+    let chosen =
+        json!({"file":rows[1]["file"],"version":rows[1]["version"],"entity":rows[1]["entity"]});
+    assert_eq!(
+        page(&snapshot, json!({"kind":"declarations","roots":[chosen]}))["items"],
+        filtered["items"]
+    );
+}

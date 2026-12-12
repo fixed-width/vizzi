@@ -39,6 +39,7 @@ never substitutes current source for its requested pin.
 | `line_count` | 1–96 rows, default 96 |
 | `reflow` | Optional boolean; `true` includes display-break hints and original line terminators |
 | `column_line`, `column` | One line's UTF-8 byte-column start; rounded down to a character boundary |
+| `prefer_full_line` | When true, start at byte zero if the requested line fits its row allowance. Otherwise use the requested column. Defaults to false. |
 | `outline_start` | Zero-based ordinal across captured analysis contexts |
 | `outline_count` | 1–200 rows, default 200 |
 | `cursor_index` | Logical focus ordinal, clamped to the current outline |

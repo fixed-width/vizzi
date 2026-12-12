@@ -26,6 +26,7 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope` and `overlay` IDs | Provider metadata, available scopes, selected graph or diagnostic |
 | `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
+| `POST /api/architecture/sources` | JSON with required `snapshot` and `kind`, optional `filter`, `roots` and `offset` | One page of captured implementation choices and syntax coverage |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
 The [Architecture view](../how-to/inspect-services.md) at `/architecture` uses the
@@ -54,8 +55,34 @@ addresses. Rejected selections can return reasons alongside `error` without
 a graph. An empty inventory has no reason groups. Hiding nodes and filtering
 relationships in the browser do not change discovery coverage.
 
+Implementation queries accept `folders`, `targets`, `files` or `declarations`
+as `kind`. Omitted or empty `roots` search all captured implementation source.
+Supply up to 16 choices as `{"folder":"src"}` (use `.` for the workspace)
+or `{"file":"…","version":"…"}` with an optional declaration `entity` ID.
+The union counts each file once. A declaration root selects just that
+declaration, with the containing file available for context. Targets are
+entry files recognised by the same landmarks as Browse. The case-insensitive
+substring filter matches paths and declaration names and accepts up to 256
+UTF-8 bytes. An invalid selection gives **400**, an expired capture **409**.
+
+Each page returns `snapshot`, `files`, `partial` and `unavailable` file counts
+before filtering, the filtered `matching` count, up to 32 `items` and offsets
+`previous` (zero at the start) and `next` (null at the end). Captured source
+with no registered analyzer contributes to `files` and `unavailable`.
+Files and targets include `encoding` and a starting `line` of 1 for UTF-8
+or null for unsupported text.
+
+Declarations carry the one-based `line` and zero-based UTF-8 byte `column`
+of the name, falling back to the declaration span start. The picker uses
+[`prefer_full_line`](WINDOWS.md#pinned-windows) to preserve short lines and
+start long fragments at that column. Display names and kinds use the outline
+limits of 128 and 32 UTF-8 bytes with `name_truncated` and `kind_truncated`
+flags. Filtering uses the complete name. Selection uses `entity`.
+
 `map.nodes` associates local IDs with a kind, display label, optional context,
-source site and optional source folder. `map.links` contains individual
+source site, optional source folder and `root_reason` describing its basis.
+Relationship definitions with `implementation: true` identify possible
+implementation roles at the destination. `map.links` contains individual
 relationships with `from`, `to`, `kind`, `label`, `source` and an optional
 `target` site. Only links with `lookup` provide a host and setting for code
 search. The browser never derives either from a graph ID.

@@ -32,7 +32,11 @@ limits there.
    Give each type its own filter and short arrow label. Reserve `auto` for
    provider selection and `all` and `both` for display filtering and grouping.
    Leave configuration disabled unless the provider accepts an overlay and
-   explicit transient bindings.
+   explicit transient bindings. Use `Relation::with_implementations()` when
+   destinations are candidates for the source role's implementation. The
+   chooser offers every distinct matching destination, even when the diagram
+   hides some of them. Kubernetes selectors qualify. Ordinary addresses and
+   startup prerequisites do not.
 2. **`scopes`** lists the available selections in default order from snapshot
    metadata. Return an empty list when no inputs qualify. Use stable scope
    IDs independent of display names. A scope may group many documents. No
@@ -48,7 +52,9 @@ limits there.
 
 Create each participant with `Node::new` and `Graph::add_node`. Provide
 `context` to distinguish repeated names and `root` for an optional captured
-source-folder suggestion. Keys are opaque. Only compare them within the
+source-folder suggestion. Give a static `root_reason` describing the evidence
+for the suggestion. A reader can replace it or associate the same code with
+several roles. Keys are opaque. Only compare them within the
 chosen provider, scope and configuration. Source evidence also depends on
 the snapshot. The service map keeps provider projections separate.
 

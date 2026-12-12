@@ -369,3 +369,75 @@ async fn discovery_uses_only_registered_scopes_from_one_capture() {
     assert!(data["map"].is_null() && data["selected"].is_null());
     assert_eq!(data["scopes"], serde_json::json!([]));
 }
+
+#[tokio::test]
+async fn implementation_selection_uses_the_requested_capture_without_a_deployment() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use serde_json::json;
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let file = root.path().join("run.go");
+    fs::write(&file, "package main\nfunc main() {}\nfunc charge() {}").unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("analysis")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("implementation".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap();
+    let id = snapshot.id();
+    let doc = snapshot.file_by_path("run.go").unwrap();
+    fs::write(file, "package other\nfunc unrelated() {}").unwrap();
+    let request = async |body: Value| {
+        server::router(app.clone())
+            .oneshot(
+                Request::post("/api/architecture/sources")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    let response = request(json!({"snapshot":id,"kind":"declarations","filter":"charge"})).await;
+    assert_eq!(response.status(), 200);
+    let page: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(page["snapshot"], id.as_str());
+    assert_eq!(page["matching"], 1);
+    let row = &page["items"][0];
+    assert_eq!(row["name"], "charge");
+    assert_eq!(row["path"], "run.go");
+    assert_eq!(row["line"], 3);
+    assert_eq!(row["version"], doc.version().as_str());
+    assert_eq!(row["file"], doc.id().as_str());
+    assert_eq!(
+        request(json!({"snapshot":"expired","kind":"folders"}))
+            .await
+            .status(),
+        409
+    );
+    assert_eq!(
+        request(
+            json!({"snapshot":id,"kind":"files","roots":[{"file":doc.id(),"version":"other"}]})
+        )
+        .await
+        .status(),
+        400
+    );
+    assert_eq!(
+        request(json!({"snapshot":id,"kind":"targets","roots":[{"folder":"../other"}]}))
+            .await
+            .status(),
+        400
+    );
+}

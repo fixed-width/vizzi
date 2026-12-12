@@ -1,0 +1,248 @@
+// A choice belongs to one reader, role, configuration and capture. The map stays mounted.
+const get = name => document.getElementById('impl-' + name);
+const displayName = item => item.name + (item.name_truncated ? '…' : '');
+const position = item => item.path + ' · line ' + item.line + ' · byte ' + (item.column + 1);
+const label = item => item.entity ? displayName(item) + ' · ' + position(item) : item.path;
+const key = item => item.entity ?? item.file ?? 'folder:' + item.path;
+const root = item => item.file ? {file:item.file, version:item.version, entity:item.entity} : {folder:item.path};
+function evidence(item) {
+  if (item.entity) return item.kind + (item.kind_truncated ? '…' : '') + ' · ' + item.language;
+  const reason = item.reason ?? item.target ?? item.language ?? 'Captured folder';
+  return item.encoding === 'unsupported' ? reason + ' · Unsupported encoding' : reason;
+}
+
+function participants(view, role) {
+  const provider = view.providers.find(p => p.id === view.provider);
+  const relations = new Set(provider.relations.filter(r => r.implementation).map(r => r.id));
+  const matches = new Map();
+  for (const link of view.map.links) {
+    if (link.from === role && relations.has(link.kind)) matches.set(link.to, link);
+  }
+  return matches;
+}
+
+export function implementationPicker({transport, qualifiedName, preview}) {
+  const dialog = document.getElementById('implementation');
+  const input = get('search');
+  const results = get('results');
+  const kinds = [...get('kinds').children];
+  const choices = new Map();
+  const configurations = new WeakMap();
+  let sequence = 0, capture;
+
+  return function inspect(view, origin, bindings) {
+    if (capture !== view.snapshot) {
+      choices.clear();
+      capture = view.snapshot;
+    }
+    if (bindings && !configurations.has(bindings)) configurations.set(bindings, ++sequence);
+    const deployed = origin !== undefined;
+    const candidates = deployed ? participants(view, origin) : new Map();
+    const context = deployed ? [
+      view.providers.find(p => p.id === view.provider).label, view.selected.label,
+      view.overlay?.label, bindings?.name,
+    ] : ['Standalone application'];
+    document.getElementById('implementation-title').textContent =
+      deployed ? 'Implementation · ' + qualifiedName(origin) : 'Application source';
+    get('context').textContent = [...context.filter(Boolean), 'Capture ' + capture.slice(0,8)].join(' · ');
+
+    let roleKey, saved, selection, editing, kind, request, source, timer, page, within, current;
+    function clearPreview() {
+      source?.abort();
+      current = null;
+      get('preview').replaceChildren();
+    }
+    function cancel() {
+      clearTimeout(timer);
+      request?.abort();
+      clearPreview();
+    }
+
+    function chooseRole(id) {
+      roleKey = deployed ? JSON.stringify([view.provider, view.selected.id,
+        view.overlay?.id, configurations.get(bindings), id]) : 'standalone';
+      saved = choices.get(roleKey);
+      get('switch').hidden = !candidates.size;
+      get('roles').hidden = true;
+      get('body').hidden = false;
+      get('role').textContent = deployed ? qualifiedName(id) : 'Selected source';
+      const folder = deployed && view.map.nodes[id].root;
+      const initial = folder ? [{type:'folder', path:folder, reason:view.map.nodes[id].root_reason}] : [];
+      setMode(!saved, saved ?? initial);
+      if (dialog.open) input.focus();
+    }
+
+    function chooseCandidate() {
+      cancel();
+      get('switch').hidden = get('body').hidden = true;
+      get('roles').hidden = false;
+      get('roles').replaceChildren(element('strong', '', 'Choose a matching role'));
+      for (const [id, link] of candidates) {
+        const name = qualifiedName(id);
+        const button = action('Inspect ' + name, name, () => chooseRole(id));
+        button.append(element('small', '', link.label + ' · ' + link.source.path + ' · line ' + link.source.line));
+        get('roles').append(button);
+      }
+      if (dialog.open) get('roles').querySelector('button').focus();
+    }
+
+    function setMode(edit, items) {
+      editing = edit;
+      within = null;
+      selection = [...items];
+      get('edit').hidden = edit;
+      get('apply').hidden = !edit;
+      get('cancel').hidden = !edit || !saved;
+      kinds[0].hidden = !edit;
+      renderSelection();
+      changeKind(edit ? 'folders' : items.every(item => item.entity) ? 'declarations' : 'files');
+    }
+
+    function renderSelection() {
+      const roots = get('roots');
+      roots.replaceChildren();
+      if (!selection.length) roots.append(element('span', '', 'Add a folder, target, file or declaration.'));
+      for (const item of selection) {
+        const chip = element('div','impl-chip');
+        chip.append(element('strong','',label(item)),element('small','',evidence(item)));
+        if (editing) chip.append(action('Remove ' + label(item), '×', () => {
+          selection = selection.filter(entry => key(entry) !== key(item));
+          updateSelection(item);
+        }));
+        roots.append(chip);
+      }
+      get('apply').disabled = !selection.length;
+    }
+
+    function updateSelection(item) {
+      renderSelection();
+      if (page) renderRows();
+      const row = [...results.children].find(node => node.dataset.key === key(item));
+      (row?.querySelector('button:enabled') ?? input).focus({preventScroll:true});
+    }
+
+    function show(item, button) {
+      clearPreview();
+      current = key(item);
+      for (const row of results.children) row.classList.toggle('current', row.contains(button));
+      if (item.encoding === 'unsupported') {
+        get('preview').append(element('strong', '', item.path),
+          element('p', '', 'Source is not UTF-8. Text preview is unavailable.'));
+        return;
+      }
+      source = new AbortController();
+      get('preview').append(preview(item.entity ? displayName(item) : item.language, item, source.signal));
+    }
+
+    function renderRows() {
+      const scroll = results.scrollTop;
+      results.replaceChildren();
+      for (const item of page.items) {
+        const row = element('div','impl-row');
+        const name = label(item);
+        row.dataset.key = key(item);
+        row.classList.toggle('current', current === key(item));
+        const text = item.type === 'folder' ? action('Browse ' + name, '', () => {
+          within = item;
+          changeKind('files');
+          input.focus();
+        }) : action('Preview ' + name, '', event => show(item, event.currentTarget));
+        text.className = 'impl-name';
+        text.append(element('strong', '', item.entity ? displayName(item) : (item.path === '.' ? 'Workspace root' : item.path)));
+        if (item.entity) text.append(element('span','',position(item)));
+        text.append(element('small','',evidence(item)));
+        row.append(text);
+        if (editing) {
+          const added = selection.some(entry => key(entry) === key(item));
+          const plus = action('Add ' + name, added ? 'Added' : 'Add', () => {
+            selection.push(item);
+            updateSelection(item);
+          });
+          plus.disabled = added || selection.length >= 16;
+          row.append(plus);
+          if (selection.length && (!added || selection.length > 1)) {
+            row.append(action('Use only ' + name, 'Use only', () => {
+              selection = [item];
+              updateSelection(item);
+            }));
+          }
+        }
+        results.append(row);
+      }
+      results.scrollTop = scroll;
+    }
+
+    function changeKind(next) {
+      kind = next;
+      if (kind === 'folders') within = null;
+      get('within').hidden = !within;
+      get('within').querySelector('strong').textContent = within?.path ?? '';
+      input.value = '';
+      input.placeholder = kind === 'declarations' ? 'Filter by name or path' : 'Filter by path';
+      for (const tab of kinds) tab.setAttribute('aria-pressed',tab.dataset.kind === kind);
+      const targetHint = 'Targets are entry files recognised from source. The active build or runtime may differ.';
+      get('hint').textContent = kind === 'targets' ? targetHint : editing
+        ? 'Select a folder to look inside it. Add combines up to 16 choices. Use only replaces the selection. Suggested folders can include unrelated code.'
+        : 'Select a file or declaration to preview it. Open in Browse shows the surrounding source.';
+      search();
+    }
+
+    function search(offset = 0, delay = 0) {
+      cancel();
+      page = null;
+      results.replaceChildren();
+      get('coverage').textContent = '';
+      get('prev').hidden = get('next').hidden = true;
+      get('status').textContent = 'Reading captured source…';
+      request = new AbortController();
+      const {signal} = request;
+      const query = {snapshot:capture, kind, offset, filter:input.value.trim(),
+        roots: editing ? (within ? [root(within)] : []) : selection.map(root)};
+      timer = setTimeout(async () => {
+        try {
+          const response = await transport('/api/architecture/sources', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(query), signal,
+          });
+          if (signal.aborted) return;
+          if (response.snapshot !== capture) throw new Error('Source belongs to another capture. Refresh Architecture.');
+          page = response;
+          const {files, partial, unavailable, matching, next, items} = page;
+          get('coverage').textContent = [
+            editing ? (within ? 'Folder' : 'Workspace') : 'Selection', files + (files === 1 ? ' source file' : ' source files'),
+            partial && partial + ' with partial syntax', unavailable && unavailable + ' without syntax',
+          ].filter(Boolean).join(' · ');
+          get('status').textContent = matching ? (offset+1) + '–' + (offset+items.length) + ' of ' + matching
+            : 'No matching ' + kind + (kind === 'targets' ? '. Try Files or Declarations.' : '.');
+          get('prev').hidden = !offset;
+          get('next').hidden = next == null;
+          get('prev').onclick = () => { search(response.previous); input.focus(); };
+          get('next').onclick = () => { search(next); input.focus(); };
+          renderRows();
+          results.scrollTop = 0;
+          if (kind !== 'folders' && items.length && (!editing || items.length === 1)) {
+            show(items[0], results.querySelector('button'));
+          }
+        } catch (error) {
+          if (!signal.aborted) get('status').textContent = error.message;
+        }
+      }, delay);
+    }
+
+    get('switch').onclick = chooseCandidate;
+    get('all').onclick = () => { changeKind('folders'); input.focus(); };
+    for (const button of kinds) button.onclick = () => changeKind(button.dataset.kind);
+    input.oninput = () => search(0, 160);
+    get('edit').onclick = () => { setMode(true, selection); input.focus(); };
+    get('cancel').onclick = () => setMode(false, saved);
+    get('apply').onclick = () => {
+      saved = [...selection];
+      choices.set(roleKey, saved);
+      setMode(false, saved);
+      input.focus();
+    };
+    dialog.onclose = cancel;
+    if (candidates.size) chooseCandidate();
+    else chooseRole(origin);
+    dialog.showModal();
+  };
+}

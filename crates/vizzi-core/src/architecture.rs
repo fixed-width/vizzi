@@ -2,6 +2,7 @@
 pub mod compose;
 mod coverage;
 pub use coverage::{Coverage, Reason};
+pub mod implementation;
 mod kubernetes;
 mod yaml;
 
@@ -62,12 +63,25 @@ pub struct Relation {
     pub filter: &'static str,
     /// Short directional label for an arrow.
     pub label: &'static str,
+    /// The destination is a possible implementation of the source role.
+    pub implementation: bool,
 }
 
 impl Relation {
     /// Define a filter and arrow label for the same evidence.
     pub const fn new(id: &'static str, filter: &'static str, label: &'static str) -> Self {
-        Self { id, filter, label }
+        Self {
+            id,
+            filter,
+            label,
+            implementation: false,
+        }
+    }
+
+    /// Offer all matching destinations when choosing a role's implementation.
+    pub const fn with_implementations(mut self) -> Self {
+        self.implementation = true;
+        self
     }
 }
 
@@ -130,6 +144,8 @@ pub struct Node {
     pub source: Site,
     /// Optional suggested search scope for operation matching.
     pub root: Option<String>,
+    /// Static explanation of the source folder suggestion.
+    pub root_reason: Option<&'static str>,
 }
 
 impl Node {
@@ -141,6 +157,7 @@ impl Node {
             context: None,
             source: Site::at(doc, line),
             root: None,
+            root_reason: None,
         }
     }
 }

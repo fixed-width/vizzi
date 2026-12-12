@@ -88,6 +88,46 @@ Selecting that implementation as the only target of the loop would require
 more information about the active plugins. A reader should be able to start
 at this hook without defining a network service.
 
+## Implementation selection
+
+For [S1](../plans/architecture-view.md#s1-choose-the-implementation-to-open),
+we opened the Checkout role in the same OpenTelemetry Demo revision in
+Chromium. The base Compose file alone supplied no folder suggestion.
+Filtering **Targets** by `checkout` found `src/checkout/main.go` among 258
+captured source files. After opening that file, filtering **Declarations**
+by `PlaceOrder` opened the [handler][order]. Its Browse link carried the
+capture, file version and line 192. We checked the preview at desktop and
+phone widths without building the demo.
+
+The [native fixtures](../../crates/vizzi-core/tests/implementation.rs) exercise
+entry files for all 11 built-in analyzers, overlapping folders, declarations
+in one file, incomplete syntax and paging. The [browser checks](../../experiments/browser/service-implementation.test.mjs)
+also cover a standalone application, three roles sharing a Go command,
+two Pods matching a Service, configuration changes, busy reads and capture
+refreshes. A rejected deployment still allowed standalone selection.
+
+With an empty analyzer registry, the picker retained Python and Rust files,
+counted both as missing syntax and identified `__main__.py` by its filename.
+In Chromium, two JavaScript functions with the same name on one line opened
+at their respective byte columns after long multibyte comments. A non-UTF-8
+entry file remained selectable and the picker explained why no preview
+was available. A separate Python fixture used a 500,000-byte identifier.
+Filtering by its suffix returned a 675-byte declaration page in the release
+build, and selecting the shortened label opened the original source.
+
+Two serial cargo-mutants runs passed their unmodified baselines. The
+selection tests caught 64 mutations, and the provider tests caught 10.
+Two replacements failed to compile because `Page` and `Relation` lack
+`Default`. No mutations timed out. In each run, replacing `<` with `<=`
+in a folder prefix search survived. These comparisons are equivalent here.
+The prefix is empty or ends with a slash, and [document validation](../../crates/vizzi-core/src/model.rs)
+rejects both as file paths. The runs focused on source selection, build
+folder suggestions and the implementation relationship marker.
+
+After the picker review, a third serial run passed its unmodified baseline
+and caught all 25 selected mutations in source eligibility, filtering,
+declaration positions and window handling. None timed out or failed to build.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

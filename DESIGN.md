@@ -117,6 +117,13 @@ workloads, namespace, selectors and configured addresses. Neither provider
 establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
 
+An [implementation selection](docs/how-to/inspect-services.md#choose-an-implementation)
+can start from a role or from captured source alone. Execution landmarks,
+file versions and declaration identities come from the same capture as Browse.
+Provider hints and reader choices remain separate. Several roles can share
+code, and a role with multiple candidate implementations keeps every choice
+available. The tab scopes selections to the role, configuration and capture.
+
 An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
 The reader controls the client and server folders. Build paths suggest where
 to look, without assigning ownership. On demand, the native host binds both

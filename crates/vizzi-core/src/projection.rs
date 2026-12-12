@@ -28,6 +28,8 @@ pub struct WindowQuery {
     pub column_line: Option<usize>,
     /// UTF-8 byte column, rounded down to a character boundary.
     pub column: Option<usize>,
+    /// Use the requested column only if the full line exceeds the row allowance.
+    pub prefer_full_line: Option<bool>,
     /// Zero-based first declaration ordinal.
     pub outline_start: Option<usize>,
     /// Declaration row count, clamped to 1..200.
@@ -253,7 +255,9 @@ impl Document {
                 if let Some(range) = self.captured().line_range(number) {
                     let column = reader.floor(
                         &range,
-                        if query.column_line == Some(number) {
+                        if query.column_line == Some(number)
+                            && !(query.prefer_full_line == Some(true) && range.len() <= allowance)
+                        {
                             query.column.unwrap_or(0)
                         } else {
                             0
