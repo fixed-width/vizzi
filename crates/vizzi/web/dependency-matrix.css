@@ -101,11 +101,6 @@ a { color:var(--link); }
   font:11px/1.65 "DejaVu Sans Mono",monospace; tab-size:4; font-kerning:none; font-variant-ligatures:none;
   white-space:normal; overflow-wrap:normal;
 }
-.evidence-line { display:block; position:relative; width:max-content; min-width:100%; padding-inline:calc(var(--evidence-line-digits) * 1ch + 20px) 6px; }
-.evidence-line.reference-line { background:var(--selected-bg); }
-.evidence-line-number { position:absolute; left:6px; width:calc(var(--evidence-line-digits) * 1ch); text-align:right; color:var(--gutter); user-select:none; }
-.reference-line .evidence-line-number { color:var(--selected-text); }
-.evidence-line .reflow-marker { left:-13px; font-size:inherit; }
 @media(max-width:780px) {
   main { padding:18px 12px 24px; }
   .matrix-scroll { max-height:58vh; }

@@ -42,7 +42,7 @@ test('a standalone opaque mode-continuation URL cannot strand the ordinary sourc
 });
 
 test('all same-tab view-mode links cancel queued editor navigation',async t=>{
- for(const path of ['/','/browse','/explore','/dependencies','/compare','/investigate#saved','/workspace','/dependency-matrix','/review']){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink(path);ready=true;await f.page.resume();await turn();assert.deepEqual(f.opened,[],path);}
+ for(const path of ['/','/browse','/explore','/dependencies','/dependencies/services','/compare','/investigate#saved','/workspace','/dependency-matrix','/review']){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink(path);ready=true;await f.page.resume();await turn();assert.deepEqual(f.opened,[],path);}
 });
 test('links opened elsewhere and modifier clicks preserve the pending action in this view',async t=>{
  for(const options of [{button:1},{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},{target:'_blank'},{download:true}]){let ready=false;const f=fixture({hash:file(3),ready:()=>ready});t.after(()=>f.page.dispose());f.clickLink('/compare',options);ready=true;await f.page.resume();await turn();assert.equal(f.opened.length,1,JSON.stringify(options));}

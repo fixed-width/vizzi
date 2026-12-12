@@ -55,6 +55,23 @@ pub(super) fn identifier(node: Node<'_>) -> bool {
     )
 }
 
+/// C++ nests a qualified name on the right, Ruby nests the scope on the left.
+pub(super) fn qualified_marker<'s>(text: &'s str, node: Node<'_>) -> Option<(&'s str, &'s str)> {
+    if !matches!(node.kind(), "qualified_identifier" | "scope_resolution") {
+        return None;
+    }
+    let member = part(text, node.child_by_field_name("name")?);
+    if !matches!(member, "Stub" | "NewStub" | "Service") {
+        return None;
+    }
+    let mut scope = node.child_by_field_name("scope")?;
+    if scope.kind() == "scope_resolution" {
+        scope = scope.child_by_field_name("name")?;
+    }
+    let owner = part(text, scope);
+    word(owner).then_some((owner, member))
+}
+
 pub(super) struct Invocation<'a, 's> {
     pub name: &'s str,
     pub args: Vec<Node<'a>>,
@@ -100,7 +117,7 @@ impl<'a, 's> Invocation<'a, 's> {
 #[derive(Default)]
 pub(super) struct Bindings<'s> {
     pub line: Option<usize>,
-    fields: BTreeMap<&'s str, usize>,
+    fields: BTreeMap<&'s str, BTreeMap<usize, usize>>,
 }
 
 impl<'s> Bindings<'s> {
@@ -135,7 +152,11 @@ impl<'s> Bindings<'s> {
                 if let Some(dest) = dest {
                     let name = terminal(dest);
                     if word(name) {
-                        found.fields.insert(name, line);
+                        found
+                            .fields
+                            .entry(name)
+                            .or_default()
+                            .insert(node.start_byte(), line);
                     }
                     break;
                 }
@@ -150,8 +171,8 @@ impl<'s> Bindings<'s> {
             if literal(text, n) == Some(key) || (identifier(n) && part(text, n) == key) {
                 line = Some(n.start_position().row + 1);
             } else if identifier(n)
-                && let Some(&start) = self.fields.get(part(text, n))
-                && start <= n.start_position().row + 1
+                && let Some(positions) = self.fields.get(part(text, n))
+                && let Some((_, &start)) = positions.range(..n.start_byte()).next_back()
             {
                 line = Some(start);
             }
@@ -212,6 +233,60 @@ pub(super) fn route(text: &str, call: &Invocation<'_, '_>) -> Option<String> {
     http(verb(call.name)?, first)
 }
 
+fn fetch_method(text: &str, options: Node<'_>) -> Option<&'static str> {
+    if options.kind() != "object" {
+        return None;
+    }
+    let mut method = "GET";
+    for item in options
+        .named_children(&mut options.walk())
+        .filter(|n| !n.is_extra())
+    {
+        let key = match item.kind() {
+            "pair" => item.child_by_field_name("key")?,
+            "shorthand_property_identifier" => item,
+            _ => return None, // Spreads and accessors could override the method.
+        };
+        let name = match key.kind() {
+            "property_identifier" | "shorthand_property_identifier" | "number" => part(text, key),
+            "string" => literal(text, key)?,
+            _ => return None,
+        };
+        if name.contains('\\') || name == "__proto__" {
+            return None;
+        }
+        if name == "method" {
+            method = verb(literal(text, item.child_by_field_name("value")?)?)?;
+        }
+    }
+    Some(method)
+}
+
+// The first operand can be an address expression. Every subsequent operand
+// must be literal, including inside parenthesised additions.
+fn url_parts<'a>(text: &str, url: Node<'a>) -> Option<(Node<'a>, String)> {
+    let mut pending = vec![url];
+    let mut base = None;
+    let mut suffix = String::new();
+    while let Some(node) = pending.pop() {
+        let node = crate::syntax::unparenthesized(node);
+        if let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            if text.get(left.end_byte()..right.start_byte())?.trim() != "+" {
+                return None;
+            }
+            pending.extend([right, left]);
+        } else if base.is_none() {
+            base = Some(node);
+        } else {
+            suffix.push_str(literal(text, node)?);
+        }
+    }
+    Some((base?, suffix))
+}
+
 pub(super) fn request(
     text: &str,
     call: &Invocation<'_, '_>,
@@ -225,14 +300,7 @@ pub(super) fn request(
         "NewRequest" | "request" | "Request" => (verb(literal(text, arg(0)?)?)?, arg(1)?),
         "fetch" => {
             let method = if let Some(opts) = arg(1) {
-                if opts.kind() != "object" {
-                    return None;
-                }
-                let pair = opts.named_children(&mut opts.walk()).find(|n| {
-                    n.child_by_field_name("key")
-                        .is_some_and(|k| part(text, k).trim_matches(['\'', '"']) == "method")
-                })?;
-                verb(literal(text, pair.child_by_field_name("value")?)?)?
+                fetch_method(text, opts)?
             } else {
                 "GET"
             };
@@ -243,7 +311,14 @@ pub(super) fn request(
     if url.end_byte() - url.start_byte() > 2048 {
         return None;
     }
-    if let Some(raw) = literal(text, url) {
+    let url = if url.kind() == "argument" {
+        url.named_child(0)?
+    } else {
+        url
+    };
+    let (base, suffix) = url_parts(text, url)?;
+    if let Some(raw) = literal(text, base) {
+        let raw = format!("{raw}{suffix}");
         let authority = raw
             .strip_prefix("http://")
             .or_else(|| raw.strip_prefix("https://"))?;
@@ -261,15 +336,6 @@ pub(super) fn request(
         let path = path.split(['?', '#']).next()?;
         return Some((http(method, &format!("/{path}"))?, None));
     }
-    let mut expr = url;
-    if expr.kind() == "argument" {
-        expr = expr.named_child(0)?;
-    }
-    let suffix = expr.child_by_field_name("right")?;
-    let base = expr.child_by_field_name("left")?;
-    if text[base.end_byte()..suffix.start_byte()].trim() != "+" {
-        return None;
-    }
     let bound = bindings.evidence(text, base, key)?;
-    Some((http(method, literal(text, suffix)?)?, Some(bound)))
+    Some((http(method, &suffix)?, Some(bound)))
 }

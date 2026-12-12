@@ -598,3 +598,40 @@ fn automatic_selection_prefers_root_compose_and_keeps_coverage() {
     assert_eq!(graph.omissions, 2);
     assert_eq!(graph.unresolved, 1);
 }
+
+#[test]
+fn unknown_merged_namespace_does_not_join_default_pods_or_services() {
+    let snapshot = capture(&[(
+        "k8s/merged.yaml",
+        r#"apiVersion: v1
+kind: Service
+metadata: {<<: {namespace: sales}, name: items}
+spec: {selector: {app: items}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: default-pod, labels: {app: items}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  <<: {namespace: sales}
+  name: hidden
+  labels: {app: items}
+---
+apiVersion: v1
+kind: Service
+metadata: {<<: {namespace: sales}, name: explicit, namespace: default}
+spec: {selector: {app: items}}
+"#,
+    )]);
+    let graph = architecture::discover(&snapshot, architecture::providers(), Query::default())
+        .unwrap()
+        .map
+        .unwrap();
+    assert_eq!(graph.nodes.len(), 2);
+    assert_eq!(graph.omissions, 2);
+    assert_eq!(graph.links.len(), 1);
+    assert_eq!(graph.links[0].from, "default/Service/explicit");
+    assert_eq!(graph.links[0].to, "default/Pod/default-pod");
+}

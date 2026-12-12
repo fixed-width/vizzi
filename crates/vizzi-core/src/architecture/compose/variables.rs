@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_VALUE: usize = 4096;
 const MAX_LINES: usize = 64;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Value {
     pub text: String,
     pub lines: BTreeSet<usize>,
@@ -90,9 +90,7 @@ impl Variables {
         if let Some(raw) = raw {
             return self.expand(raw);
         }
-        let mut value = Value::default();
-        self.append(name, &mut value)?;
-        Some(value)
+        self.entries.get(name)?.clone()
     }
 
     fn expand(&self, mut raw: &str) -> Option<Value> {

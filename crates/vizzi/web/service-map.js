@@ -5,6 +5,7 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
+import { createSourceExcerpt } from '/source-layout.js';
 
 // The hosted view and the local experiment both use service-graph.js.
 const get = id => document.getElementById(id);
@@ -17,7 +18,12 @@ const trail = get('trail');
 const direction = get('direction');
 installAppHeader(document.querySelector('header'));
 installAppearance(get('theme'));
-installCodeLayout(get('code-layout'), enabled => main.classList.toggle('smart', enabled), report);
+const excerpts = new Set();
+let reflow;
+installCodeLayout(get('code-layout'), enabled => {
+  reflow = enabled;
+  for (const excerpt of excerpts) excerpt.setReflow(enabled);
+}, report);
 installWorkspaceDelivery({ mode: 'matrix', ready: () => true, prepare: async () => ({ commit() {} }) });
 
 let latest, view, method, loading, initial, selection, focusId, roles;
@@ -91,11 +97,6 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     if (view.selected) files.value = view.selected.id;
     report(view.error);
     resetEvidence();
-    main.hidden = !view.map || !Object.keys(view.map.nodes).length;
-    get('empty').hidden = !main.hidden || Boolean(view.error);
-    get('empty').textContent = view.selected
-      ? 'No supported declarations in this selection. ' + method.help : method.empty;
-    if (main.hidden) return;
     if (!keepFocus) {
       get('search').value = '';
       filter = 'all';
@@ -103,7 +104,16 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       direction.value = 'both';
       overview = false;
     }
-    const { nodes, links, omissions } = view.map;
+    main.hidden = !view.map || !Object.keys(view.map.nodes).length;
+    get('empty').hidden = !main.hidden || Boolean(view.error);
+    const omitted = view.map?.omissions ?? 0;
+    const unresolved = view.map?.unresolved ?? 0;
+    const coverage = omitted + (omitted === 1 ? ' entry' : ' entries') + ' left unmapped, including ' +
+      unresolved + (unresolved === 1 ? ' unresolved reference.' : ' unresolved references.');
+    get('empty').textContent = view.selected
+      ? 'No supported declarations in this selection. ' + coverage + ' ' + method.help : method.empty;
+    if (main.hidden) return;
+    const { nodes, links } = view.map;
     const degree = new Map(Object.keys(nodes).map(id => [id, 0]));
     for (const { from, to } of links) {
       for (const id of [from, to]) degree.set(id, degree.get(id) + 1);
@@ -121,8 +131,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     if (!degree.has(focusId)) focusId = [...degree].sort((a,b) => b[1] - a[1])[0][0];
     get('total').textContent = degree.size;
     get('stats').textContent = method.label + ' · ' + degree.size + ' nodes and ' + links.length + ' matched references.';
-    get('omissions').textContent = omissions + ' entries left unmapped, including ' +
-      view.map.unresolved + ' unresolved references.';
+    get('omissions').textContent = coverage;
     get('coverage').textContent = view.map.unresolved ? 'Coverage · ' + view.map.unresolved + ' unresolved' : 'Coverage';
     render();
   } catch (error) {
@@ -329,12 +338,19 @@ function inspect(pair) {
       search.replaceChildren();
       const target = link.target ?? view.map.nodes[pair.to].source;
       destination.textContent = '→ ' + target.path + ' · line ' + target.line;
-      const declarations = () => fragments.replaceChildren(
-        excerpt(qualifiedName(pair.from), link.source.line, link.source, entry.request.signal),
-        excerpt(qualifiedName(pair.to), target.line, target, entry.request.signal));
+      let preview;
+      entry.request.signal.addEventListener('abort', () => preview?.abort(), {once:true});
+      function showPair(leftName, left, rightName, right) {
+        preview?.abort();
+        preview = new AbortController();
+        fragments.replaceChildren(
+          excerpt(leftName, left, preview.signal),
+          excerpt(rightName, right, preview.signal));
+      }
+      const declarations = () => showPair(qualifiedName(pair.from), link.source, qualifiedName(pair.to), target);
       declarations();
       if (link.lookup) codeSearch(search, {
-        link, view, transport, excerpt, fragments, declarations, signal: entry.request.signal,
+        link, view, transport, showPair, declarations, signal: entry.request.signal,
       });
     };
     occurrence.onchange();
@@ -367,9 +383,11 @@ function sourceLink(label, line, {file, version}) {
   return link;
 }
 
-function excerpt(name, line, descriptor, signal, pinned = false) {
+function excerpt(name, descriptor, signal, pinnedWindow) {
   const { snapshot } = view;
-  const { file, version, path } = descriptor;
+  const { file, version, path, line } = descriptor;
+  const pinned = Boolean(pinnedWindow);
+  let verified = pinnedWindow;
   const card = element('article');
   const header = element('div', 'fragment-head');
   const heading = (pinned ? 'Pinned ' : '') + name;
@@ -383,27 +401,36 @@ function excerpt(name, line, descriptor, signal, pinned = false) {
     }
     pinRequest = new AbortController();
     get('pinned').hidden = false;
-    get('pinned').append(excerpt(name, line, descriptor, pinRequest.signal, true));
+    get('pinned').append(excerpt(name, descriptor, pinRequest.signal, verified));
   });
+  pin.disabled = !pinned;
   header.append(element('strong', '', heading));
   header.append(element('small', '', path));
   header.append(sourceLink('Open in Browse', line, descriptor), pin);
-  const code = element('pre', '', 'Loading source…');
-  code.tabIndex = 0;
-  card.append(header, code);
-  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: 6, outline_count: 1 });
+  const preview = createSourceExcerpt();
+  excerpts.add(preview);
+  signal.addEventListener('abort', () => {
+    excerpts.delete(preview);
+    preview.dispose();
+  }, {once:true});
+  preview.setReflow(reflow);
+  card.append(header, preview.code);
+  if (pinned) {
+    preview.show(verified, line);
+    return card;
+  }
+  preview.code.textContent = 'Loading source…';
+  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: 6, outline_count: 1, reflow: true });
   transport('/api/window?' + params, {signal}).then(source => {
+    if (signal.aborted) return;
     if (source.snapshot !== snapshot || source.file !== file || source.version !== version) {
       throw new Error('Source changed. Refresh the service map.');
     }
-    code.replaceChildren();
-    for (const item of source.lines) {
-      const row = element('span', item.number === line ? 'marked' : '', item.text + (item.right ? '…' : ''));
-      row.dataset.number = item.number;
-      code.append(row);
-    }
+    verified = source;
+    preview.show(verified, line);
+    pin.disabled = false;
   }).catch(error => {
-    if (!signal.aborted) code.textContent = error.message;
+    if (!signal.aborted) preview.code.textContent = error.message;
   });
   return card;
 }

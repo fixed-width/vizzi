@@ -1,6 +1,6 @@
 import { installAppHeader } from '/app-header.js';
 import { installAppearance, installCodeLayout, mapFileTypes } from '/appearance.js';
-import { SourceLayout } from '/source-layout.js';
+import { createSourceExcerpt } from '/source-layout.js';
 import { followChanges } from '/updates.js';
 import { createStartup } from '/startup.js';
 import { fetchRead } from '/read-retry.js';
@@ -930,37 +930,12 @@ async function readSourcePreview(item, snapshot, signal) {
 }
 
 function sourceExcerpt() {
-  const code = node('pre');
-  code.setAttribute('aria-label', 'Captured source excerpt');
-  code.tabIndex = 0;
-  let rows = [];
-  const layout = new SourceLayout(code, { rows: () => rows, update: reflow, collapseWrapSpace: true });
-
-  function reflow() {
-    if (!rows.length || !code.clientWidth || layout.defer()) return;
-    layout.render(rows, { style: getComputedStyle(rows[0].row), endInsetFor: () => 0 });
-  }
-
+  const excerpt = createSourceExcerpt();
   return {
-    setReflow(enabled) {
-      layout.setReflow(enabled);
-      reflow();
-    },
+    setReflow: excerpt.setReflow,
     show(preview, source, snapshot, item) {
-      code.style.setProperty('--evidence-line-digits', String(source.lines.at(-1)?.number ?? 1).length);
-      rows = source.lines.map(line => {
-        const row = node('span');
-        row.className = 'evidence-line';
-        row.classList.toggle('reference-line', line.number === item.line);
-        const number = node('span', line.number);
-        number.className = 'evidence-line-number';
-        const text = node('span');
-        row.append(number, text);
-        return { row, text, line };
-      });
-      code.replaceChildren(...rows.map(({ row }) => row));
-      preview.replaceChildren(code, sourceLink('Open in Browse', snapshot, item));
-      reflow();
+      preview.replaceChildren(excerpt.code, sourceLink('Open in Browse', snapshot, item));
+      excerpt.show(source, item.line);
     },
   };
 }

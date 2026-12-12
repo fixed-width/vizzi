@@ -179,3 +179,42 @@ export class SourceLayout {
         document.removeEventListener('copy', this.#copy);
     }
 }
+
+// A window-backed evidence preview, shared by Dependencies and the service map.
+export function createSourceExcerpt() {
+    const code = document.createElement('pre');
+    code.setAttribute('aria-label', 'Captured source excerpt');
+    code.tabIndex = 0;
+    let rows = [];
+    const layout = new SourceLayout(code, {rows: () => rows, update: reflow, collapseWrapSpace: true});
+
+    function reflow() {
+        if (!rows.length || !code.clientWidth || layout.defer()) return;
+        layout.render(rows, {style: getComputedStyle(rows[0].row), endInsetFor: () => 0});
+    }
+
+    return {
+        code,
+        dispose: () => layout.dispose(),
+        setReflow(enabled) {
+            layout.setReflow(enabled);
+            reflow();
+        },
+        show(source, highlight) {
+            code.style.setProperty('--evidence-line-digits', String(source.lines.at(-1)?.number ?? 1).length);
+            rows = source.lines.map(line => {
+                const row = document.createElement('span');
+                row.className = 'evidence-line';
+                row.classList.toggle('reference-line', line.number === highlight);
+                const number = document.createElement('span');
+                number.textContent = line.number;
+                number.className = 'evidence-line-number';
+                const text = document.createElement('span');
+                row.append(number, text);
+                return {row, text, line};
+            });
+            code.replaceChildren(...rows.map(({row}) => row));
+            reflow();
+        },
+    };
+}

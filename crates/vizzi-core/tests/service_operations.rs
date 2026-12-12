@@ -577,3 +577,202 @@ fn limits_are_reported_even_when_the_other_side_is_empty() {
     let src = snapshot(&[("server/app.js", &many)]);
     assert!(find(&src, "other", "server", "db", "ADDR").unwrap().limited);
 }
+
+#[test]
+fn default_build_context_is_the_project_directory_only_when_omitted() {
+    let src = snapshot(&[("deploy/api/main.go", ""), ("deploy/worker/src/app.py", "")]);
+    let map = configured_in(
+        r#"services:
+  implicit: {build: {dockerfile: api/Dockerfile}}
+  explicit: {build: {context: ., dockerfile: api/Dockerfile}}
+  missing: {build: {context: "${NO_VALUE}", dockerfile: api/Dockerfile}}
+  unsupported: {build: {context: [bad], dockerfile: api/Dockerfile}}
+  worker: {build: ./worker}
+"#,
+        Some("services: {worker: {build: {dockerfile: src/Dockerfile}}}"),
+        "",
+        Some((&src, "deploy/compose.yaml")),
+    )
+    .unwrap();
+    assert_eq!(map.source_roots["implicit"], "deploy/api");
+    assert_eq!(map.source_roots["explicit"], "deploy/api");
+    assert_eq!(map.source_roots["worker"], "deploy/worker/src");
+    assert_eq!(map.source_roots.len(), 3);
+}
+
+#[test]
+fn grpc_recognizes_qualified_stub_factories_and_service_bases() {
+    let src = snapshot(&[
+        (
+            "shared/rpc.proto",
+            "package helloworld; service Greeter { rpc SayHello (Request) returns (Reply); }",
+        ),
+        (
+            "client/main.cpp",
+            r#"void send(){
+  auto channel = connect(getenv("HOST"));
+  auto stub = helloworld::Greeter::NewStub(channel);
+  stub->SayHello(ctx, request, reply);
+}"#,
+        ),
+        (
+            "client/main.rb",
+            r#"stub = Hello::Greeter::Stub.new(ENV["HOST"])
+stub.say_hello(request)"#,
+        ),
+        (
+            "client/unrelated.cpp",
+            r#"void send(){auto s = Greeter::Other::NewStub(getenv("HOST")); s->SayHello(req);}"#,
+        ),
+        (
+            "client/unrelated.rb",
+            r#"s = Other::Stub.new(ENV['HOST'])
+s.say_hello(request) # Greeter::Stub"#,
+        ),
+        (
+            "server/main.cpp",
+            "class Implementation final : public helloworld::Greeter::Service { public: Status SayHello(Request req) override {return ok;} };",
+        ),
+        (
+            "server/other.cpp",
+            "class Other final : public helloworld::Other::Service { public: Status SayHello(Request req) override {return ok;} };",
+        ),
+    ]);
+    let hits = find(&src, "client", "server", "greeter", "HOST")
+        .unwrap()
+        .matches;
+    assert_eq!(
+        hits.iter()
+            .map(|m| (
+                m.client.path.as_str(),
+                m.client.line,
+                m.server.path.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("client/main.cpp", 4, "server/main.cpp"),
+            ("client/main.rb", 2, "server/main.cpp")
+        ]
+    );
+}
+
+#[test]
+fn http_matches_keep_the_nearest_preceding_setting_per_use() {
+    let src = snapshot(&[
+        (
+            "client/calls.ts",
+            r#"function first() {
+  const base = process.env.API;
+  fetch(base + '/first');
+}
+function second() {
+  const base = process.env.API;
+  fetch(base + '/second');
+}
+fetch(later + '/wrong'); const later = process.env.API;"#,
+        ),
+        (
+            "server/routes.js",
+            "app.get('/first', a); app.get('/second', b); app.get('/wrong', c);",
+        ),
+    ]);
+    let hits = find(&src, "client", "server", "store", "API")
+        .unwrap()
+        .matches;
+    assert_eq!(
+        hits.iter()
+            .map(|m| (m.client.line, m.binding.as_ref().unwrap().line))
+            .collect::<Vec<_>>(),
+        [(3, 2), (7, 6)]
+    );
+}
+
+#[test]
+fn http_requires_a_complete_literal_route_after_the_setting() {
+    let src = snapshot(&[
+        (
+            "client/run.js",
+            r#"const base = process.env.API;
+fetch(base + '/v1' + '/items');
+fetch(base + userId + '/items');
+fetch((base + userId) + '/items');
+fetch('http://store/v2' + '/items');
+fetch(base + ('/v3' + '/items'));
+fetch(base - '/items');"#,
+        ),
+        (
+            "server/routes.rb",
+            "get '/items' do\nend\nget '/v1/items' do\nend\nget '/v2/items' do\nend\nget '/v3/items' do\nend",
+        ),
+    ]);
+    let hits = find(&src, "client", "server", "store", "API")
+        .unwrap()
+        .matches;
+    assert_eq!(
+        hits.iter()
+            .map(|m| (m.operation.as_str(), m.client.line))
+            .collect::<Vec<_>>(),
+        [
+            ("GET /v1/items", 2),
+            ("GET /v2/items", 5),
+            ("GET /v3/items", 6)
+        ]
+    );
+}
+
+#[test]
+fn fetch_defaults_to_get_only_for_options_without_a_possible_method_override() {
+    let src = snapshot(&[
+        (
+            "client/run.js",
+            r#"fetch('http://shop/items', {headers: {Accept:'application/json'}});
+fetch('http://shop/items', {});
+fetch('http://shop/items', {headers});
+fetch('http://shop/items', {method});
+fetch('http://shop/items', {...options});
+fetch('http://shop/items', {[key]: 'POST'});
+fetch('http://shop/items', {method: which});
+fetch('http://shop/items', {method:'GET',...options});
+fetch('http://shop/items', {method:'POST'});
+fetch('http://shop/items', opts);
+fetch('http://shop/items', {"headers":{}});
+fetch('http://shop/items', {__proto__: custom});
+fetch('http://shop/items', {"meth\u006fd":"POST"});"#,
+        ),
+        ("server/api.py", "@api.get('/items')\ndef items(): pass"),
+    ]);
+    assert_eq!(
+        find(&src, "client", "server", "shop", "SHOP")
+            .unwrap()
+            .matches
+            .iter()
+            .map(|m| m.client.line)
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 11]
+    );
+}
+
+#[test]
+fn generated_paths_are_free_but_content_inspection_consumes_a_read() {
+    let paths: Vec<_> = (0..200).map(|n| format!("web/{n:03}.pb.go")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|s| (s.as_str(), "package generated"))
+        .collect();
+    files.push(("web/z.js", "fetch('http://db/x')"));
+    let result = find(&snapshot(&files), "web", "server", "db", "URL").unwrap();
+    assert_eq!(result.client.generated, 200);
+    assert_eq!(result.client.skipped, 200);
+    assert_eq!(result.client.scanned, 1);
+    assert_eq!(result.client.bytes, "fetch('http://db/x')".len());
+
+    let paths: Vec<_> = (0..200).map(|n| format!("src/{n:03}.go")).collect();
+    let banner = "// Code generated by protoc. DO NOT EDIT.";
+    let mut files: Vec<_> = paths.iter().map(|s| (s.as_str(), banner)).collect();
+    files.push(("src/z.go", "package app"));
+    let result = find(&snapshot(&files), "src", "server", "db", "URL").unwrap();
+    assert_eq!(result.client.bytes, 128 * banner.len());
+    assert_eq!(result.client.generated, 128);
+    assert_eq!(result.client.skipped, 201);
+    assert_eq!(result.client.scanned, 0);
+}

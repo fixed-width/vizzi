@@ -93,6 +93,19 @@ fn field<'a>(text: &str, node: Node<'a>, name: &str) -> Option<Node<'a>> {
     pair.child_by_field_name("value")
 }
 
+fn namespace<'a>(text: &'a str, metadata: Node<'_>) -> Option<&'a str> {
+    let mut merged = false;
+    for pair in mapping(metadata)? {
+        match key(text, pair)? {
+            "namespace" => return scalar(text, pair.child_by_field_name("value")?),
+            "<<" => merged = true,
+            _ => {}
+        }
+    }
+    // A merge may set the namespace, but cannot override a direct declaration.
+    (!merged).then_some("default")
+}
+
 fn sequence<'a>(text: &str, node: Node<'a>, name: &str) -> Vec<Node<'a>> {
     let Some(list) = field(text, node, name).and_then(contents) else {
         return vec![];
@@ -166,9 +179,7 @@ impl<'a> Manifests<'a> {
         let name = name_node
             .and_then(|n| scalar(text, n))
             .filter(|n| identifier(n));
-        let namespace = field(text, meta, "namespace")
-            .map_or(Some("default"), |n| scalar(text, n))
-            .filter(|n| identifier(n));
+        let namespace = namespace(text, meta).filter(|n| identifier(n));
         let (Some(name), Some(namespace), Some(site)) = (name, namespace, name_node) else {
             self.graph.omissions += 1;
             return Ok(());

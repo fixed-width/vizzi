@@ -1,5 +1,5 @@
 // Each search belongs to a specific written address in an open evidence pair.
-export function codeSearch(root, { link, view, transport, excerpt, fragments, declarations, signal }) {
+export function codeSearch(root, { link, view, transport, showPair, declarations, signal }) {
   root.append(document.getElementById('operations-controls').content.cloneNode(true));
   const form = root.querySelector('form');
   const { client, server, back } = form.elements;
@@ -12,10 +12,9 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, de
   client.value = nodes[link.from].root ?? '';
   server.value = nodes[link.to].root ?? '';
 
-  let request, preview, matches;
+  let request, matches;
   function cancel() {
     request?.abort();
-    preview?.abort();
   }
   signal.addEventListener('abort', cancel, { once: true });
 
@@ -29,8 +28,6 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, de
   form.oninput = restore;
 
   function show(which) {
-    preview?.abort();
-    preview = new AbortController();
     const match = matches[picker.selectedIndex];
     for (const button of tabs) {
       const site = button.dataset.site;
@@ -38,11 +35,7 @@ export function codeSearch(root, { link, view, transport, excerpt, fragments, de
       button.setAttribute('aria-pressed', site === which);
     }
     const labels = { client: nodes[link.from].label, binding: 'Setting mention', contract: 'RPC contract' };
-    const left = match[which];
-    fragments.replaceChildren(
-      excerpt(labels[which], left.line, left, preview.signal),
-      excerpt(nodes[link.to].label, match.server.line, match.server, preview.signal),
-    );
+    showPair(labels[which], match[which], nodes[link.to].label, match.server);
     results.querySelector('small').textContent = match.contract
       ? 'Candidate from RPC, service and method names. The setting appears in the caller file. The receiver is unverified.'
       : 'Candidate from HTTP method, literal path and ' +

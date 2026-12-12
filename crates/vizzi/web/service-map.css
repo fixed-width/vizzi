@@ -100,11 +100,12 @@ td.name small { display:block; padding-left:10px }
 article { border:1px solid var(--border); border-radius:6px; overflow:hidden }
 .fragment-head { background:var(--surface); font-size:12px; padding:6px 10px; overflow-wrap:anywhere }
 .fragment-head a { margin-left:auto; flex:none }
-pre { margin:0; padding:8px; font:12px/1.55 "DejaVu Sans Mono",monospace; overflow:auto; max-height:16vh; tab-size:2 }
-pre span { display:block; padding-left:45px; position:relative; min-height:1.55em }
-pre span::before { content:attr(data-number); color:var(--gutter); position:absolute; left:0; width:35px; text-align:right }
-pre .marked { background:var(--active-bg); box-shadow:inset 3px 0 var(--accent-fill) }
-.smart pre { white-space:pre-wrap; overflow-wrap:anywhere }
+pre {
+  margin:0; padding:8px 0; font:12px/1.55 "DejaVu Sans Mono",monospace;
+  overflow:auto; max-height:16vh; tab-size:4; white-space:normal;
+  font-kerning:none; font-variant-ligatures:none;
+}
+pre .reference-line { background:var(--active-bg); box-shadow:inset 3px 0 var(--accent-fill) }
 dialog { max-width:min(460px,95vw); color:inherit; background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:22px }
 dialog form { float:right }
 dialog::backdrop { background:#10203070 }

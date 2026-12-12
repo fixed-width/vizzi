@@ -394,3 +394,28 @@ fn unresolved_and_over_budget_interpolation_are_counted_without_guessing() {
     assert_eq!(map.omissions, 3);
     assert_eq!(map.unresolved, 3);
 }
+
+#[test]
+fn bare_environment_names_are_not_fallback_expressions() {
+    let result = configured(
+        r#"services:
+  api:
+    environment: [SERVICE-URL, SERVICE, "OTHER=${MISSING-http://db}"]
+  db: {}
+"#,
+        None,
+        "SERVICE=http://db",
+    )
+    .unwrap();
+    assert_eq!(
+        result
+            .links
+            .iter()
+            .map(|l| l.setting.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["SERVICE", "OTHER"]
+    );
+    assert_eq!(result.links[0].variable_lines, [1]);
+    assert!(result.links[1].used_default);
+    assert_eq!(result.unresolved, 1);
+}

@@ -22,6 +22,8 @@ the previous configuration, open pairs and pin.
    the left with the destination evidence on the right. When several
    entries refer to the same destination, use the dropdown to change the
    occurrence. Select **Pin** to keep one fragment beside the next pair.
+   Pinning reuses the displayed source, even after its capture has expired.
+   Previews and pins follow [the workspace code layout](../reference/workspace.md).
    Revisit earlier pairs in **Source evidence** or open a location in Browse.
 5. After a saved edit, the map stays on its original capture. **Refresh to
    latest** loads the new capture. Changing file or refreshing clears open
@@ -37,7 +39,9 @@ the previous configuration, open pairs and pin.
 2. Focus a Deployment and choose **Addresses**. For example, a container
    setting of `http://items.sales:8080` points to the Service named `items`
    in namespace `sales`. A short name like `items` uses the workload's
-   namespace. A missing namespace is treated as `default`.
+   namespace. A missing namespace is treated as `default`. If a YAML merge
+   could supply the namespace, Vizzi skips the resource unless it declares
+   its namespace directly.
 3. Focus that Service and choose **Selectors**. Inspect a connection to
    compare its selector with the labels on a Pod or a workload's Pod template.
    Every selector entry must match in the same namespace. A Service may match
@@ -57,7 +61,8 @@ does not establish that a workload is serving traffic.
    prerequisite alone supplies no client address.
 2. Check **Client folder** and **Server folder**. Vizzi suggests captured
    folders from Compose build contexts or the directory containing a named
-   Dockerfile. For Kubernetes, enter the folders containing the application
+   Dockerfile. When a build omits its context, Dockerfile paths start at
+   the base Compose file's directory. For Kubernetes, enter the folders containing the application
    code. A shared build can cover several services. Narrow either
    folder to the relevant code. Use workspace-relative paths such as
    `services/billing`, or `.` to search the workspace.
@@ -70,7 +75,9 @@ does not establish that a workload is serving traffic.
    `.proto` file. **Client call** returns to the invocation. You can pin any
    fragment, open it in Browse or return to **Map evidence**.
 
-HTTP matches use the verb and literal path. For example, a client that adds
+HTTP matches use the verb and literal path. Vizzi combines literal path
+segments after the base address and skips paths with dynamic segments.
+For example, a client that adds
 `"/active"` to a configured address in a GET request can match a Python
 `@router.get("/active")` route. A literal URL can also match by service hostname.
 The search does not verify ports, proxy rewrites, path prefixes or dynamic paths.
@@ -83,7 +90,8 @@ so check the receiver before concluding which service handles a call.
 These are syntax matches. The search can miss indirect configuration, wrappers
 and unfamiliar framework conventions. Each of the two folders and the separate
 workspace-wide schema scan gets a budget of 128 files and 4 MiB, with at most
-256 KiB per file. Recognised generated bindings are skipped. Vizzi shows up to
+256 KiB per file. Recognised generated filenames are skipped before reading.
+Files identified by a generated header still consume the read budget. Vizzi shows up to
 64 candidate pairs and reports when a result limit is reached.
 
 ## Resolve Compose addresses and compare configurations
@@ -123,7 +131,8 @@ fallback in `${NAME:-fallback}` applies when the variable is absent or empty.
 
 ## When a connection is missing
 
-Open **Coverage** to check unresolved values and other omissions. The Compose map
+Open **Coverage** to check unresolved values and other omissions. An empty
+selection shows these counts beside the discovery guidance. The Compose map
 reads direct declarations. It does not follow includes, `extends`, `env_file`,
 network aliases or YAML aliases. Nested defaults, multiline assignments and
 escaped quotes are unsupported. An unsupported override can prevent the map

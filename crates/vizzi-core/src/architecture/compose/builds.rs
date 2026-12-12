@@ -4,16 +4,25 @@ use crate::model::Snapshot;
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
-#[derive(Default)]
 pub(super) struct Build<'a> {
     context: Option<&'a str>,
     dockerfile: Option<&'a str>,
 }
 
+impl Default for Build<'_> {
+    fn default() -> Self {
+        Self {
+            context: Some("."),
+            dockerfile: None,
+        }
+    }
+}
+
 impl<'a> Build<'a> {
     pub fn apply(&mut self, text: &'a str, field: Node<'_>) {
         let Some(value) = field.child_by_field_name("value") else {
-            *self = Self::default();
+            self.context = None;
+            self.dockerfile = None;
             return;
         };
         if let Some(fields) = mapping(value) {
