@@ -54,6 +54,8 @@ experiments; use DESIGN.md and the current user guides to determine the active s
 - [Visualising services across a polyglot monorepo](../explanation/service-maps.md)
   with [source evidence from OpenTelemetry Demo, PostHog and Online Boutique](service-map-evidence.md)
   and the [interactive service map experiment](../../experiments/service-map/README.md)
+- [Looking inside a service or standalone application](../explanation/service-internals.md)
+  with [source checks in Vizzi, OpenTelemetry Demo and pytest](service-internals-evidence.md)
 - [CI, action locking and release protections](ci.md)
 - [Publish a release](../how-to/release.md)
 

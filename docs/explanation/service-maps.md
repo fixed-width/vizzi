@@ -18,6 +18,10 @@ demonstrates the interaction on a fixed snapshot. Vizzi now also has a
 possible HTTP and gRPC operations. A reader study and evaluation of matching
 accuracy remain open.
 
+For the next level of detail, see [looking inside a service](service-internals.md).
+It examines how to connect an incoming operation to particular outgoing calls
+through the code in between.
+
 ## From the overview to the code
 
 [Robi Möller's walkthrough](https://www.robimoller.com/blog/article/2026/12/visualizing-code-helps-a-lot)

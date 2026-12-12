@@ -7,14 +7,16 @@ priority order.
 
 | Priority | Reader's question | First useful result |
 | --- | --- | --- |
-| [1. See the system](#1-see-the-system) | What is here, how does it fit together and where should I zoom in? | Open a map, find a service, inspect a connection and return to the same place. |
+| [1. See the system](#1-see-the-system) and [inside a service](#inside-one-service-or-application) | What is here, how do the parts fit together and where should I zoom in? | Open a system, enter a service, inspect its components and return to the same place. Start directly from source for a monolith. |
 | [2. Follow a request or event](#2-follow-a-request-or-event) | How might this operation get from one service to the next? | Keep two hops and their source evidence visible together, then follow a message to its subscribers. |
 | [3. Discover more systems](#3-discover-more-systems) | What can I learn when the deployment files are incomplete, split up or absent? | Start from source or a catalogue and connect discoveries explicitly. |
 
-**Start with A1–A3.** They can use the graphs Vizzi already produces. Try
-the [orientation task](#how-to-decide-what-works) before investing in a new
-layout engine or another parser. B1 can use the same interactions once that
-round trip works.
+**First delivery sequence.** Build A1–A3 with the graphs Vizzi already produces.
+Then use S1–S3 to open an application and inspect its internal structure.
+S4 connects the two sides of one operation and leads into B1 across services.
+S1 can also start directly from source, independently of deployment discovery.
+Try the [reader tasks](#how-to-decide-what-works) before automating the choice
+of component boundaries.
 
 ## Starting point
 
@@ -63,13 +65,13 @@ on the map. The two references form one directed pair with two inspectable
 occurrences. The reverse pair is separate. Changing the evidence filter updates
 both views.
 
-### A2. Zoom into a service and come back
+### A2. Inspect a service's neighbours and come back
 
 Select a service in A1 to reveal its declaration, any suggested source folders
-and incoming and outgoing neighbours by relationship type.
-Expand a neighbour in place, then inspect a connection. Keep the route back
-visible. Restore positions, filters, viewport, selection and pinned evidence
-on return.
+and incoming and outgoing neighbours by relationship type. Expand a neighbour
+in place, then inspect a connection. Keep the route back visible. Restore
+positions, filters, viewport, selection and pinned evidence on return. S1
+uses this selection to open the implementation.
 
 **Check** that a reader can follow a workload → Service → matching workload,
 open its declaration and return to the same overview by keyboard. Repeat with
@@ -145,11 +147,97 @@ or missing evidence explicit. Keep user-supplied variables out of saved state.
 service. Unchanged context survives. A pin from the old capture stays labelled
 with its original source. A reused name cannot silently retarget it.
 
+### Inside one service or application
+
+This is part of priority 1. The [research](../explanation/service-internals.md)
+suggests keeping the component map visible when a reader selects an operation.
+The [source checks](../development/service-internals-evidence.md) give examples
+where a hierarchy of directories alone would miss important distinctions.
+
+#### S1. Choose the implementation to open
+
+Enter from A2 or select captured folders, an executable target or a declaration
+directly in the workspace. Show why each source root was suggested. Let the
+reader narrow or combine roots and reuse the choice for this role. Keep the
+selected role, configuration and capture visible when they exist.
+
+**Check** a standalone command with no deployment files and a monolith with
+several entry points. Both open without a build. Three deployed roles can
+share one binary. Selecting one leaves the other roles intact. A Kubernetes
+Service with two matching workloads lets the reader choose which to inspect.
+
+#### S2. Map the internal components
+
+Start with declared modules, packages and explicit component definitions
+where available. Show the basis of each boundary. Fall back to clearly
+labelled file groups or individual declarations. Expand a group in place to
+inspect its members, interfaces and typed relationships. Make each count
+open the contributing source occurrences. Keep large groups expandable on
+demand and show how many members are hidden.
+
+**Check** a package spanning several files and a service implemented in one
+file. Both can be opened down to their functions. Shared helpers, unassigned
+files, cycles and isolated parts remain discoverable. An import and a call
+between the same two groups retain distinct meanings. No grouping changes
+the Dependencies matrix.
+
+#### S3. Locate entry points and exits
+
+Show how work enters each part and where it can leave. Include commands,
+public functions, registered handlers, subscribers and callbacks when evidence
+exists. Link outgoing calls, published messages and data access to their
+source sites. Distinguish registrations, implementations and possible targets.
+
+**Check** a worker with no HTTP listener and an application with replaceable
+plugins. A hook exposes its contract and possible implementations. An
+unresolved callback stays visible. A configured broker with no publish site
+adds no publication. A recognised network call links back to its system peer
+when the selected configuration supports that match.
+
+#### S4. Follow one operation through the map
+
+Select an entry point or exit to highlight the supporting calls in either
+direction. Preserve surrounding components and external peers. Show the steps
+behind a collapsed path, mark breaks and keep alternatives available. Open a
+step's source beside the map. B3 adds the round trip through Explore. Label a
+static path as possible and reserve execution order for recorded evidence.
+
+**Check** two handlers in one module that share a worker and invoke different
+subsystems. Following either handler must exclude the other handler's
+destination unless a concrete path connects them. Repeat with an indirect
+call, a cycle and an exhausted search budget. Surface the unresolved step or
+limit. Returning restores the same map, operation and branch.
+
+#### S5. Describe the same application in different ways
+
+Let readers build a second view by responsibility alongside the original
+structural view. Support splitting a file by declaration, combining parts
+across folders and marking code as shared. Keep reader labels, framework rules
+and source facts distinguishable. Recheck memberships after edits using A8.
+
+**Check** an application organised by technical layer. Regroup it by business
+capability, inspect a shared repository from both views and remove the custom
+group. All source links and original memberships survive. A moved or deleted
+member needs visible revalidation.
+
+#### S6. Evaluate automatic grouping before adopting it
+
+Compare file and package grouping with dependency clustering, then add source
+text and naming cues. Evaluate optional model-generated names separately
+from group membership. Explain proposed members and allow rejection. Keep
+the entire S1–S4 workflow available offline without a model.
+
+**Check** a held-out application, a changed folder layout and renamed
+identifiers. Record correction effort, misleading labels, unstable assignments
+and reader accuracy across repeated runs. Keep suggestions experimental
+unless they improve on the simpler view without adding false connections.
+
 ## 2. Follow a request or event
 
 ### B1. Keep a branching trail across services
 
-Build on A2 and the existing **Find code** candidates. Let readers start at
+Connect S4 to the existing **Find code** candidates. Carry a selected outgoing
+call to the possible entry points of the next service. Let readers start at
 either end, add a second hop and branch from an earlier one. Show which steps
 are configuration, possible calls or the reader's own choices. Two adjacent
 arrows alone cannot establish execution order.
@@ -171,16 +259,15 @@ different broker. Both subscribers on the selected broker are reachable.
 Neither gains a direct call from the producer. A startup prerequisite can
 point the opposite way without reversing message flow.
 
-### B3. Move between a service and its implementation
+### B3. Move between Architecture, Explore and source
 
-Let the reader associate one or more captured code folders with a role, see
-where suggestions came from and reuse that choice across connections. Open
-a candidate handler in Explore, follow a helper and return to the trail.
-From a source location, let readers find every associated service.
+Reuse S1's association between roles and code. Open a handler or helper
+from S4 in Explore at the same source version. Follow a call and return
+to the trail. From a source location, find every associated component and role.
 
 **Check** three roles sharing a binary. The shared source offers all three.
-Choosing one service constrains the search without assigning it exclusive
-ownership. A Kubernetes selector with two matches offers both workloads.
+Choosing one restores its map without assigning it exclusive ownership.
+An expired capture offers a deliberate refresh and preserves the old location.
 
 ### B4. Explain how an HTTP request reaches a handler
 
@@ -222,7 +309,7 @@ when an item needs a different input. Exercise that change with the independent
 
 | Item | Reader outcome | Acceptance example |
 | --- | --- | --- |
-| **C1. Start from source** | With no deployment descriptors, map candidate programs from captured [entry points](../reference/languages.md#execution-entry-point-landmarks) and project metadata. | Two executable targets and a shared library remain distinguishable. Imports and entry points alone create no network links. Test utilities remain identifiable as candidates. |
+| **C1. Discover candidate programs automatically** | Suggest applications across a repository from captured [entry points](../reference/languages.md#execution-entry-point-landmarks) and project metadata. Open any suggestion through S1. | Two executable targets and a shared library remain distinguishable. Imports and entry points alone create no network links. Test utilities remain identifiable as candidates. |
 | **C2. Read a service catalogue** | Try a non-deployment source such as Backstage for declared systems, owners, components and APIs. Reuse A4 for grouping. | A catalogue-only workspace opens in the same viewer. Duplicate names in separate namespaces stay distinct. Declared API use remains distinct from a matched call. |
 | **C3. Reconcile selected sources** | Let readers link a logical service to specific roles, workloads and source targets across the scopes in A5. Show each mapping's basis, including reader choices. | One component maps to two deployments. Conflicting names or environments stay separate unless explicitly associated. Removing a mapping restores the original views and facts. |
 | **C4. Resolve split Compose projects** | Follow captured `extends` definitions and show the origin of inherited and overridden settings. | An override supersedes its base. A cycle, missing file or path outside capture yields a diagnostic. An unselected sibling project contributes nothing. |
@@ -235,6 +322,9 @@ when an item needs a different input. Exercise that change with the independent
   from reduced coverage and list potential consumers for review.
 - **Data stores.** Follow reads and writes to a store. Two clients of the
   same database remain independent unless there is evidence connecting them.
+- **Value flow.** Select a request field and a possible write. Show supported
+  assignments and transformations, pausing at unknown calls. A reachable
+  write alone cannot establish that the field gets there.
 - **Observed requests.** Explore an explicitly imported trace with its time
   range, environment and missing spans. Show a recording separately when
   its deployed revision cannot be related to the source capture.
@@ -248,10 +338,14 @@ each milestone with the current workflow on the same inputs.
 1. **Orientation.** In Online Boutique, start at the overview. Find checkout,
    follow its payment address to the Service, identify the selected workload
    and return. Record wrong turns, supporting lines and loss of context.
-2. **Flow.** In a small mixed-language system, follow a two-hop request and
+2. **Inside an application.** Try the [three source questions](../development/service-internals-evidence.md#checks-to-carry-into-a-reader-trial)
+   with a component map and with Browse, Dependencies and Explore. Record
+   false paths, overlooked alternatives, supporting locations, time and
+   whether the reader can return to the starting point.
+3. **Flow.** In a small mixed-language system, follow a two-hop request and
    a message with two subscribers. Ask which evidence supports each step and
    which steps could be missing. Compare with search and source navigation.
-3. **Discovery.** Use the PostHog shared-binary case and a fresh repository
+4. **Discovery.** Use the PostHog shared-binary case and a fresh repository
    outside the development examples. Count correct, missed and spurious
    participants, relationships and operation matches separately.
 
