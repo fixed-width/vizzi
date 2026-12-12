@@ -184,7 +184,7 @@ keyboard navigation and explicit relationship labels in both layouts.
    file group can still hold functions, includes and their source locations.
    Keep deployment providers independent of language and framework rules.
 
-The first experiment in the [Architecture backlog](../plans/architecture-view.md#inside-one-service-or-application)
+The first [component map trial](../plans/architecture-view.md#2-inside-one-service-or-application)
 should compare the map with Browse, Dependencies and Explore on identical
 source. Record supported answers, false connections, missed alternatives,
 time to the relevant source and whether readers can get back. Measure grouping

@@ -1,22 +1,23 @@
 # Architecture view backlog
 
 The goal is to help someone new to a large, mixed-language repository build
-a picture of the system, then check that picture against the code. These
-are proposed changes to [Architecture](../how-to/inspect-services.md) in
-priority order.
+a picture of the system, then check that picture against the code. Start with
+orientation, follow work across services, then broaden discovery. Each milestone
+below delivers a workflow a reader can try in [Architecture](../how-to/inspect-services.md).
 
-| Priority | Reader's question | First useful result |
+| Milestone | Items in delivery order | What a reader can do |
 | --- | --- | --- |
-| [1. See the system](#1-see-the-system) and [inside a service](#inside-one-service-or-application) | What is here, how do the parts fit together and where should I zoom in? | Open a system, enter a service, inspect its components and return to the same place. Start directly from source for a monolith. |
-| [2. Follow a request or event](#2-follow-a-request-or-event) | How might this operation get from one service to the next? | Keep two hops and their source evidence visible together, then follow a message to its subscribers. |
-| [3. Discover more systems](#3-discover-more-systems) | What can I learn when the deployment files are incomplete, split up or absent? | Start from source or a catalogue and connect discoveries explicitly. |
+| [1. System overview](#1-system-overview) | A1, A2, A3, A6 | Find a service, inspect its neighbours and explain gaps in the map. |
+| [2. Inside one service or application](#2-inside-one-service-or-application) | S1, S2, S3 | Open a service or standalone program and locate its components, entry points and exits. |
+| [3. Follow an operation](#3-follow-an-operation) | S4, B3, B1 | Trace a possible request across services, inspect the code in Explore and return. |
+| [4. Large monorepos](#4-large-monorepos) | A4, A5, A7, A8 | Navigate groups and environments, explore large scopes and resume after edits. |
+| [5. Richer relationships](#5-richer-relationships) | B2, B4, B5, B6 | Follow messages, resolve HTTP and gRPC candidates and find possible callers. |
+| [6. Broader discovery](#6-broader-discovery) | C1, C2, C3, C4, C5 | Discover programs and combine evidence across repository layouts. |
+| [7. Architectural interpretation](#7-architectural-interpretation) | S5, S6 | Describe an application by responsibility and evaluate suggested groupings. |
 
-**First delivery sequence.** Build A1–A3 with the graphs Vizzi already produces.
-Then use S1–S3 to open an application and inspect its internal structure.
-S4 connects the two sides of one operation and leads into B1 across services.
-S1 can also start directly from source, independently of deployment discovery.
-Try the [reader tasks](#how-to-decide-what-works) before automating the choice
-of component boundaries.
+Item IDs stay stable across milestones. Each milestone has a completion
+check for the whole workflow and individual checks for its items. Use the
+[same evaluation method](#how-to-decide-what-works) across milestones.
 
 ## Starting point
 
@@ -50,7 +51,18 @@ synthetic responses. It measures neither discovery speed nor comprehension.
 The [OpenTelemetry Demo inspection](../development/service-map-evidence.md#how-far-would-a-compose-only-map-get)
 found 15 of 51 startup pairs pointing at one collector.
 
-## 1. See the system
+## 1. System overview
+
+Use the graphs that Compose and Kubernetes already supply. Establish a
+performance baseline with an optimized build on a representative monorepo. Record
+inventory and overview times, expansion latency, refresh time and peak memory
+separately. Repeat these measurements in milestone 4.
+
+**Done when** a reader can follow checkout's payment address in
+[Online Boutique](../development/service-map-evidence.md#kubernetes-discovery-in-online-boutique)
+to the Service and matching workload, inspect both declarations and return to
+the same overview. They can distinguish a hidden connection from an unresolved
+one and find any worker in the 102-node example at a readable size.
 
 ### A1. Open a visual overview of the selected system
 
@@ -92,6 +104,128 @@ without zooming the whole diagram. The isolated node remains discoverable.
 Hiding the collector reports 100 hidden pairs. Count these separately from unresolved
 references and other omissions. Repeat on a narrow screen.
 
+### A6. Explain gaps in the picture
+
+Extend today's Coverage totals with reasons and safe source locations. Distinguish
+missing inputs, unsupported syntax, unresolved destinations, competing targets
+and exhausted budgets. Offer a next action where possible. Keep an unknown
+target distinct from a confirmed external service.
+
+**Check** a missing variable, an undeclared destination and an oversized
+manifest. A reader can distinguish the reasons even on an empty map. A
+selector with several valid matches retains them all. Diagnostics never
+disclose binding values.
+
+## 2. Inside one service or application
+
+Enter from the system map or start directly from captured source. The
+[research](../explanation/service-internals.md) suggests keeping the component
+map visible when a reader selects an operation. The [source checks](../development/service-internals-evidence.md)
+show where a directory hierarchy alone misses important distinctions.
+
+**Done when** a reader can open both a deployed service and a standalone
+program, find the code behind a component and identify where work enters
+and leaves it. They can inspect the evidence behind a boundary and tell
+when a registration has several possible implementations.
+
+### S1. Choose the implementation to open
+
+Enter from A2 or select captured folders, an executable target or a declaration
+directly in the workspace. Show why each source root was suggested. Let the
+reader narrow or combine roots and reuse the choice for this role. Keep the
+selected role, configuration and capture visible when they exist.
+
+**Check** a standalone command with no deployment files and a monolith with
+several entry points. Both open without a build. Three deployed roles can
+share one binary. Selecting one leaves the other roles intact. A Kubernetes
+Service with two matching workloads lets the reader choose which to inspect.
+
+### S2. Map the internal components
+
+Start with declared modules, packages and explicit component definitions
+where available. Show the basis of each boundary. Fall back to clearly
+labelled file groups or individual declarations. Expand a group in place to
+inspect its members, interfaces and typed relationships. Make each count
+open the contributing source occurrences. Keep large groups expandable on
+demand and show how many members are hidden.
+
+**Check** a package spanning several files and a service implemented in one
+file. Both can be opened down to their functions. Shared helpers, unassigned
+files, cycles and isolated parts remain discoverable. An import and a call
+between the same two groups retain distinct meanings. No grouping changes
+the Dependencies matrix.
+
+### S3. Locate entry points and exits
+
+Show how work enters each part and where it can leave. Include commands,
+public functions, registered handlers, subscribers and callbacks when evidence
+exists. Link outgoing calls, published messages and data access to their
+source sites. Distinguish registrations, implementations and possible targets.
+
+**Check** a worker with no HTTP listener and an application with replaceable
+plugins. A hook exposes its contract and possible implementations. An
+unresolved callback stays visible. A configured broker with no publish site
+adds no publication. A recognised network call links back to its system peer
+when the selected configuration supports that match.
+
+## 3. Follow an operation
+
+Connect the component map to Explore before adding a second service.
+Use the existing HTTP and gRPC candidates to cross a service boundary.
+
+**Done when** a reader can follow a two-hop request in a mixed-language
+system, inspect a helper in Explore, branch to a sibling call and return
+without losing the original trail. They can point to the source supporting
+each hop and identify a missing link inside the middle service.
+
+### S4. Follow one operation through the map
+
+Select an entry point or exit to highlight the supporting calls in either
+direction. Preserve surrounding components and external peers. Show the steps
+behind a collapsed path, mark breaks and keep alternatives available. Open a
+step's source beside the map. B3 adds the round trip through Explore. Label a
+static path as possible and reserve execution order for recorded evidence.
+
+**Check** two handlers in one module that share a worker and invoke different
+subsystems. Following either handler must exclude the other handler's
+destination unless a concrete path connects them. Repeat with an indirect
+call, a cycle and an exhausted search budget. Surface the unresolved step or
+limit. Returning restores the same map, operation and branch.
+
+### B3. Move between Architecture, Explore and source
+
+Reuse S1's association between roles and code. Open a handler or helper
+from S4 in Explore at the same source version. Follow a call and return
+to the trail. From a source location, find every associated component and role.
+
+**Check** three roles sharing a binary. The shared source offers all three.
+Choosing one restores its map without assigning it exclusive ownership.
+An expired capture offers a deliberate refresh and preserves the old location.
+
+### B1. Keep a branching trail across services
+
+Connect S4 to the existing **Find code** candidates. Carry a selected outgoing
+call to the possible entry points of the next service. Let readers start at
+either end, add a second hop and branch from an earlier one. Show which steps
+are configuration, possible calls or the reader's own choices. Two adjacent
+arrows alone cannot establish execution order.
+
+**Check** a Go caller → Rust handler → Python handler with two different
+paths. Open a sibling call and return to the original pair, preserving both
+operation selections and the pin. If the middle handler has no evidence of
+making the second call, mark the gap.
+
+## 4. Large monorepos
+
+Use the measurements from milestone 1 to compare the cost of loading the
+whole graph with fetching details on demand. Check the same inputs and
+record where each approach reaches its limits.
+
+**Done when** a reader can switch between environments with repeated service
+names, expand a group, find a participant beyond the original response limits
+and refresh after an edit. The inventory agrees with an independent count,
+the environments stay distinct and unchanged evidence remains in place.
+
 ### A4. Group services by a boundary the reader recognises
 
 Offer declared boundaries such as a namespace and let readers create their
@@ -112,18 +246,6 @@ Load details on demand. Let readers switch and return without losing their place
 and repeated service names. Each map stays separate. A broken scope leaves
 the others usable. Returning to a configuration that needs transient bindings
 prompts for any missing inputs without silently changing its meaning.
-
-### A6. Explain gaps in the picture
-
-Extend today's Coverage totals with reasons and safe source locations. Distinguish
-missing inputs, unsupported syntax, unresolved destinations, competing targets
-and exhausted budgets. Offer a next action where possible. Keep an unknown
-target distinct from a confirmed external service.
-
-**Check** a missing variable, an undeclared destination and an oversized
-manifest. A reader can distinguish the reasons even on an empty map. A
-selector with several valid matches retains them all. Diagnostics never
-disclose binding values.
 
 ### A7. Explore a scope larger than one graph response
 
@@ -147,105 +269,16 @@ or missing evidence explicit. Keep user-supplied variables out of saved state.
 service. Unchanged context survives. A pin from the old capture stays labelled
 with its original source. A reused name cannot silently retarget it.
 
-### Inside one service or application
+## 5. Richer relationships
 
-This is part of priority 1. The [research](../explanation/service-internals.md)
-suggests keeping the component map visible when a reader selects an operation.
-The [source checks](../development/service-internals-evidence.md) give examples
-where a hierarchy of directories alone would miss important distinctions.
+Extend the trail from milestone 3 to messages and refine the evidence
+behind candidate requests. Use those matches to work backwards from a
+handler or contract.
 
-#### S1. Choose the implementation to open
-
-Enter from A2 or select captured folders, an executable target or a declaration
-directly in the workspace. Show why each source root was suggested. Let the
-reader narrow or combine roots and reuse the choice for this role. Keep the
-selected role, configuration and capture visible when they exist.
-
-**Check** a standalone command with no deployment files and a monolith with
-several entry points. Both open without a build. Three deployed roles can
-share one binary. Selecting one leaves the other roles intact. A Kubernetes
-Service with two matching workloads lets the reader choose which to inspect.
-
-#### S2. Map the internal components
-
-Start with declared modules, packages and explicit component definitions
-where available. Show the basis of each boundary. Fall back to clearly
-labelled file groups or individual declarations. Expand a group in place to
-inspect its members, interfaces and typed relationships. Make each count
-open the contributing source occurrences. Keep large groups expandable on
-demand and show how many members are hidden.
-
-**Check** a package spanning several files and a service implemented in one
-file. Both can be opened down to their functions. Shared helpers, unassigned
-files, cycles and isolated parts remain discoverable. An import and a call
-between the same two groups retain distinct meanings. No grouping changes
-the Dependencies matrix.
-
-#### S3. Locate entry points and exits
-
-Show how work enters each part and where it can leave. Include commands,
-public functions, registered handlers, subscribers and callbacks when evidence
-exists. Link outgoing calls, published messages and data access to their
-source sites. Distinguish registrations, implementations and possible targets.
-
-**Check** a worker with no HTTP listener and an application with replaceable
-plugins. A hook exposes its contract and possible implementations. An
-unresolved callback stays visible. A configured broker with no publish site
-adds no publication. A recognised network call links back to its system peer
-when the selected configuration supports that match.
-
-#### S4. Follow one operation through the map
-
-Select an entry point or exit to highlight the supporting calls in either
-direction. Preserve surrounding components and external peers. Show the steps
-behind a collapsed path, mark breaks and keep alternatives available. Open a
-step's source beside the map. B3 adds the round trip through Explore. Label a
-static path as possible and reserve execution order for recorded evidence.
-
-**Check** two handlers in one module that share a worker and invoke different
-subsystems. Following either handler must exclude the other handler's
-destination unless a concrete path connects them. Repeat with an indirect
-call, a cycle and an exhausted search budget. Surface the unresolved step or
-limit. Returning restores the same map, operation and branch.
-
-#### S5. Describe the same application in different ways
-
-Let readers build a second view by responsibility alongside the original
-structural view. Support splitting a file by declaration, combining parts
-across folders and marking code as shared. Keep reader labels, framework rules
-and source facts distinguishable. Recheck memberships after edits using A8.
-
-**Check** an application organised by technical layer. Regroup it by business
-capability, inspect a shared repository from both views and remove the custom
-group. All source links and original memberships survive. A moved or deleted
-member needs visible revalidation.
-
-#### S6. Evaluate automatic grouping before adopting it
-
-Compare file and package grouping with dependency clustering, then add source
-text and naming cues. Evaluate optional model-generated names separately
-from group membership. Explain proposed members and allow rejection. Keep
-the entire S1–S4 workflow available offline without a model.
-
-**Check** a held-out application, a changed folder layout and renamed
-identifiers. Record correction effort, misleading labels, unstable assignments
-and reader accuracy across repeated runs. Keep suggestions experimental
-unless they improve on the simpler view without adding false connections.
-
-## 2. Follow a request or event
-
-### B1. Keep a branching trail across services
-
-Connect S4 to the existing **Find code** candidates. Carry a selected outgoing
-call to the possible entry points of the next service. Let readers start at
-either end, add a second hop and branch from an earlier one. Show which steps
-are configuration, possible calls or the reader's own choices. Two adjacent
-arrows alone cannot establish execution order.
-
-**Check** a Go caller → Rust handler → Python handler with two different
-paths. Open a sibling call and return to the original pair, preserving both
-operation selections and the pin. If the middle handler has no evidence of
-making the second call, mark the gap.
+**Done when** a reader can follow one publication to two subscribers on the
+same broker and exclude a same-named topic on another broker. For HTTP and
+gRPC they can find a caller outside the open folder, explain the match and
+recognise ambiguity when the distinguishing evidence is removed.
 
 ### B2. Follow a message through its channel
 
@@ -258,16 +291,6 @@ Keep channel evidence independent of the HTTP and gRPC lookup fields.
 different broker. Both subscribers on the selected broker are reachable.
 Neither gains a direct call from the producer. A startup prerequisite can
 point the opposite way without reversing message flow.
-
-### B3. Move between Architecture, Explore and source
-
-Reuse S1's association between roles and code. Open a handler or helper
-from S4 in Explore at the same source version. Follow a call and return
-to the trail. From a source location, find every associated component and role.
-
-**Check** three roles sharing a binary. The shared source offers all three.
-Choosing one restores its map without assigning it exclusive ownership.
-An expired capture offers a deliberate refresh and preserves the old location.
 
 ### B4. Explain how an HTTP request reaches a handler
 
@@ -298,7 +321,7 @@ Reuse unchanged results and invalidate matches affected by changed routing.
 environment and an unrelated method with the same name. Only the in-scope
 match appears. Exhausting a scan budget cannot yield a definitive “no callers”.
 
-## 3. Discover more systems
+## 6. Broader discovery
 
 Keep the [provider interface](../development/architecture-discovery.md).
 Providers own parsing and scope rules. The shared view owns navigation,
@@ -307,13 +330,92 @@ bindings, and code lookup expects a host and setting. Extend those capabilities
 when an item needs a different input. Exercise that change with the independent
 [test provider](../../crates/vizzi-core/tests/architecture.rs) and both live providers.
 
-| Item | Reader outcome | Acceptance example |
-| --- | --- | --- |
-| **C1. Discover candidate programs automatically** | Suggest applications across a repository from captured [entry points](../reference/languages.md#execution-entry-point-landmarks) and project metadata. Open any suggestion through S1. | Two executable targets and a shared library remain distinguishable. Imports and entry points alone create no network links. Test utilities remain identifiable as candidates. |
-| **C2. Read a service catalogue** | Try a non-deployment source such as Backstage for declared systems, owners, components and APIs. Reuse A4 for grouping. | A catalogue-only workspace opens in the same viewer. Duplicate names in separate namespaces stay distinct. Declared API use remains distinct from a matched call. |
-| **C3. Reconcile selected sources** | Let readers link a logical service to specific roles, workloads and source targets across the scopes in A5. Show each mapping's basis, including reader choices. | One component maps to two deployments. Conflicting names or environments stay separate unless explicitly associated. Removing a mapping restores the original views and facts. |
-| **C4. Resolve split Compose projects** | Follow captured `extends` definitions and show the origin of inherited and overridden settings. | An override supersedes its base. A cycle, missing file or path outside capture yields a diagnostic. An unselected sibling project contributes nothing. |
-| **C5. Resolve indirect Kubernetes configuration** | Follow explicit, in-scope ConfigMap references to address settings and show both declarations. | Same-named ConfigMaps in two namespaces resolve locally. Missing keys stay unresolved. Secret references remain opaque. |
+**Done when** a reader can discover candidate programs in a source-only
+repository and open a system from a catalogue. In a mixed repository they
+can connect a component to selected deployments, trace settings to their
+origins and remove an association without changing the original facts.
+Check the [PostHog shared-binary case](../development/service-map-evidence.md#posthog)
+and a fresh repository.
+
+### C1. Discover candidate programs automatically
+
+Suggest applications across a repository from captured
+[entry points](../reference/languages.md#execution-entry-point-landmarks)
+and project metadata. Open any suggestion through S1.
+
+**Check** that two executable targets and a shared library remain distinguishable.
+Imports and entry points alone create no network links. Test utilities remain
+identifiable as candidates.
+
+### C2. Read a service catalogue
+
+Try a non-deployment source such as Backstage for declared systems, owners,
+components and APIs. Reuse A4 for grouping.
+
+**Check** that a catalogue-only workspace opens in the same viewer.
+Duplicate names in separate namespaces stay distinct. Declared API use
+remains distinct from a matched call.
+
+### C3. Reconcile selected sources
+
+Let readers link a logical service to specific roles, workloads and source
+targets across the scopes in A5. Show each mapping's basis, including reader
+choices.
+
+**Check** that one component maps to two deployments. Conflicting names or
+environments stay separate unless explicitly associated. Removing a mapping
+restores the original views and facts.
+
+### C4. Resolve split Compose projects
+
+Follow captured `extends` definitions and show the origin of inherited and
+overridden settings.
+
+**Check** that an override supersedes its base. A cycle, missing file or path
+outside capture yields a diagnostic. An unselected sibling project contributes
+nothing.
+
+### C5. Resolve indirect Kubernetes configuration
+
+Follow explicit, in-scope ConfigMap references to address settings and show
+both declarations.
+
+**Check** that same-named ConfigMaps in two namespaces resolve locally.
+Missing keys stay unresolved. Secret references remain opaque.
+
+## 7. Architectural interpretation
+
+Start with the structural map from milestone 2 and the refresh behaviour
+from milestone 4. Try reader-defined boundaries before evaluating automation.
+
+**Done when** a reader can switch between a structural view and a view by
+responsibility without losing source evidence. Record whether suggestions
+improve accuracy and reduce correction effort on unfamiliar code. A decision
+to keep manual grouping alone is a valid outcome of the evaluation.
+
+### S5. Describe the same application in different ways
+
+Let readers build a second view by responsibility alongside the original
+structural view. Support splitting a file by declaration, combining parts
+across folders and marking code as shared. Keep reader labels, framework rules
+and source facts distinguishable. Recheck memberships after edits using A8.
+
+**Check** an application organised by technical layer. Regroup it by business
+capability, inspect a shared repository from both views and remove the custom
+group. All source links and original memberships survive. A moved or deleted
+member needs visible revalidation.
+
+### S6. Evaluate automatic grouping before adopting it
+
+Compare file and package grouping with dependency clustering, then add source
+text and naming cues. Evaluate optional model-generated names separately
+from group membership. Explain proposed members and allow rejection. Keep
+the entire S1–S4 workflow available offline without a model.
+
+**Check** a held-out application, a changed folder layout and renamed
+identifiers. Record correction effort, misleading labels, unstable assignments
+and reader accuracy across repeated runs. Keep suggestions experimental
+unless they improve on the simpler view without adding false connections.
 
 ## Later opportunities
 
@@ -335,19 +437,14 @@ Use the [research questions](../explanation/service-maps.md#what-to-test-first)
 and [repository evidence](../development/service-map-evidence.md) to compare
 each milestone with the current workflow on the same inputs.
 
-1. **Orientation.** In Online Boutique, start at the overview. Find checkout,
-   follow its payment address to the Service, identify the selected workload
-   and return. Record wrong turns, supporting lines and loss of context.
-2. **Inside an application.** Try the [three source questions](../development/service-internals-evidence.md#checks-to-carry-into-a-reader-trial)
-   with a component map and with Browse, Dependencies and Explore. Record
-   false paths, overlooked alternatives, supporting locations, time and
-   whether the reader can return to the starting point.
-3. **Flow.** In a small mixed-language system, follow a two-hop request and
-   a message with two subscribers. Ask which evidence supports each step and
-   which steps could be missing. Compare with search and source navigation.
-4. **Discovery.** Use the PostHog shared-binary case and a fresh repository
-   outside the development examples. Count correct, missed and spurious
-   participants, relationships and operation matches separately.
+- For orientation and navigation, record wrong turns, supporting locations,
+  elapsed time and whether readers can return to their starting point.
+- For components and operations, try the [three source questions](../development/service-internals-evidence.md#checks-to-carry-into-a-reader-trial)
+  with the map and with Browse, Dependencies and Explore. Record false paths
+  and overlooked alternatives. Ask what supports each request or message step
+  and where evidence could be missing.
+- For discovery, count correct, missed and spurious participants, relationships
+  and operation matches separately.
 
 Keep repository-specific names and groupings in fixtures. Check shared
 behaviour across every supported language and provider. Use small positive
