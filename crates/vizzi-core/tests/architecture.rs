@@ -314,10 +314,13 @@ spec:
         ("k8s/workers.yaml", &workload("StatefulSet", "one")),
         ("k8s/sidecar.yaml", &workload("DaemonSet", "two")),
     ]);
-    let graph = architecture::discover(&src, architecture::providers(), Query::default())
-        .unwrap()
-        .map
-        .unwrap();
+    let view = architecture::discover(&src, architecture::providers(), Query::default()).unwrap();
+    let coverage = serde_json::to_value(&view.coverage).unwrap();
+    assert_eq!(coverage["indirect_value"]["count"], 2);
+    assert_eq!(coverage["invalid_labels"]["count"], 1);
+    assert!(coverage.get("conflicting_declarations").is_none());
+    assert!(coverage.get("unmatched_selector").is_none());
+    let graph = view.map.unwrap();
     assert_eq!(graph.nodes.len(), 4);
     assert_eq!(graph.links.len(), 4);
     assert_eq!(
@@ -445,10 +448,19 @@ fn oversized_inputs_and_invalid_encodings_do_not_hide_later_resources() {
     }
     add("last", SERVICE.as_bytes());
     let snapshot = Snapshot::new(base.workspace().clone(), files, base.policy().clone()).unwrap();
-    let graph = architecture::discover(&snapshot, architecture::providers(), Query::default())
-        .unwrap()
-        .map
-        .unwrap();
+    let view =
+        architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+    let coverage = serde_json::to_value(&view.coverage).unwrap();
+    for (reason, path) in [
+        ("file_size", "k8s/00.yaml"),
+        ("invalid_encoding", "k8s/01.yaml"),
+        ("byte_limit", "k8s/last.yaml"),
+    ] {
+        assert_eq!(coverage[reason]["count"], 1);
+        assert_eq!(coverage[reason]["locations"][0]["path"], path);
+        assert!(coverage[reason]["locations"][0]["line"].is_null());
+    }
+    let graph = view.map.unwrap();
     assert_eq!(graph.nodes.len(), 4);
     assert_eq!(graph.omissions, 3);
     assert_eq!(graph.unresolved, 0);
@@ -475,10 +487,11 @@ spec:
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     let snapshot = capture(&files);
-    let graph = architecture::discover(&snapshot, architecture::providers(), Query::default())
-        .unwrap()
-        .map
-        .unwrap();
+    let view =
+        architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+    let coverage = serde_json::to_value(&view.coverage).unwrap();
+    assert_eq!(coverage["file_limit"]["locations"][0]["path"], name(128));
+    let graph = view.map.unwrap();
     assert_eq!(graph.nodes.len(), 128);
     assert_eq!(graph.omissions, 1);
     assert_eq!(graph.unresolved, 0);
@@ -634,4 +647,496 @@ spec: {selector: {app: items}}
     assert_eq!(graph.links.len(), 1);
     assert_eq!(graph.links[0].from, "default/Service/explicit");
     assert_eq!(graph.links[0].to, "default/Pod/default-pod");
+}
+
+#[test]
+fn compose_reports_the_effective_reference_without_disclosing_values() {
+    let snapshot = capture(&[
+        (
+            "compose.yaml",
+            "services:\n  api:\n    depends_on: [missing]\n    environment: [URL=http://worker, PLAIN=hello]\n  worker: {}",
+        ),
+        (
+            "compose.dev.yml",
+            r#"services:
+  api:
+    environment:
+      URL: ${UNSET}
+      DEST: ${PRIVATE}
+      BAD: ${PORT:?invalid}
+      BIG: ${LONG}${LONG}"#,
+        ),
+    ]);
+    let base = snapshot.file_by_path("compose.yaml").unwrap();
+    let overlay = snapshot.file_by_path("compose.dev.yml").unwrap();
+    let bindings = format!(
+        "PRIVATE=http://private-destination:8080/path?key=redacted\nLONG={}",
+        "x".repeat(2500)
+    );
+    let view = architecture::discover(
+        &snapshot,
+        architecture::providers(),
+        Query {
+            scope: Some(base.id().as_str()),
+            overlay: Some(overlay.id().as_str()),
+            bindings: &bindings,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let json = serde_json::to_value(view).unwrap();
+    let coverage = &json["coverage"];
+    assert_eq!(coverage["missing_binding"]["count"], 1);
+    let source = &coverage["missing_binding"]["locations"][0];
+    assert_eq!(source["path"], overlay.path());
+    assert_eq!(source["file"], overlay.id().as_str());
+    assert_eq!(source["version"], overlay.version().as_str());
+    assert_eq!(source["line"], 4);
+    assert_eq!(coverage["unknown_destination"]["count"], 2);
+    assert_eq!(
+        coverage["unknown_destination"]["locations"][0]["path"],
+        base.path()
+    );
+    assert_eq!(coverage["unknown_destination"]["locations"][1]["line"], 5);
+    assert_eq!(
+        coverage["unsupported_expression"]["locations"][0]["line"],
+        6
+    );
+    assert_eq!(coverage["expansion_limit"]["locations"][0]["line"], 7);
+    assert_eq!(coverage["non_address"]["count"], 1);
+    assert_eq!(json["map"]["omissions"], 6);
+    assert_eq!(json["map"]["unresolved"], 3);
+    assert_eq!(json["map"]["links"], serde_json::json!([]));
+    for secret in [
+        "private-destination",
+        "redacted",
+        "hello",
+        "PRIVATE",
+        "xxxx",
+    ] {
+        assert!(!json.to_string().contains(secret));
+    }
+}
+
+#[test]
+fn coverage_remains_available_for_an_empty_graph_and_bounds_samples_per_reason() {
+    let unsupported = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: unused}\n---\n".repeat(25);
+    let big = "x".repeat(1024 * 1024 + 1);
+    let snapshot = capture(&[
+        ("k8s/big.yaml", &big),
+        ("k8s/ignored.yaml", &unsupported),
+        ("k8s/broken.yaml", "kind: ["),
+        (
+            "k8s/metadata.yaml",
+            "apiVersion: v1\nkind: Pod\nmetadata: {name: \"bad name\"}",
+        ),
+    ]);
+    let view =
+        architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+    let json = serde_json::to_value(view).unwrap();
+    let coverage = &json["coverage"];
+    assert_eq!(json["map"]["nodes"], serde_json::json!({}));
+    assert_eq!(coverage["file_size"]["count"], 1);
+    assert_eq!(
+        coverage["file_size"]["locations"][0]["path"],
+        "k8s/big.yaml"
+    );
+    assert_eq!(coverage["invalid_yaml"]["count"], 1);
+    assert_eq!(coverage["invalid_metadata"]["locations"][0]["line"], 3);
+    assert_eq!(coverage["unsupported_resource"]["count"], 25);
+    assert_eq!(
+        coverage["unsupported_resource"]["locations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+}
+
+#[test]
+fn conflicting_declarations_are_located_and_rejected_in_both_providers() {
+    for files in [
+        vec![("k8s/a.yaml", SERVICE), ("k8s/b.yaml", SERVICE)],
+        vec![("compose.yaml", "services:\n  api: {}\n  api: {}")],
+    ] {
+        let snapshot = capture(&files);
+        let view =
+            architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+        let json = serde_json::to_value(view).unwrap();
+        assert!(json["map"].is_null());
+        assert!(json["error"].as_str().unwrap().contains("Duplicate"));
+        let conflict = &json["coverage"]["conflicting_declarations"];
+        assert_eq!(conflict["count"], 2);
+        assert_eq!(conflict["locations"][0]["path"], files[0].0);
+        assert_eq!(conflict["locations"][1]["path"], files.last().unwrap().0);
+        assert_eq!(conflict["locations"][1]["line"], 3);
+    }
+}
+
+#[test]
+fn coverage_samples_must_match_the_capture_even_on_rejected_selections() {
+    struct Faulty;
+    impl Provider for Faulty {
+        fn info(&self) -> Info {
+            Modules.info()
+        }
+        fn scopes<'a>(&self, snapshot: &'a Snapshot) -> Vec<Scope<'a>> {
+            Modules.scopes(snapshot)
+        }
+        fn discover(&self, input: Input<'_>) -> Result<Graph, Error> {
+            let other = capture(&[("other.py", "pass")]);
+            let reason = architecture::Reason::new("ignored", "Ignored", "Check source.");
+            let file = input.scope.documents[0];
+            match file.path() {
+                "foreign.py" => input
+                    .coverage
+                    .record(reason, &other.documents()[0], Some(1)),
+                "other.py" => input.coverage.record(reason, &other.documents()[0], None),
+                "zero.py" => input.coverage.record(reason, file, Some(0)),
+                _ => input.coverage.record(reason, file, Some(2)),
+            }
+            Err(Error::Data("Rejected"))
+        }
+    }
+    for name in ["foreign.py", "other.py", "zero.py", "past.py"] {
+        let snapshot = capture(&[(name, "different")]);
+        assert!(
+            matches!(
+                architecture::discover(&snapshot, &[&Faulty], Query::default()),
+                Err(Error::Invalid(_))
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn compose_rejections_report_the_correct_input_and_no_transient_source() {
+    for (text, reason) in [
+        ("services: [", "invalid_yaml"),
+        ("key: value", "services_mapping"),
+        (
+            "services: {a: {environment: *merge}}",
+            "unsupported_declaration",
+        ),
+        (&" ".repeat(1024 * 1024 + 1), "file_size"),
+    ] {
+        let snapshot = capture(&[
+            ("compose.yaml", "services: {a: {}}"),
+            ("compose.extra.yml", text),
+        ]);
+        let id = |name| snapshot.file_by_path(name).unwrap().id().as_str();
+        let view = architecture::discover(
+            &snapshot,
+            architecture::providers(),
+            Query {
+                scope: Some(id("compose.yaml")),
+                overlay: Some(id("compose.extra.yml")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(view.map.is_none() && view.error.is_some());
+        let coverage = serde_json::to_value(view.coverage).unwrap();
+        assert_eq!(
+            coverage[reason]["locations"][0]["path"], "compose.extra.yml",
+            "{reason}"
+        );
+    }
+    let snapshot = capture(&[("compose.yaml", "services: {a: {}}")]);
+    let view = architecture::discover(
+        &snapshot,
+        architecture::providers(),
+        Query {
+            scope: Some(snapshot.documents()[0].id().as_str()),
+            bindings: "SECRET=topsecret\nSECRET=second",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let json = serde_json::to_value(view).unwrap();
+    assert_eq!(
+        json["coverage"]["invalid_bindings"]["locations"],
+        serde_json::json!([])
+    );
+    assert!(!json.to_string().contains("topsecret"));
+}
+
+#[test]
+fn indirect_settings_and_unsupported_lists_explain_missing_addresses_without_guessing() {
+    let snapshot = capture(&[
+        (
+            "compose.yaml",
+            "services:\n  api:\n    env_file: private.env\n    environment: *alias",
+        ),
+        (
+            "k8s/app.yaml",
+            r#"apiVersion: v1
+kind: Pod
+metadata: {name: client}
+spec:
+  containers:
+    - envFrom: [{secretRef: {name: sensitive}}]
+      env: *alias
+---
+apiVersion: v1
+kind: Service
+metadata: {name: other}
+spec:
+  selector: {role: absent}
+"#,
+        ),
+    ]);
+    for (provider, field, line, count) in [
+        ("compose", "unsupported_declaration", 4, 2),
+        ("kubernetes", "unsupported_environment", 7, 3),
+    ] {
+        let view = architecture::discover(
+            &snapshot,
+            architecture::providers(),
+            Query {
+                provider: Some(provider),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let data = serde_json::to_value(&view.coverage).unwrap();
+        assert_eq!(data["indirect_settings"]["count"], 1, "{provider}");
+        assert_eq!(data[field]["locations"][0]["line"], line);
+        if provider == "kubernetes" {
+            assert_eq!(data["unmatched_selector"]["locations"][0]["line"], 13);
+        }
+        assert_eq!(view.coverage.total(), count);
+        let graph = view.map.unwrap();
+        assert!(graph.links.is_empty());
+        assert_eq!(graph.omissions, count);
+        assert!(!data.to_string().contains("private.env"));
+        assert!(!data.to_string().contains("sensitive"));
+    }
+}
+
+#[test]
+fn rejected_graph_limits_locate_the_entry_beyond_the_allowance() {
+    let mut compose = String::from("services:\n");
+    let mut kube = String::new();
+    for index in 0..513 {
+        compose.push_str(&format!("  svc{index}: {{}}\n"));
+        kube.push_str(&format!(
+            "---\napiVersion: v1\nkind: Service\nmetadata: {{name: svc{index}}}\n"
+        ));
+    }
+    for (path, text, line) in [
+        ("compose.yaml", compose, 514),
+        ("k8s/services.yaml", kube, 513 * 4),
+    ] {
+        let snapshot = capture(&[(path, &text)]);
+        let view =
+            architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+        assert!(view.map.is_none() && view.error.unwrap().contains("512"));
+        let data = serde_json::to_value(view.coverage).unwrap();
+        assert_eq!(data["graph_limit"]["locations"][0]["path"], path);
+        assert_eq!(data["graph_limit"]["locations"][0]["line"], line);
+    }
+}
+
+#[test]
+fn coverage_counts_repeated_entries_once_per_reference_and_samples_distinct_lines() {
+    let mut text =
+        "services:\n  api:\n    environment: [ONE, TWO, THREE, FOUR, FIVE, RAW]\n  worker: {}\n#"
+            .to_string();
+    text.push_str(&" ".repeat(1024 * 1024 - text.len()));
+    let snapshot = capture(&[("compose.yaml", &text)]);
+    let view = architecture::discover(
+        &snapshot,
+        architecture::providers(),
+        Query {
+            scope: Some(snapshot.documents()[0].id().as_str()),
+            bindings: "ONE=${NOT_GIVEN}\nTWO=${ONE:-worker:9000}\n\
+                       THREE=${BAD:?unsupported}\nRAW='worker:9090'",
+            ..Query::default()
+        },
+    )
+    .unwrap();
+    let data = serde_json::to_value(view.coverage).unwrap();
+    assert_eq!(data["missing_binding"]["count"], 4);
+    assert_eq!(
+        data["missing_binding"]["locations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(data["unsupported_expression"]["count"], 1);
+    let graph = view.map.unwrap();
+    assert_eq!(graph.links.len(), 1);
+    assert_eq!(graph.links[0].label, "RAW");
+    assert_eq!(graph.omissions, 5);
+    assert_eq!(graph.unresolved, 5);
+}
+
+#[test]
+fn indirect_settings_count_entries_and_sample_their_lines_in_both_providers() {
+    for (path, text, expected_lines) in [
+        (
+            "compose.yaml",
+            r#"services:
+  api:
+    env_file:
+      - private-one
+      - path: private-two
+        required: false
+"#,
+            [4, 5],
+        ),
+        (
+            "k8s/app.yaml",
+            r#"apiVersion: v1
+kind: Pod
+metadata: {name: api}
+spec:
+  containers:
+    - envFrom:
+        - secretRef: {name: private-one}
+        - configMapRef: {name: private-two}
+"#,
+            [7, 8],
+        ),
+    ] {
+        let snapshot = capture(&[(path, text)]);
+        let view =
+            architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+        let coverage = serde_json::to_value(&view.coverage).unwrap();
+        let group = &coverage["indirect_settings"];
+        assert_eq!(group["count"], 2, "{path}");
+        assert_eq!(view.map.unwrap().omissions, 2);
+        assert!(!coverage.to_string().contains("private-"));
+        for (i, line) in expected_lines.into_iter().enumerate() {
+            assert_eq!(group["locations"][i]["path"], path);
+            assert_eq!(group["locations"][i]["line"], line);
+        }
+    }
+}
+
+#[test]
+fn empty_and_inline_indirect_settings_lists_have_exact_counts() {
+    for (path, text, names) in [
+        (
+            "compose.yaml",
+            "services:\n  api:\n    env_file: []",
+            "[a.env, b.env]",
+        ),
+        (
+            "k8s/app.yaml",
+            "apiVersion: v1\nkind: Pod\nmetadata: {name: api}\nspec:\n  containers:\n    - envFrom: []",
+            "[{secretRef: {name: a}}, {configMapRef: {name: b}}]",
+        ),
+    ] {
+        let snapshot = capture(&[(path, text)]);
+        let view =
+            architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+        assert_eq!(view.coverage.total(), 0, "{path}");
+        assert_eq!(view.map.unwrap().omissions, 0);
+        let snapshot = capture(&[(path, &text.replace("[]", names))]);
+        let view =
+            architecture::discover(&snapshot, architecture::providers(), Query::default()).unwrap();
+        assert_eq!(view.map.unwrap().omissions, 2);
+        let coverage = serde_json::to_value(view.coverage).unwrap();
+        assert_eq!(coverage["indirect_settings"]["count"], 2);
+        assert_eq!(
+            coverage["indirect_settings"]["locations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn unsupported_pass_through_names_are_distinct_from_missing_bindings_and_explicit_values() {
+    let snapshot = capture(&[(
+        "compose.yaml",
+        r#"services:
+  api:
+    environment:
+      - SERVICE-URL
+      - 5HOST
+      - SERVICE.URL
+      - API_URL
+      - OTHER-URL=http://worker
+      - _BACKEND2
+  second:
+    environment: {OTHER.HOST: null, TARGET-URL: "${SERVICE}"}
+  worker: {}"#,
+    )]);
+    let view = architecture::discover(
+        &snapshot,
+        architecture::providers(),
+        Query {
+            scope: Some(snapshot.documents()[0].id().as_str()),
+            bindings: "SERVICE=http://worker\n_BACKEND2=http://worker",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let graph = view.map.unwrap();
+    assert_eq!(graph.omissions, 5);
+    assert_eq!(graph.unresolved, 5);
+    assert_eq!(graph.links.len(), 3);
+    let reasons = serde_json::to_value(view.coverage).unwrap();
+    assert_eq!(reasons["unsupported_binding_name"]["count"], 4);
+    assert_eq!(
+        reasons["unsupported_binding_name"]["locations"][0]["line"],
+        4
+    );
+    assert_eq!(reasons["missing_binding"]["count"], 1);
+    assert_eq!(reasons["missing_binding"]["locations"][0]["line"], 7);
+}
+
+#[test]
+fn compose_prerequisites_require_literal_service_keys_before_destination_lookup() {
+    let snapshot = capture(&[(
+        "compose.yaml",
+        r#"x-deps: &shared
+  worker: {condition: service_started}
+services:
+  api:
+    depends_on:
+      <<: *shared
+      worker: {condition: service_started}
+  consumer:
+    depends_on:
+      - "${TARGET}"
+      - other-unavailable
+      - db.cache
+  worker: {}
+  db.cache: {}"#,
+    )]);
+    let view = architecture::discover(
+        &snapshot,
+        architecture::providers(),
+        Query {
+            scope: Some(snapshot.documents()[0].id().as_str()),
+            bindings: "TARGET=worker",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let graph = view.map.unwrap();
+    assert_eq!(
+        graph
+            .links
+            .iter()
+            .map(|link| link.to.as_str())
+            .collect::<Vec<_>>(),
+        ["worker", "db.cache"]
+    );
+    assert_eq!(graph.omissions, 3);
+    let coverage = serde_json::to_value(view.coverage).unwrap();
+    let unsupported = &coverage["unsupported_declaration"];
+    assert_eq!(unsupported["count"], 2);
+    assert_eq!(unsupported["locations"][0]["line"], 6);
+    assert_eq!(unsupported["locations"][1]["line"], 10);
+    assert_eq!(coverage["unknown_destination"]["count"], 1);
+    assert_eq!(coverage["unknown_destination"]["locations"][0]["line"], 11);
 }

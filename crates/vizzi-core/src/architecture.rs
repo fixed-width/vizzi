@@ -1,5 +1,7 @@
 //! Architecture discovery over immutable source captures.
 pub mod compose;
+mod coverage;
+pub use coverage::{Coverage, Reason};
 mod kubernetes;
 mod yaml;
 
@@ -261,6 +263,8 @@ impl Graph {
 
 /// Provider input after scope selection and capability checks.
 pub struct Input<'a> {
+    /// Report omitted or rejected inputs independently of the graph.
+    pub coverage: &'a mut Coverage,
     /// All available evidence is bound to this snapshot.
     pub snapshot: &'a Snapshot,
     /// Selected input set from the provider's inventory.
@@ -315,6 +319,8 @@ pub struct Query<'a> {
 /// One response for the inventory, selection and graph.
 #[derive(Debug, Serialize)]
 pub struct View<'a> {
+    /// Bounded examples grouped by reason, including rejected selections.
+    pub coverage: Coverage,
     /// Source capture shared by all sites.
     pub snapshot: SnapshotId,
     /// Available discovery methods, including ones with an empty inventory.
@@ -407,6 +413,7 @@ pub fn discover<'a>(
         return Err(Error::Invalid("Choose a distinct overlay"));
     }
     let mut view = View {
+        coverage: Coverage::default(),
         snapshot: snapshot.id().clone(),
         providers,
         provider: info.id,
@@ -418,12 +425,17 @@ pub fn discover<'a>(
     };
     if let Some(scope) = &view.selected {
         let input = Input {
+            coverage: &mut view.coverage,
             snapshot,
             scope,
             overlay: view.overlay.as_ref(),
             bindings: query.bindings,
         };
-        match provider.discover(input).and_then(|graph| {
+        let projection = provider.discover(input);
+        if !view.coverage.valid(snapshot) {
+            return Err(Error::Invalid("Invalid coverage location for this capture"));
+        }
+        match projection.and_then(|graph| {
             graph.validate(snapshot, info)?;
             Ok(graph)
         }) {

@@ -1,5 +1,27 @@
 //! A per-request set of bindings. Only line numbers can leave this module with a match.
+use super::Reason;
 use std::collections::{BTreeMap, BTreeSet};
+
+const MISSING: Reason = Reason::new(
+    "missing_binding",
+    "Missing variable binding",
+    "Check the setting and supply missing values in a sanitised variables file under Configuration.",
+);
+const UNSUPPORTED_NAME: Reason = Reason::new(
+    "unsupported_binding_name",
+    "Unsupported pass-through name",
+    "Set the value directly in Compose or reference a variable whose name starts with an ASCII letter or underscore and contains only ASCII letters, digits and underscores.",
+);
+const UNSUPPORTED: Reason = Reason::new(
+    "unsupported_expression",
+    "Unsupported variable expression",
+    "Use a simple reference or a literal fallback. Nested defaults are unsupported.",
+);
+const LIMIT: Reason = Reason::new(
+    "expansion_limit",
+    "Variable expansion limit reached",
+    "Keep each setting within 4,096 bytes and 64 contributing variable lines.",
+);
 
 const MAX_VALUE: usize = 4096;
 const MAX_LINES: usize = 64;
@@ -14,7 +36,7 @@ pub(super) struct Value {
 #[derive(Default)]
 pub(super) struct Variables {
     // A declared but unresolved variable must not activate a fallback.
-    entries: BTreeMap<String, Option<Value>>,
+    entries: BTreeMap<String, Result<Value, Reason>>,
 }
 
 fn valid_name(key: &str) -> bool {
@@ -68,12 +90,12 @@ impl Variables {
             let mut value = if interpolate {
                 vars.expand(raw)
             } else {
-                Some(Value {
+                Ok(Value {
                     text: raw.into(),
                     ..Value::default()
                 })
             };
-            if let Some(v) = &mut value {
+            if let Ok(v) = &mut value {
                 v.lines.insert(index + 1);
                 bytes += v.text.len();
                 if bytes > super::MAX_BYTES || v.text.len() > MAX_VALUE || v.lines.len() > MAX_LINES
@@ -86,14 +108,17 @@ impl Variables {
         Ok(vars)
     }
 
-    pub fn resolve(&self, name: &str, raw: Option<&str>) -> Option<Value> {
+    pub fn resolve(&self, name: &str, raw: Option<&str>) -> Result<Value, Reason> {
         if let Some(raw) = raw {
             return self.expand(raw);
         }
-        self.entries.get(name)?.clone()
+        if !valid_name(name) {
+            return Err(UNSUPPORTED_NAME);
+        }
+        self.entries.get(name).ok_or(MISSING)?.clone()
     }
 
-    fn expand(&self, mut raw: &str) -> Option<Value> {
+    fn expand(&self, mut raw: &str) -> Result<Value, Reason> {
         let mut result = Value::default();
         while let Some((literal, tail)) = raw.split_once('$') {
             result.text.push_str(literal);
@@ -101,7 +126,7 @@ impl Variables {
                 result.text.push('$');
                 raw = tail;
             } else if let Some(tail) = tail.strip_prefix('{') {
-                let (expr, tail) = tail.split_once('}')?;
+                let (expr, tail) = tail.split_once('}').ok_or(UNSUPPORTED)?;
                 self.append(expr, &mut result)?;
                 raw = tail;
             } else {
@@ -112,14 +137,16 @@ impl Variables {
                 raw = &tail[end..];
             }
             if result.text.len() > MAX_VALUE || result.lines.len() > MAX_LINES {
-                return None;
+                return Err(LIMIT);
             }
         }
         result.text.push_str(raw);
-        (result.text.len() <= MAX_VALUE).then_some(result)
+        (result.text.len() <= MAX_VALUE)
+            .then_some(result)
+            .ok_or(LIMIT)
     }
 
-    fn append(&self, expression: &str, output: &mut Value) -> Option<()> {
+    fn append(&self, expression: &str, output: &mut Value) -> Result<(), Reason> {
         let (name, default, empty) = match expression.split_once('-') {
             Some((key, fallback)) if !fallback.contains(['$', '{']) => (
                 key.strip_suffix(':').unwrap_or(key),
@@ -129,19 +156,19 @@ impl Variables {
             _ => (expression, None, false),
         };
         if !valid_name(name) {
-            return None;
+            return Err(UNSUPPORTED);
         }
         if let Some(entry) = self.entries.get(name) {
-            let value = entry.as_ref()?;
+            let value = entry.as_ref().map_err(|reason| *reason)?;
             output.lines.extend(&value.lines);
             output.used_default |= value.used_default;
             if !empty || !value.text.is_empty() {
                 output.text.push_str(&value.text);
-                return Some(());
+                return Ok(());
             }
         }
-        output.text.push_str(default?);
+        output.text.push_str(default.ok_or(MISSING)?);
         output.used_default = true;
-        Some(())
+        Ok(())
     }
 }

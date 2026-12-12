@@ -31,6 +31,7 @@
 </header>
 <div id="error" role="alert" hidden><span></span></div>
 <p id="empty" hidden></p>
+<div id="empty-actions" hidden></div>
 <main hidden>
   <aside aria-label="Service inventory">
     <h2>Inventory <span id="total"></span></h2>
@@ -39,12 +40,22 @@
   </aside>
   <div id="scene">
     <div class="tools">
-      <button id="overview">Overview</button>
+      <button id="overview" aria-label="Overview">Overview</button>
       <button id="center" aria-label="Focused service"></button>
+      <button id="collapse" title="Keep only neighbours of the focused service">Collapse branches</button>
       <div class="filters" id="filters" role="group" aria-label="Evidence type"></div>
     </div>
     <div class="reading">
+      <div id="overview-format" role="group" aria-label="Map format">
+        <button id="diagram">Diagram</button>
+        <button id="summary">Summary</button>
+        <button id="table">Table</button>
+      </div>
       <span id="count" role="status"></span>
+      <div id="visibility" hidden>
+        <span role="status"></span>
+        <button id="restore-all">Restore all</button>
+      </div>
       <span id="declaration"></span>
       <select id="direction" aria-label="Direction">
         <option value="both">Both directions</option>
@@ -59,7 +70,7 @@
     </div>
     <section id="graph" aria-label="Connections" tabindex="0"></section>
     <div class="legend">
-      <span>Select a connection to inspect the supporting declarations.</span>
+      <span id="connection-hint">Select a connection to inspect the supporting declarations.</span>
       <button id="coverage" aria-haspopup="dialog">Coverage</button>
     </div>
     <section id="evidence" aria-label="Source evidence">
@@ -68,6 +79,11 @@
     </section>
   </div>
 </main>
+<dialog id="declaration-preview" aria-labelledby="declaration-title">
+  <form method="dialog"><button aria-label="Close declaration">×</button></form>
+  <h2 id="declaration-title">Service declaration</h2>
+  <div id="declaration-source"></div>
+</dialog>
 <template id="operations-controls">
   <form class="code-search">
     <label>Client folder <input name="client" required maxlength="4096" placeholder="Path or ." spellcheck="false"></label>
@@ -102,8 +118,10 @@
   <form method="dialog"><button aria-label="Close coverage">×</button></form>
   <h2 id="coverage-title">Service map coverage</h2>
   <p id="stats"></p>
-  <p id="method-help"></p>
+  <p id="visibility-stats"></p>
   <p id="omissions"></p>
+  <div id="coverage-reasons"></div>
+  <p id="method-help"></p>
   <p>A reference does not establish that a request happened or that a service failure will propagate.</p>
   <p><b>Find code</b> looks for HTTP methods and literal paths, or matching protobuf RPC, client and server names. Folders suggested from build paths can contain unrelated code. Candidates do not establish a specific runtime target. Dynamic paths, generated code, wrappers and unrecognised frameworks can hide matches.</p>
 </dialog>

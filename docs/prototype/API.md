@@ -40,6 +40,20 @@ scopes return **404**. Unsupported configuration returns **400**. An expired
 snapshot returns **409**. A rejected input preserves the inventory and returns
 `error` with `map: null`.
 
+With an explicit provider (including `auto`), `coverage` is a top-level object
+keyed by stable reason code. Each group contains a fixed `label`, a suggested
+`action`, a total `count` and up to eight distinct `locations`. Locations
+carry `file`, `version`, `path` and a one-based `line` or `null` for a whole
+file. A reason concerning only transient bindings has no source location.
+Groups never include submitted binding values or raw source text.
+
+On success the counts explain `map.omissions`, including the subset
+`map.unresolved`. Compose counts failed setting expansion in that subset.
+Kubernetes includes missing literal values and unmatched selectors and
+addresses. Rejected selections can return reasons alongside `error` without
+a graph. An empty inventory has no reason groups. Hiding nodes and filtering
+relationships in the browser do not change discovery coverage.
+
 `map.nodes` associates local IDs with a kind, display label, optional context,
 source site and optional source folder. `map.links` contains individual
 relationships with `from`, `to`, `kind`, `label`, `source` and an optional

@@ -2,8 +2,8 @@
 
 mod builds;
 use super::{
-    address, identifier,
-    yaml::{contents, items, key, mapping, scalar},
+    Coverage, Reason, address, coverage, identifier,
+    yaml::{contents, items, key, mapping, scalar, sequence_items},
 };
 mod variables;
 
@@ -17,6 +17,26 @@ pub const MAX_BYTES: usize = 1024 * 1024;
 /// Maximum byte length for explicitly supplied dotenv bindings.
 pub const MAX_VARIABLE_BYTES: usize = 256 * 1024;
 const MAX_LINKS: usize = 4096;
+const ENV_FILE: Reason = Reason::new(
+    "indirect_settings",
+    "Compose env_file is not read",
+    "Check the service's env_file separately. Only direct environment entries can supply addresses.",
+);
+const DECLARATION: Reason = Reason::new(
+    "unsupported_declaration",
+    "Unsupported Compose declaration",
+    "Use direct declarations and literal service names in depends_on. Includes, extensions and YAML aliases are not expanded.",
+);
+const MAPPING: Reason = Reason::new(
+    "services_mapping",
+    "Missing or invalid services mapping",
+    "Choose a single Compose document with a services mapping.",
+);
+const BINDINGS: Reason = Reason::new(
+    "invalid_bindings",
+    "Variables file could not be used",
+    "Check for duplicate names, unsupported assignments and expansion limits. Try a smaller sanitised file.",
+);
 
 /// A location in this manifest, with one-based line numbers.
 #[derive(Debug, Serialize)]
@@ -68,8 +88,15 @@ struct Declaration<'a> {
     value: Option<&'a str>,
 }
 
+struct Sources<'a> {
+    base: &'a Document,
+    overlay: Option<&'a Document>,
+    coverage: &'a mut Coverage,
+}
+
 #[derive(Default)]
-struct Model<'a> {
+struct Model<'a, 's> {
+    sources: Option<Sources<'s>>,
     map: ServiceMap,
     declarations: BTreeMap<(&'a str, Field<'a>), Declaration<'a>>,
     builds: BTreeMap<&'a str, builds::Build<'a>>,
@@ -87,7 +114,7 @@ fn entry<'a>(
         } else {
             key(text, node)?
         };
-        return Some((Field::Prerequisite(target), None));
+        return identifier(target).then_some((Field::Prerequisite(target), None));
     }
     let (name, raw) = if sequence {
         let item = scalar(text, node)?;
@@ -107,8 +134,20 @@ fn entry<'a>(
     identifier(name).then_some((Field::Setting(name), raw))
 }
 
-impl<'a> Model<'a> {
-    fn omit(&mut self, overlay: bool) -> Result<(), &'static str> {
+impl<'a> Model<'a, '_> {
+    fn record(&mut self, reason: Reason, overlay: bool, line: Option<usize>) {
+        if let Some(sources) = &mut self.sources {
+            let doc = if overlay {
+                sources.overlay.expect("selected overlay")
+            } else {
+                sources.base
+            };
+            sources.coverage.record(reason, doc, line);
+        }
+    }
+
+    fn omit(&mut self, overlay: bool, node: Node<'_>) -> Result<(), &'static str> {
+        self.record(DECLARATION, overlay, Some(node.start_position().row + 1));
         if overlay {
             return Err("Unsupported overlay entry. Choose a file with direct declarations");
         }
@@ -128,22 +167,39 @@ impl<'a> Model<'a> {
                 self.builds.entry(from).or_default().apply(text, field);
                 return Ok(());
             }
+            Some("env_file") => {
+                let Some(value) = field.child_by_field_name("value") else {
+                    return self.omit(overlay, field);
+                };
+                let entries = if let Some(list) = sequence_items(value) {
+                    list
+                } else if scalar(text, value).is_some() {
+                    vec![value]
+                } else {
+                    return self.omit(overlay, field);
+                };
+                for item in entries {
+                    self.record(ENV_FILE, overlay, Some(item.start_position().row + 1));
+                    self.map.omissions += 1;
+                }
+                return Ok(());
+            }
             Some("environment") => true,
             Some("depends_on") => false,
-            Some("extends" | "<<") | None => return self.omit(overlay),
+            Some("extends" | "<<") | None => return self.omit(overlay, field),
             _ => return Ok(()),
         };
         let Some(value) = field.child_by_field_name("value").and_then(contents) else {
-            return self.omit(overlay);
+            return self.omit(overlay, field);
         };
         let sequence = match value.kind() {
             "block_sequence" | "flow_sequence" => true,
             "block_mapping" | "flow_mapping" => false,
-            _ => return self.omit(overlay),
+            _ => return self.omit(overlay, field),
         };
         for node in items(value) {
             let Some((key, value)) = entry(text, node, environment, sequence) else {
-                self.omit(overlay)?;
+                self.omit(overlay, node)?;
                 continue;
             };
             self.declarations.insert(
@@ -170,48 +226,64 @@ impl<'a> Model<'a> {
         let tree = parser.parse(text, None).ok_or("YAML parsing failed")?;
         let root = tree.root_node();
         if root.has_error() {
+            self.record(coverage::YAML, overlay, None);
             return Err("Invalid YAML syntax");
         }
         let mut services = None;
-        for pair in mapping(root).ok_or("Expected a single YAML mapping")? {
+        for pair in mapping(root).ok_or_else(|| {
+            self.record(MAPPING, overlay, None);
+            "Expected a single YAML mapping"
+        })? {
             match key(text, pair) {
                 Some("services") => {
-                    if services.is_some() {
+                    let line = pair.start_position().row + 1;
+                    if let Some((previous, _)) = services {
+                        self.record(coverage::CONFLICT, overlay, Some(previous));
+                        self.record(coverage::CONFLICT, overlay, Some(line));
                         return Err("Duplicate services mapping");
                     }
-                    services = Some(
+                    services = Some((
+                        line,
                         pair.child_by_field_name("value")
                             .and_then(mapping)
-                            .ok_or("Expected a services mapping")?,
-                    );
+                            .ok_or_else(|| {
+                                self.record(MAPPING, overlay, Some(line));
+                                "Expected a services mapping"
+                            })?,
+                    ));
                 }
-                Some("include" | "<<") => self.omit(overlay)?,
+                Some("include" | "<<") => self.omit(overlay, pair)?,
                 _ => {}
             }
         }
-        let services = services.ok_or("No services mapping in this file")?;
-        let mut names = BTreeSet::new();
+        let (_, services) = services.ok_or_else(|| {
+            self.record(MAPPING, overlay, None);
+            "No services mapping in this file"
+        })?;
+        let mut names = BTreeMap::new();
         for pair in services {
             let Some(name) = key(text, pair).filter(|name| identifier(name)) else {
-                self.omit(overlay)?;
+                self.omit(overlay, pair)?;
                 continue;
             };
-            if !names.insert(name) {
+            let line = pair.start_position().row + 1;
+            if let Some(previous) = names.insert(name, line) {
+                self.record(coverage::CONFLICT, overlay, Some(previous));
+                self.record(coverage::CONFLICT, overlay, Some(line));
                 return Err("Duplicate service name");
             }
             if !self.map.services.contains_key(name) {
                 if self.map.services.len() >= 512 {
+                    self.record(coverage::GRAPH_LIMIT, overlay, Some(line));
                     return Err("Map exceeds 512 service entries");
                 }
-                self.map
-                    .services
-                    .insert(name.into(), pair.start_position().row + 1);
+                self.map.services.insert(name.into(), line);
                 if overlay {
                     self.map.overlay_services.insert(name.into());
                 }
             }
             let Some(fields) = pair.child_by_field_name("value").and_then(mapping) else {
-                self.omit(overlay)?;
+                self.omit(overlay, pair)?;
                 continue;
             };
             for field in fields {
@@ -222,7 +294,7 @@ impl<'a> Model<'a> {
     }
 
     fn project(mut self, variables: &Variables) -> Result<ServiceMap, &'static str> {
-        let mut declarations: Vec<_> = self.declarations.into_iter().collect();
+        let mut declarations: Vec<_> = std::mem::take(&mut self.declarations).into_iter().collect();
         declarations.sort_unstable_by_key(|(_, d)| (d.overlay, d.offset));
         for ((from, key), declaration) in declarations {
             let value;
@@ -232,20 +304,34 @@ impl<'a> Model<'a> {
                     (Some(name), None)
                 }
                 Field::Setting(name) => {
-                    let Some(resolved) = variables.resolve(name, declaration.value) else {
-                        self.map.omissions += 1;
-                        self.map.unresolved += 1;
-                        continue;
+                    value = match variables.resolve(name, declaration.value) {
+                        Ok(resolved) => resolved,
+                        Err(reason) => {
+                            self.record(reason, declaration.overlay, Some(declaration.line));
+                            self.map.omissions += 1;
+                            self.map.unresolved += 1;
+                            continue;
+                        }
                     };
-                    value = resolved;
                     (address(&value.text), Some(name))
                 }
             };
             let Some(to) = target.filter(|to| self.map.services.contains_key(*to)) else {
+                let reason = if target.is_some() {
+                    coverage::UNKNOWN
+                } else {
+                    coverage::NON_ADDRESS
+                };
+                self.record(reason, declaration.overlay, Some(declaration.line));
                 self.map.omissions += 1;
                 continue;
             };
             if self.map.links.len() >= MAX_LINKS {
+                self.record(
+                    coverage::GRAPH_LIMIT,
+                    declaration.overlay,
+                    Some(declaration.line),
+                );
                 return Err("Map exceeds 4096 matched references");
             }
             self.map.links.push(Link {
@@ -284,16 +370,28 @@ pub fn configured_in(
     bindings: &str,
     workspace: Option<(&crate::model::Snapshot, &str)>,
 ) -> Result<ServiceMap, &'static str> {
-    let variables = Variables::parse(bindings)?;
-    let mut model = Model::default();
+    project(base, overlay, &Variables::parse(bindings)?, workspace, None)
+}
+
+fn project(
+    base: &str,
+    overlay: Option<&str>,
+    variables: &Variables,
+    workspace: Option<(&Snapshot, &str)>,
+    sources: Option<Sources<'_>>,
+) -> Result<ServiceMap, &'static str> {
+    let mut model = Model {
+        sources,
+        ..Model::default()
+    };
     model.layer(base, false)?;
     if let Some(overlay) = overlay {
         model.layer(overlay, true)?;
     }
     if let Some((snapshot, path)) = workspace {
-        model.map.source_roots = builds::roots(&model.builds, &variables, snapshot, path);
+        model.map.source_roots = builds::roots(&model.builds, variables, snapshot, path);
     }
-    model.project(&variables)
+    model.project(variables)
 }
 
 use super::{Error, Graph, Info, Input, Lookup, Node as Entity, Provider, Relation, Scope};
@@ -305,13 +403,18 @@ use std::sync::Arc;
 
 pub(super) struct Compose;
 
-fn read(doc: &Document) -> Result<std::borrow::Cow<'_, str>, Error> {
+fn read<'a>(
+    doc: &'a Document,
+    coverage: &mut Coverage,
+) -> Result<std::borrow::Cow<'a, str>, Error> {
     if doc.captured().len() > MAX_BYTES {
+        coverage.record(coverage::FILE_SIZE, doc, None);
         return Err(Error::Data("Compose file exceeds 1 MiB"));
     }
-    doc.captured()
-        .read_text(MAX_BYTES)?
-        .ok_or(Error::Data("Compose file is not UTF-8"))
+    doc.captured().read_text(MAX_BYTES)?.ok_or_else(|| {
+        coverage.record(coverage::ENCODING, doc, None);
+        Error::Data("Compose file is not UTF-8")
+    })
 }
 
 impl Provider for Compose {
@@ -320,7 +423,7 @@ impl Provider for Compose {
             id: "compose",
             label: "Docker Compose",
             scope_label: "Compose file",
-            help: "Startup order follows depends_on. Addresses follow environment settings matching a service key. Configuration accepts one overlay and optional variables. Includes, extensions and aliases are not expanded.",
+            help: "Startup order follows depends_on. Addresses follow environment settings matching a service key. Unresolved references count settings that could not be expanded. Unmatched destinations count as other omissions. Includes, extensions and YAML aliases are not expanded.",
             empty: "No Compose files in this capture. Look for compose.yaml, docker-compose.yml or a named variant.",
             relations: const {
                 &[
@@ -350,13 +453,22 @@ impl Provider for Compose {
     fn discover(&self, input: Input<'_>) -> Result<Graph, Error> {
         let doc = input.scope.documents[0];
         let overlay = input.overlay.map(|s| s.documents[0]);
-        let base = read(doc)?;
-        let extra = overlay.map(read).transpose()?;
-        let mut map = configured_in(
+        let base = read(doc, input.coverage)?;
+        let extra = overlay.map(|d| read(d, input.coverage)).transpose()?;
+        let variables = Variables::parse(input.bindings).map_err(|message| {
+            input.coverage.note(BINDINGS);
+            Error::Data(message)
+        })?;
+        let mut map = project(
             &base,
             extra.as_deref(),
-            input.bindings,
+            &variables,
             Some((input.snapshot, doc.path())),
+            Some(Sources {
+                base: doc,
+                overlay,
+                coverage: input.coverage,
+            }),
         )
         .map_err(Error::Data)?;
         let origin = |added| {

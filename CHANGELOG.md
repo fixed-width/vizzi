@@ -8,6 +8,18 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Open **Architecture → Coverage** to see why declarations or connections
+  are missing, where to look in the captured files and what to check next.
+  Coverage stays available on empty maps and rejected selections.
+- Architecture starts in **Overview**. Busy maps open a searchable
+  **Summary** of incoming and outgoing neighbours. Hide shared services
+  with the inventory eye controls and see how many connections were hidden.
+- Expand neighbouring services in place in **Architecture**, preview their
+  declarations and return to the same Overview with filters, position,
+  selected reference and pinned source restored.
+- Switch between **Diagram** and **Table** in Architecture’s **Overview**.
+  Inspect directed connections across the selected system, including repeated
+  references, and keep services in place while filtering.
 - Open **Architecture** in the main header to explore services at `/architecture`.
   Existing `/dependencies/services` links still work. **Dependencies** opens the
   file and directory matrix.

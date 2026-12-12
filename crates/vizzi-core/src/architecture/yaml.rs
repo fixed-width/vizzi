@@ -25,6 +25,11 @@ pub(super) fn mapping(node: Node<'_>) -> Option<Vec<Node<'_>>> {
     matches!(value.kind(), "block_mapping" | "flow_mapping").then(|| items(value))
 }
 
+pub(super) fn sequence_items(node: Node<'_>) -> Option<Vec<Node<'_>>> {
+    let value = contents(node)?;
+    matches!(value.kind(), "block_sequence" | "flow_sequence").then(|| items(value))
+}
+
 pub(super) fn scalar<'a>(text: &'a str, node: Node<'_>) -> Option<&'a str> {
     let value = contents(node)?;
     let raw = text.get(value.byte_range())?;

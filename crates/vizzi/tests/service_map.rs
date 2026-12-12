@@ -44,6 +44,7 @@ async fn service_map_uses_only_the_requested_capture_and_file() {
     assert_eq!(response.status, 200);
     let body: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(body["snapshot"], capture.id().as_str());
+    assert!(body.get("coverage").is_none(), "legacy Compose response");
     assert_eq!(body["files"].as_array().unwrap().len(), 4);
     assert_eq!(
         body["selected"]["version"],
@@ -157,6 +158,31 @@ async fn explicitly_selected_bindings_are_request_local_and_overlay_is_capture_b
     let body: Value = serde_json::from_str(&again.body).unwrap();
     assert_eq!(body["map"]["links"].as_array().unwrap().len(), 1);
     assert_eq!(body["map"]["unresolved"], 1);
+    let modern = format!("{uri}&provider=compose");
+    let with_secret = server::router(app.clone())
+        .oneshot(
+            Request::post(&modern)
+                .body(Body::from(
+                    "DEST=https://private.unknown:443/path?token=credential",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(with_secret.status(), 200);
+    let bytes = to_bytes(with_secret.into_body(), 8192).await.unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(!text.contains("private.unknown") && !text.contains("credential"));
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let site = &data["coverage"]["unknown_destination"]["locations"][0];
+    assert_eq!(site["file"], id("compose.yaml"));
+    assert_eq!(site["line"], 1);
+    let again = server::diagnostic(server::router(app.clone()), Value::Null, &modern)
+        .await
+        .unwrap();
+    let again: Value = serde_json::from_str(&again.body).unwrap();
+    assert_eq!(again["coverage"]["missing_binding"]["count"], 1);
+    assert!(again["coverage"].get("unknown_destination").is_none());
     assert_eq!(post("a".repeat(262145)).await.status(), 413);
     let implicit = format!("/api/service-map?snapshot={}", snapshot.id().as_str());
     let response = server::router(app.clone())

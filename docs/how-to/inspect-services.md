@@ -7,17 +7,25 @@ preferring Compose if both are available. You can explore saved files without
 a build, language servers, Docker or cluster access. Changing methods clears
 the previous configuration, open pairs and pin.
 
-1. Open **Overview** to see every declared service and its outgoing links.
-   Select a service name or use **Find service** to focus on its neighbours.
-   **Open declaration** takes you to the selected service in Browse.
-2. Choose **Incoming only** to find services referencing this one, or
-   **Outgoing only** to follow its own references. Use **Fit** to see the
-   whole neighbourhood. Zoom in and scroll for crowded services.
+1. Start in **Overview**. Small maps open as a **Diagram**. Busy maps open
+   a [searchable summary](#read-a-busy-map). The diagram shows each visible
+   participant once, including those with no connections. The blue node marks
+   the current focus. Hover over an arrow or tab to its label to see both
+   ends below the diagram. **Table** lists outgoing links by node. All three
+   formats use the same capture and evidence. Select a node or use **Find
+   service or workload** to focus on its neighbours.
+2. Choose **Incoming only** to find references to the focused service or
+   **Outgoing only** to follow its own references. With several branches
+   open, the direction applies to each expanded service. The counts above
+   the graph describe the visible connections of the blue node.
 3. Choose **Addresses** for environment settings such as
    `PAYMENT_URL=http://payment:8080` or `BROKER=kafka:9092` that refer to
    services in the selection. **Startup order** shows Compose `depends_on`
    declarations. **Selectors** shows Kubernetes label matches.
-   **All** combines occurrences for each directed pair.
+   **All** combines occurrences for each directed pair. For example,
+   **Mixed × 2** can mean a startup prerequisite and a configured address
+   pointing to the same destination. A reference in the opposite direction
+   gets a separate arrow. Filtering keeps the diagram's nodes in place.
 4. Select an arrow or a link in Overview. Compare the written reference on
    the left with the destination evidence on the right. When several
    entries refer to the same destination, use the dropdown to change the
@@ -26,8 +34,69 @@ the previous configuration, open pairs and pin.
    Previews and pins follow [the workspace code layout](../reference/workspace.md).
    Revisit earlier pairs in **Source evidence** or open a location in Browse.
 5. After a saved edit, the map stays on its original capture. **Refresh to
-   latest** loads the new capture. Changing file or refreshing clears open
-   pairs and the pin. Browse links are available for the current capture only.
+   latest** loads the new capture. Changing the scope or configuration, or
+   refreshing, clears hidden nodes, branches, saved overview, open pairs and pin.
+   Browse links are available for the current capture only.
+
+## Read a busy map
+
+Choose **Summary** in Overview or in an open neighbourhood. **Fit** switches
+to Summary if fitting the diagram would shrink node names below 12 pixels.
+Choose **Diagram** to go back to individual arrows and zoom or scroll manually.
+The first populated map uses the same size check, even if the selection
+was previously empty or invalid. Later refreshes keep your chosen format.
+
+In a neighbourhood, the focused service stays highlighted at the top of
+Summary even when it has no matching connections. Select its name in the
+toolbar to bring it back into view.
+
+1. Find a busy service. Each row groups its incoming and outgoing neighbours
+   by relationship. For example, **100 incoming Addresses** on a collector
+   means 100 distinct participants have settings pointing to it.
+2. Select a count and type a name in **Find a neighbour**. The results show
+   the direction of each connection. Select the arrow to inspect the written
+   reference of that type, or select a service to open its neighbourhood.
+   Services with no matching connections remain available below the rows.
+3. To set aside a collector, database or other shared service, select the
+   eye beside it in **Inventory**. Its connections disappear from all three
+   formats. Use the same control to restore it or select **Restore all**.
+   Hidden services stay searchable in the inventory.
+
+Use the directed pair total above the map to count connections. Summary
+counts can overlap when both endpoints have a row or the same pair has
+several kinds of evidence. Hiding both endpoints removes their pair only
+once. **Coverage** separates hidden pairs, additional pairs excluded by
+the evidence filter, unresolved references and other omissions.
+
+## Explore a branch and return
+
+1. In **Overview**, select a service in any format. The file and
+   line above the graph open a declaration preview. Press **Escape** to close
+   it. **Open declaration** takes you to the same location in Browse.
+   A suggested folder, when available, gives you a starting point for
+   [finding code](#follow-an-address-into-code).
+2. Select a neighbour marked **+** to reveal its connections in place.
+   The plus appears when there is more to show under the current filters.
+   The new focus turns blue. Previously expanded services stay highlighted,
+   so you can open another branch from the same starting point.
+3. Use **Fit** to see all open branches. Select an arrow to inspect the
+   reference. Its **Source evidence** tab lets you revisit the branches
+   that were open when you first inspected the pair. **Collapse branches**
+   keeps just the current service and its immediate neighbours under the
+   selected direction and evidence filters. Selecting a service in the
+   inventory starts a fresh neighbourhood with both directions visible.
+4. Select **← Overview** or press **Escape** with focus in the diagram.
+   Vizzi restores the format, visibility choices, filters, zoom, scroll
+   position, selected reference and original pin. In Summary, the open
+   group and its search are restored too. If you
+   changed the written reference on a branch, the original preview and
+   code search settings return with the overview. Other pairs you inspected
+   remain available in **Source evidence**.
+
+Use **Tab** to move between controls and **Enter** to select a node,
+connection or declaration. Returning to Overview puts keyboard focus back
+on the node, inventory entry, toolbar button or evidence tab you used to
+open the neighbourhood.
 
 ## Follow a Kubernetes address to a workload
 
@@ -42,7 +111,9 @@ the previous configuration, open pairs and pin.
    namespace. A missing namespace is treated as `default`. If a YAML merge
    could supply the namespace, Vizzi skips the resource unless it declares
    its namespace directly.
-3. Focus that Service and choose **Selectors**. Inspect a connection to
+3. Choose **All** and select that Service in the graph to keep the
+   configured address visible alongside the matching workloads. Choose
+   **Selectors** to narrow the view to label matches. Inspect a connection to
    compare its selector with the labels on a Pod or a workload's Pod template.
    Every selector entry must match in the same namespace. A Service may match
    several workloads. An empty or absent selector creates no links.
@@ -131,13 +202,38 @@ fallback in `${NAME:-fallback}` applies when the variable is absent or empty.
 
 ## When a connection is missing
 
-Open **Coverage** to check unresolved values and other omissions. An empty
-selection shows these counts beside the discovery guidance. The Compose map
-reads direct declarations. It does not follow includes, `extends`, `env_file`,
-network aliases or YAML aliases. Nested defaults, multiline assignments and
-escaped quotes are unsupported. An unsupported override can prevent the map
-from loading. Unmapped entries include ordinary environment settings unrelated
-to networking.
+Open **Coverage** below the graph or beside the empty selection message.
+Check the selected inputs and capture, then expand a reason to see what to
+try next. Each reason has a count and up to eight distinct example locations.
+Several entries can share a line. **Open in Browse** takes you to a line in
+the current capture. Older captures retain the path and line as text. A file
+skipped before analysis has a path only.
+
+| What you see | What to check |
+| --- | --- |
+| Hidden or filtered pairs | Restore the hidden service or choose **All** before looking for missing declarations. |
+| Missing variable binding | Check the effective Compose entry, including the overlay. Supply the missing value through **Configuration** using a sanitised file. |
+| Unsupported pass-through name | A bare name such as `SERVICE-URL` cannot be supplied in a variables file. Give it a value in Compose or reference a supported name, for example `SERVICE-URL=${SERVICE_URL}`. |
+| Unsupported Compose declaration | Check for YAML merges or aliases. Use literal service names in `depends_on`. |
+| Compose `env_file` or Kubernetes `envFrom` | Inspect the referenced configuration separately. Each listed file or reference counts once, regardless of how many settings it contains. |
+| No destination in this selection | Check the declared name and scope, including the Kubernetes namespace. The destination may be outside the selection or missing from the capture. Its location is unknown. |
+| Conflicting declarations | Inspect both declarations and select one environment. A duplicate identity prevents the map from loading. A selector matching several workloads is valid and keeps all matches. |
+| Setting has no recognised address | Ordinary settings also appear here. Check the format only if you expect a network address. |
+| Input limit reached | Check which file, folder or expansion reached its allowance. Narrow the selection or split large inputs before refreshing. |
+
+Compose counts unavailable expansions as unresolved. A resolved address that
+doesn't match a declared service counts as another omission. Kubernetes
+counts `env` entries without literal values, unmatched addresses and selectors
+with no matches as unresolved. An empty provider inventory shows the file selection
+rules. If the selection was rejected, the reasons cover only what discovery
+reached before it stopped.
+
+The Compose map reads direct declarations. It does not follow includes,
+`extends`, `env_file`, network aliases or YAML aliases. Nested defaults,
+multiline assignments and escaped quotes are unsupported. An unsupported
+override can prevent the map from loading. Coverage never displays supplied
+variable values. Opening a captured manifest in Browse shows its original
+text, which may itself contain sensitive settings.
 
 A startup prerequisite can exist without a network request. An address may
 never be used. Neither establishes a call to a particular handler. To inspect

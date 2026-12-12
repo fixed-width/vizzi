@@ -43,10 +43,10 @@ impl<'a> Build<'a> {
 
     fn folder(&self, parent: &str, variables: &Variables) -> Option<String> {
         let mut parts: Vec<_> = parent.split('/').filter(|s| !s.is_empty()).collect();
-        let context = variables.resolve("", Some(self.context?))?;
+        let context = variables.resolve("", Some(self.context?)).ok()?;
         append_path(&mut parts, &context.text)?;
         if let Some(path) = self.dockerfile {
-            let file = variables.resolve("", Some(path))?;
+            let file = variables.resolve("", Some(path)).ok()?;
             append_path(&mut parts, &file.text)?;
             parts.pop()?;
             return Some(parts.join("/"));

@@ -1,0 +1,124 @@
+# Three ways an application can hide its internal structure
+
+These are source checks for the [research on looking inside a service](../explanation/service-internals.md).
+They give contributors concrete questions to try in a prototype. In December
+2026 we followed selected declarations and calls by hand at the revisions
+linked below. We did not run the applications, collect traces or evaluate a
+recovery algorithm. Names used to summarise responsibilities are our interpretation.
+
+## Two routes in one Rust module
+
+**Question.** Does opening the Architecture map search the repository for
+HTTP and gRPC operations?
+
+At Vizzi revision `9445c17`, the [router][router] registers two API paths
+beside each other. Both enter the same Rust source file. Expanding that file
+by operation shows why the distinction matters.
+
+```mermaid
+flowchart LR
+    subgraph T["server/service_map.rs"]
+        L["load"]
+        H["code"]
+    end
+    M["Map request"] -->|GET or POST| L
+    C["Find code"] -->|GET| H
+    L -->|uses| D["architecture::discover"]
+    H -->|uses| F["operations::find"]
+    D -->|selects| P["Compose or Kubernetes"]
+    F -->|scans| X["Schemas, callers and handlers"]
+```
+
+The [map handler][load] for `/api/service-map` submits a closure that calls the
+[discovery registry][registry]. The registry invokes the [selected provider][selection]
+and validates its result. The [code handler][code] for `/api/service-map/code`
+supplies folders, a host and a setting to the [operation search][find]. Both use
+[the same worker helper][worker]. In the browser, [loading the map][open]
+and [submitting the code search][submit] are separate actions.
+
+The answer is **no** for this path. Collapsing the file gives one box with
+two destinations. Expanding the map operation should highlight just its own
+branch. The worker belongs in the supporting detail of both branches.
+The diagram omits validation and error exits and makes no timing claim.
+
+## Several responsibilities in one Go file
+
+**Question.** How does Checkout handle payment and email failures, and
+when does it try to publish an order?
+
+OpenTelemetry Demo `a099e92e` registers a [checkout server][register].
+The [PlaceOrder handler][order] and all three helpers below live in
+`src/checkout/main.go`. The rows describe separate pieces of source evidence.
+
+| Concern | What the caller does | What the helper does |
+| --- | --- | --- |
+| Payment | [Returns an error if charging fails][charge-call] | [Invokes the payment RPC][charge] |
+| Confirmation | [Logs a warning if email fails][mail-call] | [Builds an HTTP POST for the confirmation endpoint][mail] |
+| Publication | [Checks for a configured Kafka broker][event-call] | [Serialises the order, builds a message and attempts to enqueue it][event] |
+
+One file or package box conceals all three differences. A useful close-up
+can start at a function and expose the calls and conditions behind each
+exit. It must also keep the [health methods][health] out of a trail that
+starts at `PlaceOrder` unless there is evidence of a connection.
+
+“Payment” here names an activity inside Checkout. The separately deployed
+Payment service sits on the other side of the RPC. A call to the producer
+does not establish that a subscriber received anything. See the
+[cross-service evidence](service-map-evidence.md#opentelemetry-demo).
+
+## A Python program with replaceable behaviour
+
+**Question.** Which code runs a collected test item, and can a reader tell
+which implementation will handle it from source alone?
+
+In pytest 8.4.2 (`bfae4224`), the [default main routine][main] delegates to
+the test loop through a hook. The [default loop][loop] can exit after
+collection. Otherwise it asks the plugin manager to handle
+`pytest_runtest_protocol` for each item.
+
+The [hook specification][spec] stops dispatch on the first result other
+than `None`. The [built-in implementation][runner] calls `runtestprotocol`
+and returns `True`. The helper runs setup, conditionally runs the test and
+then handles teardown. Other plugins may participate, including
+[wrappers around the call](https://docs.pytest.org/en/stable/how-to/writing_hook_functions.html).
+
+Show the hook call, the contract and the built-in implementation separately.
+There is a direct call from the built-in implementation to its helper.
+Selecting that implementation as the only target of the loop would require
+more information about the active plugins. A reader should be able to start
+at this hook without defining a network service.
+
+## Checks to carry into a reader trial
+
+| Start | A useful answer includes | Mistake to record |
+| --- | --- | --- |
+| Vizzi map route | Both handlers, the shared worker and the separate code search | Reporting that opening the map runs both operations |
+| Checkout payment | The local helper, external client call and caller's error path | Inferring identical failure handling for email or delivery to a consumer |
+| pytest loop | The dispatch site, contract and a possible implementation | Reporting a guaranteed direct call to the built-in runner |
+
+Use different names and layouts in automated fixtures. Reserve a fresh
+application for the trial so that recognising these examples cannot count as
+generalisation.
+
+[router]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi/src/server.rs#L105-L119
+[load]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi/src/server/service_map.rs#L25-L69
+[registry]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi-core/src/architecture.rs#L337-L379
+[selection]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi-core/src/architecture.rs#L419-L433
+[code]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi/src/server/service_map.rs#L132-L178
+[find]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi-core/src/service_map/operations.rs#L381-L421
+[worker]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi/src/server.rs#L264-L284
+[open]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi/web/service-map.js#L62-L87
+[submit]: https://github.com/fixed-width/vizzi/blob/9445c17103495be5c4111ab910cf77412def79b0/crates/vizzi/web/service-operations.js#L47-L64
+[register]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L150-L158
+[order]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L192-L235
+[charge-call]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L259-L272
+[charge]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L503-L519
+[mail-call]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L326-L335
+[mail]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L522-L546
+[event-call]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L337-L344
+[event]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L594-L618
+[health]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L184-L191
+[main]: https://github.com/pytest-dev/pytest/blob/bfae4224fd554d3d7f2c277a4cc092b6ec6af3ae/src/_pytest/main.py#L339-L349
+[loop]: https://github.com/pytest-dev/pytest/blob/bfae4224fd554d3d7f2c277a4cc092b6ec6af3ae/src/_pytest/main.py#L356-L372
+[spec]: https://github.com/pytest-dev/pytest/blob/bfae4224fd554d3d7f2c277a4cc092b6ec6af3ae/src/_pytest/hookspec.py#L653-L685
+[runner]: https://github.com/pytest-dev/pytest/blob/bfae4224fd554d3d7f2c277a4cc092b6ec6af3ae/src/_pytest/runner.py#L114-L147

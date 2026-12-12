@@ -210,6 +210,174 @@ and [DNS naming conventions](https://kubernetes.io/docs/concepts/services-networ
 motivate the provider's namespace and matching checks. See the
 [provider guide](architecture-discovery.md) for the shared validation contract.
 
+## Visual overview baseline
+
+For [A1](../plans/architecture-view.md#a1-open-a-visual-overview-of-the-selected-system)
+we opened the packaged Architecture view with the pinned inputs above. The
+OpenTelemetry Demo base diagram showed 20 services and 46 directed pairs.
+With the full overlay and the explicitly selected example bindings it showed
+23 services and 60 pairs, of which 41 had address evidence. The Online Boutique
+diagram showed 24 nodes and 28 pairs. We followed the checkout address to the
+Payment Service and its selector to the Deployment, then switched to the table.
+The Service and Deployment retained separate identities throughout.
+
+For a timing baseline we used all 717 regular files in the OpenTelemetry
+Demo source archive at `a099e92e`, the base Compose selection and no variables
+file. Five runs used a fresh Vizzi process, empty cache and new page each
+time. The host ran the optimized Linux build with two workers on a Core
+i7-13700H. Headless Chromium 156 used a 1440 × 900 viewport.
+
+| Measurement | Median | Range |
+| --- | ---: | ---: |
+| Navigate to `/architecture` until the inventory appears | 722.5 ms | 672.4–756.1 ms |
+| Open Overview from the initial neighbourhood | 33.3 ms | 33.2–33.4 ms |
+| Select the highlighted node to open its neighbourhood | 33.4 ms | 33.2–33.5 ms |
+| Refresh the diagram against the same capture | 50.0 ms | 49.8–50.3 ms |
+| Native process peak resident memory | 71.6 MiB | 71.5–71.6 MiB |
+
+The navigation measurement starts after the host announces its URL. The
+interaction measurements start at a programmatic click. Each ends after
+two animation frames following the DOM update. Frame waits dominate the
+short interactions. Opening Overview and focusing a node triggered no new
+map or code search requests. Refresh requested the map again. Memory comes
+from the host's Linux `VmHWM` and excludes the browser. These samples cover
+one repository and do not measure physical presentation or edit latency.
+
+We also tried the [102-node example](../plans/architecture-view.md#a-layout-problem-to-reproduce)
+in the new diagram. All nodes and 100 arrows were present. **Fit** reduced
+the scale to 7.1%, so labels required zooming or switching to **Table**.
+The [A3 checks](#busy-map-summaries) repeat this case with summaries.
+
+### Checking the overview layout
+
+The [layout tests](../../crates/vizzi/web/service-overview.test.js) exercise
+arrow direction, independent cycles, loops, isolated nodes and label clearance.
+The [browser test](../../experiments/browser/service-map.test.mjs) follows
+the evidence in both providers and checks that filters leave nodes in place.
+The [regression tests](../../experiments/browser/service-map-regressions.test.mjs)
+click six adjacent arrowheads and verify the source for each one. They also
+check node positions with no matching pairs and the stability of the diagram
+when a pointer or keyboard selects a long connection name.
+
+With the original and instrumented tests passing, the serial Stryker run
+on [the layout module](../../crates/vizzi/web/service-overview.js) caught
+237 of 245 mutations by test failure. Two timed out after removing the loop
+body or the deletion that advances it. Six survived and were equivalent for
+valid inputs. Three changed strict comparisons where ties were already handled
+or connected endpoints necessarily occupy distinct columns. One divided by
+the direction sign instead of multiplying by it. The other two swapped the
+names of the port groups or indexed each gap by its right column, preserving
+the same groups. No mutants were excluded from the run.
+
+## Neighbourhood exploration
+
+For [A2](../plans/architecture-view.md#a2-inspect-a-services-neighbours-and-come-back)
+we started with the same pinned Online Boutique manifest. In the packaged
+Chromium view we selected the Checkout Deployment, expanded the Payment
+Service and followed the selector to the Payment Deployment. The neighbourhood
+contained nine nodes and eight directed pairs. We opened the declaration
+preview, closed it and returned to the 24-node overview. The Checkout node
+regained keyboard focus at its original screen coordinates.
+
+The [browser checks](../../experiments/browser/service-neighbourhood.test.mjs)
+exercise two Compose branches, a reverse link, suggested folders from Go
+and Python sources and a Kubernetes workload with a same-named counterpart
+in another namespace. They check the return to both overview formats,
+including a zoomed and scrolled diagram with a selected occurrence and a
+replaced pin. Restoring that diagram issued no API requests. A second test
+switches occurrences in the same pair and returns to the last row of a
+scrolled table without rereading the original source windows. The checks
+also exercise automatic zoom when evidence takes vertical space, collapsing
+with direction filters and keyboard return to toolbar and evidence controls.
+
+In the 102-node example we also opened the last worker from the scrolled
+table, expanded the collector and inspected an incoming reference. Returning
+restored the same table row, scroll offset and keyboard focus. Refresh
+cleared the branches and return location. Retaining branches through edits
+remains part of A8.
+
+After adding the neighbourhood tests, the serial layout mutation run caught
+304 of 312 mutations. The same two timeouts and six equivalent survivors
+described above remained. Browser automation tests navigation and placement.
+The effect on reader comprehension still needs a trial.
+
+## Busy map summaries
+
+The [A3 browser checks](../../experiments/browser/service-summary.test.mjs)
+use 100 workers, a collector and an isolated node. The Compose fixture uses
+services and the Kubernetes fixture uses Deployments addressing a Service
+in their namespace. Both ran in the packaged app at 1440 and 390 pixels wide.
+The initial Overview and **Fit** both produced a single group of 100 incoming
+address neighbours. We could search for one worker, inspect the setting,
+open its neighbourhood and return to the search without another discovery
+or code search request. The isolated node remained accessible.
+
+In a separate visual check the Compose worker name stayed at 13 CSS pixels
+on both screens. Hiding the collector removed 100 directed pairs. Restoring
+it brought all 100 back. In the pinned OpenTelemetry Demo with the full
+overlay and explicitly supplied example bindings, the collector had 17
+incoming address neighbours, 15 incoming startup neighbours and two outgoing
+address neighbours. Hiding it removed 20 distinct pairs, leaving 40 visible.
+The 19 unresolved references remained separate. Restoring the collector
+returned the total to 60.
+
+The [summary model](../../crates/vizzi/web/service-summary.js) visits the
+focused participant first in a neighbourhood, even if a filter removes
+all its connections. It then considers other participants in descending
+order of incident pairs and skips rows whose pairs have already appeared.
+Each displayed row includes every matching connection
+of its participant, so a pair between two busy services can appear in
+both rows. A repeated reference of the same type contributes one neighbour.
+The model retains the original directed pairs and evidence sites.
+
+The browser checks also cover returning to an isolated focus, using both
+declaration controls with hidden nodes at widths from 390 to 1440 pixels,
+and refreshing an empty or invalid selection into its first populated map.
+
+The [model tests](../../crates/vizzi/web/service-summary.test.js) also cover
+self-references, reversed links, overlapping groups, repeated settings and
+hiding both endpoints. After passing the unmodified and instrumented baselines,
+the serial Stryker run caught all 76 mutations in this module. This measures
+the grouping tests separately from the browser interactions.
+
+## Discovery coverage
+
+For [A6](../plans/architecture-view.md#a6-explain-gaps-in-the-picture) we
+opened **Coverage** on the same pinned inputs. The OpenTelemetry Demo full
+overlay with explicit example bindings showed 92 matched references. Of the
+231 omissions, 19 settings lacked bindings, two destinations had no match
+in the selection and 210 settings had no recognised address. The last
+category includes ordinary configuration. It cannot be used to estimate
+the number of missing network connections.
+
+Online Boutique showed 24 nodes and 28 matched references. Coverage
+identified 11 unsupported resources, 18 settings without a recognised
+address and one unmatched destination. Its link led to the
+[address on line 542](https://github.com/GoogleCloudPlatform/microservices-demo/blob/ff615548b8332fa7dcab72cd7a27c31770213fab/release/kubernetes-manifests.yaml#L541-L542).
+The manifest omits the destination Service. Whether it exists in another
+environment remains unknown.
+
+The [provider tests](../../crates/vizzi-core/tests/architecture.rs) cover
+multiple valid selector matches, conflicting declarations, file and byte
+budgets, expansion failures, sample limits and invalid source locations.
+Both providers count individual indirect settings, including multiple
+entries on one line. Compose distinguishes unsupported pass-through names
+and nonliteral prerequisites from missing bindings and destinations.
+The [host tests](../../crates/vizzi/tests/service_map.rs) and [browser
+regressions](../../experiments/browser/service-map-regressions.test.mjs)
+check that binding values stay out of diagnostics, empty selections retain
+their reasons and source links follow the selected capture. Chromium
+opened Coverage for two files listed in Compose `env_file` and two
+Kubernetes references in `envFrom`. Each entry linked to its own line.
+
+Three serial cargo-mutants runs passed their unmodified baselines.
+The shared collector tests caught 22 mutations. The first provider run
+caught all 25 selected mutations in omission, resolution and limit handling.
+A follow-up covering YAML sequences, prerequisites and binding names caught
+28 mutations. Two generated replacements failed to compile because
+`Group` and `tree_sitter::Node` lack `Default`. No mutations survived or
+timed out. The focused runs do not cover every parser rule.
+
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
 [client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145
