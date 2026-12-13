@@ -18,6 +18,7 @@
 <header data-app-view="architecture">
   <div data-header-controls>
     <h1>Architecture</h1>
+    <button id="systems" aria-haspopup="dialog" disabled>Systems</button>
     <button id="open-application" aria-haspopup="dialog" disabled>Open application</button>
     <label>Discovery method <select id="provider" disabled></select></label>
     <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
@@ -32,6 +33,9 @@
   </template>
 </header>
 <div id="error" role="alert" hidden><span></span></div>
+<div id="changes" role="status" hidden></div>
+<dialog id="systems-dialog" class="catalog" aria-label="Repository systems"></dialog>
+<dialog id="group-editor" class="catalog" aria-label="Edit group"></dialog>
 <p id="empty" hidden></p>
 <div id="empty-actions" hidden></div>
 <main hidden>
@@ -51,6 +55,7 @@
       <div id="overview-format" role="group" aria-label="Map format">
         <button id="diagram">Diagram</button>
         <button id="summary">Summary</button>
+        <button id="groups">Groups</button>
         <button id="table">Table</button>
       </div>
       <span id="count" role="status"></span>

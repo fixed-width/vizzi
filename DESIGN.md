@@ -152,6 +152,15 @@ Joining two hops requires a possible path from the middle handler to the
 selected client site in the same capture. A live Architecture tab owns
 the trail and answers source location lookups from Browse and Explore.
 
+The [systems inventory](docs/how-to/inspect-services.md#switch-between-systems)
+uses provider metadata before reading another scope. A group partitions
+the visible participants for counting. Only provider evidence connects
+individual participants. Large scopes use a bounded inventory with
+on-demand pair and occurrence pages. Each request repeats the capture and
+configuration, with temporary bindings confined to the active selection.
+Reopening a map checks its source locations again. A pin keeps its original
+verified window even when a name is reused.
+
 Native module/package identity uses captured project configuration and language declarations.
 Its labels, accents and optional contours are independent of reader-authored groups and
 call relationships; unknown membership stays neutral. See [module identity](docs/visual/MODULES_TECH.md).

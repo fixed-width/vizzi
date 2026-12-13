@@ -21,7 +21,8 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
   let request, matches, site, currentSite;
   const record=()=>({link,view,client:client.value,server:server.value,matches,index:picker.selectedIndex,
     which:currentSite,status:status.textContent});
-  operations.register(save,link,signal);
+  if(view.index)save.hidden=true;
+  else operations.register(save,link,signal);
   save.onclick=()=>operations.save(record());
   results.querySelector('.trace-client').onclick=()=>operations.trace(record(),'client');
   results.querySelector('.trace-handler').onclick=()=>operations.trace(record(),'server');
@@ -65,8 +66,8 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
   picker.onchange = () => show('client');
   for (const button of tabs) button.onclick = () => show(button.dataset.site);
 
-  form.onsubmit = async event => {
-    event.preventDefault();
+  form.onsubmit = event => {event.preventDefault();void search();};
+  async function search(saved) {
     restore();
     request = new AbortController();
     const { signal: pending } = request;
@@ -92,6 +93,17 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
         partial ? partial + ' with syntax errors' : '',
         limited ? 'Result limits reached' : '',
       ].filter(Boolean).join(' · ');
+      if(saved) {
+        const sameContract=match=>saved.contract==null ? match.contract==null :
+          operations.sameSite(saved.contract,match.contract);
+        const candidates=matches.filter(match=>match.operation===saved.operation &&
+          operations.sameSite(match.client,saved.left) && operations.sameSite(match.server,saved.right) &&
+          sameContract(match) && match[saved.which]);
+        if(candidates.length===1)present(matches.indexOf(candidates[0]),saved.which);
+        else if(candidates.length)status.textContent='The previous code candidate is ambiguous. Run Find code to choose again.';
+        else status.textContent='The previous code candidate changed or is missing. Run Find code to choose again.';
+        return;
+      }
       if (!matches.length) return;
       const index=site ? matches.findIndex(match=>operations.sameSite(site,match.client)) : 0;
       if(index<0)status.textContent='Gap · No candidate at the selected exit. Other matches in the folders are shown.';
@@ -101,6 +113,17 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
     }
   };
   return {
+    bookmark(){
+      if(results.hidden)return;
+      const match=matches[picker.selectedIndex];
+      return {operation:match.operation,left:match.client,right:match.server,contract:match.contract,which:currentSite,
+        client:client.value,server:server.value};
+    },
+    recheck(saved){
+      client.value=saved.client;
+      server.value=saved.server;
+      void search(saved);
+    },
     resume(hop){
       cancel();
       client.value=hop.client;

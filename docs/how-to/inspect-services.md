@@ -9,14 +9,14 @@ Open **Architecture** in the workspace header. Under **Discovery method** choose
 **Docker Compose** and a **Compose file**, or **Kubernetes** and a
 **Manifest folder**. Vizzi opens the first method with eligible inputs,
 preferring Compose if both are available. You can explore saved files without
-a build, language servers, Docker or cluster access. Changing methods clears
-the previous configuration, open pairs and pin.
+a build, language servers, Docker or cluster access. Choose **Systems** to
+compare the available inputs across discovery methods.
 
 1. Start in **Overview**. Small maps open as a **Diagram**. Busy maps open
    a [searchable summary](#read-a-busy-map). The diagram shows each visible
    participant once, including those with no connections. The blue node marks
    the current focus. Hover over an arrow or tab to its label to see both
-   ends below the diagram. **Table** lists outgoing links by node. All three
+   ends below the diagram. **Table** lists outgoing links by node. The
    formats use the same capture and evidence. Select a node or use **Find
    service or workload** to focus on its neighbours.
 2. Choose **Incoming only** to find references to the focused service or
@@ -39,9 +39,74 @@ the previous configuration, open pairs and pin.
    Previews and pins follow [the workspace code layout](../reference/workspace.md).
    Revisit earlier pairs in **Source evidence** or open a location in Browse.
 5. After a saved edit, the map stays on its original capture. **Refresh to
-   latest** loads the new capture. Changing the scope or configuration, or
-   refreshing, clears hidden nodes, branches, saved overview, open pairs and pin.
-   Browse links are available for the current capture only.
+   latest** [rechecks open evidence](#refresh-after-edits). Browse links are
+   available for the current capture only.
+
+## Switch between systems
+
+1. Open **Systems** to see eligible Compose files and Kubernetes manifest
+   folders together. Filter by discovery method or path. **Unexplored**
+   means you haven't opened this scope in this tab. Select its input count
+   to list the captured paths without loading a map.
+2. Select a scope. Even if its inputs are invalid, **Systems** stays
+   available. A service named `orders` in staging has a separate identity
+   from one named `orders` in production.
+3. Return through **Systems** to resume the earlier selection. A base
+   file, its overlays and configurations using temporary variables are
+   separate choices. For **Variables required**, supply the appropriate
+   file again. The number distinguishes choices made in this tab.
+   Review the new folder suggestions and run **Find code** again. Searches
+   made with temporary variables are never replayed from saved folders.
+
+## Group services
+
+Choose **Overview → Groups**. Kubernetes participants start in their
+namespaces. **Ungrouped** holds participants without a declared or reader
+group. Sharing an image or source folder leaves services separate.
+
+Choose **New group**, enter a name, select members and choose **Save group**.
+Use **Find members** to narrow the list. Adding a member to another reader
+group moves it there. Expand a group to see its members or edit it.
+Large groups show 32 members at a time. Returning to Overview restores
+the member page and keyboard focus on the participant you opened.
+Removing a reader group reveals each member's namespace or returns it to
+**Ungrouped**.
+
+Choose a group connection to see its directed pairs. Select one pair for
+the written references. For example, if a group contains `x` and `y`,
+`a → x` and `y → b` contribute to separate counts. Neither implies
+`a → b`. Hiding participants or filtering evidence changes the counts.
+Editing a group leaves open source evidence intact.
+
+## Explore a paged map
+
+Above 512 participants or 4,096 references the map opens a compact
+**Summary**. The total includes the whole selection. The inventory and
+summary display up to 64 participants at a time.
+
+1. Use **Find service or workload** to search all names, including those
+   beyond the current page. Select a participant to load its declaration
+   and neighbours. **Incoming only** shows who refers to it.
+2. Select a directed pair. The source panel shows up to 32 written
+   references at once. Use **Next** or **Last** to reach later occurrences.
+3. Use **Overview** to return, or switch to **Groups** for a different
+   breakdown. For a diagram, full table, configured peer suggestions or
+   multi-hop operation trails, select a smaller system.
+
+## Refresh after edits
+
+Choose **Refresh to latest** to load saved changes. Vizzi keeps the
+selection's groups, filters, hidden participants and view position when
+they still apply. It checks open references against the new declarations
+and flags moved, changed, ambiguous or missing evidence. If a code
+candidate changed, run **Find code** again. For gRPC, the saved protobuf
+declaration must still match along with the client and server. If several
+candidates match the saved locations, choose the contract again.
+
+A pin marked **Earlier capture** still shows the original source, even if
+the service was removed or its name reused. Compare it with the current
+reference before replacing it. Reloading or closing the Architecture tab
+discards its groups, positions and pins.
 
 ## Read a busy map
 
@@ -109,7 +174,10 @@ Open **Architecture → Open application** to start from source. This works
 even without deployment files. To associate source with a role, focus a
 service or workload on the map and choose **Implementation** below the
 diagram. For a Kubernetes Service with selector matches, choose a matching
-workload. Use **Change role** to inspect another match.
+workload. Use **Change role** to inspect another match. On paged maps,
+**Implementation** and **Trace handler** check all selector matches, even
+when a workload is hidden or the current filter excludes selectors. Use
+**Next** and **Previous** to see more than 32 matches.
 
 1. Review any suggested folder. Compose uses the Dockerfile directory or
    build context when it contains captured code. A build may include shared
@@ -354,7 +422,9 @@ Files identified by a generated header still consume the read budget. Vizzi show
    branch** returns to the saved hop without adding the new candidate.
 
 The trail holds up to 24 choices in this Architecture tab. **Clear trail**
-removes them. Refreshing the map or changing configuration starts a fresh trail.
+removes them. You can return to a trail for the same capture and configuration
+without temporary bindings. A new capture or reselecting a variables file
+starts a fresh trail.
 
 ## Resolve Compose addresses and compare configurations
 
@@ -367,15 +437,16 @@ If a service passes through `PAYMENT_ADDR` or uses a placeholder such as
    address cannot be resolved, the previous address disappears.
 2. Optionally choose a **Variables file**. Use a sanitised copy with only the
    settings you need. Vizzi sends the entire selected file to its local process
-   when you apply or refresh. The selection stays in this tab. The host looks
+   when you apply, refresh or request a group or detail page. The file stays
+   with the active configuration in this tab. The host looks
    up values for that request only. It never loads your shell environment or
    automatically opens a nearby `.env`.
 3. Choose **Apply configuration**, then **Addresses**. Inspect a connection to
    see the contributing Compose files, line numbers in the variables file and
    whether Vizzi used a default. The file links open the Compose source.
 4. Use **Clear configuration** to compare with the base file alone. Switching
-   the base file or reloading the page also clears the selection. Applying a
-   configuration resets the open evidence pairs and pin.
+   the base file or reloading the page also clears the temporary file. Each
+   configuration has its own open pairs and pin.
 
 For example, given a service named `payment`, the following two lines resolve a
 bare `PAYMENT_ADDR` entry under another service's `environment` to that service.
@@ -433,8 +504,9 @@ written code references, return to the [dependency matrix](inspect-dependencies.
 If the file selector is empty, check the [capture rules and exclusions](../reference/languages.md#shared-limits).
 Manifests can contain credentials. Exclude sensitive files before capture.
 Each input file can contain up to 1 MiB of UTF-8 text. Kubernetes discovery
-checks up to 128 files and 4 MiB in a folder. A map accepts up to 512 nodes
-and 4,096 relationships.
+checks up to 128 files and 4 MiB in a folder. A [paged map](#explore-a-paged-map)
+accepts up to 4,096 participants and 32,768 written references. Larger
+graphs are rejected with a diagnostic. Check **Coverage** for omitted inputs.
 The variables file can contain up to 256 KiB of UTF-8 text. Expansion is bounded
 to 4,096 bytes and 64 contributing lines per value and 1 MiB of expanded
 bindings in total.

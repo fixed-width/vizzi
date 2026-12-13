@@ -60,6 +60,9 @@ const NO_SELECTOR_MATCH: Reason = Reason::new(
 );
 
 impl Provider for Kubernetes {
+    fn grouping(&self) -> Option<&'static str> {
+        Some("Namespace")
+    }
     fn info(&self) -> Info {
         Info {
             id: "kubernetes",
@@ -104,7 +107,10 @@ impl Provider for Kubernetes {
         parser
             .set_language(&tree_sitter_yaml::LANGUAGE.into())
             .map_err(|_| Error::Data("YAML parser unavailable"))?;
-        let mut model = Manifests::default();
+        let mut model = Manifests {
+            graph: input.graph(),
+            ..Default::default()
+        };
         let mut remaining = 4 * 1024 * 1024;
         for (index, &doc) in input.scope.documents.iter().enumerate() {
             let bytes = doc.captured().len();
@@ -322,7 +328,7 @@ impl<'a> Manifests<'a> {
                             coverage.record(coverage::NON_ADDRESS, doc, Some(line));
                             continue;
                         };
-                        if self.addresses.len() >= 4096 {
+                        if self.addresses.len() >= self.graph.limits.links {
                             coverage.record(coverage::GRAPH_LIMIT, doc, Some(line));
                             return Err(Error::Data("Too many configured addresses"));
                         }

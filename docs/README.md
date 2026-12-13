@@ -30,6 +30,8 @@ branches together, with shared module labels.
 - [Save launch settings](how-to/configure-vizzi.md)
 - [Browse files and declarations](how-to/browse-source.md)
 - [Inspect services in Docker Compose and Kubernetes](how-to/inspect-services.md)
+- [Switch systems and group services](how-to/inspect-services.md#switch-between-systems)
+- [Explore large systems and refresh after edits](how-to/inspect-services.md#explore-a-paged-map)
 - [Open an application or service implementation](how-to/inspect-services.md#choose-an-implementation)
 - [Inspect an application's components](how-to/inspect-services.md#inspect-the-component-map)
 - [Locate entry points and exits](how-to/inspect-services.md#locate-entry-points-and-exits)

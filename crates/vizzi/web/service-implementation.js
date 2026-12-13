@@ -13,8 +13,7 @@ function evidence(item) {
   return item.encoding === 'unsupported' ? reason + ' · Unsupported encoding' : reason;
 }
 
-function participants(view, role) {
-  const provider = view.providers.find(p => p.id === view.provider);
+function participants(view, role, provider) {
   const relations = new Set(provider.relations.filter(r => r.implementation).map(r => r.id));
   const matches = new Map();
   for (const link of view.map.links) {
@@ -23,7 +22,7 @@ function participants(view, role) {
   return matches;
 }
 
-export function implementationPicker({transport, qualifiedName, preview, openPeer, explore}) {
+export function implementationPicker({transport, qualifiedName, preview, openPeer, explore, readPage}) {
   const dialog = document.getElementById('implementation');
   const input = get('search');
   const results = get('results');
@@ -84,9 +83,13 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     }
     const trace = jump?.resolve ? jump : null;
     const deployed = origin !== undefined;
-    const candidates = deployed ? participants(view, origin) : new Map();
+    const provider = view.providers.find(p => p.id === view.provider);
+    const chooseImplementation = deployed && (!jump || trace?.start.kind === 'server');
+    const paged = chooseImplementation && view.index && provider.relations.some(r => r.implementation);
+    let candidates = deployed && !view.index ? participants(view, origin, provider) : new Map();
+    let rolePage;
     const context = deployed ? [
-      view.providers.find(p => p.id === view.provider).label, view.selected.label,
+      provider.label, view.selected.label,
       view.overlay?.label, bindings?.name,
     ] : ['Standalone application'];
     document.getElementById('implementation-title').textContent =
@@ -165,6 +168,31 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       else if (dialog.open) input.focus();
     }
 
+    async function loadCandidates(offset) {
+      cancel();
+      const list = get('roles');
+      get('switch').hidden = get('body').hidden = true;
+      list.hidden = false;
+      list.textContent = 'Checking matching roles…';
+      request = new AbortController();
+      const {signal} = request;
+      try {
+        const page = await readPage({kind:'implementations', focus:origin, offset, filter:'all', hidden:[]},signal);
+        if (signal.aborted || !dialog.open) return;
+        if (page.focus !== origin || (page.total && !page.items.length)) {
+          throw new Error('The role selection has changed. Refresh Architecture.');
+        }
+        rolePage = {...page, offset};
+        candidates = new Map(page.items.map(link => [link.to, link]));
+        startSelection(page.total);
+      } catch (error) {
+        if (!signal.aborted && dialog.open) {
+          list.replaceChildren(element('p','',error.message),
+            action('Retry matching roles','Retry',()=>loadCandidates(offset)));
+        }
+      }
+    }
+
     function chooseCandidate() {
       cancel();
       get('switch').hidden = get('body').hidden = true;
@@ -176,7 +204,21 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         button.append(element('small', '', link.label + ' · ' + link.source.path + ' · line ' + link.source.line));
         get('roles').append(button);
       }
+      if (rolePage && rolePage.total > candidates.size) {
+        const {offset,previous,next,total} = rolePage;
+        const controls = element('div','catalog-actions');
+        controls.append(element('small','',(offset+1)+'–'+(offset+candidates.size)+' of '+total));
+        if (offset) controls.append(action('Previous matching roles','Previous',()=>loadCandidates(previous)));
+        if (next!=null) controls.append(action('Next matching roles','Next',()=>loadCandidates(next)));
+        get('roles').append(controls);
+      }
       if (dialog.open) get('roles').querySelector('button').focus();
+    }
+
+    function startSelection(total) {
+      if (trace?.start.kind === 'server' && total === 1) chooseRole(candidates.keys().next().value);
+      else if (chooseImplementation && total) chooseCandidate();
+      else chooseRole(origin);
     }
 
     function setMode(edit, items) {
@@ -335,9 +377,8 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       input.focus();
     };
     dialog.onclose = cancel;
-    if (trace?.start.kind==='server' && candidates.size===1) chooseRole(candidates.keys().next().value);
-    else if (candidates.size && (!jump || trace?.start.kind==='server')) chooseCandidate();
-    else chooseRole(origin);
+    if (paged) void loadCandidates(0);
+    else startSelection(candidates.size);
     dialog.showModal();
   }
   return Object.assign(inspect,{associations,selectionFor,

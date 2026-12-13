@@ -72,3 +72,19 @@ node --test experiments/service-map/map.test.mjs
 The tests open the local file in Chromium, check for unexpected network requests
 and exercise source selection, returning to a pair, pinning, the two configurations,
 the grouped matrix, direction filters, light and dark appearance and narrow layouts.
+
+## Measure the packaged Architecture view
+
+Build the release host and unpack the OpenTelemetry Demo source archive at
+`a099e92e31106ccd7466378655365bcafbfd5ccf` in a separate directory.
+With the browser test dependencies installed, run from the Vizzi root.
+
+```sh
+cargo build --locked --release -p vizzi
+node experiments/service-map/measure-scale.mjs /path/to/opentelemetry-demo 5
+```
+
+The script starts independent hosts on copies of the archive and generated
+boundary fixtures. It prints one JSON record per trial. See the
+[large system measurements](../../docs/development/service-map-evidence.md#large-system-measurements)
+for the timing boundaries and limitations.

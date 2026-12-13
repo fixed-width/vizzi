@@ -23,9 +23,11 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/matches` | Required `snapshot`. Optional `filter`, `search_directory`, `types`, `search_regex`, `search_case_sensitive`, and `results_offset` | Schema 1 with `snapshot` and the same ranked `matches` page as the linked view |
 | `GET /api/window` | Required `snapshot`, `file`, `version`; optional source/outline ranges | Bounded text fragments, declaration page, and logical cursor from that exact pin |
 | `GET /api/source` | Required `snapshot`, `file` | Captured source from the requested retained observation |
-| `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope` and `overlay` IDs | Provider metadata, available scopes, selected graph or diagnostic |
+| `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope`, `overlay` and `projection` | Provider metadata, available scopes, selected graph, compact index or diagnostic |
 | `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
+| `GET /api/architecture/systems` | Required `snapshot`, optional `filter`, `offset`, or `provider` and `scope` together | Metadata for up to 64 systems or their input documents |
+| `POST /api/architecture/page` | JSON with `snapshot`, explicit `provider`, `scope` and `detail`. Optional `overlay` and transient `bindings` | Group counts, directed pairs or source occurrences |
 | `POST /api/architecture/sources` | JSON with required `snapshot` and `kind`, optional `filter`, `roots` and `offset` | One page of captured implementation choices and syntax coverage |
 | `POST /api/architecture/components` | JSON with required `snapshot` and `roots`, optional `peers`, `by_declaration`, `detail` and `offset` | Component groups, evidence pages, operation traces and associated locations |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
@@ -41,6 +43,39 @@ Use their opaque `id` values for subsequent requests. Unknown providers or
 scopes return **404**. Unsupported configuration returns **400**. An expired
 snapshot returns **409**. A rejected input preserves the inventory and returns
 `error` with `map: null`.
+
+Systems inventory searches method and scope labels. It returns `snapshot`,
+`items`, `total` and `next`. Offsets are zero-based and null `next` ends the
+list. Each system gives the `provider` and `scope` IDs, display names
+`method` and `label`, and an `inputs` count. Supplying both IDs instead
+lists input paths, file IDs and versions. This request reads no manifest
+contents and has no bindings parameter.
+
+With an explicit provider, `projection=adaptive` returns the usual `map`
+up to 512 nodes and 4,096 references. Above either threshold it returns
+`map: null` and an `index` with a keyed `nodes` inventory, distinct directed
+`pairs` count, `references` count, `omissions` and `unresolved`. Each entry
+gives its kind, label, context and incoming and outgoing reference counts.
+`projection=compact` requests this form even for a small map. The optional
+`grouping` names the declared basis for grouping node contexts.
+Both modes reject graphs over 4,096 nodes or 32,768 references. Omitting
+`projection` preserves the original full-response limits.
+
+Each page request repeats the exact configuration, including the UTF-8
+variables text in `bindings` when used. The host admits at most 256 KiB
+of bindings and 5 MiB of JSON. It pins the requested snapshot again,
+reprojects the selection and returns `snapshot`, `provider`, `scope`,
+`overlay`, `items`, `total` and `next`. The browser cancels superseded
+requests and checks these identities before applying the result.
+Optional `detail.filter` selects a relationship kind, `hidden` excludes
+participant IDs and `offset` selects a page.
+
+| `detail.kind` | Selection and result |
+| --- | --- |
+| `groups` | Supply `groups`, a map from visible IDs to local group numbers. Up to 64 ordered group pairs give distinct `pairs` and occurrence `count`. |
+| `pairs` | Optional `focus` with `direction` of `in`, `out` or `both`, or `groups` with `between` set to two group numbers. Up to 64 directed pairs give `from`, `to` and `count`. The focused `node` includes its declaration. |
+| `implementations` | Required `focus`. Returns up to 32 outgoing links to distinct implementation candidates, with `previous` and `next` offsets. Only provider relations marked `implementation` qualify. Display filters, groups and hidden IDs do not narrow this selection. |
+| `references` | Supply `from` and `to` participant IDs. Up to 32 written links include endpoint evidence, with both declarations outside the array. Optional `locate` with `path`, `kind` and `label` selects the page containing a unique match. The actual `offset` and nullable `selected` index are absolute. |
 
 With an explicit provider (including `auto`), `coverage` is a top-level object
 keyed by stable reason code. Each group contains a fixed `label`, a suggested

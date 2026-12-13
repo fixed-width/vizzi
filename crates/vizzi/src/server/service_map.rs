@@ -9,7 +9,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 use vizzi_core::{
-    architecture::{self, Error, Scope, implementation},
+    architecture::{self, Error, Scope, implementation, paging},
     service_map,
 };
 
@@ -20,6 +20,91 @@ struct Selection {
     #[serde(alias = "file")]
     scope: Option<String>,
     overlay: Option<String>,
+    projection: Option<Projection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Projection {
+    Adaptive,
+    Compact,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Capture {
+    snapshot: String,
+}
+
+fn answer(
+    result: Result<Response, Error>,
+) -> Result<Result<Response, ApiError>, vizzi_core::model::SourceReadError> {
+    Ok(match result {
+        Ok(response) => Ok(response),
+        Err(Error::Read(error)) => return Err(error),
+        Err(Error::Missing(reason)) => Err((StatusCode::NOT_FOUND, reason.into())),
+        Err(Error::Invalid(reason) | Error::Data(reason)) => {
+            Err((StatusCode::BAD_REQUEST, reason.into()))
+        }
+    })
+}
+
+fn pin(app: &Application, id: &str) -> Result<Arc<vizzi_core::model::Snapshot>, ApiError> {
+    app.pinned(id).ok_or((
+        StatusCode::CONFLICT,
+        "Capture expired. Refresh Architecture.".into(),
+    ))
+}
+
+pub(super) async fn systems(
+    State(app): State<Arc<Application>>,
+    Query(capture): Query<Capture>,
+    Query(inventory): Query<paging::Inventory>,
+) -> Result<Response, ApiError> {
+    let snapshot = pin(&app, &capture.snapshot)?;
+    source_work(move || {
+        answer(
+            paging::systems(&snapshot, architecture::providers(), &inventory)
+                .map(|data| Json(data).into_response()),
+        )
+    })
+    .await?
+}
+
+#[derive(Deserialize)]
+pub(super) struct Page {
+    snapshot: String,
+    provider: String,
+    scope: String,
+    overlay: Option<String>,
+    #[serde(default)]
+    bindings: String,
+    detail: paging::Detail,
+}
+
+pub(super) async fn page(
+    State(app): State<Arc<Application>>,
+    Json(page): Json<Page>,
+) -> Result<Response, ApiError> {
+    let snapshot = pin(&app, &page.snapshot)?;
+    if page.bindings.len() > service_map::MAX_VARIABLE_BYTES {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Variables file exceeds 256 KiB.".into(),
+        ));
+    }
+    source_work(move || {
+        let query = architecture::Query {
+            provider: Some(&page.provider),
+            scope: Some(&page.scope),
+            overlay: page.overlay.as_deref(),
+            bindings: &page.bindings,
+        };
+        answer(
+            paging::read(&snapshot, architecture::providers(), query, &page.detail)
+                .map(|data| Json(data).into_response()),
+        )
+    })
+    .await?
 }
 
 #[derive(Deserialize)]
@@ -84,10 +169,7 @@ async fn load(
     selection: Selection,
     bindings: String,
 ) -> Result<Response, ApiError> {
-    let snapshot = app.pinned(&selection.snapshot).ok_or((
-        StatusCode::CONFLICT,
-        "Capture expired. Refresh the service map.".into(),
-    ))?;
+    let snapshot = pin(&app, &selection.snapshot)?;
     source_work(move || {
         let query = architecture::Query {
             provider: match selection.provider.as_deref() {
@@ -99,16 +181,28 @@ async fn load(
             overlay: selection.overlay.as_deref(),
             bindings: &bindings,
         };
-        Ok(
-            match architecture::discover(&snapshot, architecture::providers(), query) {
-                Ok(view) if selection.provider.is_none() => Ok(legacy(view)),
-                Ok(view) => Ok(Json(view).into_response()),
-                Err(Error::Read(error)) => return Err(error),
-                Err(Error::Missing(reason)) => Err((StatusCode::NOT_FOUND, reason.into())),
-                Err(Error::Invalid(reason) | Error::Data(reason)) => {
-                    Err((StatusCode::BAD_REQUEST, reason.into()))
+        let registry = architecture::providers();
+        if selection.provider.is_some()
+            && let Some(mode) = selection.projection
+        {
+            return answer(
+                paging::open(
+                    &snapshot,
+                    registry,
+                    query,
+                    matches!(mode, Projection::Compact),
+                )
+                .map(|data| Json(data).into_response()),
+            );
+        }
+        answer(
+            architecture::discover(&snapshot, registry, query).map(|view| {
+                if selection.provider.is_none() {
+                    legacy(view)
+                } else {
+                    Json(view).into_response()
                 }
-            },
+            }),
         )
     })
     .await?
