@@ -16,17 +16,50 @@ const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SITES: usize = 512;
 const MAX_MATCHES: usize = 64;
 
+/// A written client or server occurrence. Several can share one source line.
+#[derive(Clone, Debug, Serialize)]
+pub struct Endpoint {
+    /// Capture identity and one-based line.
+    #[serde(flatten)]
+    pub site: Site,
+    /// UTF-8 byte offset from the start of the line.
+    pub column: usize,
+}
+
+impl Endpoint {
+    fn at(doc: &Document, byte: usize) -> Self {
+        let line = doc.lines(&(byte..byte + 1)).start;
+        let column = byte
+            - doc
+                .captured()
+                .line_range(line)
+                .expect("parsed source location")
+                .start;
+        Self {
+            site: Site::at(doc, line),
+            column,
+        }
+    }
+}
+
+impl std::ops::Deref for Endpoint {
+    type Target = Site;
+    fn deref(&self) -> &Site {
+        &self.site
+    }
+}
+
 /// One client and one possible server registration or implementation.
 #[derive(Debug, Serialize)]
 pub struct Candidate {
     /// HTTP verb and literal path, or qualified protobuf service and method.
     pub operation: String,
     /// Outgoing request construction or invocation.
-    pub client: Site,
+    pub client: Endpoint,
     /// Setting mentioned in the caller file, absent for literal URLs.
     pub binding: Option<Site>,
     /// Server-side source evidence.
-    pub server: Site,
+    pub server: Endpoint,
     /// Protobuf declaration for RPC matches.
     pub contract: Option<Site>,
 }
@@ -216,8 +249,8 @@ fn definitions(
 
 #[derive(Default)]
 struct Sites {
-    http: BTreeMap<String, Vec<(Site, Option<Site>)>>,
-    rpc: BTreeMap<usize, Vec<(Site, Option<Site>)>>,
+    http: BTreeMap<String, Vec<(Endpoint, Option<Site>)>>,
+    rpc: BTreeMap<usize, Vec<(Endpoint, Option<Site>)>>,
     count: usize,
     limited: bool,
 }
@@ -235,13 +268,7 @@ fn implementation<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
         | "function_declaration"
         | "method"
         | "singleton_method" => node.child_by_field_name("name")?,
-        "pair" => {
-            let registration = node.parent()?.parent()?.parent()?;
-            if Invocation::new(text, registration)?.name != "addService" {
-                return None;
-            }
-            node.child_by_field_name("key")?
-        }
+        "pair" => syntax::rpc_property(text, node)?,
         _ => return None,
     };
     Some(syntax::terminal(part(text, name)))
@@ -272,7 +299,9 @@ impl Sites {
                 markers.insert(format!("{}::{member}", normal(owner)));
             }
             let call = Invocation::new(text, node);
-            let line = node.start_position().row + 1;
+            let byte = call
+                .as_ref()
+                .map_or(node.start_byte(), |call| call.name_range(text).start);
             if let Some(call) = &call {
                 let hit = match (client, &bindings) {
                     (Some((host, key)), Some(found)) => {
@@ -284,7 +313,7 @@ impl Sites {
                     self.http
                         .entry(operation)
                         .or_default()
-                        .push((Site::at(doc, line), binding.map(|n| Site::at(doc, n))));
+                        .push((Endpoint::at(doc, byte), binding.map(|n| Site::at(doc, n))));
                     self.count += 1;
                 }
             }
@@ -298,7 +327,7 @@ impl Sites {
                     self.limited = true;
                     return;
                 }
-                methods.entry(normal(name)).or_default().push(line);
+                methods.entry(normal(name)).or_default().push(byte);
                 method_count += 1;
             }
         });
@@ -334,7 +363,7 @@ impl Sites {
             }
             let method = normal(rpc.name.rsplit('/').next().unwrap_or_default());
             for name in [&method, &format!("{method}async")] {
-                for &line in methods.get(name).into_iter().flatten() {
+                for &byte in methods.get(name).into_iter().flatten() {
                     if self.count >= MAX_SITES {
                         self.limited = true;
                         return;
@@ -342,7 +371,7 @@ impl Sites {
                     self.rpc
                         .entry(index)
                         .or_default()
-                        .push((Site::at(doc, line), binding.map(|n| Site::at(doc, n))));
+                        .push((Endpoint::at(doc, byte), binding.map(|n| Site::at(doc, n))));
                     self.count += 1;
                 }
             }
@@ -355,8 +384,8 @@ impl Results {
         &mut self,
         name: &str,
         contract: Option<&Site>,
-        clients: &[(Site, Option<Site>)],
-        servers: &[(Site, Option<Site>)],
+        clients: &[(Endpoint, Option<Site>)],
+        servers: &[(Endpoint, Option<Site>)],
     ) {
         for (client, binding) in clients {
             for (server, _) in servers {

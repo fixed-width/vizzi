@@ -2,6 +2,7 @@
 mod boundaries;
 mod build;
 mod imports;
+mod operation;
 
 use super::{Item, Root, declaration_item, file_item, position, source_language, target};
 use crate::architecture::Lookup;
@@ -50,6 +51,8 @@ pub struct Query {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Detail {
+    Operation(operation::Request),
+    Locations(operation::Location),
     Files {
         index: usize,
     },
@@ -124,7 +127,7 @@ fn count<S: serde::Serializer, T>(
     items.len().serialize(serializer)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Member {
     doc: usize,
     analysis: usize,
@@ -156,6 +159,10 @@ struct Occurrence {
     spelling: String,
     terminal: Option<String>,
     target: Option<Member>,
+    caller: Option<Member>,
+    alternatives: Vec<Member>,
+    additional: usize,
+    classified: bool,
 }
 
 #[derive(Serialize)]
@@ -187,6 +194,8 @@ pub struct Reply(Body);
 enum Body {
     Overview(Arc<Map>),
     Details(Page),
+    Operation(operation::Trace),
+    Locations(operation::Locations),
 }
 
 impl Catalog {
@@ -215,6 +224,14 @@ impl Catalog {
             return Ok(Reply(Body::Overview(map)));
         };
         let page = match *detail {
+            Detail::Locations(ref location) => {
+                return operation::locate(snapshot, &map, location)
+                    .map(|locations| Reply(Body::Locations(locations)));
+            }
+            Detail::Operation(ref request) => {
+                return operation::follow(snapshot, &map, request)
+                    .map(|trace| Reply(Body::Operation(trace)));
+            }
             Detail::Entries {
                 index,
                 ref category,

@@ -22,7 +22,7 @@ pub(super) struct Destination {
 }
 
 #[derive(Default)]
-struct Names<'a>(BTreeMap<&'a str, BTreeMap<&'a str, Option<Destination>>>);
+struct Names<'a>(BTreeMap<&'a str, BTreeMap<&'a str, Vec<Destination>>>);
 
 impl<'a> Names<'a> {
     fn insert(&mut self, language: &'a str, fact: &'a Fact, destination: Destination) {
@@ -34,10 +34,7 @@ impl<'a> Names<'a> {
             if name.len() > NAME_BYTES {
                 return;
             }
-            names
-                .entry(name)
-                .and_modify(|hit| *hit = None)
-                .or_insert(Some(destination));
+            names.entry(name).or_default().push(destination);
         };
         add(fact.name.as_str());
         if matches!(language, "c" | "cpp")
@@ -50,8 +47,11 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn find(&self, language: &str, name: &str) -> Option<Destination> {
-        *self.0.get(call_language(language))?.get(name)?
+    fn find(&self, language: &str, name: &str) -> &[Destination] {
+        self.0
+            .get(call_language(language))
+            .and_then(|names| names.get(name))
+            .map_or(&[], Vec::as_slice)
     }
 }
 
@@ -229,6 +229,8 @@ impl File<'_> {
                     None if self.whole => self.context(groups)?,
                     None => continue,
                 };
+                let mut alternatives = Vec::new();
+                let mut additional = 0;
                 let (destination, kind, reason) = if let Some(binding) = &call.target {
                     (
                         self.declarations.get(&(a, binding.declaration)).copied(),
@@ -240,7 +242,15 @@ impl File<'_> {
                         .name
                         .as_deref()
                         .filter(|_| !call.semantic_only(language))
-                        .and_then(|name| names.find(language, name));
+                        .map_or(&[][..], |name| names.find(language, name));
+                    let hit = match hit {
+                        [single] => Some(*single),
+                        others => {
+                            alternatives.extend(others.iter().take(8).map(|d| d.member));
+                            additional = others.len().saturating_sub(8);
+                            None
+                        }
+                    };
                     (
                         hit,
                         "candidate",
@@ -261,6 +271,13 @@ impl File<'_> {
                     kind,
                     reason,
                     Occurrence {
+                        caller: call
+                            .owner
+                            .and_then(|n| self.declarations.get(&(a, n)))
+                            .map(|d| d.member),
+                        alternatives,
+                        additional,
+                        classified: false,
                         doc: self.index,
                         span: call.name_span.as_ref().unwrap_or(&call.span).clone(),
                         spelling: if call.spelling.contains(['(', '[', '"', '\'', '`']) {
@@ -396,7 +413,7 @@ pub(super) fn project(snapshot: &Snapshot, query: &Query) -> Result<Map> {
         query.by_declaration,
         &mut inventory,
     )?;
-    inventory.finish(snapshot, &mut groups, &links.edges, &mut coverage);
+    inventory.finish(snapshot, &mut groups, &mut links.edges, &mut coverage);
     Ok(Map {
         snapshot: snapshot.id().clone(),
         peers: query.peers.clone(),

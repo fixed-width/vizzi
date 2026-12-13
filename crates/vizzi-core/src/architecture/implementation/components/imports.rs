@@ -260,6 +260,10 @@ pub(super) fn collect(
                 kind,
                 explanation,
                 Occurrence {
+                    caller: None,
+                    alternatives: vec![],
+                    additional: 0,
+                    classified: false,
                     doc: file.index,
                     span,
                     spelling,

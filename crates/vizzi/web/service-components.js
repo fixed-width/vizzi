@@ -1,5 +1,6 @@
 import { overviewLayout } from '/service-overview.js';
 import { kinds, categoryFilter, renderBoundary } from '/service-boundaries.js';
+import { operationViewer, declarationAnchor } from '/service-trace.js';
 
 const labels = {
   import:'Import', re_export:'Re-export', include:'Include', require:'Require', module:'Module',
@@ -41,7 +42,7 @@ function connections(groups, edges, visible) {
   return [...pairs.values()];
 }
 
-export function componentMap(root, {snapshot,roots,transport,preview,displayName,position,addresses,qualifiedName,openPeer}) {
+export function componentMap(root, {snapshot,roots,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump}) {
   const peers = addresses.slice(0,128).map(link=>link.lookup);
   const get = name => root.querySelector('#component-' + name);
   const diagram = get('diagram'), list = get('groups'), search = get('search');
@@ -52,6 +53,20 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
   const visibleEdge = edge => candidates.checked || edge.kind !== 'candidate';
   let groups, edges, pairs, visible, roles, active, byDeclaration, compact, zoom, scaleGraph;
   let loading, detail, fragment;
+  let camera;
+  const operation=operationViewer({panel:get('operation'),evidence,diagram,list,read,preview,displayName,groups:()=>groups,
+    candidates,addresses,qualifiedName,openPeer,explore,
+    centreStep(id){
+      camera ??= {active,top:diagram.scrollTop,left:diagram.scrollLeft};
+      select(id,false);
+    },
+    restoreCamera(){
+      if (!camera || !groups) return;
+      select(camera.active,true);
+      diagram.scrollTo(camera.left,camera.top);
+      camera=null;
+    },
+  });
 
   function read(signal, params = {}) {
     return transport('/api/architecture/components', {
@@ -64,6 +79,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
   }
 
   function resetEvidence() {
+    operation.close(false);
     detail?.abort();
     fragment?.abort();
     evidence.replaceChildren();
@@ -298,7 +314,9 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
         reader.scrollTop = 0;
         if (entry.boundary) {
           select(String(entry.boundary.group),false);
-          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName});
+          const {group,index}=entry.boundary;
+          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName,
+            follow:choice=>operation.start({kind:query.kind,group,index,choice},query.kind==='entries'?'outgoing':'incoming')});
           return;
         }
         if (entry.target) {
@@ -306,6 +324,9 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
           reader.append(action(switchTo,switchTo,() => show(entry,i,!target)));
         }
         const container = element('div');
+        if (item.kind==='function') {
+          reader.append(action('Follow operation','Follow operation',()=>operation.start(declarationAnchor(item),'outgoing')),explore(item));
+        }
         reader.append(container);
         showSource(container,item);
       };
@@ -395,6 +416,12 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
         boundaries_limited && 'Some entry and exit evidence is missing.',
         addresses.length > peers.length && 'Only the first 128 configured addresses were checked.',
       ].filter(Boolean).join(' ');
+      if (jump) {
+        const destination=jump;
+        jump=null;
+        if (destination.group!=null && groups[destination.group]) expand(String(destination.group),false);
+        if (destination.start) operation.start(destination.start,destination.direction,destination.focus);
+      }
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
     }

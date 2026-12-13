@@ -306,3 +306,11 @@ button.impl-name strong { color:var(--link) }
   #impl-results { flex:auto; max-height:30dvh }
   #impl-preview pre { max-height:32dvh }
 }
+
+#operation-trail { padding:6px 0; border-bottom:1px solid var(--faint-border); font-size:12px }
+#operation-trail > div { display:flex; align-items:center; gap:6px; padding:3px 0; overflow:auto }
+#operation-trail button { padding:4px 8px; white-space:nowrap; flex:none }
+.hop-list strong { white-space:nowrap }
+.hop-note { color:var(--muted); overflow-wrap:anywhere }
+.hop-actions button { color:var(--link) }
+.code-results .save-hop { background:var(--accent-fill); color:var(--on-accent) }

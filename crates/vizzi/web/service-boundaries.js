@@ -28,11 +28,13 @@ export function categoryFilter(heading, kind, reload) {
   };
 }
 
-export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName}) {
+export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName,follow}) {
   const {kind,explanation,targets:choices,additional,peers} = entry.boundary;
   reader.append(element('small','boundary-note',explanation));
   const controls = element('div','boundary-actions');
   const preview = element('div');
+  let choice;
+  controls.append(action('Follow operation','Follow operation',()=>follow(choice)));
   if (choices.length) {
     if (choices.length > 1) {
       const noun = choices[0].kind === 'implementation' ? 'marked implementations'
@@ -47,7 +49,10 @@ export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,
       const label = [targets[choice.kind],item.entity && displayName(item),item.path,'line ' + item.line].filter(Boolean);
       picker.add(new Option(label.join(' · '),String(i+1)));
     }
-    picker.onchange = () => showSource(preview,choices[picker.selectedIndex-1]?.source ?? entry.source);
+    picker.onchange = () => {
+      choice=picker.selectedIndex ? picker.selectedIndex-1 : undefined;
+      showSource(preview,choices[choice]?.source ?? entry.source);
+    };
     controls.append(picker);
     if (additional) controls.append(element('small','',additional + ' more matches. Narrow the selection to inspect them.'));
   } else if (['handler','subscriber','callback'].includes(kind)) {

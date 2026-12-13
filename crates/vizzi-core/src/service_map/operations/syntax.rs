@@ -33,6 +33,18 @@ pub(crate) fn terminal(s: &str) -> &str {
     s.rsplit(['.', '>', ':']).next().unwrap_or_default().trim()
 }
 
+/// The key in a JavaScript or TypeScript addService implementation object.
+pub(crate) fn rpc_property<'tree>(text: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+    if node.kind() != "pair" {
+        return None;
+    }
+    let registration = node.parent()?.parent()?.parent()?;
+    if Invocation::new(text, registration)?.name != "addService" {
+        return None;
+    }
+    node.child_by_field_name("key")
+}
+
 pub(crate) fn literal<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
     let s = part(text, node);
     let quote = s.chars().next()?;

@@ -27,7 +27,7 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
 | `POST /api/architecture/sources` | JSON with required `snapshot` and `kind`, optional `filter`, `roots` and `offset` | One page of captured implementation choices and syntax coverage |
-| `POST /api/architecture/components` | JSON with required `snapshot` and `roots`, optional `by_declaration`, `detail` and `offset` | Component groups and typed relationships, or a page of supporting source locations |
+| `POST /api/architecture/components` | JSON with required `snapshot` and `roots`, optional `peers`, `by_declaration`, `detail` and `offset` | Component groups, evidence pages, operation traces and associated locations |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
 The [Architecture view](../how-to/inspect-services.md) at `/architecture` uses the
@@ -79,6 +79,8 @@ of the name, falling back to the declaration span start. The picker uses
 start long fragments at that column. Display names and kinds use the outline
 limits of 128 and 32 UTF-8 bytes with `name_truncated` and `kind_truncated`
 flags. Filtering uses the complete name. Selection uses `entity`.
+The one-based `declaration_line` is the start of the declaration used
+to open a function in Explore. Its name can start on a later line.
 
 Component queries require 1–16 explicit source roots in the same format.
 The default grouping uses captured module identities with a file fallback.
@@ -103,7 +105,8 @@ to a group index to narrow the list. Optional `detail.category` filters the
 page by evidence kind. The `categories` object gives counts before category
 filtering and is absent when there are no results.
 
-For these pages, `item.boundary` gives the group index, kind, explanation,
+For these pages, `item.boundary` gives `group` and the zero-based `index`
+within that group's unfiltered entries or exits, plus kind, explanation,
 `targets`, the number of `additional` matches and `peers`. Each target
 includes its own source and role. The maximum is eight targets per site.
 The projection admits up to 16,384 entry and exit records in total.
@@ -117,6 +120,35 @@ key includes these pairs. Network evidence returns only matching array
 indices in `boundary.peers`. The browser retains the original link, provider
 identity and configuration, including which occurrence supplied the address.
 No variables file is sent to the component endpoint.
+
+Use `detail.kind = "operation"` to follow calls in one projection. Set
+`direction` to `outgoing` or `incoming`. Optional `candidates` defaults to
+true and `limit` defaults to 128 steps, clamped to 1–128. The `start`
+object accepts these coordinates.
+
+| `start.kind` | Fields |
+| --- | --- |
+| `entries` | `group`, `index` and optional zero-based `choice` in the boundary's targets |
+| `exits` | `group` and `index` from the boundary |
+| `declaration` | `file`, `version`, `entity` from the selected implementation |
+| `server`, `client` | `file`, `version`, `line`, `column` from the corresponding code candidate |
+
+The reply includes `snapshot`, `by_declaration`, `direction`, `steps`,
+`limited` for a truncated trace and `incomplete` for missing or partial
+input evidence. Each step has a zero-based `parent` (null at the start),
+`kind`, group indices `from` and optional `to`, a written `source`,
+optional declaration `target` in the traversal direction, up to eight
+`alternatives`, an `additional` count and `peers` indices. The flags
+`cycle`, `joined` and `gap` distinguish a return to an ancestor, an
+already expanded branch and an unsupported continuation. A trace follows
+individual calls even when both ends belong to one group. The order is
+for display and does not describe runtime execution.
+
+Use `detail.kind = "locations"` with `file`, `version` and an optional
+`entity` or one-based `line` with optional zero-based UTF-8 byte `column`.
+The reply has `snapshot` and matching `items` with `group`, `label`, `root`
+and `source`. The browser queries the selected roots and associates each
+result with all roles using that selection in the current configuration.
 
 The map accepts up to 1,024 files, 512 groups, 16,384 declarations,
 4,096 typed edges and 16,384 occurrences. Invalid or oversized selections
@@ -158,6 +190,8 @@ variables file. Results include one `snapshot`, `matches`, a `limited` flag and
 `client`, `server` and `schemas` counts. Each candidate supplies `operation`,
 `client`, `server`, optional `binding` and optional `contract` sites. Sites
 bind a file ID, path, version and one-based line for the window reader.
+Client and server sites also carry the zero-based UTF-8 byte `column`
+to distinguish operations on the same line.
 
 With `find=true`, a nonempty `filter` searches file paths and lexical declaration
 names. The response includes a ranked `matches` page and map files from the same

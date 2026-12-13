@@ -1,4 +1,5 @@
 import {installAppHeader} from '/app-header.js';
+import {findArchitecture,installArchitectureReturn} from '/architecture-links.js';
 import {headingPlacement} from "/map-headings.js";
 import {workspaceLabel} from "/view-status.js";
 import {createMapModel} from "/map-scene.js";
@@ -22,6 +23,8 @@ import {createMatches} from "/matches.js";
 
 const header = document.querySelector('body > header');
 installAppHeader(header);
+installArchitectureReturn();
+const originalLocation = new URLSearchParams(location.hash.slice(1));
 const element = id => document.getElementById(id);
 const pathFilter = element("filter"), clearFilters = element("clear-filters");
 const searchWithin = element("search-within"), matchPanel = element("source-matches");
@@ -87,6 +90,15 @@ const metrics = { drawCpuMs: [], interactionFrameMs: [], requestMs: [], pickingM
 window.vizziMetrics = metrics;
 function sample(series, value) { series.push(value); if (series.length > 512) series.shift(); }
 let view = null, camera = { x: 20, y: 20, scale: 1 };
+element('find-architecture').onclick=()=>{
+  if(!view?.source)return;
+  const {id:file,version,path}=view.source;
+  const entity=view.selection.entity ?? undefined;
+  const line=!entity && originalLocation.get('editor-file')===file && originalLocation.get('version')===version && originalLocation.has('line')
+    ? Number(originalLocation.get('line')) : undefined;
+  const column=line && originalLocation.has('architecture-column') ? Number(originalLocation.get('architecture-column')) : undefined;
+  findArchitecture({snapshot:view.snapshot,file,version,path,entity,line,column});
+};
 let scheduled = false, drag = null, previousFrame = null, filterTimer = null,fitMode="readable",mapSize;
 let hideOverviewForReadability=false;
 let updates, viewFilter = "",mapModel,scene,mapWorkspace;
@@ -466,6 +478,7 @@ const controller = createController({
     renderPage();
     renderMatches(next,sameSnapshot ? resumed.matches : undefined);
     element("file-title").textContent = next.source?.path ?? "Choose a file";
+    element('find-architecture').disabled=!next.source;
     element("snapshot").textContent = next.snapshot.slice(0, 8);
     element("snapshot").title = `Captured observation ${next.snapshot}`;
     const { coverage, diagnostics } = describeSource(next.source);

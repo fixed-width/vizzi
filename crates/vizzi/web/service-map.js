@@ -6,6 +6,9 @@ import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
 import { implementationPicker } from '/service-implementation.js';
+import { architectureHost } from '/architecture-links.js';
+import { declarationAnchor } from '/service-trace.js';
+import { operationTrail } from '/operation-trail.js';
 import { branchConnections, neighbourhood, overviewLayout } from '/service-overview.js';
 import { visibleMap } from '/service-summary.js';
 import { drawSummary } from '/service-summary-view.js';
@@ -45,8 +48,43 @@ let expanded = new Set();
 let bindings;
 let diagramLayout, pairs = new Map();
 const open = new Map();
-const implementations = implementationPicker({transport, qualifiedName, openPeer,
-  preview: (name, site, signal) => excerpt(name, site, signal, null, true)});
+const implementations = implementationPicker({transport, qualifiedName, openPeer,explore:exploreLink,
+  preview: (name, site, signal, cache) => excerpt(name, site, signal, null, true, cache)});
+const operations=operationTrail(get('operation-trail'),{
+  current:()=>view,qualifiedName,openLink:openPeer,transport,getPin:()=>pinnedEvidence,setPin,
+  selected:id=>implementations.selectionFor(view,id,bindings),
+  implementation:(id,jump)=>implementations(view,id,bindings,jump),
+});
+const architectureTab=architectureHost({
+  lookup:source=>implementations.associations(view,bindings,source),
+  async open({id,selected,view:original,match,transient}){
+    const valid=()=>!loading && view===original && latest===view.snapshot;
+    const matches=transient ? implementations.isTemporary(selected) : implementations.selectionFor(view,id,bindings)===selected;
+    if (!valid() || !matches) throw new Error('Selection or capture changed. Refresh Architecture and look up the source again.');
+    const dialog=get('implementation');
+    if (dialog.open) {
+      const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+      dialog.close();
+      await closed;
+    }
+    if (!valid()) throw new Error('Refresh Architecture and look up the source again.');
+    if(id!==undefined) {
+      const visible=new Set(hidden);
+      visible.delete(id);
+      setVisibility(visible);
+      focusService(id);
+    }
+    implementations(view,id,bindings,{selection:selected,group:match.group,direction:'outgoing',
+      start:match.source.kind==='function'?declarationAnchor(match.source):undefined});
+  },
+});
+
+function exploreLink(item) {
+  const link=sourceLink('Open in Explore',item.declaration_line,item);
+  link.href='/explore#'+new URLSearchParams({architecture:architectureTab,'saved-bubble':item.entity,
+    snapshot:view.snapshot,file:item.file,version:item.version,line:item.declaration_line});
+  return link;
+}
 
 function report(error) {
   get('error').hidden = !error;
@@ -614,6 +652,7 @@ function showEvidence() {
 }
 
 function resetEvidence() {
+  operations.reset();
   get('declaration-preview').close();
   setPin(null);
   for (const entry of open.values()) entry.content.request.abort();
@@ -648,13 +687,14 @@ function referenceContent(pair, link, target) {
   }
   const declarations = () => showPair(qualifiedName(pair.from), link.source, qualifiedName(pair.to), target);
   declarations();
-  if (link.lookup) codeSearch(search, {
-    link, view, transport, showPair, declarations, signal: request.signal,
+  const code=link.lookup && codeSearch(search, {
+    link, view, transport, showPair, declarations, signal: request.signal,operations,
+    selected:id=>implementations.selectionFor(view,id,bindings),
   });
-  return {request, search, fragments};
+  return {request, search, fragments,code};
 }
 
-function openPeer(capture, link) {
+function openPeer(capture, link, site) {
   if (view !== capture || !view.map.links.includes(link)) return;
   const next = new Set(hidden);
   next.delete(link.from);
@@ -666,6 +706,12 @@ function openPeer(capture, link) {
   inspect(pair, link.kind, link);
   selection.state = navigation();
   selection.occurrence.focus();
+  const code=selection.content.code;
+  if (site && code) {
+    operations.fromSite(link);
+    code.fromSite(site);
+  }
+  return code;
 }
 
 function inspect(pair, kind, reference) {
@@ -756,10 +802,12 @@ function setPin(record) {
   container.append(excerpt(record.name, record.descriptor, pinRequest.signal, record.source));
 }
 
-function sourceLink(label, line, {file, version}) {
+function sourceLink(label, line, {file, version, column}) {
   const { snapshot } = view;
   const link = element('a', '', label);
-  link.href = '/browse#' + new URLSearchParams({ 'editor-file': file, snapshot, version, line });
+  const params=new URLSearchParams({architecture:architectureTab,'editor-file':file,snapshot,version,line});
+  if(column!=null)params.set('architecture-column',column);
+  link.href = '/browse#' + params;
   link.dataset.currentSource = snapshot;
   link.hidden = snapshot !== latest;
   if (window.parent === window) {
@@ -769,11 +817,11 @@ function sourceLink(label, line, {file, version}) {
   return link;
 }
 
-function excerpt(name, descriptor, signal, pinnedWindow, implementation = false) {
+function excerpt(name, descriptor, signal, pinnedWindow, implementation = false, cache) {
   const { snapshot } = view;
   const { file, version, path, line } = descriptor;
   const pinned = Boolean(pinnedWindow);
-  let verified = pinnedWindow;
+  let verified = pinnedWindow ?? (cache?.item === descriptor && cache.source.snapshot === snapshot ? cache.source : null);
   const card = element('article');
   const header = element('div', 'fragment-head');
   const heading = (pinned ? 'Pinned ' : '') + name;
@@ -798,7 +846,7 @@ function excerpt(name, descriptor, signal, pinnedWindow, implementation = false)
   }, {once:true});
   preview.setReflow(reflow);
   card.append(header, preview.code);
-  if (pinned) {
+  if (verified) {
     preview.show(verified, line);
     return card;
   }
@@ -815,6 +863,7 @@ function excerpt(name, descriptor, signal, pinnedWindow, implementation = false)
       throw new Error('Source changed. Refresh the service map.');
     }
     verified = source;
+    if (cache) Object.assign(cache, {item:descriptor, source});
     preview.show(verified, line);
     pin.disabled = false;
   }).catch(error => {

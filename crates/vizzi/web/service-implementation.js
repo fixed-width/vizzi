@@ -23,21 +23,66 @@ function participants(view, role) {
   return matches;
 }
 
-export function implementationPicker({transport, qualifiedName, preview, openPeer}) {
+export function implementationPicker({transport, qualifiedName, preview, openPeer, explore}) {
   const dialog = document.getElementById('implementation');
   const input = get('search');
   const results = get('results');
   const kinds = [...get('kinds').children];
   const choices = new Map();
   const configurations = new WeakMap();
-  let sequence = 0, capture;
+  let sequence = 0, capture, temporary;
 
-  return function inspect(view, origin, bindings) {
+  function choiceKey(view,id,bindings) {
+    if (bindings && !configurations.has(bindings)) configurations.set(bindings, ++sequence);
+    return id===undefined ? 'standalone' : JSON.stringify([view.provider,view.selected.id,
+      view.overlay?.id,configurations.get(bindings),id]);
+  }
+
+  function selectionFor(view,id,bindings) {
+    if (view.snapshot!==capture) return;
+    return choices.get(choiceKey(view,id,bindings));
+  }
+
+  // Several roles can deliberately point at the same file. Reuse the native
+  // grouping request for identical selections without combining their identities.
+  async function associations(view,bindings,source) {
+    if (!view || view.snapshot!==source.snapshot) throw new Error('Architecture is showing another capture. Refresh deliberately to change captures.');
+    const results=[], queried=new Map();
+    let incomplete=false;
+    const {file,version,entity,line,column}=source;
+    const scopes=[undefined,...Object.keys(view.map?.nodes ?? {})].map(id=>({id,selected:selectionFor(view,id,bindings)}));
+    if (temporary?.view===view && dialog.open) scopes.push(temporary);
+    for (const {id,selected,transient} of scopes) {
+      if (!selected || !selected.some(item=>item.file ? item.file===file : item.path==='.' || source.path?.startsWith(item.path+'/'))) continue;
+      const roots=selected.map(root);
+      const key=JSON.stringify(roots);
+      if (!queried.has(key)) {
+        try {
+          const page=await transport('/api/architecture/components',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({snapshot:view.snapshot,roots,detail:{kind:'locations',file,version,entity,line,column}})});
+          if(page.snapshot!==view.snapshot)throw new Error('Source location is from another capture.');
+          queried.set(key,page.items);
+        } catch(error) {
+          if(error.status===409) throw error;
+          incomplete=true;
+          queried.set(key,[]);
+        }
+      }
+      for(const match of queried.get(key)){
+        const name=id===undefined?'Standalone application':qualifiedName(id);
+        const label=[name,match.label,match.root,transient && 'Find code folder'].filter(Boolean).join(' · ');
+        results.push({id,selected,view,match,transient,label});
+      }
+    }
+    return {results,incomplete};
+  }
+
+  function inspect(view, origin, bindings, jump) {
     if (capture !== view.snapshot) {
       choices.clear();
       capture = view.snapshot;
     }
-    if (bindings && !configurations.has(bindings)) configurations.set(bindings, ++sequence);
+    const trace = jump?.resolve ? jump : null;
     const deployed = origin !== undefined;
     const candidates = deployed ? participants(view, origin) : new Map();
     const context = deployed ? [
@@ -52,6 +97,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     let disposeMap, role;
     const toggle = get('toggle-map');
     function returnToSource() {
+      temporary=null;
       disposeMap?.();
       disposeMap = null;
       get('map').hidden = true;
@@ -64,14 +110,18 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       dialog.querySelector('.impl-layout').hidden = true;
       toggle.textContent = 'Back to source';
       const addresses = deployed ? view.map.links.filter(link => link.from === role && link.lookup) : [];
+      if (saved && saved!==choices.get(roleKey)) {
+        temporary={id:role,view,selected:saved,transient:true};
+      }
       disposeMap = componentMap(get('map'), {
         transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
-        addresses, qualifiedName,
-        openPeer(link) {
+        addresses, qualifiedName,explore,jump,
+        openPeer(link,site) {
           dialog.close();
-          openPeer(view,link);
+          openPeer(view,link,site);
         },
       });
+      jump=null;
     };
     function clearPreview() {
       source?.abort();
@@ -85,11 +135,25 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       clearPreview();
     }
 
-    function chooseRole(id) {
+    async function chooseRole(id) {
       role = id;
-      roleKey = deployed ? JSON.stringify([view.provider, view.selected.id,
-        view.overlay?.id, configurations.get(bindings), id]) : 'standalone';
-      saved = choices.get(roleKey);
+      roleKey = choiceKey(view,id,bindings);
+      if (trace) {
+        get('body').hidden = get('switch').hidden = true;
+        get('roles').hidden = false;
+        get('roles').textContent = 'Checking the selected source…';
+        request = new AbortController();
+        const {signal} = request;
+        try {
+          const selection = await trace.resolve(id,signal);
+          if (signal.aborted) return;
+          jump={...trace,selection};
+        } catch(error) {
+          if (!signal.aborted) get('roles').textContent=error.message;
+          return;
+        }
+      }
+      saved = jump?.selection ?? choices.get(roleKey);
       get('switch').hidden = !candidates.size;
       get('roles').hidden = true;
       get('body').hidden = false;
@@ -97,7 +161,8 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       const folder = deployed && view.map.nodes[id].root;
       const initial = folder ? [{type:'folder', path:folder, reason:view.map.nodes[id].root_reason}] : [];
       setMode(!saved, saved ?? initial);
-      if (dialog.open) input.focus();
+      if (jump) toggle.click();
+      else if (dialog.open) input.focus();
     }
 
     function chooseCandidate() {
@@ -270,8 +335,11 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       input.focus();
     };
     dialog.onclose = cancel;
-    if (candidates.size) chooseCandidate();
+    if (trace?.start.kind==='server' && candidates.size===1) chooseRole(candidates.keys().next().value);
+    else if (candidates.size && (!jump || trace?.start.kind==='server')) chooseCandidate();
     else chooseRole(origin);
     dialog.showModal();
-  };
+  }
+  return Object.assign(inspect,{associations,selectionFor,
+    isTemporary:selection=>dialog.open && temporary?.selected===selection});
 }

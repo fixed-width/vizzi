@@ -33,3 +33,10 @@
  .mode-toolbar .app-menu > div { left:16px;right:16px;top:100%;width:auto;max-width:none; }
  .mode-toolbar > [data-header-status] { flex-basis:100%;margin-left:0; }
 }
+
+.architecture-locations { width:min(520px,95vw); max-height:85dvh; overflow:auto; overflow-wrap:anywhere; font-size:13px;
+  color:var(--text); background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:18px }
+.architecture-locations h2 { font-size:16px; margin:0 }
+.architecture-locations > div { display:grid; gap:5px; margin-bottom:12px }
+.architecture-locations button { overflow-wrap:anywhere; white-space:normal; text-align:left; font:inherit; padding:7px 10px;
+  background:var(--background); color:var(--link); border-radius:5px; border:1px solid var(--border); cursor:pointer }

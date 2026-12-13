@@ -217,6 +217,51 @@ actually runs. The preview offers up to eight matching declarations per site
 and reports additional matches. Narrow the selection to inspect alternatives
 outside that set. If scans reached a limit, try a smaller selection.
 
+## Follow an operation
+
+1. In **Component map**, select an [entry point or exit](#locate-entry-points-and-exits)
+   and choose **Follow operation**. You can also start on a function in
+   **Declarations**. An entry starts **Outgoing**. An exit starts **Incoming**.
+   Switch direction to explore the other side.
+2. Choose a step to see its source beside the map. **From** identifies
+   the preceding step on that branch. Use **Show declaration** to check
+   the other end of a call. **Centre step** brings a group outside a busy
+   diagram into view. The highlights show possible calls within the selection.
+   Step numbers help you follow branches and do not give execution order.
+3. At a gap, check the source and choose a possible target if one is
+   available. **Previous branch** returns to the earlier choice. A **Cycle**
+   leads back to an ancestor. **Rejoins** points to a function already
+   reached on another branch. Vizzi expands each function once and stops
+   after 128 steps. Narrow the selection if you reach the limit.
+4. **Open peer** takes a matched request to its configured address.
+   Use **Find code** there to check a possible [next hop](#build-a-trail-across-services).
+   To keep reading in the same component map, choose **← Evidence**.
+
+## Return from Explore or Browse
+
+Choose **Open in Explore** on a function to inspect its calls or **Open in
+Browse** on a source fragment to read the surrounding file. Keep Architecture
+open. In the new browser tab, choose **Return to Architecture** to continue
+at the same step, even after following a call in Explore.
+In the VS Code workspace, the links open inside the editor panel. Use
+the **Architecture** navigation link to open the map again. The original
+tab and trail stay available only in the separate browser tab workflow.
+
+To look up roles, choose **Find in Architecture** from a function's actions
+in Explore or beside the file name in Browse. This checks implementation
+selections in open Architecture tabs for the same workspace and capture.
+If several roles use the same code, choose the one to open. The other
+selections remain available. A suggested build folder alone assigns no role.
+An open map from a **Find code** search also offers its temporary folder.
+Closing that map leaves the saved implementation unchanged.
+If one selection exceeds the map limits, the lookup flags incomplete
+coverage and still shows matches from the other selections.
+
+When the workspace changes, the original tab keeps the current step and
+its loaded source. Links into the live workspace disappear. Older captures
+can expire, preventing further reads. Close the implementation and choose
+**Refresh to latest** when ready to start from the new source.
+
 ## Follow a Kubernetes address to a workload
 
 1. Choose the folder with the manifests for one environment. Vizzi reads
@@ -283,6 +328,33 @@ workspace-wide schema scan gets a budget of 128 files and 4 MiB, with at most
 256 KiB per file. Recognised generated filenames are skipped before reading.
 Files identified by a generated header still consume the read budget. Vizzi shows up to
 64 candidate pairs and reports when a result limit is reached.
+
+## Build a trail across services
+
+1. [Find code](#follow-an-address-into-code) for a configured address.
+   Compare the candidate's two source sites. **Trace client** works back
+   from the invocation. **Trace handler** follows the possible destination.
+   These use your implementation selection when it covers the site and
+   otherwise use the search folder for this inspection.
+   A single saved function covers only its own operation sites. For a
+   Kubernetes Service with several matching workloads, choose the one
+   to trace. A single match opens directly with that workload's settings.
+2. Choose the candidate and source tab you want to keep. Pin a fragment
+   if useful, then select **Start trail**. The trail records your choice.
+3. Choose **Next hop** to continue downstream or **Previous hop** to add
+   an upstream caller. In Kubernetes, choose the workload and use
+   **Selector** to check why it appears. Run **Find code** for the new
+   address, select a candidate and choose **Add hop**.
+4. Choose **Trace middle service** to inspect the possible path from the
+   first handler to the second client call. A gap means Vizzi could not
+   connect those sites. Check the search limits and whether the implementation
+   includes both. Two configured addresses alone cannot show which code ran.
+5. Revisit an earlier numbered hop to restore its folders, candidate, source
+   tab and pin. Add another hop from there to keep both branches. **Cancel
+   branch** returns to the saved hop without adding the new candidate.
+
+The trail holds up to 24 choices in this Architecture tab. **Clear trail**
+removes them. Refreshing the map or changing configuration starts a fresh trail.
 
 ## Resolve Compose addresses and compare configurations
 

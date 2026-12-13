@@ -8,6 +8,12 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Follow a possible operation in **Architecture** from a handler to its
+  helpers or back from an exit. Inspect a step in Explore, find the roles
+  sharing its source and return to the same branch.
+- Build a branching trail from HTTP and gRPC candidates. Revisit a hop
+  with its selected source and pin, and check where the middle service
+  connects two hops or leaves a gap.
 - In **Architecture → Component map**, inspect entry points and exits for
   an implementation or one component. Compare registered callbacks with
   possible targets and follow a matched network request back to the

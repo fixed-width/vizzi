@@ -56,6 +56,24 @@ fn callback<'a>(text: &'a str, mut node: Node<'_>) -> Option<Callback<'a>> {
     Some(Callback::Name(name))
 }
 
+pub(super) fn rpc<'a>(text: &'a str, node: Node<'_>) -> Option<(Range<usize>, Action<'a>)> {
+    let key = syntax::rpc_property(text, node)?;
+    if key.kind() != "property_identifier" || key.byte_range().len() > 256 {
+        return None;
+    }
+    Some((
+        key.byte_range(),
+        Action {
+            kind: "handler",
+            explanation: "Method in a gRPC service registration",
+            label: format!("gRPC · {}", part(text, key)),
+            entry: true,
+            peers: vec![],
+            callback: callback(text, node.child_by_field_name("value")?),
+        },
+    ))
+}
+
 // Only known method and layer calls preserve a method router in their receiver.
 pub(super) fn methods<'tree, 's>(
     text: &'s str,
