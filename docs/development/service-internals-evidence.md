@@ -235,6 +235,68 @@ The figures are medians of three requests per size in milliseconds.
 These local timings include the HTTP round trip and JSON decoding. They
 exclude workspace startup, capture and browser rendering.
 
+## Operation trails
+
+The [operation checks](../../crates/vizzi-core/tests/implementation/traces.rs)
+follow a function through a helper to a published message across all 11
+analyzers. Two Python handlers share a helper but call different subsystems.
+The forward checks exclude the sibling's destination. The reverse checks
+exclude callers of the shared helper on other paths. Inline callbacks
+have separate bodies even when captured calls share the installer's owner.
+The checks also exercise cycles, repeated calls, ambiguous registrations,
+hook implementations, command entry, version mismatches and a two-step limit.
+
+For [the mixed-language check](../../experiments/browser/architecture-operations.test.mjs)
+a Go HTTP caller reaches one of two possible Rust handlers. Only one calls
+the helper with the outbound RPCs. In Chromium we followed the first
+operation to a Python handler, selected a sibling RPC from the earlier hop
+and revisited the original pair with its pin. Starting at the downstream
+end and choosing the unrelated HTTP handler left a gap. A Kubernetes
+variant puts two workloads behind one Service. The selected workload
+and its selector remain inspectable separately. These are synthetic
+examples of static reachability. A matching route or RPC can still
+refer to a different receiver in the running system.
+
+We also selected Vizzi's `server.rs`, `server/service_map.rs` and
+`vizzi-core/src/service_map/operations.rs` in a release build. The
+`GET /api/service-map/code` registration on line 118 led to the
+`code` candidate on line 175. Its trace reached the `find` call on line
+211 and excluded the sibling `load` handler. Vizzi reported incomplete call
+evidence and the trace reached 128 steps. A missing step in that
+selection cannot rule out a call. These checks cover the source and
+browser workflow. Reader speed and wrong turns still need a trial.
+
+Architecture owns its choices in a live browser tab. A same-origin
+channel carries capture coordinates, role labels and navigation requests.
+We verified the Explore round trip by opening a helper, following a call,
+finding three roles for the same source and returning to the selected
+step. A separate check publishes four newer captures, verifies that a
+fresh request for the old capture fails, then restores the last verified
+excerpt from the earlier branch.
+
+Focused mutation runs on the operation traversal used the implementation
+test binary with the `traces` filter. Each unmodified baseline passed.
+The initial run caught 23 of 26. We strengthened the distinction between
+repeated calls and cycles. We also replaced a redundant guard with a
+pattern matching the role and site together. Only inline callbacks could
+reach the original guard, so forcing it to true had no effect.
+
+The next run caught 36 of 38, including both cycle mutations. The two
+survivors prompted checks that a hidden registration stops at its first
+step and that an RPC starts at the exact handler declaration. The final
+13 selected mutations, including both survivors, were caught. There were
+no mutation timeouts or build failures. These overlapping runs sample
+traversal and location behavior and do not cover the whole module.
+
+Review regressions check that a source-local binding survives a matching
+boundary heuristic, a C# command spans multiple top-level statements,
+and JavaScript and TypeScript gRPC object properties retain their named,
+ambiguous or inline targets. A separate run caught all 15 selected
+mutations after a passing baseline, with no timeouts or build failures.
+The browser checks cover clearing and restarting a trail, declaration
+scope, variables-file changes, partial role results and navigation in
+a sandboxed iframe with the VS Code webview's popup restrictions.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

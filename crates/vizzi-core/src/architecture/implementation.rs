@@ -74,6 +74,7 @@ enum Item {
         #[serde(flatten)]
         site: Site,
         column: usize,
+        declaration_line: usize,
         language: String,
         name: String,
         name_truncated: bool,
@@ -224,6 +225,7 @@ fn declaration_item(
     Item::Declaration {
         site,
         column,
+        declaration_line: entry.start_line,
         name: entry.name,
         name_truncated: entry.name_truncated,
         kind: entry.kind,

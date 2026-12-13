@@ -77,6 +77,7 @@
       <button id="coverage" aria-haspopup="dialog">Coverage</button>
     </div>
     <section id="evidence" aria-label="Source evidence">
+      <section id="operation-trail" aria-label="Operation trail" hidden></section>
       <div id="trail"></div>
       <div id="cards"><div id="pinned" hidden></div><div id="inspect"></div></div>
     </section>
@@ -132,6 +133,7 @@
         <div class="component-inspector">
           <section id="component-diagram" aria-label="Component diagram" tabindex="0"></section>
           <section id="component-evidence" aria-label="Component evidence"></section>
+          <section id="component-operation" aria-label="Possible operation" hidden></section>
         </div>
       </div>
       <div id="component-coverage"></div>
@@ -179,6 +181,9 @@
     <button data-site="client">Client call</button>
     <button data-site="binding">Setting mention</button>
     <button data-site="contract">RPC contract</button>
+    <button class="trace-client">Trace client</button>
+    <button class="trace-handler">Trace handler</button>
+    <button class="save-hop">Start trail</button>
     <small></small>
   </div>
 </template>

@@ -82,3 +82,22 @@
 @media (max-width:550px) {
   .component-toolbar > div { flex-wrap:wrap; flex-shrink:1 }
 }
+
+#component-operation { min-height:0; display:flex; flex-direction:column; overflow:auto; border-top:1px solid var(--border) }
+#component-operation .evidence-heading { background:var(--surface) }
+#component-operation .trace-steps { min-width:0 }
+.trace-controls { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; font-size:12px }
+.trace-controls > strong,.trace-controls > small { flex-basis:100% }
+.trace-controls button { overflow-wrap:anywhere }
+.trace-steps button.ancestor:not([aria-pressed=true]) { box-shadow:inset 3px 0 var(--link) }
+.trace-gap { color:var(--error-text) }
+#component-diagram.tracing .node:not(.on-path),
+#component-diagram.tracing .edge:not(.on-path),
+#component-diagram.tracing .wires g:not(.on-path) { opacity:.38 }
+#component-diagram.tracing .node.at-step { outline:3px solid var(--focus); outline-offset:2px }
+#component-diagram.tracing .wires g.on-path path:not(.hit) { stroke-width:3 }
+#component-groups .on-path { border-left:3px solid var(--link) }
+.component-preview > a { display:inline-block; margin:0 8px 6px; font-size:12px }
+@media (max-width:850px) {
+  .component-inspector #component-operation { display:block }
+}

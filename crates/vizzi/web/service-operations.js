@@ -1,18 +1,30 @@
 // Each search belongs to a specific written address in an open evidence pair.
-export function codeSearch(root, { link, view, transport, showPair, declarations, signal }) {
+export function codeSearch(root, { link, view, transport, showPair, declarations, signal,operations,selected }) {
   root.append(document.getElementById('operations-controls').content.cloneNode(true));
   const form = root.querySelector('form');
   const { client, server, back } = form.elements;
   const status = form.querySelector('small');
   const results = root.querySelector('.code-results');
   const picker = results.querySelector('select');
-  const tabs = results.querySelectorAll('button');
+  const tabs = results.querySelectorAll('[data-site]');
+  const save = results.querySelector('.save-hop');
   const initial = status.textContent;
   const nodes = view.map.nodes;
-  client.value = nodes[link.from].root ?? '';
-  server.value = nodes[link.to].root ?? '';
+  function suggestion(id) {
+    const choice=selected(id);
+    if (choice?.length===1) return choice[0].file ? choice[0].path.split('/').slice(0,-1).join('/')||'.' : choice[0].path;
+    return nodes[id].root ?? '';
+  }
+  client.value = suggestion(link.from);
+  server.value = suggestion(link.to);
 
-  let request, matches;
+  let request, matches, site, currentSite;
+  const record=()=>({link,view,client:client.value,server:server.value,matches,index:picker.selectedIndex,
+    which:currentSite,status:status.textContent});
+  operations.register(save,link,signal);
+  save.onclick=()=>operations.save(record());
+  results.querySelector('.trace-client').onclick=()=>operations.trace(record(),'client');
+  results.querySelector('.trace-handler').onclick=()=>operations.trace(record(),'server');
   function cancel() {
     request?.abort();
   }
@@ -24,10 +36,11 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
     back.hidden = results.hidden = true;
     status.textContent = initial;
   }
-  back.onclick = restore;
+  back.onclick = () => {site=null;restore();};
   form.oninput = restore;
 
   function show(which) {
+    currentSite=which;
     const match = matches[picker.selectedIndex];
     for (const button of tabs) {
       const site = button.dataset.site;
@@ -40,6 +53,14 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
       ? 'Candidate from RPC, service and method names. The setting appears in the caller file. The receiver is unverified.'
       : 'Candidate from HTTP method, literal path and ' +
         (match.binding ? 'setting or field spelling.' : 'literal hostname.') + ' Routing is unverified.';
+  }
+  function present(index,which) {
+    picker.replaceChildren(...matches.map((match, index) =>
+      new Option('Candidate ' + (index + 1) + ' of ' + matches.length + ' · ' + match.operation)));
+    picker.selectedIndex=index;
+    results.hidden = false;
+    back.hidden = false;
+    show(which);
   }
   picker.onchange = () => show('client');
   for (const button of tabs) button.onclick = () => show(button.dataset.site);
@@ -72,12 +93,28 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
         limited ? 'Result limits reached' : '',
       ].filter(Boolean).join(' · ');
       if (!matches.length) return;
-      picker.replaceChildren(...matches.map((match, index) =>
-        new Option('Candidate ' + (index + 1) + ' of ' + matches.length + ' · ' + match.operation)));
-      results.hidden = false;
-      show('client');
+      const index=site ? matches.findIndex(match=>operations.sameSite(site,match.client)) : 0;
+      if(index<0)status.textContent='Gap · No candidate at the selected exit. Other matches in the folders are shown.';
+      present(Math.max(0,index),'client');
     } catch (error) {
       if (!pending.aborted) status.textContent = error.message;
     }
+  };
+  return {
+    resume(hop){
+      cancel();
+      client.value=hop.client;
+      server.value=hop.server;
+      matches=hop.matches;
+      site=null;
+      status.textContent=hop.status;
+      present(hop.index,hop.which);
+    },
+    fromSite(source){
+      restore();
+      site=source;
+      client.value=suggestion(link.from)||client.value;
+      status.textContent='Find code for '+source.path+' · line '+source.line+'. Check both folders.';
+    },
   };
 }

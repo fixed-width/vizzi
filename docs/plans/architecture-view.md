@@ -201,6 +201,9 @@ each hop and identify a missing link inside the middle service.
 
 ### S4. Follow one operation through the map
 
+Implemented in [Follow operation](../how-to/inspect-services.md#follow-an-operation).
+See the [operation checks](../development/service-internals-evidence.md#operation-trails).
+
 Select an entry point or exit to highlight the supporting calls in either
 direction. Preserve surrounding components and external peers. Show the steps
 behind a collapsed path, mark breaks and keep alternatives available. Open a
@@ -215,6 +218,8 @@ limit. Returning restores the same map, operation and branch.
 
 ### B3. Move between Architecture, Explore and source
 
+Implemented in [Find in Architecture](../how-to/inspect-services.md#return-from-explore-or-browse).
+
 Reuse S1's association between roles and code. Open a handler or helper
 from S4 in Explore at the same source version. Follow a call and return
 to the trail. From a source location, find every associated component and role.
@@ -224,6 +229,8 @@ Choosing one restores its map without assigning it exclusive ownership.
 An expired capture offers a deliberate refresh and preserves the old location.
 
 ### B1. Keep a branching trail across services
+
+Implemented in [Operation trail](../how-to/inspect-services.md#build-a-trail-across-services).
 
 Connect S4 to the existing **Find code** candidates. Carry a selected outgoing
 call to the possible entry points of the next service. Let readers start at

@@ -356,3 +356,6 @@ mod components;
 
 #[path = "implementation/boundaries.rs"]
 mod boundaries;
+
+#[path = "implementation/traces.rs"]
+mod traces;

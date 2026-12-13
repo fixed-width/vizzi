@@ -141,8 +141,16 @@ An address can seed a [search for operations](docs/how-to/inspect-services.md#fo
 The reader controls the client and server folders. Build paths suggest where
 to look, without assigning ownership. On demand, the native host binds both
 scopes and protobuf contracts to one retained capture. Shared syntax rules
-produce candidate pairs with file, version and line evidence. These stay
+produce candidate pairs with file, version, line and byte column. These stay
 separate from observed traffic and from provider-verified symbol definitions.
+
+An [operation](docs/how-to/inspect-services.md#follow-an-operation)
+follows calls between individual declarations in the selection. Grouping
+controls presentation only. A [trail](docs/how-to/inspect-services.md#build-a-trail-across-services)
+keeps the reader's choices and the configuration evidence for each hop.
+Joining two hops requires a possible path from the middle handler to the
+selected client site in the same capture. A live Architecture tab owns
+the trail and answers source location lookups from Browse and Explore.
 
 Native module/package identity uses captured project configuration and language declarations.
 Its labels, accents and optional contours are independent of reader-authored groups and

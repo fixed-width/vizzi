@@ -23,14 +23,14 @@ const LIMIT: usize = 16384;
 const ALTERNATIVES: usize = 8;
 
 #[derive(Clone)]
-enum Site {
+pub(super) enum Site {
     Declaration(Member),
     File(usize),
     Written(usize, Range<usize>, String),
 }
 
 impl Site {
-    fn item(&self, snapshot: &Snapshot) -> Item {
+    pub(super) fn item(&self, snapshot: &Snapshot) -> Item {
         match self {
             Self::Declaration(member) => member.item(snapshot),
             Self::File(index) => {
@@ -54,17 +54,19 @@ impl Site {
 }
 
 pub(super) struct Point {
-    kind: &'static str,
-    explanation: &'static str,
-    site: Site,
-    choices: Vec<(&'static str, Site)>,
-    additional: usize,
-    peers: Vec<usize>,
+    pub(super) owner: Option<Member>,
+    pub(super) kind: &'static str,
+    pub(super) explanation: &'static str,
+    pub(super) site: Site,
+    pub(super) choices: Vec<(&'static str, Site)>,
+    pub(super) additional: usize,
+    pub(super) peers: Vec<usize>,
 }
 
 impl Point {
     fn new(kind: &'static str, explanation: &'static str, site: Site) -> Self {
         Self {
+            owner: None,
             kind,
             explanation,
             site,
@@ -73,11 +75,16 @@ impl Point {
             peers: vec![],
         }
     }
-    fn row(&self, snapshot: &Snapshot, group: usize) -> Row {
+    fn owned(mut self, owner: Option<Member>) -> Self {
+        self.owner = owner;
+        self
+    }
+    fn row(&self, snapshot: &Snapshot, group: usize, index: usize) -> Row {
         Row {
             source: self.site.item(snapshot),
             target: None,
             boundary: Some(Evidence {
+                index,
                 group,
                 kind: self.kind,
                 explanation: self.explanation,
@@ -98,6 +105,7 @@ impl Point {
 
 #[derive(Serialize)]
 pub(super) struct Evidence {
+    index: usize,
     group: usize,
     kind: &'static str,
     explanation: &'static str,
@@ -129,19 +137,22 @@ pub(super) fn page(
         if index.is_some_and(|g| g != i) {
             continue;
         }
-        for point in if entries {
+        for (index, point) in (if entries {
             &group.entries
         } else {
             &group.exits
-        } {
+        })
+        .iter()
+        .enumerate()
+        {
             *categories.entry(point.kind).or_default() += 1;
             if category.is_none_or(|c| c == point.kind) {
-                rows.push((i, point));
+                rows.push((i, index, point));
             }
         }
     }
-    let mut page = Page::new(snapshot, &rows, offset, |(i, point)| {
-        point.row(snapshot, *i)
+    let mut page = Page::new(snapshot, &rows, offset, |(i, index, point)| {
+        point.row(snapshot, *i, *index)
     });
     page.categories = categories;
     Ok(page)
@@ -257,6 +268,7 @@ impl<'a> Inventory<'a> {
         let root = tree.root_node();
         let mut locations = BTreeMap::new();
         let mut call_owners = BTreeMap::new();
+        let mut top_level = None;
         for (a, analysis) in file.doc.analyses().iter().enumerate() {
             if let Some(calls) = &analysis.calls {
                 for call in &calls.sites {
@@ -270,6 +282,14 @@ impl<'a> Inventory<'a> {
                 }
             }
             for (n, fact) in analysis.facts.iter().enumerate() {
+                // C# groups multiple global statements under one synthetic owner.
+                if language == "csharp"
+                    && fact.name_span.is_none()
+                    && fact.name == crate::csharp::TOP_LEVEL_STATEMENTS
+                {
+                    top_level = Some(file.declarations.get(&(a, n)).copied());
+                    continue;
+                }
                 // Some calls (notably long chains) exceed the captured spelling budget.
                 // Use the same ownership rules for their enclosing syntax.
                 let owns = match language {
@@ -316,6 +336,11 @@ impl<'a> Inventory<'a> {
                         .insert((file.index, node.start_byte(), node.end_byte()));
                 }
             }
+            if let Some(dest) = top_level
+                && crate::csharp::is_top_level_statement(node)
+            {
+                enclosing.push((node.end_byte(), dest));
+            }
             if let Some(&(function, dest)) = locations.get(&node.id()) {
                 enclosing.push((node.end_byte(), dest));
                 if function && let Some(dest) = dest {
@@ -326,13 +351,14 @@ impl<'a> Inventory<'a> {
             let is_command =
                 !command && !node.has_error() && declarations::command(language, node, text);
             let call = Invocation::new(text, node);
-            if !is_command && call.is_none() {
+            let rpc = registrations::rpc(text, node);
+            if !is_command && call.is_none() && rpc.is_none() {
                 return;
             }
             let action = call
                 .as_ref()
                 .and_then(|call| registrations::recognise(text, call, &addresses, self.peers));
-            if !is_command && action.is_none() {
+            if !is_command && action.is_none() && rpc.is_none() {
                 return;
             }
             let owner = call
@@ -354,6 +380,11 @@ impl<'a> Inventory<'a> {
                 },
                 None => return,
             };
+            let member = owner.flatten().map(|d| d.member);
+            if let Some((span, action)) = rpc {
+                self.record_action(file, language, group, member, span, action);
+                return;
+            }
             if is_command {
                 if language == "csharp" && node.kind() != "method_declaration" {
                     command = true;
@@ -365,7 +396,8 @@ impl<'a> Inventory<'a> {
                         "command",
                         "Execution entry recognised by the language analyzer",
                         Site::Written(file.index, node.byte_range(), "Command".into()),
-                    ),
+                    )
+                    .owned(member),
                     None,
                 );
             }
@@ -373,7 +405,14 @@ impl<'a> Inventory<'a> {
                 self.classify(file, text, &call);
                 let methods = registrations::methods(text, &call);
                 if methods.is_empty() {
-                    self.record_action(file, language, group, call.name_range(text), action);
+                    self.record_action(
+                        file,
+                        language,
+                        group,
+                        member,
+                        call.name_range(text),
+                        action,
+                    );
                 } else {
                     let single = methods.len() == 1;
                     for (method, action) in methods {
@@ -383,7 +422,7 @@ impl<'a> Inventory<'a> {
                         } else {
                             method.name_range(text)
                         };
-                        self.record_action(file, language, group, span, action);
+                        self.record_action(file, language, group, member, span, action);
                     }
                 }
             }
@@ -396,6 +435,7 @@ impl<'a> Inventory<'a> {
         file: &File,
         language: &str,
         group: usize,
+        member: Option<Member>,
         span: Range<usize>,
         action: registrations::Action<'_>,
     ) {
@@ -404,6 +444,7 @@ impl<'a> Inventory<'a> {
             action.explanation,
             Site::Written(file.index, span, action.label),
         );
+        point.owner = member;
         point.peers = action.peers;
         let mut lookup = None;
         match action.callback {
@@ -423,20 +464,18 @@ impl<'a> Inventory<'a> {
         mut self,
         snapshot: &Snapshot,
         groups: &mut Groups,
-        edges: &[Edge],
+        edges: &mut [Edge],
         coverage: &mut Coverage,
     ) {
         for edge in edges {
-            if edge.to == Some(edge.from)
-                || !matches!(edge.kind, "bound" | "candidate" | "unresolved_call")
-            {
+            if !matches!(edge.kind, "bound" | "candidate" | "unresolved_call") {
                 continue;
             }
-            for call in &edge.sites {
-                if self
-                    .classified
-                    .contains(&(call.doc, call.span.start, call.span.end))
-                {
+            for call in &mut edge.sites {
+                call.classified =
+                    self.classified
+                        .contains(&(call.doc, call.span.start, call.span.end));
+                if call.classified || edge.to == Some(edge.from) {
                     continue;
                 }
                 let mut point = Point::new(
@@ -451,7 +490,7 @@ impl<'a> Inventory<'a> {
                 if let Some(m) = call.target {
                     point.choices.push((edge.kind, Site::Declaration(m)));
                 }
-                self.record(edge.from, false, point, None);
+                self.record(edge.from, false, point.owned(call.caller), None);
             }
         }
         self.link_targets();

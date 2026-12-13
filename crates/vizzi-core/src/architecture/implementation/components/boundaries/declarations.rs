@@ -204,7 +204,7 @@ impl Inventory<'_> {
                     "Hook marker. Matching declarations may participate depending on the active plugins.",
                     source(),
                 );
-                self.record(dest.group, true, point, lookup);
+                self.record(dest.group, true, point.owned(Some(dest.member)), lookup);
                 if let Some(call) = &call {
                     self.classify(file, text, call);
                 }

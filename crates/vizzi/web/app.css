@@ -78,7 +78,9 @@ summary { cursor: pointer; }
 .match-row[aria-current="location"] { background:var(--selected-bg); color:var(--selected-text); }
 .match-row code, .match-row small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .match-row small { grid-column:2; color:var(--muted); }
-.inspector > .panel-heading { min-height: 87px; padding: 20px 22px; border-bottom: 1px solid var(--faint-border); }
+.inspector > .panel-heading { min-height: 87px; padding: 20px 22px; border-bottom: 1px solid var(--faint-border); flex-wrap: wrap; }
+.inspector > .panel-heading > div { flex: 1 1 170px; }
+#find-architecture { padding:4px 6px; font-size:11px; flex:none }
 #snapshot { white-space: nowrap; font: 10px "DejaVu Sans Mono", monospace; color: var(--subdued); }
 #diagnostics { margin: 0; padding: 10px 20px; font-size: 11px; color: var(--warning-text); background: var(--warning-bg); border-bottom: 1px solid var(--warning-border); }
 .source-layout { display: grid; grid-template-columns: 175px minmax(0, 1fr); min-height: 0; flex: 1; }

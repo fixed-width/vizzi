@@ -11,6 +11,7 @@ use tree_sitter::Node;
 mod call_sites;
 mod signatures;
 
+pub(crate) const TOP_LEVEL_STATEMENTS: &str = "Top-level statements";
 const FILE_NAMESPACE: &str = "file_scoped_namespace_declaration";
 const CALLS: CallRules = CallRules {
     expressions: &[
@@ -239,7 +240,7 @@ fn is_conditional_branch(node: Node<'_>) -> bool {
     matches!(node.kind(), "preproc_if" | "preproc_elif" | "preproc_else")
 }
 
-fn is_top_level_statement(node: Node<'_>) -> bool {
+pub(crate) fn is_top_level_statement(node: Node<'_>) -> bool {
     let Some(mut parent) = node.parent() else {
         return false;
     };
