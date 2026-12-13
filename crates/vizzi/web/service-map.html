@@ -21,7 +21,6 @@
     <button id="systems" aria-haspopup="dialog" disabled>Systems</button>
     <button id="associations" aria-label="Associations" aria-haspopup="dialog" disabled>Associations</button>
     <button id="relationships" aria-haspopup="dialog" disabled>Relationships</button>
-    <button id="open-application" aria-haspopup="dialog" disabled>Open application</button>
     <label>Discovery method <select id="provider" disabled></select></label>
     <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
     <button id="configure" aria-haspopup="dialog" disabled>Configuration</button>
@@ -40,8 +39,22 @@
 <dialog id="associations-dialog" class="catalog" aria-label="Associations"></dialog>
 <dialog id="relationships-dialog" aria-label="System relationships"></dialog>
 <dialog id="group-editor" class="catalog" aria-label="Edit group"></dialog>
-<p id="empty" hidden></p>
-<div id="empty-actions" hidden></div>
+<template id="connection-guide">
+  <section class="architecture-guide">
+    <h2>No service connections found</h2>
+    <p></p>
+    <nav aria-label="Explore this codebase">
+      <a href="/browse"><strong>Browse</strong>Find source files and entry points</a>
+      <a href="/dependencies"><strong>Dependencies</strong>See how files and directories depend on each other</a>
+      <a href="/explore"><strong>Explore</strong>Follow a call through the code</a>
+    </nav>
+  </section>
+</template>
+<section id="landing" hidden>
+  <div id="guide"></div>
+  <p id="empty" hidden></p>
+  <div id="empty-actions"></div>
+</section>
 <main hidden>
   <aside aria-label="Service inventory">
     <h2>Inventory <span id="total"></span></h2>
@@ -138,6 +151,7 @@
       </div>
       <div class="component-workspace">
         <div class="component-library">
+          <button id="manual-grouping" aria-haspopup="dialog">Group manually</button>
           <input type="search" id="component-search" placeholder="Find component" aria-label="Find component">
           <div id="component-groups"></div>
         </div>
@@ -158,6 +172,7 @@
           <button data-kind="declarations">Declarations</button>
         </div>
         <div id="impl-within" hidden><button id="impl-all">All folders</button><strong></strong></div>
+        <label id="impl-include" hidden><input type="checkbox" id="impl-support"> Include tests, examples and tools</label>
         <input type="search" id="impl-search" aria-label="Filter source" spellcheck="false" placeholder="Filter by path or declaration">
         <section id="impl-results" aria-label="Source results"></section>
         <div class="impl-paging">

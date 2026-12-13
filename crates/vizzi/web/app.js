@@ -22,7 +22,9 @@ import {fetchRead} from "/read-retry.js";
 import {createMatches} from "/matches.js";
 
 const header = document.querySelector('body > header');
-installAppHeader(header);
+const appHeader=installAppHeader(header,available=>{
+  document.getElementById('find-architecture').hidden=!available;
+});
 installArchitectureReturn();
 const originalLocation = new URLSearchParams(location.hash.slice(1));
 const element = id => document.getElementById(id);
@@ -512,6 +514,7 @@ const controller = createController({
     void editorFiles.resume();
   },
   onStatus: (status,info) => {
+    appHeader.observe(status.snapshot);
     startup.receive(status,info.stream);
     element("workspace").textContent = status.name;
     if(status.snapshot!==null)messages.status.show(workspaceLabel(status));

@@ -3,6 +3,7 @@ mod backstage;
 pub mod compose;
 mod coverage;
 mod programs;
+mod source;
 pub use coverage::{Coverage, Reason};
 pub mod implementation;
 mod kubernetes;
@@ -119,7 +120,7 @@ pub struct Info {
     pub id: &'static str,
     /// Display name.
     pub label: &'static str,
-    /// What a scope means to this method.
+    /// What a scope means, or empty for a workspace-wide search.
     pub scope_label: &'static str,
     /// How to interpret the evidence and its limitations.
     pub help: &'static str,
@@ -258,6 +259,15 @@ impl Routing {
     }
 }
 
+/// Exact call and handler positions when the provider has already matched both.
+#[derive(Debug, Serialize)]
+pub struct Operation {
+    /// Request site in the calling service.
+    pub client: crate::service_map::operations::Endpoint,
+    /// Route or handler in the receiving service.
+    pub server: crate::service_map::operations::Endpoint,
+}
+
 /// A single written relationship. Parallel occurrences remain distinct.
 #[derive(Debug, Serialize)]
 pub struct Link {
@@ -276,6 +286,9 @@ pub struct Link {
     pub evidence: Vec<Evidence>,
     /// Destination evidence when more specific than the declaration.
     pub target: Option<Site>,
+    /// Direct source evidence can supply a trace without a deployment setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<Operation>,
     /// Only address evidence with a usable hostname and setting supports code lookup.
     pub lookup: Option<Lookup>,
     /// A possible channel binding independent of request lookup.
@@ -386,6 +399,7 @@ impl Graph {
             source: Site::at(doc, line),
             evidence: Vec::new(),
             target: None,
+            operation: None,
             lookup: None,
             transport: None,
             routing: Routing::default(),
@@ -402,6 +416,15 @@ impl Graph {
                     && doc.version() == &site.version
                     && (1..=doc.captured().line_count()).contains(&site.line)
             })
+        };
+        let endpoint = |at: &crate::service_map::operations::Endpoint, site: &Site| {
+            at.file == site.file
+                && at.version == site.version
+                && at.line == site.line
+                && at.path == site.path
+                && document(site)
+                    .and_then(|d| d.captured().line_range(site.line))
+                    .is_some_and(|line| at.column < line.len())
         };
         let supported = |items: &[Evidence]| {
             items
@@ -423,6 +446,13 @@ impl Graph {
                     || !info.relations.iter().any(|r| r.id == link.kind)
                     || document(&link.source).is_none()
                     || !supported(&link.evidence)
+                    || link.operation.as_ref().is_some_and(|op| {
+                        !endpoint(&op.client, &link.source)
+                            || !link
+                                .target
+                                .as_ref()
+                                .is_some_and(|site| endpoint(&op.server, site))
+                    })
                     || link
                         .target
                         .as_ref()
@@ -539,7 +569,7 @@ pub fn providers() -> &'static [&'static dyn Provider] {
         &compose::Compose,
         &kubernetes::Kubernetes,
         &backstage::Backstage,
-        &programs::Programs,
+        &source::Source,
     ];
     &ALL
 }
@@ -553,11 +583,56 @@ pub fn discover<'a>(
     project(snapshot, registry, query, Limits::default())
 }
 
+/// Whether automatic opening can show a relationship between distinct
+/// participants. Use the adaptive map's limits, including paged systems.
+pub fn available(snapshot: &Snapshot) -> Result<bool, Error> {
+    let view = project(snapshot, providers(), Query::default(), paging::INDEX)?;
+    Ok(connected(view.map.as_ref()))
+}
+
 fn project<'a>(
     snapshot: &'a Snapshot,
     registry: &[&dyn Provider],
     query: Query<'_>,
     limits: Limits,
+) -> Result<View<'a>, Error> {
+    let auto = query.provider.is_none() && query.scope.is_none();
+    let first = selection(snapshot, registry, query, limits, auto)?;
+    if auto && !connected(first.map.as_ref()) {
+        for info in first
+            .providers
+            .iter()
+            .skip_while(|p| p.id != first.provider)
+            .skip(1)
+        {
+            let next = selection(
+                snapshot,
+                registry,
+                Query {
+                    provider: Some(info.id),
+                    ..Default::default()
+                },
+                limits,
+                true,
+            )?;
+            if connected(next.map.as_ref()) {
+                return Ok(next);
+            }
+        }
+    }
+    Ok(first)
+}
+
+fn connected(graph: Option<&Graph>) -> bool {
+    graph.is_some_and(|g| g.links.iter().any(|link| link.from != link.to))
+}
+
+fn selection<'a>(
+    snapshot: &'a Snapshot,
+    registry: &[&dyn Provider],
+    query: Query<'_>,
+    limits: Limits,
+    auto: bool,
 ) -> Result<View<'a>, Error> {
     let mut providers = Vec::new();
     let mut ids = BTreeSet::new();
@@ -632,26 +707,46 @@ fn project<'a>(
         map: None,
         error: None,
     };
-    if let Some(scope) = &view.selected {
-        let input = Input {
+    // Probe a bounded prefix of each inventory on automatic opening.
+    // Keep the preferred scope and its own diagnostics if nothing connects.
+    let alternatives = if auto { 3 } else { 0 };
+    for (i, scope) in view
+        .selected
+        .iter()
+        .chain(view.scopes.iter().skip(1).take(alternatives))
+        .enumerate()
+    {
+        let mut coverage = Coverage::default();
+        let projection = provider.discover(Input {
             limits,
-            coverage: &mut view.coverage,
+            coverage: &mut coverage,
             snapshot,
             scope,
             overlay: view.overlay.as_ref(),
             bindings: query.bindings,
-        };
-        let projection = provider.discover(input);
-        if !view.coverage.valid(snapshot) {
+        });
+        if !coverage.valid(snapshot) {
             return Err(Error::Invalid("Invalid coverage location for this capture"));
         }
-        match projection.and_then(|graph| {
+        let (graph, error) = match projection.and_then(|graph| {
             graph.validate(snapshot, info, limits)?;
             Ok(graph)
         }) {
-            Ok(graph) => view.map = Some(graph),
-            Err(Error::Data(message)) => view.error = Some(message),
+            Ok(graph) => (Some(graph), None),
+            Err(Error::Data(message)) => (None, Some(message)),
             Err(other) => return Err(other),
+        };
+        let found = connected(graph.as_ref());
+        if i == 0 || found {
+            view.coverage = coverage;
+            view.map = graph;
+            view.error = error;
+        }
+        if found {
+            if i > 0 {
+                view.selected = Some(scope.clone());
+            }
+            break;
         }
     }
     Ok(view)

@@ -4,6 +4,7 @@ pub(crate) mod flow;
 mod http;
 pub(crate) mod messages;
 mod rpc;
+pub(crate) mod source;
 pub(crate) mod syntax;
 
 pub use crate::architecture::Site;
@@ -320,6 +321,7 @@ struct Hit {
     evidence: Vec<Evidence>,
     gaps: Vec<&'static str>,
     port: Option<u16>,
+    competing_ports: Vec<u16>,
     backend: Option<Backend>,
 }
 impl Hit {
@@ -330,6 +332,7 @@ impl Hit {
             evidence: vec![],
             gaps: vec![],
             port: None,
+            competing_ports: Vec::new(),
             backend: None,
         }
     }

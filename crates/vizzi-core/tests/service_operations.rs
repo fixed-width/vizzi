@@ -276,6 +276,40 @@ fn registration_shapes_are_searched_in_the_selected_destination_only() {
 app.post("/v1/ready/" + version, handler)"#,
         ),
     ];
+    let discovery_files = files
+        .iter()
+        .map(|&(path, text)| (path, text.replace("http://internal/", "http://server/")))
+        .collect::<Vec<_>>();
+    let src = snapshot(
+        &discovery_files
+            .iter()
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let graph = vizzi_core::architecture::discover(
+        &src,
+        vizzi_core::architecture::providers(),
+        Default::default(),
+    )
+    .unwrap()
+    .map
+    .unwrap();
+    assert_eq!(
+        graph.links.len(),
+        11,
+        "{:?}",
+        graph
+            .links
+            .iter()
+            .map(|l| &l.target.as_ref().unwrap().path)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        graph
+            .links
+            .iter()
+            .all(|l| l.from == "client" && l.to == "server" && l.label == "POST /v1/ready")
+    );
     let src = snapshot(&files);
     let matches = find(&src, "client", "server", "internal", "URL")
         .unwrap()

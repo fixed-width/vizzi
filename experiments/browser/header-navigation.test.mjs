@@ -8,6 +8,7 @@ if(!process.argv.includes('--no-build'))buildHost();
 const overflowName=index=>`overflow_match_${String(index).padStart(3,'0')}`;
 const overflowPath=['bulk',...Array.from({length:7},(_,index)=>index+'x'.repeat(200)),'matches.rs'].join('/');
 const input=await workspace({files:{
+ 'compose.yaml':'services: {web: {depends_on: [api]}, api: {}}',
  'lib.rs':'fn start(){ finish(); }\nfn finish(){}\n',
  'src/reader.rs':Array.from({length:53},(_,index)=>`fn retained_match_${String(index).padStart(2,'0')}() {\n    let _ = 1;\n}\n\n`).join(''),
  [overflowPath]:Array.from({length:288},(_,index)=>`fn ${overflowName(index)}() {}\n`).join(''),
@@ -30,6 +31,7 @@ try {
  async function checkHeader(mode){
   const navigation=page.getByRole('navigation',{name:'View modes',exact:true});
   await navigation.waitFor({timeout:5000});
+  await navigation.getByRole('link',{name:'Architecture',exact:true}).waitFor({timeout:5000});
   assert.equal(await navigation.count(),1);
   assert.deepEqual(await navigation.getByRole('link').allTextContents(),modes.map(([label])=>label));
   assert.equal(await navigation.locator('[aria-current="page"]').textContent(),mode);

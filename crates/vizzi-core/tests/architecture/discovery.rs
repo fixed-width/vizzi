@@ -16,40 +16,39 @@ fn projection(files: &[(&str, &str)], provider: &str) -> Value {
     serde_json::to_value(view).unwrap()
 }
 
+fn targets(files: &[(&str, &str)], include_support: bool) -> Value {
+    let snapshot = capture(files);
+    let query = serde_json::from_value(json!({"kind":"targets","include_support":include_support}))
+        .unwrap();
+    serde_json::to_value(architecture::implementation::select(&snapshot, &query).unwrap()).unwrap()
+}
+
 #[test]
 fn explicit_targets_and_test_utilities_do_not_invent_deployments() {
-    let v = projection(
-        &[
-            (
-                "crate/Cargo.toml",
-                "[package]\nname='shared'\n[[bin]]\nname='run'\npath='src/start.rs'",
-            ),
-            ("crate/src/start.rs", "fn run() {}"),
-            ("crate/src/lib.rs", "fn shared() {}"),
-            (
-                "tools/package.json",
-                r#"{"bin":{"check":"./check.js","missing":"missing.js"}}"#,
-            ),
-            ("tools/check.js", "run()"),
-            ("tests/__main__.py", "import shared"),
-        ],
-        "programs",
-    );
-    let nodes = &v["map"]["nodes"];
-    assert_eq!(nodes.as_object().unwrap().len(), 3);
-    assert_eq!(nodes["crate/src/start.rs"]["kind"], "Program candidate");
-    assert_eq!(
-        nodes["tools/check.js"]["root_reason"],
-        "Declared binary path"
-    );
-    assert_eq!(nodes["tests/__main__.py"]["kind"], "Test candidate");
-    assert_eq!(
-        nodes["crate/src/start.rs"]["evidence"][0]["site"]["path"],
-        "crate/Cargo.toml"
-    );
-    assert_eq!(nodes["tools/check.js"]["suggest_file"], true);
-    assert_eq!(v["map"]["links"], json!([]));
-    assert_eq!(v["map"]["unresolved"], 1);
+    let files = [
+        (
+            "crate/Cargo.toml",
+            "[package]\nname='shared'\n[[bin]]\nname='run'\npath='src/start.rs'",
+        ),
+        ("crate/src/start.rs", "fn run() {}"),
+        ("crate/src/lib.rs", "fn shared() {}"),
+        (
+            "tools/package.json",
+            r#"{"bin":{"check":"./check.js","missing":"missing.js"}}"#,
+        ),
+        ("tools/check.js", "run()"),
+        ("tests/__main__.py", "import shared"),
+    ];
+    let v = targets(&files, true);
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["evidence"][0]["site"]["path"], "crate/Cargo.toml");
+    assert_eq!(items[1]["purpose"], "Test");
+    assert_eq!(items[2]["target"], "Declared binary path");
+    assert_eq!(v["target_omissions"], 1);
+    let focused = targets(&files, false);
+    assert_eq!(focused["matching"], 1);
+    assert_eq!(focused["hidden_support"], 2);
 }
 
 #[test]
@@ -564,7 +563,7 @@ spec:
 
 #[test]
 fn manifest_evidence_follows_each_path_token_including_escaped_and_repeated_names() {
-    let v = projection(
+    let v = targets(
         &[
             (
                 "Cargo.toml",
@@ -589,7 +588,7 @@ fn manifest_evidence_follows_each_path_token_including_escaped_and_repeated_name
             ("sub/package.json", "{\r\n  \"bin\":\r\n  \"app.js\"\r\n}"),
             ("sub/app.js", "run()"),
         ],
-        "programs",
+        true,
     );
     for (file, lines) in [
         ("a.rs", vec![6]),
@@ -598,7 +597,12 @@ fn manifest_evidence_follows_each_path_token_including_escaped_and_repeated_name
         ("dir/second.js", vec![6]),
         ("sub/app.js", vec![3]),
     ] {
-        let actual: Vec<_> = v["map"]["nodes"][file]["evidence"]
+        let actual: Vec<_> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["path"] == file)
+            .unwrap()["evidence"]
             .as_array()
             .unwrap()
             .iter()

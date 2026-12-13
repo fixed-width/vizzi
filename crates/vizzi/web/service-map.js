@@ -5,7 +5,7 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
-import { relationships } from '/service-relationships.js';
+import { relationships, supportsRelationships } from '/service-relationships.js';
 import { implementationPicker } from '/service-implementation.js';
 import { architectureHost } from '/architecture-links.js';
 import { declarationAnchor } from '/service-trace.js';
@@ -33,7 +33,7 @@ const trail = get('trail');
 const direction = get('direction');
 // The diagram uses 13px node names. Below 12px, fit by grouping instead.
 const minimumDiagramScale = 12 / 13;
-installAppHeader(document.querySelector('header'));
+const appHeader=installAppHeader(document.querySelector('header'));
 installAppearance(get('theme'));
 const excerpts = new Set(), pendingExcerpts = new Set();
 let reflow;
@@ -49,7 +49,7 @@ let hidden = new Set(), shown, summary = {};
 let scaleGraph, zoom, scale, fit, bounds, graphWidth, guidance;
 let pinRequest, pinnedEvidence, returnView;
 let expanded = new Set();
-let bindings;
+let bindings, automatic=false, connected=false;
 let diagramLayout, pairs = new Map();
 let custom = new Map(), inventoryOffset = 0, drawing, paging, restoration;
 const systems = systemPicker(get('systems-dialog'),{
@@ -68,7 +68,6 @@ const mappings=associations(get('associations-dialog'),get('associations'),{
   },
   selected:id=>implementations.selectionFor(view,id,bindings),
   openSource:id=>implementations(view,id,bindings),
-  inspectSource:selection=>implementations(view,undefined,undefined,{selection,previewOnly:true}),
   focus(id) {
     if(!Object.hasOwn(view.map?.nodes??{},id))return;
     const next=new Set(hidden);
@@ -100,12 +99,10 @@ const architectureTab=architectureHost({
       await closed;
     }
     if (!valid()) throw new Error('Refresh Architecture and look up the source again.');
-    if(id!==undefined) {
-      const visible=new Set(hidden);
-      visible.delete(id);
-      setVisibility(visible);
-      focusService(id);
-    }
+    const visible=new Set(hidden);
+    visible.delete(id);
+    setVisibility(visible);
+    focusService(id);
     implementations(view,id,bindings,{selection:selected,group:match.group,direction:'outgoing',
       start:match.source.kind==='function'?declarationAnchor(match.source):undefined});
   },
@@ -134,7 +131,7 @@ function updateStatus() {
   get('associations').disabled=Boolean(loading) || !view || (!overview && !view.map?.nodes[focusId]?.source);
   get('relationships').disabled=Boolean(loading) || !hasNodes(view);
   get('impl-stale').hidden = !old;
-  get('systems').disabled = get('open-application').disabled = Boolean(loading) || !view;
+  get('systems').disabled = Boolean(loading) || !view;
   get('role-implementation').disabled = get('associations').disabled;
   for (const link of document.querySelectorAll('[data-current-source]')) link.hidden = link.dataset.currentSource !== latest;
   provider.disabled = Boolean(loading) || !view;
@@ -152,6 +149,12 @@ function hasNodes(result) {
   return !!result?.map && Object.keys(result.map.nodes).length > 0;
 }
 
+function guide(message) {
+  const section=get('connection-guide').content.firstElementChild.cloneNode(true);
+  section.querySelector('p').textContent=message;
+  return section;
+}
+
 function updateCoverage() {
   const {map, error, selected, overlay} = view;
   const omitted = map?.omissions ?? 0;
@@ -160,7 +163,13 @@ function updateCoverage() {
   const inputs = [method.label, selected?.label, overlay?.label, bindings && 'Variables supplied'];
   get('coverage-info').close();
   get('coverage-reasons').replaceChildren();
-  get('empty-actions').hidden = !main.hidden;
+  get('landing').hidden = !main.hidden;
+  get('guide').replaceChildren();
+  if(main.hidden){
+    get('guide').append(guide(error
+      ? 'This selection could not be read. Check Coverage or choose another system.'
+      : 'Architecture shows how services interact. For a single application, start with its files, dependencies or calls.'));
+  }
   (main.hidden ? get('empty-actions') : legend).append(coverageButton);
   coverageButton.textContent = unresolved ? 'Coverage · ' + unresolved + ' unresolved' : 'Coverage';
   get('stats').textContent = inputs.filter(Boolean).join(' · ') + ' · Capture ' + view.snapshot.slice(0, 8);
@@ -171,9 +180,9 @@ function updateCoverage() {
       unresolved + (unresolved === 1 ? ' unresolved reference' : ' unresolved references') +
       ' · ' + other + (other === 1 ? ' other omission' : ' other omissions')
     : error ?? 'No eligible inputs. Check which files were captured and whether the workspace excludes them.';
-  get('empty').hidden = !main.hidden || Boolean(error);
+  get('empty').hidden = !main.hidden || Boolean(error) || (automatic && !omitted);
   get('empty').textContent = selected
-    ? 'No supported declarations in this selection. ' + omitted + (omitted === 1 ? ' entry' : ' entries') +
+    ? (method.scope_label?'No supported declarations in this selection. ':'') + omitted + (omitted === 1 ? ' entry' : ' entries') +
       ' left unmapped, including ' + unresolved + (unresolved === 1 ? ' unresolved reference. ' : ' unresolved references. ') + method.help
     : method.empty;
 }
@@ -255,6 +264,10 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     get('declaration-preview').close();
     changes([]);
     view = result;
+    automatic=requested==='auto';
+    connected=view.index?view.index.connected:!!view.map?.links.some(l=>l.from!==l.to);
+    if (automatic || connected) appHeader.showArchitecture(connected);
+    else appHeader.observe(view.snapshot);
     systems.remember(view,variables,saved);
     inventoryOffset=0;
     custom=new Map();
@@ -271,9 +284,9 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       ? ' This inventory counts all matched references. Neighbours and source references load in pages. Diagram, Table, configured peer suggestions and multi-hop trails need a full graph.'
       : '');
     get('configure').hidden = !method.configuration;
-    get('relationships').hidden = !method.relations.length;
+    get('relationships').hidden = !hasNodes(view) || !supportsRelationships(view);
     get('filters').hidden = !method.relations.length;
-    get('search').placeholder=method.relations.length?'Find service or workload':'Find an entry file';
+    files.parentElement.hidden=!view.scopes.length || !method.scope_label;
     bindings = variables;
     get('clear').hidden = !view.overlay && !bindings;
     get('configuration').textContent = [
@@ -315,9 +328,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     roles = Object.fromEntries(Object.entries(nodes).map(([id, node]) => {
       const detail = node.kind + ' · ' + (node.context ?? (node.source?'line ' + node.source.line:node.incoming+' in · '+node.outgoing+' out'));
       const name = !node.context && repeated.has(node.label) ? node.label+' · '+node.kind : node.label;
-      const qualified = !method.relations.length
-        ? [node.label,node.context,node.kind].filter(Boolean).join(' · ')
-        : node.context ? node.label + ' · ' + node.context + '/' + node.kind : name;
+      const qualified = node.context ? node.label + ' · ' + node.context + '/' + node.kind : name;
       return [id, {name, detail, qualified}];
     }));
     get('filters').replaceChildren(...[{id:'all',filter:'All'}, ...method.relations].map(relation => {
@@ -559,7 +570,7 @@ function expandService(id) {
   focusId = id;
   expanded.add(id);
   render({keepDiagramPosition});
-  graph.querySelector('.origin').focus({preventScroll:true});
+  (graph.querySelector('.origin')??graph).focus({preventScroll:true});
 }
 
 function setVisibility(next) {
@@ -687,7 +698,8 @@ function groupPairs(evidenceType, links=shown.links) {
     const pair = pairs.get(id);
     if (pair.kind !== kind) pair.kind = 'both';
     pair.links.push(link);
-    pair.label = method.relations.find(item => item.id === pair.kind)?.label ?? 'Mixed';
+    pair.label = link.operation && pair.links.length===1 ? link.label
+      : method.relations.find(item => item.id === pair.kind)?.label ?? 'Mixed';
     if (pair.links.length > 1) pair.label += ' × ' + pair.links.length;
   }
   return pairs;
@@ -875,7 +887,7 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   get('overview').textContent = returnView ? '← Overview' : 'Overview';
   get('overview').title = returnView ? 'Return to overview (Escape in the diagram)' : 'Show the full selection';
   get('overview').setAttribute('aria-pressed', overview);
-  get('collapse').hidden = overview || !!view.index || !method.relations.length;
+  get('collapse').hidden = overview || !!view.index || !connected;
   mappings.update();
   get('role-implementation').hidden = overview;
   get('collapse').disabled = expanded.size < 2;
@@ -885,14 +897,14 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   get('center').title = get('center').textContent;
   const tabular = overview && format === 'table';
   get('table').hidden = !overview || !!view.index;
-  get('diagram').hidden=!!view.index;
+  get('diagram').hidden=!!view.index || !connected;
   get('groups').hidden=!overview;
-  direction.hidden = overview || !method.relations.length;
+  direction.hidden = overview || !connected;
   get('declaration').replaceChildren();
   if (!overview && !view.index) serviceDetails();
   updateStatus();
-  get('zoom').hidden = format !== 'diagram' || !nodeCount;
-  if (landing && nodeCount) {
+  get('zoom').hidden = format !== 'diagram' || !nodeCount || !connected;
+  if (landing && nodeCount && connected) {
     // Measure the whole selection before creating individual controls.
     const size = layout(visible, null, systemLayout);
     if (Math.min(graph.clientWidth / size.width, graph.clientHeight / size.height) < minimumDiagramScale) {
@@ -908,8 +920,8 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   graph.scrollTo(0, 0);
   scaleGraph = null;
   zoom = position?.zoom ?? null;
-  guidance = !method.relations.length
-    ? overview ? 'Choose a candidate to inspect its source.' : 'Choose Implementation to open the suggested entry file.'
+  guidance = !connected && format==='diagram'
+    ? overview ? 'Choose a participant in the inventory to inspect its declaration.' : 'Choose Implementation to inspect this participant.'
     : format==='groups'?'Group connections count direct pairs. Groups do not establish paths.'
     : view.index?'Paged map · Select a participant for neighbours, then a pair for source references.'
     : !visible.length ? 'No matching connections in this view. Coverage is limited to this snapshot.'
@@ -919,6 +931,10 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   showEvidence();
   if (!nodeCount) {
     graph.append(element('p', 'empty', 'All nodes are hidden. Restore a node from the inventory or choose Restore all.'));
+  } else if (!connected && format==='diagram') {
+    graph.append(guide(overview
+      ? 'There are declarations in this selection, but no references between distinct participants. Choose a participant in the inventory to inspect its implementation.'
+      : qualifiedName(focusId)+' has no connections to other participants. Choose Implementation to inspect its code.'));
   } else if (format==='groups' || view.index) {
     const draw=format==='groups'?drawGroups:drawIndex;
     return draw(graph,pageContext(signal)).then(()=>{
@@ -1003,7 +1019,14 @@ function referenceContent(pair, link, target) {
       excerpt(leftName, left, preview.signal),
       excerpt(rightName, right, preview.signal));
   }
-  const declarations = () => showPair(qualifiedName(pair.from), link.source, qualifiedName(pair.to), target);
+  const declarations = () => showPair(qualifiedName(pair.from), link.operation?.client??link.source, qualifiedName(pair.to), link.operation?.server??target);
+  if(link.operation) {
+    const record={view,link,matches:[link.operation],index:0,client:view.map.nodes[pair.from].root,server:view.map.nodes[pair.to].root};
+    search.className='direct-operation';
+    search.append(element('span','','Possible HTTP call · '+link.label),
+      action('Trace client','Trace client',()=>operations.trace(record,'client')),
+      action('Trace handler','Trace handler',()=>operations.trace(record,'server')));
+  }
   declarations();
   const code=link.lookup && codeSearch(search, {
     link, view, read:relationshipSearch, callers:relations.show, showPair, declarations, signal: request.signal,operations,
@@ -1274,8 +1297,11 @@ followChanges({
 });
 get('systems').onclick=systems.show;
 get('relationships').onclick=()=>relations.show({focus:focusId});
-get('refresh').onclick = () => latest ? load(latest, view?.selected?.id, view?.overlay?.id, bindings) : startup.activate();
-get('open-application').onclick = () => implementations(view);
+get('refresh').onclick = () => {
+  if (!latest) return startup.activate();
+  if (automatic && !connected && !hasNodes(view)) return load(latest,undefined,undefined,undefined,'auto');
+  return load(latest, view?.selected?.id, view?.overlay?.id, bindings);
+};
 get('role-implementation').onclick = () => implementations(view, focusId, bindings);
 provider.onchange = () => load(view.snapshot, undefined, undefined, undefined, provider.value);
 files.onchange = () => load(view.snapshot, files.value);

@@ -35,17 +35,21 @@ async function fixture(t, files, width = 1280) {
   };
   await page.goto(host.url + '/architecture');
   await page.locator('#provider:enabled').waitFor();
-  assert.equal(await page.getByRole('button', {name:'Open application'}).count(), 1);
+  assert.equal(await page.getByRole('button', {name:'Open application'}).count(), 0);
   return {page, click, dialog, results, preview, roots, choose, root:input.root};
 }
 
-test('standalone targets and exact declarations open without a deployment or build', async t => {
-  const {page,click,dialog,results,preview,roots} = await fixture(t, {
+function roleFixture(t,files,width) {
+  return fixture(t,{'compose.yaml':'services: {app: {depends_on: [store]}, store: {}}',...files},width);
+}
+
+test('a service can select targets and exact declarations without a build', async t => {
+  const {page,click,dialog,results,preview,roots,choose} = await roleFixture(t, {
     'commands/server.go':'package main\nfunc main() {}\nfunc serve() {}',
     'commands/task.rs':'fn main() {}\nfn retry() {}',
     'other.py':'def clear(): pass',
   },390);
-  await click('Open application');
+  await choose('app');
   await click('Targets');
   await results.getByText('commands/server.go',{exact:true}).waitFor();
   await results.getByText('commands/task.rs',{exact:true}).waitFor();
@@ -68,7 +72,7 @@ test('standalone targets and exact declarations open without a deployment or bui
   assert.ok(params.get('snapshot') && params.get('version'));
   assert.doesNotMatch(await results.innerText(), /main ·|retry|task.rs/);
   await page.keyboard.press('Escape');
-  await click('Open application');
+  await choose('app');
   await preview.getByText(/serve/).first().waitFor();
   assert.doesNotMatch(await roots.innerText(), /task.rs/);
 });
@@ -136,8 +140,8 @@ test('the Service offers every matching workload and remembers choices on the wo
 });
 
 test('capture changes keep old previews separate and clear old choices on refresh', async t => {
-  const {page,click,root,preview,roots} = await fixture(t,{'a.py':'def start(): pass'});
-  await click('Open application');
+  const {page,click,root,preview,roots,choose} = await roleFixture(t,{'a.py':'def start(): pass'});
+  await choose('app');
   await click('Files');
   await click('Add a.py');
   await click('Open implementation');
@@ -149,7 +153,7 @@ test('capture changes keep old previews separate and clear old choices on refres
   await click('Close implementation');
   await click('Refresh to latest');
   await page.locator('#refresh:enabled').waitFor();
-  await click('Open application');
+  await choose('app');
   assert.doesNotMatch(await roots.innerText(),/a.py/);
   await click('Files');
   await click('Preview a.py');
@@ -160,8 +164,8 @@ test('browsing a folder narrows a paged picker without selecting unrelated paths
   const files = Object.fromEntries(Array.from({length:35}, (_,i) =>
     ['apps/unit/part-' + String(i).padStart(2,'0') + '.py', 'def run' + i + '(): pass']));
   files['backup/apps/unit/old.py'] = 'def unrelated(): pass';
-  const {click,dialog,preview,results,roots} = await fixture(t, files);
-  await click('Open application');
+  const {click,dialog,preview,results,roots,choose} = await roleFixture(t, files);
+  await choose('app');
   await click('Browse apps/unit');
   await dialog.getByText('1–32 of 35',{exact:true}).waitFor();
   await click('Next');
@@ -211,12 +215,15 @@ test('a role in another deployment configuration has its own source choice', asy
   await results.getByText('a/app.rs',{exact:true}).waitFor();
 });
 
-test('standalone selection survives a rejected map and never adopts another capture', async t => {
-  const {page,click,dialog,results,preview} = await fixture(t, {
-    'compose.yaml':'services: {app: {}, app: {}}',
+test('a rejected scope offers no implementation and a valid role rejects stale evidence', async t => {
+  const {page,click,dialog,results,preview,choose} = await roleFixture(t, {
+    'compose.bad.yaml':'services: {app: {}, app: {}}',
     'tools/job.py':'def task(): pass',
   });
+  await page.getByLabel('Compose file').selectOption({label:'compose.bad.yaml'});
   await page.getByRole('alert').getByText(/Duplicate service name/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Implementation',exact:true}).count(),0);
+  await page.getByLabel('Compose file').selectOption({label:'compose.yaml'});
   let busy = true;
   await page.route('**/api/architecture/sources', async route => {
     const query = route.request().postDataJSON();
@@ -231,7 +238,7 @@ test('standalone selection survives a rejected map and never adopts another capt
     }
     return route.continue();
   });
-  await click('Open application');
+  await choose('app');
   await click('Declarations');
   await click('Preview task · tools/job.py · line 1 · byte 5');
   await preview.getByText(/task/).first().waitFor();
@@ -250,13 +257,13 @@ test('same-line declarations beyond the first window fragment open at their byte
   const first = 'load() { return 123; }';
   const secondPrefix = prefix + first + prefix;
   const text = '// heading\r\n' + secondPrefix + 'load() { return 456; }' + '\n'.repeat(24);
-  const {page,click,results,preview} = await fixture(t, {'cli.js':text});
+  const {page,click,results,preview,choose} = await roleFixture(t, {'cli.js':text});
   const fragments = [];
   page.on('request', request => {
     const url = new URL(request.url());
     if (url.pathname === '/api/window') fragments.push(url.searchParams);
   });
-  await click('Open application');
+  await choose('app');
   await click('Declarations');
   const rows = results.getByRole('button',{name:/^Preview load · cli.js/});
   await rows.first().click();
@@ -271,10 +278,10 @@ test('same-line declarations beyond the first window fragment open at their byte
 });
 
 test('non-UTF-8 entry files remain selectable with an explicit preview explanation', async t => {
-  const {page,click,preview,results} = await fixture(t, {'bin/__main__.py':Buffer.from([0xff,0xfe,97,0])});
+  const {page,click,preview,results,choose} = await roleFixture(t, {'bin/__main__.py':Buffer.from([0xff,0xfe,97,0])});
   const reads = [];
   page.on('request', request => { if (request.url().includes('/api/window?')) reads.push(request.url()); });
-  await click('Open application');
+  await choose('app');
   await click('Targets');
   await click('Add bin/__main__.py');
   await click('Open implementation');
@@ -287,8 +294,8 @@ test('non-UTF-8 entry files remain selectable with an explicit preview explanati
 
 test('a truncated name can be found by its suffix and selected without a large label', async t => {
   const name = 'a'.repeat(127) + 'é'.repeat(800) + 'done';
-  const {click,dialog,preview,roots,results} = await fixture(t, {'lib.py':'def ' + name + '(): pass'});
-  await click('Open application');
+  const {click,dialog,preview,roots,results,choose} = await roleFixture(t, {'lib.py':'def ' + name + '(): pass'});
+  await choose('app');
   await click('Declarations');
   await dialog.getByRole('searchbox').fill('done');
   const add = results.getByRole('button',{name:/^Add /});
@@ -365,8 +372,8 @@ test('component map opens a package in place and separates imports from calls', 
 test('single-file component map opens a declaration cycle, hidden members and an isolate', async t => {
   const code='def run():\n    save()\ndef save():\n    run()\n' +
     Array.from({length:36},(_,i)=>'def task'+i+'(): pass').join('\n');
-  const {click,dialog} = await fixture(t, {'command.py':code},390);
-  await click('Open application');
+  const {click,dialog,choose} = await roleFixture(t, {'command.py':code},390);
+  await choose('app');
   await click('Files');
   await click('Add command.py');
   await click('Open implementation');
@@ -413,7 +420,7 @@ test('switching Kubernetes workloads closes component details and keeps source c
 });
 
 test('component evidence follows nested imports, annotation types and file-level Ruby references', async t => {
-  const {click,dialog} = await fixture(t, {
+  const {click,dialog,choose} = await roleFixture(t, {
     'src/Front.cs':'namespace Front {\n#if LOCAL\n using Back;\n#endif\n class Client {}\n}',
     'src/Back.cs':'namespace Back { public delegate void Notify(); }',
     'src/views/Page.java':'package views;\nimport tags.Visible;\nclass Page {}',
@@ -421,7 +428,7 @@ test('component evidence follows nested imports, annotation types and file-level
     'src/start.rb':"require_relative 'jobs'\nmodule Boot\n def self.launch; end\nend\nBoot.launch()",
     'src/jobs.rb':'module Jobs\nend\ndef helper; end',
   });
-  await click('Open application');
+  await choose('app');
   await click('Add src');
   await click('Open implementation');
   await click('Component map');
@@ -443,13 +450,13 @@ test('component evidence follows nested imports, annotation types and file-level
 });
 
 test('entry points keep registrations, unresolved callbacks and multiple hook implementations inspectable',async t=>{
-  const {click,dialog}=await fixture(t,{
+  const {click,dialog,choose}=await roleFixture(t,{
     'src/worker.py':"def accept(event):\n    producer.publish('sent',event)\nqueue.subscribe('jobs', accept)\nloop.set_callback(resolve())\nif __name__ == '__main__':\n    loop.run()",
     'src/contract.py':'@hookspec\ndef process(item): pass',
     'src/a.py':'@hookimpl\ndef process(item): return item',
     'src/b.py':'@hookimpl(specname="process")\ndef other(item): return item',
   },390);
-  await click('Open application');
+  await choose('app');
   await click('Add src');
   await click('Open implementation');
   await click('Component map');
@@ -518,12 +525,12 @@ test('a Kubernetes implementation uses the chosen workload’s addresses, even u
 });
 
 test('a handler lists competing targets and each target can reopen the registration',async t=>{
-  const {click,dialog}=await fixture(t,{
+  const {click,dialog,choose}=await roleFixture(t,{
     'src/install.js':"router.post('/save', save);",
     'src/first.js':'function save() { return 1; }',
     'src/second.js':'function save() { return 2; }',
   });
-  await click('Open application');
+  await choose('app');
   await click('Add src');
   await click('Open implementation');
   await click('Component map');
@@ -540,10 +547,10 @@ test('a handler lists competing targets and each target can reopen the registrat
 
 test('method routers preserve each registration and the selected function owns the entire chain', async t => {
   const routes=Array.from({length:140},(_,n)=>'.route("/item/'+n+'", get(view))').join('\n');
-  const {click,dialog}=await fixture(t,{
+  const {click,dialog,choose}=await roleFixture(t,{
     'app.rs':'fn router(){ app\n.route("/work", get(view).post(edit))\n'+routes+'; }\nfn view() {}\nfn edit() {}',
   });
-  await click('Open application');
+  await choose('app');
   await click('Declarations');
   const results=dialog.getByRole('region',{name:'Source results'});
   for (const name of ['router','view','edit']) {

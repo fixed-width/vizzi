@@ -1,3 +1,5 @@
+import { fetchRead } from './read-retry.js';
+
 const views = [
  {id: 'source', label: 'Browse', href: '/browse'},
  {id: 'calls', label: 'Explore', href: '/explore'},
@@ -8,7 +10,7 @@ const views = [
 ];
 
 // Pages supply their existing controls; common navigation and menu behaviour live here.
-export function installAppHeader(root) {
+export function installAppHeader(root, onArchitecture = () => {}) {
  const current = views.find(view => view.id === root.dataset.appView);
  if (!current) throw new Error('Unknown header view');
  const document = root.ownerDocument;
@@ -31,6 +33,46 @@ export function installAppHeader(root) {
   link.textContent = view.label;
   if (view.id === current.id) link.setAttribute('aria-current', 'page');
   navigation.append(link);
+ }
+ const architecture = navigation.querySelector('a[href="/architecture"]');
+ const nextLink = architecture.nextElementSibling;
+ architecture.remove();
+ root.dataset.architecture = 'pending';
+ function renderArchitecture(available) {
+  if (available && !architecture.parentNode) navigation.insertBefore(architecture,nextLink);
+  if (!available && architecture.parentNode) {
+   const focused = document.activeElement === architecture;
+   architecture.remove();
+   if (focused) nextLink.focus({preventScroll:true});
+  }
+  root.dataset.architecture = available ? 'available' : 'unavailable';
+  onArchitecture(available);
+ }
+
+ // Status changes can outpace discovery. A stale result must never decide
+ // which destinations are offered for a newer capture.
+ let checked, request;
+ async function observe(snapshot) {
+  if (snapshot === checked) return;
+  request?.abort();
+  checked = snapshot;
+  renderArchitecture(false);
+  if (!snapshot) return;
+  request = new AbortController();
+  const {signal} = request;
+  root.dataset.architecture = 'pending';
+  try {
+   const response = await fetchRead('/api/architecture/availability?' + new URLSearchParams({snapshot}),{signal});
+   if (!response.ok) throw new Error('Architecture availability could not be read');
+   const result = await response.json();
+   if (signal.aborted) return;
+   if (result.snapshot !== snapshot) throw new Error('Architecture response belongs to another capture');
+   renderArchitecture(result.available === true);
+  } catch {
+   if (signal.aborted) return;
+   checked = undefined;
+   renderArchitecture(false);
+  }
  }
  const settings = document.createElement('details');
  settings.id = 'workspace-settings';
@@ -64,4 +106,13 @@ export function installAppHeader(root) {
  document.addEventListener('pointerdown', event => {
   for (const menu of menus) if (!menu.contains(event.target)) menu.open = false;
  });
+ return {
+  observe,
+  showArchitecture(available) {
+   request?.abort();
+   checked = undefined;
+   renderArchitecture(available);
+  },
+  get architecture() { return !!architecture.parentNode; },
+ };
 }

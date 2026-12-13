@@ -8,7 +8,7 @@ below delivers a workflow a reader can try in [Architecture](../how-to/inspect-s
 | Milestone | Items in delivery order | What a reader can do |
 | --- | --- | --- |
 | [1. System overview](#1-system-overview) | A1, A2, A3, A6 | Find a service, inspect its neighbours and explain gaps in the map. |
-| [2. Inside one service or application](#2-inside-one-service-or-application) | S1, S2, S3 | Open a service or standalone program and locate its components, entry points and exits. |
+| [2. Inside one service or application](#2-inside-one-service-or-application) | S1, S2, S3 | Open a discovered service and locate its components, entry points and exits. |
 | [3. Follow an operation](#3-follow-an-operation) | S4, B3, B1 | Trace a possible request across services, inspect the code in Explore and return. |
 | [4. Large monorepos](#4-large-monorepos) | A4, A5, A7, A8 | Navigate groups and environments, explore large scopes and resume after edits. |
 | [5. Richer relationships](#5-richer-relationships) | B2, B4, B5, B6 | Follow messages, resolve HTTP and gRPC candidates and find possible callers. |
@@ -130,28 +130,28 @@ disclose binding values.
 
 ## 2. Inside one service or application
 
-Enter from the system map or start directly from captured source. The
+Enter from a participant on the system map. The
 [research](../explanation/service-internals.md) suggests keeping the component
 map visible when a reader selects an operation. The [source checks](../development/service-internals-evidence.md)
 show where a directory hierarchy alone misses important distinctions.
 
-**Done when** a reader can open both a deployed service and a standalone
-program, find the code behind a component and identify where work enters
+**Done when** a reader can inspect a discovered service, find the code
+behind a component and identify where work enters
 and leaves it. They can inspect the evidence behind a boundary and tell
 when a registration has several possible implementations.
 
 ### S1. Choose the implementation to open
 
-Implemented in [Open application and Implementation](../how-to/inspect-services.md#choose-an-implementation).
+Implemented in [Implementation](../how-to/inspect-services.md#choose-an-implementation).
 See the [source selection checks](../development/service-internals-evidence.md#implementation-selection).
 
-Enter from A2 or select captured folders, an executable target or a declaration
-directly in the workspace. Show why each source root was suggested. Let the
+Enter from A2 and select captured folders, an executable target or a
+declaration for the chosen participant. Show why each source root was suggested. Let the
 reader narrow or combine roots and reuse the choice for this role. Keep the
 selected role, configuration and capture visible when they exist.
 
-**Check** a standalone command with no deployment files and a monolith with
-several entry points. Both open without a build. Three deployed roles can
+**Check** that a standalone command alone leaves Architecture out of the
+header. A discovered service can have several entry points. Three deployed roles can
 share one binary. Selecting one leaves the other roles intact. A Kubernetes
 Service with two matching workloads lets the reader choose which to inspect.
 
@@ -374,7 +374,7 @@ Providers own parsing and scope rules. The shared view owns navigation,
 grouping, evidence and reader associations. See the
 [broader discovery checks](../development/service-map-evidence.md#broader-discovery-checks).
 
-**Done when** a reader can discover candidate programs in a source-only
+**Done when** a reader can discover HTTP connections in a source-only
 repository and open a system from a catalogue. In a mixed repository they
 can connect a component to selected deployments, trace settings to their
 origins and remove an association without changing the original facts.
@@ -383,11 +383,15 @@ and a fresh repository.
 
 ### C1. Discover candidate programs automatically
 
-Implemented in [Candidate programs](../how-to/inspect-services.md#discover-programs).
+Available in [Implementation → Targets](../how-to/inspect-services.md#discover-programs).
+The [system opening policy](../how-to/inspect-services.md#open-a-system-map)
+reserves the overview for connections. [HTTP in source](../how-to/inspect-services.md#follow-http-in-source)
+can supply evidence in a repository without a deployment descriptor.
 
-Suggest applications across a repository from captured
+Suggest implementation targets for an existing participant from captured
 [entry points](../reference/languages.md#execution-entry-point-landmarks)
-and project metadata. Open any suggestion through S1.
+and project metadata. Keep standalone code exploration in Browse,
+Dependencies and Explore.
 
 **Check** that two executable targets and a shared library remain distinguishable.
 Imports and entry points alone create no network links. Test utilities remain

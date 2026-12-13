@@ -1,17 +1,26 @@
-# Inspect services and applications in Architecture
+# Inspect services in Architecture
 
-Start with [candidate programs](#discover-programs), a
-[service catalogue](#read-a-catalogue) or a deployment. You can also
-[choose source manually](#choose-an-implementation) at any time.
+Use Architecture to follow relationships between services. For one program,
+[Browse](browse-source.md) shows files and entry points,
+[Dependencies](inspect-dependencies.md) shows links between files and folders,
+and [Explore](follow-captured-calls.md) follows calls between declarations.
 
 ## Open a system map
 
-Open **Architecture** in the workspace header. Under **Discovery method** choose
-**Docker Compose** and a **Compose file**, **Kubernetes** and a
-**Manifest folder**, **Backstage catalogue** or **Candidate programs**.
-Vizzi opens the first of those methods with eligible inputs. You can explore saved files without
-a build, language servers, Docker or cluster access. Choose **Systems** to
-compare the available inputs across discovery methods.
+Choose **Architecture** in the workspace header when it appears.
+Vizzi shows the link after it finds a reference
+between distinct participants in Docker Compose, Kubernetes, a
+[Backstage catalogue](#read-a-catalogue) or [HTTP in source](#follow-http-in-source).
+It tries up to four selections per method in order. Choose **Systems** to
+see the full inventory, or select a **Discovery method** and scope yourself.
+Automatic selection keeps each environment separate.
+
+If the link is absent, the automatic check has not found a connection.
+If you expect one, open `/architecture` directly on the local host. You
+can choose another system, supply a configuration or inspect **Coverage**
+for skipped inputs. A single entry point or a list of unconnected roles
+does not enable the link. The header updates when saved changes add or
+remove the last connection.
 
 1. Start in **Overview**. Small maps open as a **Diagram**. Busy maps open
    a [searchable summary](#read-a-busy-map). The diagram shows each visible
@@ -43,25 +52,47 @@ compare the available inputs across discovery methods.
    latest** [rechecks open evidence](#refresh-after-edits). Browse links are
    available for the current capture only.
 
+## Follow HTTP in source
+
+1. Choose **HTTP in source**. For example, a call to
+   `http://catalog/items/42` in `services/web` can match a
+   `GET /items/{id}` registration in `services/catalog`.
+   The HTTP method and complete path must agree. A loopback address needs an
+   explicit port and a matching listener. If different service folders
+   could receive the same request, check **Coverage**.
+2. Select a connection. The left card shows the request and the right
+   card shows the route. Inspect **Client address**, **Route prefix**
+   or **Listener port** when available. Choose **Trace client** or
+   **Trace handler** to follow calls in the corresponding implementation.
+   For other requests to this service, focus it and select **Incoming only**.
+   **Find callers** requires a deployment with configured addresses.
+3. Focus a participant and choose **Implementation** to review the
+   suggested source folder or change the selection.
+
+This search only shows folders participating in a match. It uses sibling
+folders, project and entry locations, and conventional layouts such as
+`services/<name>`. Folder names are hints. A static match cannot tell
+you what was running. Dynamic hostnames, runtime configuration, gateways,
+generated bindings and settings supplied only at deployment can leave
+gaps. Use a deployment method for those configuration references.
+
 ## Discover programs
 
-1. Choose **Candidate programs**. Search the inventory by file or folder.
-   **Groups** collects entries by folder. The test label is a path hint,
-   including folders such as `tests` and `fixtures`.
-2. Focus a candidate and select the source location above the graph to
-   check the entry and any supporting project manifest. A nearby manifest
+1. Focus a participant, choose **Implementation** and select **Targets**.
+   Use a folder or path filter to narrow the selection.
+2. Check the entry location and any manifest evidence. A nearby manifest
    gives context. A **Declared binary path** comes from an explicit Cargo
-   `[[bin]]` path or a `package.json` `bin` entry. Each button opens the
-   line containing the path value.
-3. Choose **Implementation**. The entry file is already selected. Add
-   supporting folders or shared libraries if needed, then choose **Open
-   implementation**. Two commands using the same library remain separate.
+   `[[bin]]` path or a `package.json` `bin` entry. Each evidence button
+   opens the line containing the path value.
+3. **Include tests, examples and tools** brings back files hidden by
+   path conventions. These hints can be wrong. The **Files** and
+   **Declarations** lists always include the full source selection.
+4. Choose **Add** or **Use only**, then **Open implementation**. Add
+   supporting folders if needed. **Component map** opens only on request.
 
-Entries include [Browse landmarks](../reference/languages.md#execution-entry-point-landmarks).
+Targets include [Browse landmarks](../reference/languages.md#execution-entry-point-landmarks).
 An entry signature with a partially parsed body carries a separate warning.
-Check **Coverage** for files where grammar recovery might hide other programs.
-Imports and entry points create no network links. To inspect a missing
-program, use **Open application**.
+An executable file alone creates no participant or network connection.
 
 ## Read a catalogue
 
@@ -85,12 +116,11 @@ outside this selection.
 2. Switch systems and focus the corresponding role or workload. Choose
    **Associations** and **Add to** the named service. Repeat for another
    deployment. Identical names in other environments stay separate.
-3. Add a program the same way. For a folder or individual declaration, first
-   save a selection through **Open application**. In **Associations**, use
-   **Add application source**. The association keeps that selection even if
-   you later choose another application.
-4. Open a member to revisit its system and focus it, or choose an attached
-   source selection to inspect it. A configuration using temporary variables
+3. Choose **Implementation** on a participant to associate a folder, entry
+   file or declaration with that role. Reopen **Associations** to see its
+   selected source alongside the role.
+4. Open a member to revisit its system and focus it. Use **Implementation**
+   to return to its source selection. A configuration using temporary variables
    asks for its file again. Each file selection gets a separate number,
    even if the filename is unchanged. Explicitly add the participant again
    to associate the new configuration. Check the provider, scope, supporting declaration
@@ -103,8 +133,8 @@ capture clears them so a reused name cannot inherit an old mapping.
 
 ## Switch between systems
 
-1. Open **Systems** to see eligible Compose files and Kubernetes manifest
-   folders together. Filter by discovery method or path. **Unexplored**
+1. Open **Systems** to see deployment selections, catalogues and the
+   workspace HTTP search. Filter by discovery method or path. **Unexplored**
    means you haven't opened this scope in this tab. Select its input count
    to list the captured paths without loading a map.
 2. Select a scope. Even if its inputs are invalid, **Systems** stays
@@ -120,7 +150,7 @@ capture clears them so a reused name cannot inherit an old mapping.
 ## Group services
 
 Choose **Overview → Groups**. Kubernetes participants start in their
-namespaces, catalogue entities in their systems and programs in folders.
+namespaces and catalogue entities in their systems.
 **Ungrouped** holds participants without a declared or reader
 group. Sharing an image or source folder leaves services separate.
 
@@ -230,11 +260,9 @@ open the neighbourhood.
 
 ## Choose an implementation
 
-Open **Architecture → Open application** to start from source. This works
-even without deployment files. To associate source with a role, focus a
-service or workload on the map and choose **Implementation** below the
-diagram. For a Kubernetes Service with selector matches, choose a matching
-workload. Use **Change role** to inspect another match. On paged maps,
+Focus a participant in the inventory or diagram, then choose
+**Implementation** below the map. For a Kubernetes Service with selector
+matches, choose a matching workload. Use **Change role** to inspect another match. On paged maps,
 **Implementation** and **Trace handler** check all selector matches, even
 when a workload is hidden or the current filter excludes selectors. Use
 **Next** and **Previous** to see more than 32 matches.
@@ -247,7 +275,7 @@ when a workload is hidden or the current filter excludes selectors. Use
    16 choices. **Use only** replaces the current selection with one choice.
 3. To narrow the selection, use **Targets**, **Files** or **Declarations**.
    Filter by path or declaration name. Select a result to preview its source.
-   Targets are files with [execution entry-point landmarks](../reference/languages.md#execution-entry-point-landmarks).
+   [Targets](#discover-programs) are entry files suggested by source or project metadata.
    Vizzi does not build or run the program. For several commands in one
    file, add the specific declarations you want.
 4. Choose **Open implementation**. Switch between files, targets and
@@ -266,7 +294,7 @@ a UTF-8 copy to enable previews.
 
 Reopening the same role in this tab and capture restores its selection.
 Roles can share source. Each provider, scope, overlay and selected variables
-file keeps separate choices. The standalone application has its own choice.
+file keeps separate choices.
 Changing captures or reloading the page clears them. If newer source arrives,
 close the dialog and refresh Architecture before opening the new version in Browse.
 
@@ -317,7 +345,7 @@ see how a task spans them. For example, two HTTP handlers can live in one
 file, use different business logic and both call a database helper.
 
 1. [Open an implementation](#choose-an-implementation) covering those
-   layers. Choose **Component map → By responsibility**.
+   layers. Choose **Component map → Group manually**.
 2. Enter a **Group name**, such as Orders. In **Declarations**, select
    the order handler. Choose **Files** and select the file containing
    the order logic. Select a name to preview source and use its checkbox
@@ -356,7 +384,7 @@ A name can contain up to 128 UTF-8 bytes.
 The tab remembers groups separately for each role, configuration and
 implementation selection. After **Refresh to latest**, select the source
 again and open **Component map → Review groups**. If you had to select
-different roots, choose **By responsibility → Review earlier groups** to
+different roots, choose **Group manually → Review earlier groups** to
 check the last plan for the same role. Reopening with a replacement
 variables file starts a separate configuration.
 
@@ -393,8 +421,8 @@ group and choose its own entry or exit count to inspect just that group.
    no publication evidence. Unresolved calls may turn out to be local.
 5. For a deployed role, **Open peer** returns to the system map and selects
    the specific address setting that matched the request. For a Kubernetes
-   Service, the chosen workload supplies the outgoing settings. Standalone
-   applications have no configured peers. A request can have a known address
+   Service, the chosen workload supplies the outgoing settings.
+   A request can have a known address
    even when its HTTP method depends on runtime options. In that case
    **Open peer** can work while **Find code** has no operation match.
 
@@ -431,10 +459,11 @@ Browse** on a source fragment to read the surrounding file. Keep Architecture
 open. In the new browser tab, choose **Return to Architecture** to continue
 at the same step, even after following a call in Explore.
 In the VS Code workspace, the links open inside the editor panel. Use
-the **Architecture** navigation link to open the map again. The original
+the **Architecture** navigation link when available, or open
+`/architecture` directly. The original
 tab and trail stay available only in the separate browser tab workflow.
 
-To look up roles, choose **Find in Architecture** from a function's actions
+When the workspace has a discovered connection, choose **Find in Architecture** from a function's actions
 in Explore or beside the file name in Browse. This checks implementation
 selections in open Architecture tabs for the same workspace and capture.
 If several roles use the same code, choose the one to open. The other

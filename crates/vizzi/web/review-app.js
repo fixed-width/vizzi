@@ -13,7 +13,7 @@ import {createInspector} from "/inspector.js";
 import {followChanges} from "/updates.js";
 import {fetchRead} from "/read-retry.js";
 
-installAppHeader(document.querySelector('body > header'));
+const appHeader=installAppHeader(document.querySelector('body > header'));
 const element=id=>document.getElementById(id);
 const node=(tag,text)=>{const value=document.createElement(tag);value.textContent=text;return value;};
 const sides=["base","working"],inspectors={};
@@ -400,5 +400,8 @@ element("review-back").addEventListener("click",()=>{cancelFilter();controller.m
 element("review-forward").addEventListener("click",()=>{cancelFilter();controller.move(1);});
 window.addEventListener("popstate",event=>{editorDelivery.manual();cancelFilter();void controller.traverse(event.state);});
 recoveryButton.addEventListener("click",()=>{cancelFilter();void recoveryAction?.run();});
+// Compare has a separate update stream. Observe live workspace changes
+// for navigation without requesting indexing or changing the comparison.
+followChanges({session:()=>({receive(change){appHeader.observe(change.status.snapshot);return true;},close(){}})});
 followChanges({url:"/api/comparisons/events",eventName:"comparison",session:()=>controller.updates()});
 void loadBaseSuggestion();

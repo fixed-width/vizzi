@@ -12,7 +12,7 @@ before(async()=>{
 after(async()=>chrome?.close());
 
 async function open(t,files,width=1440) {
-  const input=await workspace({files});
+  const input=await workspace({files:{'compose.yaml':'services: {orders: {depends_on: [db]}, db: {}}',...files}});
   const host=await startHost(input,1);
   const page=await chrome.newPage({viewport:{width,height:900}});
   page.setDefaultTimeout(5000);
@@ -38,8 +38,9 @@ const layered={
   'app/logic/bills.py':'def charge():\n    store()',
   'app/data/db.py':'def store():\n    save_to_disk()',
 };
-async function standalone({click}){
-  await click('Open application');
+async function inspectRole({click}){
+  await click('Focus orders');
+  await click('Implementation');
   await click('Add app');
   await click('Open implementation');
   await click('Component map');
@@ -58,14 +59,14 @@ async function add({page,click},name,members,shared=false){
 test('split a file across responsibilities, follow a shared call, switch views and remove a group',async t=>{
   const ctx=await open(t,layered);
   const {page,click,button}=ctx;
-  await standalone(ctx);
+  await inspectRole(ctx);
   const list=page.locator('#component-groups');
   const diagram=page.getByRole('region',{name:'Component diagram'});
   const reader=page.getByRole('region',{name:'Component evidence'});
-  await click('Explore db');
+  await diagram.getByRole('button',{name:'Explore db',exact:true}).click();
   await reader.locator('.reference-line').getByText(/store/).first().waitFor();
   const original=await reader.getByRole('link',{name:'Open in Browse'}).getAttribute('href');
-  await click('By responsibility');
+  await click('Group manually');
   await add(ctx,'Orders',['order ·','app/logic/items.py']);
   await click('New responsibility');
   await add(ctx,'Payment',['pay ·','app/logic/bills.py']);
@@ -89,7 +90,7 @@ test('split a file across responsibilities, follow a shared call, switch views a
   await trace.getByText(/store/).first().waitFor();
   assert.doesNotMatch(await trace.innerText(),/charge/);
   await click('By module');
-  await button('Explore db').waitFor();
+  await page.locator('#component-diagram').getByRole('button',{name:'Explore db',exact:true}).waitFor();
   assert.equal(await diagram.getByRole('button',{name:'Explore Database'}).count(),0);
   await reader.getByText('Previous source').waitFor();
   await click('By declaration');
@@ -103,20 +104,20 @@ test('split a file across responsibilities, follow a shared call, switch views a
   await button('Orders to db').waitFor();
   assert.equal(await button('Explore Database').count(),0);
   await click('By module');
-  await button('Explore db').waitFor();
+  await page.locator('#component-diagram').getByRole('button',{name:'Explore db',exact:true}).waitFor();
 });
 
 test('refresh holds moved and missing members for review and preserves unchanged members',async t=>{
   const ctx=await open(t,layered,390);
   const {page,click,button,edit}=ctx;
-  await standalone(ctx);
-  await click('By responsibility');
+  await inspectRole(ctx);
+  await click('Group manually');
   await add(ctx,'Checkout',['order ·','pay ·','app/data/db.py']);
   await click('Apply view');
   await button('Explore Checkout').waitFor();
   await click('Close implementation');
   await edit('app/web/orders.py','\n\ndef order():\n    price()\ndef refund(): pass');
-  await standalone(ctx);
+  await inspectRole(ctx);
   await click('By responsibility');
   const dialog=editor(page);
   await dialog.getByText(/Missing.*pay/).waitFor();
@@ -134,7 +135,7 @@ test('refresh holds moved and missing members for review and preserves unchanged
   await click('Edit responsibilities');
   await click('Remove responsibility');
   await click('Apply view');
-  await button('Explore db').waitFor();
+  await page.locator('#component-diagram').getByRole('button',{name:'Explore db',exact:true}).waitFor();
 });
 
 test('role choices stay separate on Compose and Kubernetes, including cancellation',async t=>{
@@ -145,7 +146,7 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await click('Implementation');
   await click('Open implementation');
   await click('Component map');
-  await click('By responsibility');
+  await click('Group manually');
   await add(ctx,'Request',['Run ·']);
   await click('Apply view');
   await button('Explore Request').waitFor();
@@ -156,7 +157,7 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await click('Add app');
   await click('Open implementation');
   await click('Component map');
-  await click('By responsibility');
+  await click('Group manually');
   assert.equal(await editor(page).getByLabel('Group name').inputValue(),'');
   await add(ctx,'Kube only',['app/start.go']);
   await click('Cancel responsibilities');
@@ -173,8 +174,8 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
 test('paged member choices remain scoped to exact declarations and edits are transactional',async t=>{
   const ctx=await open(t,{'app/worker.js':Array.from({length:36},(_,i)=>'function job'+i+'(){}').join('\n')});
   const {page,click,button}=ctx;
-  await standalone(ctx);
-  await click('By responsibility');
+  await inspectRole(ctx);
+  await click('Group manually');
   const dialog=editor(page);
   await dialog.getByLabel('Group name').fill('Daily');
   await click('Next choices');
@@ -194,7 +195,7 @@ test('paged member choices remain scoped to exact declarations and edits are tra
   await click(/^Use only job0 ·/);
   await click('Open implementation');
   await click('Component map');
-  await click('By responsibility');
+  await click('Group manually');
   await dialog.getByRole('button',{name:'Files',exact:true}).click();
   assert.equal(await dialog.getByRole('checkbox',{name:'Assign app/worker.js'}).isDisabled(),true);
   assert.equal(await dialog.getByLabel('Group name').inputValue(),'');
@@ -203,7 +204,7 @@ test('paged member choices remain scoped to exact declarations and edits are tra
 test('regrouping after leaving an operation keeps the restored evidence source',async t=>{
   const ctx=await open(t,{'app/tasks.py':'def launch():\n    deliver()\ndef deliver(): pass'});
   const {page,click}=ctx;
-  await standalone(ctx);
+  await inspectRole(ctx);
   await click('Explore tasks');
   const evidence=page.locator('#component-evidence');
   await evidence.locator('.reference-line').getByText(/def launch/).waitFor();
@@ -227,8 +228,8 @@ test('a Java type overrides its file for imports and retains the import site',as
     'app/back/Other.java':'package back; class Other {}',
   });
   const {page,click}=ctx;
-  await standalone(ctx);
-  await click('By responsibility');
+  await inspectRole(ctx);
+  await click('Group manually');
   await add(ctx,'Domain',['app/back/Flag.java','app/back/Other.java']);
   await click('New responsibility');
   await add(ctx,'Configuration',['Flag ·']);

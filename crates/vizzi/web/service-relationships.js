@@ -35,6 +35,10 @@ function selector(name,ids,qualifiedName){
   return select;
 }
 
+export function supportsRelationships(view) {
+  return view.index ? view.index.searchable : view.map.links.some(link=>link.lookup);
+}
+
 export function relationships(dialog,{current,read,qualifiedName,selected,preview,operations,openLink}) {
   function show(options={}) {
     const view=current();

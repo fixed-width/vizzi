@@ -24,7 +24,7 @@ import {followChanges} from '/updates.js';
 import {installWorkspaceDelivery} from '/editor-delivery.js';
 import {findArchitecture,installArchitectureReturn} from '/architecture-links.js';
 import {createCallPreparation,resolveCallChoice,directDestination} from '/call-delivery.js';
-installAppHeader(document.querySelector('body > header'));
+const appHeader=installAppHeader(document.querySelector('body > header'));
 installArchitectureReturn();
 const el=id=>document.getElementById(id),node=(tag,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;},svg=(tag,attrs={})=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
 const error=createMessage(el('visual-error'),{label:'Dismiss workspace error'}),notice=createMessage(el('visual-notice'),{label:'Dismiss workspace notice'});
@@ -755,7 +755,7 @@ function mount(id,prepared){
   ]:[
    {label:'Find callers',run:()=>openReferences(id,'callers')},
    {label:'Find references',run:()=>openReferences(id,'references')},
-   ...(!view.symbol.origin && !frozenSource(view) ? [{label:'Find in Architecture',run:()=>{
+   ...(appHeader.architecture && !view.symbol.origin && !frozenSource(view) ? [{label:'Find in Architecture',run:()=>{
      const {file,version,path}=view.symbol.source;
      findArchitecture({snapshot:view.snapshot,file,version,path,entity:view.symbol.tracking});
    }}] : []),
@@ -1072,6 +1072,7 @@ function replaceTask(next){
  geometry();live.changed(currentSnapshot,true);save();
 }
 function receive(status){
+ appHeader.observe(status.snapshot);
  el('visual-source-status').textContent=status.snapshot?SOURCE_READY_LABEL:status.error?'Source unavailable':'Mapping source…';
  if(!status.snapshot)return;
  const changed=currentSnapshot!==status.snapshot;

@@ -1,6 +1,6 @@
 // Reader decisions are local to the tab and capture. Neither graph facts nor
 // saved implementation selections are changed by linking two participants.
-export function associations(dialog, button, {systems, current, focus, selected, openSource, inspectSource, browse}) {
+export function associations(dialog, button, {systems, current, focus, selected, openSource, browse}) {
   const groups = new Map();
   let snapshot, retired = false;
   const active = () => JSON.stringify([systems.active(),systems.selection(),current().id]);
@@ -12,6 +12,7 @@ export function associations(dialog, button, {systems, current, focus, selected,
       groups.clear();
       snapshot = view.snapshot;
     }
+    button.hidden=!groups.size && !Object.keys(view.map?.nodes??{}).length;
     button.textContent = groups.size ? 'Associations · ' + groups.size : 'Associations';
     button.classList.toggle('linked', id != null && [...groups.values()].some(g=>g.has(active())));
   }
@@ -29,14 +30,6 @@ export function associations(dialog, button, {systems, current, focus, selected,
 
   button.onclick = () => {
     const item = participant();
-    const source = selected(undefined);
-    const application = source && {
-      key:JSON.stringify(['source',source.map(s=>[s.entity,s.file,s.version,s.path])]),
-      source,
-      title:source.map(s=>s.entity?s.name+' · '+s.path+' · line '+s.line+' · byte '+(s.column+1):s.path).join(', '),
-      config:'Application source',
-      basis:'Explicit selection',
-    };
     const heading = element('div','catalog-heading');
     heading.append(element('h2','','Service associations'),action('Close associations','Close',()=>dialog.close()));
     const note = element('p','catalog-note','Link participants across systems in this capture. These choices stay in this tab and leave each map unchanged.');
@@ -74,10 +67,9 @@ export function associations(dialog, button, {systems, current, focus, selected,
     function memberRow(member, group, name) {
       const row = element('div','association-member');
       const title = member.title+' · '+member.config;
-      const open = action((member.source?'Inspect source ':'Open ')+title,member.title,()=>{
+      const open = action('Open '+title,member.title,()=>{
         dialog.close();
-        if(member.source)inspectSource(member.source);
-        else systems.revisit(member.system,member.selection,()=>focus(member.id));
+        systems.revisit(member.system,member.selection,()=>focus(member.id));
       });
       const site = member.site;
       const meta = element('div');
@@ -87,7 +79,7 @@ export function associations(dialog, button, {systems, current, focus, selected,
       if (member.key === item?.key) {
         open.setAttribute('aria-current','true');
         const choices=selected(member.id);
-        if(choices)meta.append(element('small','','Selected source · '+choices.map(s=>s.path).join(', ')));
+        if(choices)meta.append(element('small','','Selected source · '+choices.map(s=>s.entity?s.name+' · '+s.path+' · line '+s.line+' · byte '+(s.column+1):s.path).join(', ')));
       }
       const unlink = action('Unlink '+title,'Unlink',()=>{
         group.delete(member.key);
@@ -101,7 +93,7 @@ export function associations(dialog, button, {systems, current, focus, selected,
     function render() {
       update();
       body.replaceChildren();
-      if (!groups.size) body.append(element('p','catalog-note','Start with a component, deployment or program. Then focus another participant and return here to add it.'));
+      if (!groups.size) body.append(element('p','catalog-note','Start with a participant in the current system. Then focus another participant and return here to add it.'));
       for (const [name,group] of groups) {
         const block = element('section','association');
         const title = element('div','catalog-heading');
@@ -111,15 +103,6 @@ export function associations(dialog, button, {systems, current, focus, selected,
           render();
         }));
         block.append(title);
-        if(application && !group.has(application.key)){
-          const add=action('Add application to '+name,'Add application source',()=>{
-            group.set(application.key,application);
-            render();
-          });
-          const choice=element('div','association-member');
-          choice.append(element('small','',application.title),add);
-          block.append(choice);
-        }
         for (const member of group.values()) block.append(memberRow(member,group,name));
         if (item && group.has(item.key)) {
           block.append(action('Inspect implementation of '+item.title,'Implementation',()=>{

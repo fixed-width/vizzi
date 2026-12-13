@@ -260,6 +260,57 @@ restored an overridden backend folder, and traced a message across a Pod
 selector. A further serial run passed its unmodified baseline and caught all
 23 selected native mutations without timeouts or build failures.
 
+## Contextual navigation
+
+On the Vizzi checkout, selecting the entry file alone produced one group.
+Selecting the full `crates/vizzi/src` folder exceeded the component limits.
+Even narrowing to the router and service map handler files yielded 136
+entry points and 674 exits, with incomplete call coverage. That workflow
+required knowledge of the files before it could help a reader find them.
+The service implementation picker now requires a participant. Entry files
+remain available as implementation choices, and standalone exploration
+uses Browse, Dependencies and Explore.
+
+The [navigation checks](../../experiments/browser/architecture-navigation.test.mjs)
+cover the five ordinary views, delayed stale replies, live appearance
+and disappearance, both direct Architecture paths and a source-only
+service connection. The [native cases](../../crates/vizzi-core/tests/architecture/source_http.rs)
+check independent scopes, paged systems, and all four built-in providers.
+
+The first serial mutation run passed the baseline. Of 17 mutations,
+14 were caught and one failed to compile because the view has no default
+constructor. One survivor caused a disconnected Compose selection to skip
+the next provider. A mixed Kubernetes and Compose fixture now checks this.
+The other survivor copied the initially selected scope back onto itself.
+We treat that extra clone as equivalent for correctness. There were no
+timeouts.
+
+## Opening on service connections
+
+The program inventory described below was a previous iteration. On the
+Vizzi checkout at `50aceeb` with the local source exclusions, 24 entry
+files included examples, tests, a build script and support tools. No
+network links connected those entries. With the new opening policy,
+the same workspace shows the single-application guidance. The **Targets**
+picker initially showed two files and let the reader include the other
+22 explicitly. The path filter is a hint. A packaging script under
+`editors` remained visible.
+
+An optimized host opened a synthetic ten-service HTTP chain without
+manifests and found all ten folders and the nine written connections.
+The [native cases](../../crates/vizzi-core/tests/architecture/source_http.rs)
+also exercise conflicting listeners, separate environments, scoped values,
+wrong methods and ports, incomplete syntax, repeated names and lookalikes.
+[Browser checks](../../experiments/browser/architecture-discovery.test.mjs)
+open both ends of a direct request, start a trace from each and check the
+landing guidance and optional targets on a phone-size viewport.
+
+Two serial mutation runs passed their unmodified baselines. The first
+caught 28 of 31 selected changes. We added checks for source directories
+at the workspace root, nested service boundaries and loopback addresses
+with incomplete listener evidence. The follow-up caught all 14 selected
+mutations including the three survivors. No builds failed or timed out.
+
 ## Broader discovery checks
 
 For [milestone 6](../plans/architecture-view.md#6-broader-discovery) we

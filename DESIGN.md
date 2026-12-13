@@ -8,7 +8,8 @@ Contributor standards belong in [AGENTS.md](AGENTS.md).
 ## Product role
 
 Browse opens at the launch URL. The shared header links to Browse, Explore,
-Architecture, Dependencies, Compare, and Saved locations in that order.
+Dependencies, Compare and Saved locations. Architecture appears between
+Explore and Dependencies when discovery connects distinct participants.
 See the [header contract](docs/visual/HEADER_PRODUCT.md).
 
 Vizzi is a visual workspace beside an editor for understanding unfamiliar source and
@@ -118,17 +119,27 @@ retain their supporting declarations in the same capture. Neither provider
 establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
 
-[Candidate programs](docs/how-to/inspect-services.md#discover-programs) and
-[Backstage catalogue entities](docs/how-to/inspect-services.md#read-a-catalogue)
-use the same provider contract. A file suggestion can identify the exact
-source to open. Declared API use remains independent of operation matching.
+Architecture opens on relationships between distinct participants. A
+[Backstage catalogue](docs/how-to/inspect-services.md#read-a-catalogue)
+supplies declared membership and API use. [Source discovery](docs/how-to/inspect-services.md#follow-http-in-source)
+can connect a literal HTTP request to a compatible route in a sibling
+service folder. These are distinct forms of evidence. An entry point,
+a directory or an import alone cannot establish a service.
+
+The header and source actions use the same connection check as the
+automatic map. Each capture is evaluated outside the publication lock.
+Direct links still open the system selector and coverage guidance.
+For standalone applications use Browse, Dependencies and Explore.
+[Entry files](docs/how-to/inspect-services.md#discover-programs) are
+implementation choices on discovered participants.
+
 [Associations](docs/how-to/inspect-services.md#associate-participants-across-systems)
 are reader decisions scoped to one tab and capture. Members retain their
 provider, scope, configuration and local identity. Navigation between members
 does not merge their graphs or assign ownership of shared source.
 
 An [implementation selection](docs/how-to/inspect-services.md#choose-an-implementation)
-can start from a role or from captured source alone. Execution landmarks,
+starts from a role in the selected system. Execution landmarks,
 file versions and declaration identities come from the same capture as Browse.
 Provider hints and reader choices remain separate. Several roles can share
 code, and a role with multiple candidate implementations keeps every choice

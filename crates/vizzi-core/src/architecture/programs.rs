@@ -1,45 +1,17 @@
-//! Candidate entry files. An entry point says nothing about deployment or traffic.
+//! Entry points are implementation hints. Never turn an executable into a service.
 use super::{
-    Document, Error, Evidence, Graph, Info, Input, Node, Provider, Reason, Scope, Site, Snapshot,
-    coverage,
+    Document, Evidence, Site, Snapshot,
     implementation::{source_language, target},
     relative_file,
 };
 use crate::policy::is_manifest;
 use std::collections::BTreeMap;
 
-pub(super) struct Programs;
-const PARTIAL: Reason = Reason::new(
-    "program_partial",
-    "Incomplete source syntax",
-    "Syntax recovery can hide entry points. Use Open application to inspect the file directly.",
-);
-const PROJECT: Reason = Reason::new(
-    "project_metadata",
-    "Unreadable project metadata",
-    "Check the Cargo or package manifest and its literal binary paths.",
-);
-const MISSING: Reason = Reason::new(
-    "program_source",
-    "Entry file unavailable",
-    "Check that the declared path points to captured, readable source.",
-);
-const LIMIT: Reason = Reason::new(
-    "program_limit",
-    "Manifest search limited",
-    "Narrow the capture to examine up to 512 binary manifests or 4 MiB of metadata.",
-);
-
 fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or((".", path))
 }
-fn partial(doc: &Document) -> bool {
-    doc.analyses()
-        .iter()
-        .any(|a| a.coverage != crate::model::Coverage::Syntax)
-}
 
-fn entry(doc: &Document) -> Option<&'static str> {
+pub(super) fn entry(doc: &Document) -> Option<&'static str> {
     target(doc).or_else(|| {
         doc.analyses()
             .iter()
@@ -48,14 +20,54 @@ fn entry(doc: &Document) -> Option<&'static str> {
     })
 }
 
-fn test_path(path: &str) -> bool {
-    path.split('/').any(|part| {
-        matches!(part, "test" | "tests" | "spec" | "__tests__" | "fixtures")
+// Hints apply to the relative path. They never remove a file from capture.
+pub(super) fn support(path: &str) -> Option<&'static str> {
+    for original in path.split('/') {
+        let normalized = original.to_ascii_lowercase();
+        let part = normalized.as_str();
+        let stem = original.rsplit_once('.').map_or(original, |(n, _)| n);
+        let lower_stem = normalized.rsplit_once('.').map_or(part, |(name, _)| name);
+        if matches!(lower_stem, "test" | "tests" | "spec" | "specs")
+            || stem
+                .strip_prefix("Test")
+                .is_some_and(|rest| rest.starts_with(char::is_uppercase))
+            || stem.ends_with("Test")
+            || stem.ends_with("Tests")
+            || stem.ends_with("Spec")
+            || matches!(
+                part,
+                "__tests__" | "fixtures" | "__fixtures__" | "testdata" | "testing"
+            )
             || part.starts_with("test_")
             || part.contains("_test.")
             || part.contains(".test.")
             || part.contains(".spec.")
-    })
+            || part.contains("_spec.")
+        {
+            return Some("Test");
+        }
+        if matches!(
+            lower_stem,
+            "examples" | "example" | "samples" | "sample" | "tutorials" | "docs" | "demos" | "demo"
+        ) {
+            return Some("Example or documentation");
+        }
+        if matches!(
+            part,
+            "build.rs"
+                | "benches"
+                | "benchmarks"
+                | "scripts"
+                | "tools"
+                | "perf"
+                | "bench"
+                | "experiments"
+        ) || part.ends_with("-perf")
+        {
+            return Some("Build or development tool");
+        }
+    }
+    None
 }
 
 struct Binary {
@@ -122,158 +134,90 @@ fn binaries(manifest: &str, text: &str) -> Option<Vec<Binary>> {
         .collect()
 }
 
-impl Provider for Programs {
-    fn grouping(&self) -> Option<&'static str> {
-        Some("Folder")
-    }
-    fn info(&self) -> Info {
-        Info {
-            id: "programs",
-            label: "Candidate programs",
-            scope_label: "Source",
-            configuration: false,
-            relations: &[],
-            help: "Entry files from Browse, signatures with partially parsed bodies and explicit binary paths in Cargo.toml or package.json. Test paths are marked. An entry file does not establish a deployment, build or network connection.",
-            empty: "No entry files or project manifests found. Open application to choose captured source manually.",
-        }
-    }
-    fn scopes<'a>(&self, snapshot: &'a Snapshot) -> Vec<Scope<'a>> {
-        let docs: Vec<_> = snapshot
-            .documents()
-            .iter()
-            .filter(|doc| entry(doc).is_some() || is_manifest(split(doc.path()).1) || partial(doc))
-            .map(AsRef::as_ref)
-            .collect();
-        if docs.is_empty() {
-            vec![]
-        } else {
-            vec![Scope::new("workspace", "Workspace programs", docs)]
-        }
-    }
-    fn discover(&self, input: Input<'_>) -> Result<Graph, Error> {
-        let mut graph = input.graph();
-        let mut projects = BTreeMap::new();
+#[derive(Default)]
+pub(super) struct Manifests<'a> {
+    pub omissions: usize,
+    pub paths: BTreeMap<String, Vec<Evidence>>,
+    projects: BTreeMap<&'a str, &'a Document>,
+}
+
+impl<'a> Manifests<'a> {
+    pub fn read(snapshot: &'a Snapshot) -> Result<Self, &'static str> {
+        let mut index = Self::default();
         let mut remaining = 4 * 1024 * 1024;
         let mut count = 0;
-        for &doc in &input.scope.documents {
+        for doc in snapshot.documents() {
             let (dir, name) = split(doc.path());
-            if partial(doc) {
-                input.coverage.record(PARTIAL, doc, None);
-            }
-
-            if let Some(basis) = entry(doc) {
-                if source_language(doc).is_some() && doc.captured().line_count() > 0 {
-                    suggest(&mut graph, doc, basis, None)?;
-                } else {
-                    input.coverage.record(MISSING, doc, None)
-                }
-                continue;
-            }
             if !is_manifest(name) {
                 continue;
             }
             if doc.captured().line_count() > 0 {
-                projects.entry(dir).or_insert(doc);
+                index.projects.entry(dir).or_insert(doc);
             }
             if !matches!(name, "Cargo.toml" | "package.json") {
                 continue;
             }
             count += 1;
             let size = doc.captured().len();
-            if count > 512 || size > remaining {
-                input.coverage.record(LIMIT, doc, None);
-                continue;
-            }
-            if size > 1024 * 1024 {
-                input.coverage.record(coverage::FILE_SIZE, doc, None);
+            if count > 512 || size > remaining || size > 1024 * 1024 {
+                index.omissions += 1;
                 continue;
             }
             remaining -= size;
-            let Some(text) = doc.captured().read_text(1024 * 1024)? else {
-                input.coverage.record(coverage::ENCODING, doc, None);
+            let text = doc
+                .captured()
+                .read_text(1024 * 1024)
+                .map_err(|_| "Cannot read the captured manifest")?;
+            let Some(entries) = text.as_deref().and_then(|text| binaries(name, text)) else {
+                index.omissions += 1;
                 continue;
             };
-            let Some(paths) = binaries(name, &text) else {
-                input.coverage.record(PROJECT, doc, None);
-                continue;
-            };
-            for binary in paths {
+            for binary in entries {
+                let Some(path) = relative_file(doc.path(), &binary.path).filter(|path| {
+                    snapshot
+                        .file_by_path(path)
+                        .is_some_and(|doc| source_language(doc).is_some())
+                }) else {
+                    index.omissions += 1;
+                    continue;
+                };
                 let line = doc.lines(&binary.span).start;
-                let file = relative_file(doc.path(), &binary.path)
-                    .and_then(|path| input.snapshot.file_by_path(&path))
-                    .filter(|d| source_language(d).is_some() && d.captured().line_count() > 0);
-                if let Some(file) = file {
-                    suggest(
-                        &mut graph,
-                        file,
-                        "Declared binary path",
-                        Some(Site::at(doc, line)),
-                    )?;
-                } else {
-                    graph.unresolved += 1;
-                    input.coverage.record(MISSING, doc, Some(line));
+                let origins = index.paths.entry(path).or_default();
+                if origins
+                    .last()
+                    .is_some_and(|e| e.site.file == *doc.id() && e.site.line == line)
+                {
+                    continue;
                 }
+                if origins.len() >= 16 {
+                    index.omissions += 1;
+                    continue;
+                }
+                origins.push(Evidence {
+                    label: "Declared binary path",
+                    site: Site::at(doc, line),
+                });
             }
         }
-        for node in graph.nodes.values_mut().filter(|n| n.evidence.is_empty()) {
-            let mut dir = split(&node.source.path).0;
-            loop {
-                if let Some(project) = projects.get(dir) {
-                    node.evidence.push(Evidence {
-                        label: "Nearby project manifest",
-                        site: Site::at(project, 1),
-                    });
-                    break;
-                }
-                if dir == "." {
-                    break;
-                }
-                dir = split(dir).0;
-            }
-        }
-        graph.omissions = input.coverage.total();
-        Ok(graph)
+        Ok(index)
     }
-}
 
-fn suggest(
-    graph: &mut Graph,
-    file: &Document,
-    basis: &'static str,
-    manifest: Option<Site>,
-) -> Result<(), Error> {
-    let path = file.path();
-    if !graph.nodes.contains_key(path) {
-        let (folder, name) = split(path);
-        let mut node = Node::new(
-            if test_path(path) {
-                "Test candidate"
-            } else {
-                "Program candidate"
-            },
-            name,
-            file,
-            1,
-        );
-        if let Some(line) = file.analyses().iter().find_map(|a| a.entry_candidate_line) {
-            node.source.line = line;
+    pub fn evidence(&self, path: &str) -> Vec<Evidence> {
+        if let Some(items) = self.paths.get(path) {
+            return items.clone();
         }
-        node.context = Some(folder.into());
-        node.suggest_file = true;
-        graph.add_node(path, node)?;
+        let mut dir = split(path).0;
+        loop {
+            if let Some(doc) = self.projects.get(dir) {
+                return vec![Evidence {
+                    label: "Nearby project manifest",
+                    site: Site::at(doc, 1),
+                }];
+            }
+            if dir == "." {
+                return vec![];
+            }
+            dir = split(dir).0;
+        }
     }
-    let node = graph.nodes.get_mut(path).unwrap();
-    if manifest.is_none() || node.root_reason.is_none() {
-        node.root_reason = Some(basis)
-    }
-    // Each manifest is visited once and paths are in source order.
-    if let Some(site) = manifest
-        && !node
-            .evidence
-            .last()
-            .is_some_and(|e| e.site.file == site.file && e.site.line == site.line)
-    {
-        node.evidence.push(Evidence { label: basis, site });
-    }
-    Ok(())
 }

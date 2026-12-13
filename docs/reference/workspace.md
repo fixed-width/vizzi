@@ -1,7 +1,10 @@
 # Views, controls and shortcuts
 
-For readers looking up interface behaviour. The shared header has the same navigation
-and Settings menu across views; each view's controls occupy the row below it.
+Each view has a shared navigation and Settings row above its own controls.
+**Architecture** appears when the current workspace has a discovered connection
+between distinct participants. **Find in Architecture** uses the same check
+in Browse and Explore. For a single application start with Browse, Explore
+or Dependencies.
 
 | View | Direct route | Purpose |
 | --- | --- | --- |

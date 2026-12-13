@@ -17,7 +17,7 @@ accidentally connect a staging caller to a production destination.
 | [Docker Compose](../../crates/vizzi-core/src/architecture/compose.rs) | One file, optionally with one explicit overlay | Service key | Startup prerequisite or configured address |
 | [Kubernetes](../../crates/vizzi-core/src/architecture/kubernetes.rs) | Captured manifests in a single directory | Namespace, resource kind and name | Service selector against Pod labels, or configured address |
 | [Backstage](../../crates/vizzi-core/src/architecture/backstage.rs) | Captured catalogue descriptors in one workspace | Lowercase kind, namespace and name | Declared owner, system membership and API provision or consumption |
-| [Programs](../../crates/vizzi-core/src/architecture/programs.rs) | Workspace entry files and manifests | Exact workspace-relative entry path | No edges. A candidate suggests one source file. |
+| [HTTP in source](../../crates/vizzi-core/src/architecture/source.rs) | Supported source files in the workspace | Source folder | Literal HTTP request matched to a route in a sibling folder |
 | [Test provider](../../crates/vizzi-core/tests/architecture.rs) | A workspace containing source files | Workspace-relative source path | Synthetic import between two files |
 
 The test provider exercises a non-YAML interface. It is deliberately absent from
@@ -82,6 +82,12 @@ checks every supporting site. Record the version of each indirectly reached
 input in the graph cache dependencies. A changed input can alter the
 effective setting even when the selected descriptor has not changed.
 
+When a provider has already paired a request with a handler, supply
+`operation` with exact client and server endpoints and both source folders.
+The viewer can then trace either side directly. The shared validator checks
+the endpoint sites and byte columns against the link. Leave `lookup` absent
+when there is no written setting.
+
 Set `transport` independently when a written address can also identify
 a broker binding. The channel search checks source expressions against the
 binding, then uses the scoped destination ID and literal topic as its key.
@@ -122,7 +128,35 @@ that allow multiple targets.
 
 ## Built-in discovery boundaries
 
-- [Programs](../../crates/vizzi-core/src/architecture/programs.rs) reuse
+- [Source HTTP discovery](../../crates/vizzi-core/src/service_map/operations/source.rs)
+  uses the same request, route, mount, template and listener syntax as the
+  configured search. Its workspace search admits 1,024 source files, 256 KiB
+  per file and 16 MiB total. It retains at most 512 request sites and 512
+  route sites. Each file has room for 512 routing declarations. On overflow
+  its routes are skipped because a missing mount or listener can change
+  the match. Each registration follows up to 16 nested mounts and visits
+  at most 512 mount edges across alternatives. Only complete paths with
+  the outer application's listener can match. Coverage records truncated
+  searches, unsupported registrations and unresolved mounts.
+  For a larger selection the first 256 captured calls per file
+  help prioritise likely clients and route registrations. They cannot
+  establish a match on their own. Path hints exclude support code. Generated protobuf bindings
+  are skipped. The scanner checks for a literal scheme before parsing a
+  possible client. If no supported client is found it skips route parsing.
+  The parser supplies the evidence, never the text prefilter.
+- The source adapter checks sibling roots only. Project manifests and
+  conventional service containers such as `apps`, `services`, `packages`,
+  `crates` and `cmd` take precedence over nested entry points. Otherwise
+  the adapter tries an entry folder or, outside a root application, the
+  source directory. A final `src`, `lib` or
+  `bin` folder can identify its enclosing project. The receiver folder
+  must match the literal short hostname, or its listener must match an
+  explicit loopback port. Check the HTTP method, path and known port before
+  publishing a pair. Multiple receiving roots leave a gap. A registration
+  with several listener ports can compete for a loopback request on any
+  of those ports. It cannot establish a link by itself. Keep competing
+  route sites within one receiver distinct. Include matched folders only.
+- [Implementation targets](../../crates/vizzi-core/src/architecture/programs.rs) reuse
   entry recognition during analysis. The first complete entry takes
   precedence over a recovered body with an intact signature. Only the
   complete case sets the syntax landmark used in Browse. A declared binary
@@ -163,8 +197,18 @@ that allow multiple targets.
 
 ## Register and verify
 
-Register the adapter in `architecture::providers()`. Registry order determines
-the first provider with a nonempty inventory. The [local host](../prototype/API.md)
+Register the adapter in `architecture::providers()`. Automatic opening checks
+up to four scopes per method in registry order. The first graph with a link
+between distinct participants wins. Otherwise keep the initial selection
+and its diagnostics. Explicit selections never fall through to other
+providers or scopes.
+
+The shared header uses the same automatic check with adaptive limits.
+An entry file, an isolated declaration or a self-reference cannot enable
+the link. All providers contribute through the same graph predicate.
+The host serialises concurrent availability checks and caches a single
+capture ID and result. Each page observes the latest workspace status.
+A verified active map takes precedence over a pending check. The [local host](../prototype/API.md)
 and browser read provider metadata, so a provider using the existing controls
 does not need a new route, filter implementation or renderer.
 

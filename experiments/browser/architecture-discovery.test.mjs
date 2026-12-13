@@ -53,25 +53,80 @@ const mixed={'catalog-info.yaml':catalogue,...programs,'compose.yaml':'services:
 const focus=(page,id)=>page.locator('#inventory button[data-service="'+id+'"]').click();
 const method=(page,id)=>page.getByLabel('Discovery method').selectOption(id);
 
-test('source-only capture opens candidates and suggests one exact file without graph edges',async t=>{
-  const {page,click}=await open(t,programs,390);
-  assert.equal(await page.locator('#provider').inputValue(),'programs');
-  assert.equal(await page.locator('#inventory button[data-service]').count(),2);
-  assert.equal(await page.getByRole('button',{name:'Relationships'}).isVisible(),false);
-  await focus(page,'cmd/app.go');
-  assert.equal(await page.getByLabel('Direction').isVisible(),false);
-  assert.match(await page.locator('#connection-hint').innerText(),/Implementation/);
-  assert.doesNotMatch(await page.locator('#center').innerText(), /cmd\/Program/);
+test('standalone entry files lead to code views without a standalone picker',async t=>{
+  const {page,click,button}=await open(t,{...programs,
+    'examples/demo.rs':'fn main(){}','tests/demo.py':'if __name__=="__main__": run()',
+    'build.rs':'fn main(){}','Cargo.toml':"[package]\nname='example'\n[[bin]]\nname='send'\npath='work/send.rs'",
+    'work/send.rs':'fn run(){}'},390);
+  assert.equal(await page.locator('#provider option[value="programs"]').count(),0);
+  await page.getByRole('heading',{name:'No service connections found'}).waitFor();
+  assert.equal(await page.locator('main').isVisible(),false);
+  assert.equal(await button('Relationships').isVisible(),false);
+  for(const path of ['browse','dependencies','explore']){
+    await page.locator('.architecture-guide a[href="/'+path+'"]').waitFor();
+  }
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await click('Systems');
+  assert.doesNotMatch(await page.getByRole('dialog').innerText(),/Candidate programs|Workspace programs/);
+  await click('Close systems');
+  assert.equal(await button('Open application').count(),0);
+  assert.equal(await button('Implementation').count(),0);
+});
+
+test('entry files and manifest evidence are available through a service implementation',async t=>{
+  const {page,click,button}=await open(t,{...programs,
+    'compose.yaml':'services: {orders: {depends_on: [db]}, db: {}}',
+    'examples/demo.rs':'fn main(){}','tests/demo.py':'if __name__=="__main__": run()',
+    'build.rs':'fn main(){}','Cargo.toml':"[package]\nname='example'\n[[bin]]\nname='send'\npath='work/send.rs'",
+    'work/send.rs':'fn run(){}'},390);
+  await click('Focus orders');
   await click('Implementation');
-  const selection=page.getByRole('region',{name:'Selected source'});
-  assert.match(await selection.innerText(),/cmd\/app.go/);
+  await click('Targets');
+  await button('Add cmd/app.go').waitFor();
+  await button('Add work/send.rs').waitFor();
+  assert.equal(await button('Add examples/demo.rs').count(),0);
+  await click('Preview work/send.rs');
+  await click(/^Declared binary path · Cargo.toml/);
+  await page.locator('#impl-preview .reference-line').getByText(/path=/).first().waitFor();
+  await page.getByLabel('Include tests, examples and tools').check();
+  for (const path of ['examples/demo.rs','tests/demo.py','build.rs','tools/__main__.py'])await button('Add '+path).waitFor();
+  await click('Add cmd/app.go');
   await click('Open implementation');
   await page.getByRole('region',{name:'Source preview'}).getByText(/func main/).first().waitFor();
-  await click('Close implementation');
-  await focus(page,'tools/__main__.py');
+  await click('Component map');
+  assert.equal(await button('By responsibility').count(),0);
+  await button('Group manually').waitFor();
+});
+
+test('a deployment without links keeps access to implementations without an automatic diagram',async t=>{
+  const {page,click,button}=await open(t,{'compose.yaml':'services: {web: {build: ./web}}','web/start.go':'package main\nfunc main() {}'});
+  await page.getByRole('heading',{name:'No service connections found'}).waitFor();
+  assert.equal(await page.locator('#graph .node').count(),0);
+  await click('Focus web');
   await click('Implementation');
-  assert.match(await selection.innerText(),/tools\/__main__.py/);
-  assert.doesNotMatch(await selection.innerText(),/cmd\/app/);
+  await button('Open implementation').waitFor();
+});
+
+test('a direct source match opens its exact evidence and handler without deployment setup',async t=>{
+  const {page,click,button}=await open(t,{
+    'apps/frontend/start.js':"function run(){fetch('http://shop/items')}",
+    'apps/shop/routes.py':"@app.get('/items')\ndef list_items(): return []",
+    'apps/extras/main.go':"package main\nfunc main() {}",
+    'tests/example.py':"requests.get('http://shop/items')"});
+  assert.equal(await page.locator('#provider').inputValue(),'source');
+  assert.equal(await page.locator('#inventory button[data-service]').count(),2);
+  await click('frontend to shop');
+  await page.getByRole('article',{name:'frontend'}).getByText(/fetch/).first().waitFor();
+  await page.getByRole('article',{name:'shop'}).getByText(/app.get/).first().waitFor();
+  await click('Trace handler');
+  await page.getByRole('region',{name:'Possible operation'}).getByText(/list_items/).first().waitFor();
+  await click('Close implementation');
+  await click('Trace client');
+  await page.getByRole('region',{name:'Possible operation'}).getByText(/run/).first().waitFor();
+  await click('Close implementation');
+  await click('Focus shop');
+  await click('Implementation');
+  await button('Remove apps/shop').waitFor();
 });
 
 test('catalogue-only map keeps API declarations inspectable and groups by system',async t=>{
@@ -112,15 +167,18 @@ test('one component can link to two deployments, a workload and a source target 
   await click('Close associations');
   await method(page,'kubernetes');
   await add('default/Pod/api');
-  await method(page,'programs');
-  await add('cmd/app.go');
+  await click('Implementation');
+  await click('Targets');
+  await click('Add cmd/app.go');
+  await click('Open implementation');
+  await click('Close implementation');
   await page.setViewportSize({width:390,height:850});
   await click('Associations');
-  assert.equal(await dialog.getByText(/Reader choice/).count(),5);
-  assert.match(await dialog.innerText(),/Entry point in captured syntax/);
+  assert.equal(await dialog.getByText(/Reader choice/).count(),4);
+  assert.match(await dialog.innerText(),/cmd\/app.go/);
   assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
   await click(/^Unlink api · Docker Compose · staging/);
-  assert.equal(await dialog.getByText(/Reader choice/).count(),4);
+  assert.equal(await dialog.getByText(/Reader choice/).count(),3);
   await click('Open api · Docker Compose · compose.yaml');
   await button('Focus api').waitFor();
   await page.locator('#role-implementation:visible').waitFor();
@@ -135,6 +193,7 @@ test('one component can link to two deployments, a workload and a source target 
 
 test('new captures retire manual associations even if the service name survives',async t=>{
   const {page,click,edit}=await open(t,mixed);
+  await method(page,'compose');
   await click('Focus api');
   await click('Associations');
   await click('Start association');
@@ -179,24 +238,29 @@ test('refresh reports changes in associated configuration even when the address 
   await page.getByRole('dialog').getByText(/8100/).first().waitFor();
 });
 
-test('a reader can associate a standalone declaration without changing its selection',async t=>{
+test('a declaration stays attached to its role when revisiting an association',async t=>{
   const {page,click}=await open(t,mixed);
-  await click('Open application');
+  await method(page,'compose');
+  await click('Focus api');
+  await click('Implementation');
   await click('Declarations');
   await page.getByRole('dialog').getByRole('searchbox').fill('shared.py');
   await click(/^Add f · shared.py/);
   await click('Open implementation');
   await click('Close implementation');
+  await method(page,'compose');
   await click('Focus api');
   await click('Associations');
   await click('Start association');
-  await click('Add application to api');
+  await page.getByText(/Selected source · f · shared.py/).waitFor();
   await click('Close associations');
   await method(page,'kubernetes');
   await focus(page,'default/Pod/api');
   await click('Associations');
   await click('Add to api');
-  await click(/^Inspect source f · shared.py/);
+  await click('Open api · Docker Compose · compose.yaml');
+  await page.getByLabel('Compose file').waitFor();
+  await click('Implementation');
   await page.getByRole('region',{name:'Selected source'}).getByText(/f · shared.py/).waitFor();
 });
 
@@ -256,4 +320,13 @@ metadata: {name: billing}
   for(const kind of ['Component','API']){
     assert.equal(await dialog.getByRole('button',{name:new RegExp('^Open default/billing · '+kind+' · ')}).count(),1);
   }
+});
+
+test('exploring a disconnected summary keeps focus on the guidance',async t=>{
+  const {page,click}=await open(t,{'compose.yaml':'services: {only: {}}'});
+  await click('Focus only');
+  await click('Summary');
+  await click('Explore only');
+  await page.getByRole('heading',{name:'No service connections found'}).waitFor();
+  assert.equal(await page.locator('#graph').evaluate(el=>el===document.activeElement),true);
 });

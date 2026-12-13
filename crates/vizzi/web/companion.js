@@ -8,7 +8,7 @@ import {followChanges} from '/updates.js';
 import {installStructuralPreview} from '/structural-preview.js';
 import {installSplitter} from '/splitter.js';
 import {installStructure} from '/structure.js';
-installAppHeader(document.querySelector('body > header'));
+const appHeader=installAppHeader(document.querySelector('body > header'));
 installWorkspaceDelivery({mode:'locations',ready:()=>true,prepare:async()=>({commit(){}})});
 const element=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
 installAppearance(element('theme'));
@@ -164,5 +164,5 @@ element('close-detail').addEventListener('click',()=>{if(noteDirty){notice.show(
 element('add-source').addEventListener('click',addSource);element('cancel-source').addEventListener('click',()=>element('source-dialog').close());
 element('export').addEventListener('click',()=>{if(!view)return;const url=URL.createObjectURL(new Blob([JSON.stringify(view.board,null,2)+'\n'],{type:'application/json'}));const link=node('a','');link.href=url;link.download='investigation.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),0);});
 new ResizeObserver(()=>requestAnimationFrame(drawConnections)).observe(element('evidence-map'));
-updates=followChanges({session:()=>({receive(change){const old=sourceStatus?.snapshot;sourceStatus=change.status;updateSourceControls();structure.receiveStatus(sourceStatus);if(old!==sourceStatus.snapshot){void savedSource.refresh();if(view)void load();}return true;},close(e){if(e)sourceLabel.show('Source updates disconnected; saved investigation is kept');}})});
+updates=followChanges({session:()=>({receive(change){const old=sourceStatus?.snapshot;sourceStatus=change.status;appHeader.observe(sourceStatus.snapshot);updateSourceControls();structure.receiveStatus(sourceStatus);if(old!==sourceStatus.snapshot){void savedSource.refresh();if(view)void load();}return true;},close(e){if(e)sourceLabel.show('Source updates disconnected; saved investigation is kept');}})});
 void load();void startIndex();

@@ -173,8 +173,10 @@ keyboard navigation and explicit relationship labels in both layouts.
 ## Implications for Vizzi
 
 1. **Choose the code in scope.** Use selected captured roots or declarations.
-   A deployment role may suggest roots. A standalone program needs no invented
-   deployment. Allow several roles to point at shared code.
+   A discovered participant may suggest roots. Several roles can share code.
+   For standalone programs use Browse, Dependencies and Explore. The
+   [navigation checks](../development/service-map-evidence.md#contextual-navigation)
+   explain why this workflow starts at a service.
 2. **Build a structural view.** Reuse [module evidence](../visual/MODULES_TECH.md),
    [entry point landmarks](../reference/languages.md#execution-entry-point-landmarks)
    and the individual [reference kinds](../../crates/vizzi-core/src/dependency_matrix.rs).
