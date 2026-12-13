@@ -73,9 +73,28 @@ fn targets_follow_execution_landmarks_across_the_builtin_analyzers() {
         ("compose.yaml", "services: {}"),
     ];
     let snapshot = capture(&files);
+    let programs = vizzi_core::architecture::discover(
+        &snapshot,
+        vizzi_core::architecture::providers(),
+        vizzi_core::architecture::Query {
+            provider: Some("programs"),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .map
+    .unwrap();
+    assert_eq!(programs.nodes.len(), 11);
+    assert!(programs.links.is_empty());
     let targets = page(&snapshot, json!({"kind":"targets"}));
     let rows = targets["items"].as_array().unwrap();
     for (path, _) in &files[..11] {
+        let candidate = &programs.nodes[*path];
+        assert_eq!(candidate.source.path, *path);
+        assert_eq!(
+            serde_json::to_value(candidate).unwrap()["suggest_file"],
+            true
+        );
         let item = rows
             .iter()
             .find(|row| row["path"] == *path)
@@ -359,3 +378,36 @@ mod boundaries;
 
 #[path = "implementation/traces.rs"]
 mod traces;
+
+#[test]
+fn programs_point_to_entry_sites_and_separate_recovered_bodies_from_landmarks() {
+    let snapshot = capture(&[
+        ("good.c", "// banner\n\nint main(void){return 0;}"),
+        (
+            "partial.c",
+            "// banner\nint main(int argc,char **argv){ int x = ; return argc; }",
+        ),
+        ("partial.rs", "fn utility(){}\nfn main(){ let = ; }"),
+        ("broken.rs", "fn main(x:) { let = ; }"),
+        ("local.cpp", "namespace local { int main(){ int x = ; } }"),
+        ("broken.c", "int main(int, @@) { return 0; }"),
+    ]);
+    let graph = vizzi_core::architecture::discover(
+        &snapshot,
+        vizzi_core::architecture::providers(),
+        Default::default(),
+    )
+    .unwrap()
+    .map
+    .unwrap();
+    assert_eq!(graph.nodes["good.c"].source.line, 3);
+    for id in ["partial.c", "partial.rs"] {
+        assert_eq!(graph.nodes[id].source.line, 2);
+        assert_eq!(
+            graph.nodes[id].root_reason,
+            Some("Entry signature · body needs syntax recovery")
+        );
+    }
+    assert_eq!(graph.nodes.len(), 3);
+    assert_eq!(page(&snapshot, json!({"kind":"targets"}))["matching"], 1);
+}

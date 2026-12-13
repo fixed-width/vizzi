@@ -211,8 +211,11 @@ extension, including variants such as `compose.dev.yaml` and `docker-compose-tes
 Kubernetes discovery includes lowercase `.yaml` and `.yml` files under folders
 named `k8s`, `kubernetes` or `kubernetes-manifests`. Elsewhere the filename stem
 must end with `.k8s` or `.kubernetes` or be one of `k8s`, `kubernetes`,
-`kubernetes-manifests`, `service`, `pod`, `deployment`, `replicaset`, `statefulset`
-or `daemonset`. Compose names retain their Compose classification.
+`kubernetes-manifests`, `service`, `pod`, `deployment`, `replicaset`, `statefulset`,
+`daemonset` or `configmap`. Backstage catalogue descriptors use the stem
+`catalog-info` or a stem ending in `.catalog-info` or `.backstage` with
+the same lowercase YAML extensions. Compose and catalogue descriptors
+keep their own classifications inside Kubernetes folders.
 
 These rules apply before opening the service map. Captured YAML is browsable
 even when it contains resources that discovery skips, including Secrets.

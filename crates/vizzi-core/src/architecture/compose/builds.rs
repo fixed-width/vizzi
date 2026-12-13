@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 pub(super) struct Build<'a> {
     context: Option<&'a str>,
+    origin: Option<&'a str>,
     dockerfile: Option<&'a str>,
 }
 
@@ -13,31 +14,39 @@ impl Default for Build<'_> {
     fn default() -> Self {
         Self {
             context: Some("."),
+            origin: None,
             dockerfile: None,
         }
     }
 }
 
 impl<'a> Build<'a> {
-    pub fn apply(&mut self, text: &'a str, field: Node<'_>) {
+    pub fn apply(&mut self, text: &'a str, field: Node<'_>, origin: Option<&'a str>) {
         let Some(value) = field.child_by_field_name("value") else {
             self.context = None;
             self.dockerfile = None;
             return;
         };
         if let Some(fields) = mapping(value) {
+            if self.context == Some(".") && self.origin.is_none() {
+                self.origin = origin;
+            }
             for pair in fields {
                 let raw = pair
                     .child_by_field_name("value")
                     .and_then(|n| scalar(text, n));
                 match key(text, pair) {
-                    Some("context") => self.context = raw,
+                    Some("context") => {
+                        self.context = raw;
+                        self.origin = origin;
+                    }
                     Some("dockerfile") => self.dockerfile = raw,
                     _ => {}
                 }
             }
         } else {
             self.context = scalar(text, value);
+            self.origin = origin;
         }
     }
 
@@ -77,9 +86,13 @@ pub(super) fn roots<'a>(
     snapshot: &Snapshot,
     path: &str,
 ) -> impl Iterator<Item = (&'a str, String, &'static str)> {
-    let parent = path.rsplit_once('/').map_or("", |(name, _)| name);
     let docs = snapshot.documents();
     builds.iter().filter_map(move |(&name, build)| {
+        let parent = build
+            .origin
+            .unwrap_or(path)
+            .rsplit_once('/')
+            .map_or("", |(name, _)| name);
         let folder = build.folder(parent, variables)?;
         if folder.is_empty() {
             return None;

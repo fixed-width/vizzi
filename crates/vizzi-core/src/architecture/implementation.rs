@@ -124,7 +124,7 @@ pub(super) fn source_language(doc: &Document) -> Option<&str> {
     }
 }
 
-fn target(doc: &Document) -> Option<&'static str> {
+pub(super) fn target(doc: &Document) -> Option<&'static str> {
     (LandmarkKind::for_document(doc) == Some(LandmarkKind::EntryPoint)).then(|| {
         if doc.analyses().iter().any(|a| a.has_entry_point) {
             "Entry point in captured syntax"

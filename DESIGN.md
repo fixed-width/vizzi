@@ -113,9 +113,19 @@ uses the same inventory, filters, graph and working set for every provider.
 Docker Compose projects a file and optional overlay. Explicit, request-local
 variable bindings stay outside repository capture and persistence. Kubernetes
 projects manifests together within a selected folder, distinguishing Services,
-workloads, namespace, selectors and configured addresses. Neither provider
+workloads, namespace, selectors and configured addresses. Explicit inheritance and ConfigMap references
+retain their supporting declarations in the same capture. Neither provider
 establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
+
+[Candidate programs](docs/how-to/inspect-services.md#discover-programs) and
+[Backstage catalogue entities](docs/how-to/inspect-services.md#read-a-catalogue)
+use the same provider contract. A file suggestion can identify the exact
+source to open. Declared API use remains independent of operation matching.
+[Associations](docs/how-to/inspect-services.md#associate-participants-across-systems)
+are reader decisions scoped to one tab and capture. Members retain their
+provider, scope, configuration and local identity. Navigation between members
+does not merge their graphs or assign ownership of shared source.
 
 An [implementation selection](docs/how-to/inspect-services.md#choose-an-implementation)
 can start from a role or from captured source alone. Execution landmarks,

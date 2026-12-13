@@ -405,3 +405,21 @@ button.impl-name strong { color:var(--link) }
   .relationship-list,.relationship-reader { max-height:35dvh }
   #relationships-dialog { padding:12px }
 }
+
+#associations.linked { color:var(--link); border-color:var(--link) }
+#associations-dialog { width:min(650px,95vw) }
+#associations-dialog p { margin:0 }
+.association-start { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px }
+.association-start strong { grid-column:1/-1 }
+.association { border-top:1px solid var(--border); padding:12px 0 }
+.association h3 { font-size:14px; margin:0 }
+.association-member { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; font-size:12px }
+.association-member>div { min-width:0; display:grid; justify-items:start; gap:3px }
+.association-member button,.association button,.origin-sites button { max-width:100%; overflow-wrap:anywhere; text-align:left }
+.association-member>button { flex:none }
+.association-member [aria-current] { background:var(--selected-bg); color:var(--selected-text) }
+.association>button { margin:4px 8px 0 0 }
+.origin-sites { display:flex; gap:6px; flex-wrap:wrap; max-width:100% }
+.origin-sites:empty { display:none }
+#declaration-source .origin-sites { margin-bottom:10px }
+.origin-sites button { color:var(--link); padding:3px 7px; font-size:11px }

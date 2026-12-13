@@ -369,12 +369,10 @@ match appears. Exhausting a scan budget cannot yield a definitive â€œno callersâ
 
 ## 6. Broader discovery
 
-Keep the [provider interface](../development/architecture-discovery.md).
+Implemented through the [provider interface](../development/architecture-discovery.md).
 Providers own parsing and scope rules. The shared view owns navigation,
-grouping and evidence. Today the configuration switch assumes an overlay and
-bindings, and code lookup expects a host and setting. Extend those capabilities
-when an item needs a different input. Exercise that change with the independent
-[test provider](../../crates/vizzi-core/tests/architecture.rs) and both live providers.
+grouping, evidence and reader associations. See the
+[broader discovery checks](../development/service-map-evidence.md#broader-discovery-checks).
 
 **Done when** a reader can discover candidate programs in a source-only
 repository and open a system from a catalogue. In a mixed repository they
@@ -384,6 +382,8 @@ Check the [PostHog shared-binary case](../development/service-map-evidence.md#po
 and a fresh repository.
 
 ### C1. Discover candidate programs automatically
+
+Implemented in [Candidate programs](../how-to/inspect-services.md#discover-programs).
 
 Suggest applications across a repository from captured
 [entry points](../reference/languages.md#execution-entry-point-landmarks)
@@ -395,6 +395,8 @@ identifiable as candidates.
 
 ### C2. Read a service catalogue
 
+Implemented in [Backstage catalogue](../how-to/inspect-services.md#read-a-catalogue).
+
 Try a non-deployment source such as Backstage for declared systems, owners,
 components and APIs. Reuse A4 for grouping.
 
@@ -403,6 +405,8 @@ Duplicate names in separate namespaces stay distinct. Declared API use
 remains distinct from a matched call.
 
 ### C3. Reconcile selected sources
+
+Implemented in [Associations](../how-to/inspect-services.md#associate-participants-across-systems).
 
 Let readers link a logical service to specific roles, workloads and source
 targets across the scopes in A5. Show each mapping's basis, including reader
@@ -414,6 +418,8 @@ restores the original views and facts.
 
 ### C4. Resolve split Compose projects
 
+Implemented in [Compose inheritance](../how-to/inspect-services.md#check-a-split-compose-project).
+
 Follow captured `extends` definitions and show the origin of inherited and
 overridden settings.
 
@@ -422,6 +428,8 @@ outside capture yields a diagnostic. An unselected sibling project contributes
 nothing.
 
 ### C5. Resolve indirect Kubernetes configuration
+
+Implemented in [ConfigMap settings](../how-to/inspect-services.md#trace-a-configmap-setting).
 
 Follow explicit, in-scope ConfigMap references to address settings and show
 both declarations.

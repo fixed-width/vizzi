@@ -8,6 +8,12 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Discover candidate programs and Backstage catalogue entities in
+  **Architecture**. Associate a component with deployments, workloads and
+  source selections across systems in the same tab.
+- Inspect inherited and overridden Compose settings and follow Kubernetes
+  addresses through ConfigMaps to their captured declarations.
+
 - In **Architecture → Relationships**, follow a publication through its
   broker and topic to possible subscribers, compare consumer groups and
   revisit each branch in the operation trail.

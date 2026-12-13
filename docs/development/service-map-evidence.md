@@ -260,6 +260,71 @@ restored an overridden backend folder, and traced a message across a Pod
 selector. A further serial run passed its unmodified baseline and caught all
 23 selected native mutations without timeouts or build failures.
 
+## Broader discovery checks
+
+For [milestone 6](../plans/architecture-view.md#6-broader-discovery) we
+opened the [PostHog](#posthog) descriptors and the capture binary's manifest
+and entry file at `91bf421c` in a release host. The three Compose inventories
+still had 61, 30 and 54 roles. Of the 30 development roles, 29 had inherited
+definitions. The development view had 67 matched references, including 21
+whose effective declaration came from another file. These are counts of
+static findings in the selected files. We did not validate each reference
+against a running deployment.
+
+In Chromium we associated `capture`, `capture-ai` and `replay-capture`
+from the development file with the one candidate at
+`rust/capture/src/main.rs`. The four identities stayed separate. The
+program projection had no network links. In a separate
+[browser fixture](../../experiments/browser/architecture-discovery.test.mjs)
+a Backstage component linked to two Compose systems, a Pod and a program.
+Unlinking one deployment kept the others. The tests also revisited a
+standalone declaration, switched captures, followed inherited and overridden
+settings and detected a ConfigMap edit behind an unchanged reference.
+
+The fresh source-only input was a Git archive of
+[LDMud's src directory](https://github.com/ldmud/ldmud/tree/e1cbe804/src)
+at `e1cbe804`. We compared the suggested files with five C definitions
+of `main` in the tracked source. The initial entry landmark scan found two.
+After recording entry signatures with recovery inside the body, the release
+host found three, including `src/main.c` at line 275. Two were missed and
+there were no spurious candidates or network links. The C grammar placed
+`src/util/erq/erq.c`'s declarator inside an error node spanning lines
+792–2538. `src/util/indent/indent.c` uses a K&R parameter list outside
+the supported signatures. These checks measured discovery only. We did
+not evaluate operation matches or reader comprehension on this input.
+
+The [native discovery cases](../../crates/vizzi-core/tests/architecture/discovery.rs)
+exercise ambiguity, bounds, namespace separation, scope isolation, precedence
+and source sites. [Program selection](../../crates/vizzi-core/tests/implementation.rs)
+uses all eleven analyzers. The independent provider tests reject invalid
+supporting sites in the shared projection.
+
+Three overlapping serial mutation runs passed their unmodified baselines.
+The first caught 39 of 49. Four mutants failed to compile and six survived.
+Five exposed missing assertions for system groups, ordinary program labels,
+duplicate inheritance fields and explicit container overrides. The sixth
+only stored empty inheritance chains, which contribute no evidence or
+settings. The next run caught the five behaviour changes and 11 other
+mutations. One new survivor reversed the condition for charging repeated
+expansions. An 8 MiB budget case caught it in a follow-up that caught all
+ten selected mutations. No runs timed out.
+
+### Discovery review checks
+
+Additional cases cover opaque replacements, empty and unreadable imports,
+ConfigMap keys beginning with punctuation, same-named entities of different
+kinds, replacement variables files and manifest path locations across
+Cargo and npm.
+
+We timed two synthetic projections outside the correctness suite in a
+local optimized build. Opening an adaptive program map with 4,000 Python
+entry files after 50,000 other files took 684–706 ms before the change
+and 22–24 ms after it across three runs each. These measurements exclude
+capture, HTTP and rendering. In the same harness, projecting one service
+with 1,000 successive entries for the same environment key took 382 ms
+before bounding history and 1.7 ms afterwards. The override measurements
+were single samples, useful for identifying the growth in work.
+
 ## Visual overview baseline
 
 For [A1](../plans/architecture-view.md#a1-open-a-visual-overview-of-the-selected-system)

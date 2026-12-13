@@ -55,14 +55,21 @@ impl Provider for Modules {
         for file in files {
             graph.add_node(file.path(), Node::new("Module", file.path(), file, 1))?;
         }
-        graph.connect(
-            files[0].path(),
-            files[1].path(),
-            "imports",
-            "source import",
-            files[0],
-            1,
-        )?;
+        graph.nodes.get_mut(files[0].path()).unwrap().suggest_file = true;
+        graph
+            .connect(
+                files[0].path(),
+                files[1].path(),
+                "imports",
+                "source import",
+                files[0],
+                1,
+            )?
+            .evidence
+            .push(architecture::Evidence {
+                label: "Import target",
+                site: architecture::Site::at(files[1], 1),
+            });
         Ok(graph)
     }
 }
@@ -85,6 +92,8 @@ fn an_independent_provider_needs_no_compose_descriptors_or_options() {
         *snapshot.file_by_path("client/main.go").unwrap().id()
     );
     assert!(graph.links[0].lookup.is_none());
+    assert!(graph.nodes["client/main.go"].suggest_file);
+    assert_eq!(graph.links[0].evidence[0].site.path, "lib/api.py");
     for query in [
         Query {
             provider: Some("unknown"),
@@ -373,6 +382,19 @@ fn rejects_dangling_references_wrong_revisions_and_unknown_relationships() {
         fn discover(&self, input: Input<'_>) -> Result<Graph, Error> {
             let mut graph = Modules.discover(input)?;
             match self.0 {
+                "origin" => graph.links[0].evidence[0].site.line = 0,
+                "support" => {
+                    graph
+                        .nodes
+                        .values_mut()
+                        .next()
+                        .unwrap()
+                        .evidence
+                        .push(architecture::Evidence {
+                            label: "",
+                            site: graph.links[0].source.clone(),
+                        })
+                }
                 "source" => graph.links[0].source.line = 99,
                 "from" => graph.links[0].from.clear(),
                 "to" => graph.links[0].to.clear(),
@@ -388,7 +410,9 @@ fn rejects_dangling_references_wrong_revisions_and_unknown_relationships() {
         }
     }
     let snapshot = capture(&[("main.go", "package main"), ("api.py", "def run(): pass")]);
-    for broken in ["source", "from", "to", "node", "version", "kind"] {
+    for broken in [
+        "source", "from", "to", "node", "version", "kind", "origin", "support",
+    ] {
         let view = architecture::discover(&snapshot, &[&Broken(broken)], Query::default()).unwrap();
         assert!(view.error.is_some() && view.map.is_none(), "{broken}");
     }
@@ -1162,3 +1186,6 @@ services:
 
 #[path = "architecture/scale.rs"]
 mod scale;
+
+#[path = "architecture/discovery.rs"]
+mod discovery;

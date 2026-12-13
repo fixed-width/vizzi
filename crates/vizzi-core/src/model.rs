@@ -178,6 +178,10 @@ pub struct Analysis {
     /// Whether the captured syntax contains a recognized execution entry point.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_entry_point: bool,
+    /// First recognised entry line. Without a complete landmark this is
+    /// only a candidate whose body required grammar recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_candidate_line: Option<usize>,
 }
 
 /// Rejected inconsistent or ambiguous input.
@@ -290,7 +294,13 @@ impl Document {
                     "deferred analysis cannot contain facts or styles".into(),
                 ));
             }
-            if analysis.has_entry_point
+            if let Some(line) = analysis.entry_candidate_line
+                && (source.line_range(line).is_none()
+                    || (!analysis.has_entry_point && analysis.coverage != Coverage::Partial))
+            {
+                return Err(ModelError("invalid entry candidate location".into()));
+            }
+            if (analysis.has_entry_point || analysis.entry_candidate_line.is_some())
                 && (!matches!(analysis.coverage, Coverage::Syntax | Coverage::Partial)
                     || text.is_none_or(str::is_empty))
             {
@@ -632,6 +642,7 @@ mod tests {
             calls: None,
             coloring: None,
             has_entry_point: false,
+            entry_candidate_line: None,
             content: ContentId::derive(&[text]),
             context: Context {
                 language: "rust".into(),
@@ -665,6 +676,7 @@ mod tests {
         );
 
         recorded.has_entry_point = true;
+        recorded.entry_candidate_line = Some(1);
         let encoded = serde_json::to_value(&recorded).unwrap();
         assert_eq!(
             serde_json::from_value::<Analysis>(encoded).unwrap(),
@@ -757,6 +769,7 @@ mod tests {
             calls: None,
             coloring: None,
             has_entry_point: false,
+            entry_candidate_line: None,
             content: ContentId::derive(&[b""]),
             facts: vec![],
             ..analysis(b"")

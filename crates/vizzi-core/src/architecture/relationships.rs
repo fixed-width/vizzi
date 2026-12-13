@@ -103,6 +103,10 @@ impl Catalog {
         let graph = view
             .map
             .ok_or(Error::Data(view.error.unwrap_or("No selected system")))?;
+        for (file, version) in &graph.inputs {
+            inputs.update(file.as_str().as_bytes());
+            inputs.update(version.as_str().as_bytes());
+        }
         let mut roots = BTreeMap::new();
         for (id, node) in &graph.nodes {
             if let Some(root) = request.roots.get(id).or(node.root.as_ref()) {

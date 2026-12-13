@@ -190,7 +190,7 @@ same available files in both conditions. A scripted walkthrough can check the
 links but cannot establish a comprehension benefit.
 
 Automated recovery would need a separate evaluation. The [current capture rules](../../crates/vizzi-core/src/policy.rs)
-include named Compose files, Kubernetes manifests and protobuf schemas. Environment files require
+include named Compose files, Kubernetes manifests, Backstage descriptors and protobuf schemas. Environment files require
 an explicit selection in the map. The example also
 contains Kotlin and PHP outside [current language support](../reference/languages.md).
 Keep configuration inputs explicit and avoid collecting secrets. Test shared

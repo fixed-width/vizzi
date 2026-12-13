@@ -66,7 +66,7 @@ impl Jobs<'_> {
                                     };
                                     batch.push(Arc::new(Document::capture_source(
                                         self.workspace.clone(), file.path.clone(), file.source.clone(),
-                                        vec![Analysis { calls: None, coloring: None, has_entry_point: false,
+                                        vec![Analysis { calls: None, coloring: None, has_entry_point: false, entry_candidate_line: None,
 content: content.clone(), context: context.clone(), coverage: Coverage::Deferred, facts: vec![], diagnostics: vec![diagnostic] }],
                                         file.classification.clone(),
                                     )?));
