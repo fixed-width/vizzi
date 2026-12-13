@@ -3,10 +3,15 @@
 For contributors maintaining Vizzi's shared browser interface.
 
 The shared navigation row places the Vizzi home link before **Browse** (`/browse`),
-**Explore** (`/explore`), **Architecture** (`/architecture`), **Dependencies**
-(`/dependencies`), **Compare** (`/compare`), and **Saved locations**
-(`/investigate#saved`), followed by the **Settings** cog. The
-current view is visibly selected and exposed with `aria-current="page"`. Links navigate
+**Explore** (`/explore`), **Dependencies** (`/dependencies`), **Compare** (`/compare`)
+and **Saved locations** (`/investigate#saved`), followed by the **Settings** cog.
+**Architecture** (`/architecture`) appears between Explore and Dependencies
+when the automatic [discovery check](../development/architecture-discovery.md#register-and-verify)
+finds a relationship between distinct participants. An active map can
+also supply that evidence directly. Keep this link absent until the check
+succeeds. Ignore superseded answers. When a focused link disappears, move
+keyboard focus to Dependencies. The visible current link uses
+`aria-current="page"`. Links navigate
 in the same tab. The launch URL (`/`) and a new VS Code tab open Browse by default.
 Opening the tab is confirmed as soon as the header is visible. Opening a specific file
 waits for captured source and space in the code pane.
@@ -47,7 +52,7 @@ On wide screens, navigation sits between the brand and Settings. On narrow scree
 wraps onto its own row; actions wrap independently. Links, menus and settings stay inside
 the viewport and retain visible keyboard focus. The header must not cover source controls.
 
-Validate real navigation through all six modes, theme persistence, task restoration,
+Validate real navigation with and without a connected system, theme persistence, task restoration,
 keyboard/menu behaviour, narrow layouts and both colour schemes. Exercise the shared module
 through its rendered interface, including its extra-settings seam.
 

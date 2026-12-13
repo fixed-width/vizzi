@@ -35,7 +35,7 @@ async function fixture(t, files, width = 1280) {
   };
   await page.goto(host.url + '/architecture');
   await page.locator('#provider:enabled').waitFor();
-  assert.equal(await page.getByRole('button', {name:'Open application'}).count(), 1);
+  assert.equal(await page.getByRole('button', {name:'Open application'}).count(), 0);
   return {page, click, dialog, results, preview, roots, choose, root:input.root};
 }
 
@@ -43,9 +43,9 @@ const scripts = {
   'service/router.py':"@api.get('/left')\ndef first():\n    shared()\n    write()\n@api.get('/right')\ndef second():\n    shared()\n    remove()\ndef shared(): pass",
   'service/actions.py':"def write():\n    store()\ndef store():\n    db.query('select')\ndef remove():\n    bus.publish('gone')",
 };
-async function standalone(t, files, width) {
-  const f=await fixture(t,files,width);
-  await f.click('Open application');
+async function serviceTrace(t, files, width) {
+  const f=await fixture(t,{'compose.yaml':'services: {api: {depends_on: [db]}, db: {}}',...files},width);
+  await f.choose('api');
   await f.click('Add service');
   await f.click('Open implementation');
   await f.click('Component map');
@@ -54,7 +54,7 @@ async function standalone(t, files, width) {
 }
 
 test('follow a single handler without joining its sibling through a shared module',async t=>{
-  const {page,click,dialog}=await standalone(t,scripts);
+  const {page,click,dialog}=await serviceTrace(t,scripts);
   const evidence=dialog.getByRole('region',{name:'Component evidence'});
   await evidence.getByLabel('Filter entry points').selectOption('handler');
   await evidence.locator('.reference-line').getByText(/left/).first().waitFor();
@@ -82,7 +82,7 @@ test('follow a single handler without joining its sibling through a shared modul
 });
 
 test('operation branches keep a gap, a cycle, and the original choice on return',async t=>{
-  const {click,dialog}=await standalone(t,{
+  const {click,dialog}=await serviceTrace(t,{
     'service/root.js':'export function start(){ task(); }',
     'service/a.js':'function task(){ recurse(); } function recurse(){ recurse(); }',
     'service/b.ts':'function task(){ db.query("ok"); }',
@@ -100,7 +100,7 @@ test('operation branches keep a gap, a cycle, and the original choice on return'
 
 test('Explore keeps the exact helper and returns to the same branch, with every shared role available', async t=>{
   const {page,click,dialog,choose}=await fixture(t,{
-    'compose.yaml':'services: {one: {build: ./service}, two: {build: ./service}, three: {build: ./service}}',...scripts,
+    'compose.yaml':'services: {one: {build: ./service, depends_on: [two]}, two: {build: ./service}, three: {build: ./service}}',...scripts,
   });
   for(const role of ['one','two','three']){
     await choose(role); await click('Open implementation');
@@ -188,7 +188,7 @@ test('starting downstream and adding an unrelated incoming operation leaves a ga
 });
 
 test('a newer capture leaves the original trace readable and blocks stale Explore handoffs',async t=>{
-  const {page,root,click,dialog}=await standalone(t,scripts);
+  const {page,root,click,dialog}=await serviceTrace(t,scripts);
   await dialog.getByLabel('Filter entry points').selectOption('handler');
   await click('Follow operation');
   const trace=dialog.getByRole('region',{name:'Possible operation'});
@@ -366,10 +366,10 @@ test('a new variables file isolates Find code and role lookup before the picker 
   await browse.getByRole('dialog',{name:'Architecture locations'}).getByText(/No matching selection/).waitFor();
 });
 
-test('a failed standalone projection leaves matching roles usable with a coverage warning',async t=>{
+test('a failed role projection leaves matching roles usable with a coverage warning',async t=>{
   const {page,click,choose,preview}=await fixture(t,system);
-  await click('Open application');
-  await click('Add .');
+  await choose('shop');
+  await click('Use only .');
   await click('Open implementation');
   await click('Close implementation');
   await choose('cart');

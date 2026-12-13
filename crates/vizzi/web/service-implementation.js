@@ -1,4 +1,5 @@
 import { responsibilityLibrary } from '/service-responsibilities.js';
+import { supportsRelationships } from '/service-relationships.js';
 import { componentMap } from '/service-components.js';
 
 // A choice belongs to one reader, role, configuration and capture. The map stays mounted.
@@ -10,7 +11,7 @@ const key = item => item.entity ?? item.file ?? 'folder:' + item.path;
 const root = item => item.file ? {file:item.file, version:item.version, entity:item.entity} : {folder:item.path};
 function evidence(item) {
   if (item.entity) return item.kind + (item.kind_truncated ? '…' : '') + ' · ' + item.language;
-  const reason = item.reason ?? item.target ?? item.language ?? 'Captured folder';
+  const reason = [item.purpose,item.reason ?? item.target ?? item.language ?? 'Captured folder'].filter(Boolean).join(' · ');
   return item.encoding === 'unsupported' ? reason + ' · Unsupported encoding' : reason;
 }
 
@@ -35,7 +36,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
 
   function choiceKey(view,id,bindings) {
     if (bindings && !configurations.has(bindings)) configurations.set(bindings, ++sequence);
-    return id===undefined ? 'standalone' : JSON.stringify([view.provider,view.selected.id,
+    return JSON.stringify([view.provider,view.selected.id,
       view.overlay?.id,configurations.get(bindings),id]);
   }
 
@@ -51,7 +52,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     const results=[], queried=new Map();
     let incomplete=false;
     const {file,version,entity,line,column}=source;
-    const scopes=[undefined,...Object.keys(view.map?.nodes ?? {})].map(id=>({id,selected:selectionFor(view,id,bindings)}));
+    const scopes=Object.keys(view.map?.nodes ?? {}).map(id=>({id,selected:selectionFor(view,id,bindings)}));
     if (temporary?.view===view && dialog.open) scopes.push(temporary);
     for (const {id,selected,transient} of scopes) {
       if (!selected || !selected.some(item=>item.file ? item.file===file : item.path==='.' || source.path?.startsWith(item.path+'/'))) continue;
@@ -70,7 +71,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         }
       }
       for(const match of queried.get(key)){
-        const name=id===undefined?'Standalone application':qualifiedName(id);
+        const name=qualifiedName(id);
         const label=[name,match.label,match.root,transient && 'Find code folder'].filter(Boolean).join(' · ');
         results.push({id,selected,view,match,transient,label});
       }
@@ -79,23 +80,23 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
   }
 
   function inspect(view, origin, bindings, jump) {
+    if (origin == null || !Object.hasOwn(view.map?.nodes ?? {},origin)) return;
     if (capture !== view.snapshot) {
       choices.clear();
       capture = view.snapshot;
     }
     const trace = jump?.resolve ? jump : null;
-    const deployed = origin !== undefined;
     const provider = view.providers.find(p => p.id === view.provider);
-    const chooseImplementation = deployed && (!jump || trace?.start.kind === 'server');
+    const chooseImplementation = !jump || trace?.start.kind === 'server';
     const paged = chooseImplementation && view.index && provider.relations.some(r => r.implementation);
-    let candidates = deployed && !view.index ? participants(view, origin, provider) : new Map();
+    let candidates = !view.index ? participants(view, origin, provider) : new Map();
     let rolePage;
-    const context = deployed ? [
+    const context = [
       provider.label, view.selected.label,
       view.overlay?.label, bindings?.name,
-    ] : ['Standalone application'];
+    ];
     document.getElementById('implementation-title').textContent =
-      deployed ? 'Implementation · ' + qualifiedName(origin) : 'Application source';
+      'Implementation · ' + qualifiedName(origin);
     get('context').textContent = [...context.filter(Boolean), 'Capture ' + capture.slice(0,8)].join(' · ');
 
     let roleKey, saved, selection, editing, kind, request, source, timer, page, within, current;
@@ -114,7 +115,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       get('map').hidden = false;
       dialog.querySelector('.impl-layout').hidden = true;
       toggle.textContent = 'Back to source';
-      const addresses = deployed ? view.map.links.filter(link => link.from === role && link.lookup) : [];
+      const addresses = view.map.links.filter(link => link.from === role && link.lookup);
       if (saved && saved!==choices.get(roleKey)) {
         temporary={id:role,view,selected:saved,transient:true};
       }
@@ -122,7 +123,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
         addresses, qualifiedName,explore,jump,
         book:plans(roleKey,selection.map(root),capture),
-        relationships:deployed ? (site,mode)=>relationships({target:role,site,mode,roots:selection.length===1 && !selection[0].file?
+        relationships:supportsRelationships(view) ? (site,mode)=>relationships({target:role,site,mode,roots:selection.length===1 && !selection[0].file?
           {[role]:selection[0].path}:undefined}) : null,
         openPeer(link,site) {
           dialog.close();
@@ -165,15 +166,14 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       get('switch').hidden = !candidates.size;
       get('roles').hidden = true;
       get('body').hidden = false;
-      get('role').textContent = deployed ? qualifiedName(id) : 'Selected source';
-      const folder = deployed && view.map.nodes[id].root;
-      const node = deployed && view.map.nodes[id];
+      get('role').textContent = qualifiedName(id);
+      const node = view.map.nodes[id];
+      const folder = node.root;
       const initial = node?.suggest_file
         ? [{type:'file', ...node.source, reason:node.root_reason}]
         : folder ? [{type:'folder', path:folder, reason:node.root_reason}] : [];
       setMode(!saved, saved ?? initial);
-      if (jump?.previewOnly) jump=null;
-      else if (jump) toggle.click();
+      if (jump) toggle.click();
       else if (dialog.open) input.focus();
     }
 
@@ -266,7 +266,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       (row?.querySelector('button:enabled') ?? input).focus({preventScroll:true});
     }
 
-    function show(item, button) {
+    function show(item, button, origin) {
       clearPreview();
       current = key(item);
       for (const row of results.children) row.classList.toggle('current', row.contains(button));
@@ -276,7 +276,18 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         return;
       }
       source = new AbortController();
-      get('preview').append(preview(item.entity ? displayName(item) : item.language, item, source.signal));
+      if(item.evidence?.length){
+        const bar=element('div','origin-sites');
+        for(const evidence of [{label:'Entry point',site:item},...item.evidence]){
+          const {label,site}=evidence;
+          const title=label+' · '+site.path+' · line '+site.line;
+          const tab=action(title,title,()=>show(item,button,site===item?null:evidence));
+          tab.setAttribute('aria-pressed',(origin?.site??item)===site);
+          bar.append(tab);
+        }
+        get('preview').append(bar);
+      }
+      get('preview').append(preview(origin?.label ?? (item.entity ? displayName(item) : item.language), origin?.site??item, source.signal));
     }
 
     function renderRows() {
@@ -319,13 +330,15 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
 
     function changeKind(next) {
       kind = next;
+      get('include').hidden=kind!=='targets';
+      get('support').checked=false;
       if (kind === 'folders') within = null;
       get('within').hidden = !within;
       get('within').querySelector('strong').textContent = within?.path ?? '';
       input.value = '';
       input.placeholder = kind === 'declarations' ? 'Filter by name or path' : 'Filter by path';
       for (const tab of kinds) tab.setAttribute('aria-pressed',tab.dataset.kind === kind);
-      const targetHint = 'Targets are entry files recognised from source. The active build or runtime may differ.';
+      const targetHint = 'Entry files come from source or declared binary paths. Tests, examples and tools are hidden by path unless included.';
       get('hint').textContent = kind === 'targets' ? targetHint : editing
         ? 'Select a folder to look inside it. Add combines up to 16 choices. Use only replaces the selection. Suggested folders can include unrelated code.'
         : 'Select a file or declaration to preview it. Open in Browse shows the surrounding source.';
@@ -342,6 +355,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       request = new AbortController();
       const {signal} = request;
       const query = {snapshot:capture, kind, offset, filter:input.value.trim(),
+        include_support:kind==='targets' && get('support').checked,
         roots: editing ? (within ? [root(within)] : []) : selection.map(root)};
       timer = setTimeout(async () => {
         try {
@@ -355,6 +369,8 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
           get('coverage').textContent = [
             editing ? (within ? 'Folder' : 'Workspace') : 'Selection', files + (files === 1 ? ' source file' : ' source files'),
             partial && partial + ' with partial syntax', unavailable && unavailable + ' without syntax',
+            response.hidden_support && response.hidden_support+' support targets hidden',
+            response.target_omissions && response.target_omissions+' manifest omissions',
           ].filter(Boolean).join(' · ');
           get('status').textContent = matching ? (offset+1) + '–' + (offset+items.length) + ' of ' + matching
             : 'No matching ' + kind + (kind === 'targets' ? '. Try Files or Declarations.' : '.');
@@ -377,6 +393,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     get('all').onclick = () => { changeKind('folders'); input.focus(); };
     for (const button of kinds) button.onclick = () => changeKind(button.dataset.kind);
     input.oninput = () => search(0, 160);
+    get('support').onchange=()=>search();
     get('edit').onclick = () => { setMode(true, selection); input.focus(); };
     get('cancel').onclick = () => setMode(false, saved);
     get('apply').onclick = () => {

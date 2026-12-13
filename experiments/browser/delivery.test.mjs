@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {buildHost,browser,startHost,workspace} from './support.mjs';
 if(!process.argv.includes('--no-build'))buildHost();
-const input=await workspace({files:{'a.py':'def first_leaf(): pass\ndef first(): first_leaf()\ndef second_leaf(): pass\ndef second(): second_leaf()\nfrom .util import helper\n','__init__.py':'','util.py':'def helper(): pass\n'}});let host,chrome;
+const input=await workspace({files:{'compose.yaml':'services: {web: {depends_on: [api]}, api: {}}','a.py':'def first_leaf(): pass\ndef first(): first_leaf()\ndef second_leaf(): pass\ndef second(): second_leaf()\nfrom .util import helper\n','__init__.py':'','util.py':'def helper(): pass\n'}});let host,chrome;
 
 async function mountEditorFrame(tab, height) {
  const fixture=host.url+'/editor-fixture';

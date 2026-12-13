@@ -55,6 +55,43 @@ fn pin(app: &Application, id: &str) -> Result<Arc<vizzi_core::model::Snapshot>, 
     ))
 }
 
+// The header is shared by all views. Coalesce simultaneous probes without
+// keeping graphs or captures alive or holding a publication lock during reads.
+#[derive(Default)]
+pub(super) struct Availability(tokio::sync::Mutex<Option<(String, bool)>>);
+
+pub(super) async fn availability(
+    State(app): State<Arc<Application>>,
+    axum::Extension(cache): axum::Extension<Arc<Availability>>,
+    Query(capture): Query<Capture>,
+) -> Result<Response, ApiError> {
+    let mut cached = cache.0.lock().await;
+    let snapshot = pin(&app, &capture.snapshot)?;
+    let available = if let Some((id, found)) = cached.as_ref()
+        && id == &capture.snapshot
+    {
+        *found
+    } else {
+        let result = source_work(move || match architecture::available(&snapshot) {
+            Err(Error::Read(e)) => Err(e),
+            result => Ok(result),
+        })
+        .await?;
+        let found = result.map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Architecture discovery unavailable".into(),
+            )
+        })?;
+        *cached = Some((capture.snapshot.clone(), found));
+        found
+    };
+    Ok(
+        Json(serde_json::json!({"snapshot":capture.snapshot,"available":available}))
+            .into_response(),
+    )
+}
+
 pub(super) async fn systems(
     State(app): State<Arc<Application>>,
     Query(capture): Query<Capture>,

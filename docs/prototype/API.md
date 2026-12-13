@@ -23,6 +23,7 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/matches` | Required `snapshot`. Optional `filter`, `search_directory`, `types`, `search_regex`, `search_case_sensitive`, and `results_offset` | Schema 1 with `snapshot` and the same ranked `matches` page as the linked view |
 | `GET /api/window` | Required `snapshot`, `file`, `version`; optional source/outline ranges | Bounded text fragments, declaration page, and logical cursor from that exact pin |
 | `GET /api/source` | Required `snapshot`, `file` | Captured source from the requested retained observation |
+| `GET /api/architecture/availability` | Required `snapshot` | Capture ID and whether automatic selection can show a cross-participant connection |
 | `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope`, `overlay` and `projection` | Provider metadata, available scopes, selected graph, compact index or diagnostic |
 | `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
@@ -36,14 +37,27 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 The [Architecture view](../how-to/inspect-services.md) at `/architecture` uses the
 same retained snapshot and source windows as Browse. The previous
 `/dependencies/services` path serves the same page. Send `provider=auto` to
-start with the first available [discovery provider](../development/architecture-discovery.md),
-or choose `compose`, `kubernetes`, `backstage` or `programs` explicitly. The response gives
+look for a connection across the [discovery providers](../development/architecture-discovery.md),
+or choose `compose`, `kubernetes`, `backstage` or `source` explicitly.
+Automatic selection tries up to four scopes per method and keeps the first
+available input if no graph connects distinct participants. Entry files are
+available through the sources endpoint. The `programs` provider was removed. The response gives
 `providers` with relationship definitions and capabilities, the active
 `provider`, its `scopes` and the `selected` and optional `overlay` scopes.
 Use their opaque `id` values for subsequent requests. Unknown providers or
 scopes return **404**. Unsupported configuration returns **400**. An expired
 snapshot returns **409**. A rejected input preserves the inventory and returns
 `error` with `map: null`.
+
+The header checks `/api/architecture/availability` after a workspace
+capture is available. The response contains only `snapshot` and the
+boolean `available`. The check uses automatic selection with the adaptive
+limits and no overlay or temporary bindings. A self-reference or an
+inventory of isolated declarations alone gives false. Expired or unknown
+captures return **409** even when a result was cached. Concurrent requests
+share the per-host check. The cache retains the latest successful capture
+ID and boolean only. Compare observes live workspace status independently
+of comparison events and does not start indexing for navigation.
 
 Systems inventory searches method and scope labels. It returns `snapshot`,
 `items`, `total` and `next`. Offsets are zero-based and null `next` ends the
@@ -88,8 +102,8 @@ Groups never include submitted binding values or raw source text.
 On success the counts explain `map.omissions`, including the subset
 `map.unresolved`. Compose counts failed setting expansion in that subset.
 Kubernetes includes unavailable environment references and unmatched
-selectors and addresses. Catalogue and program discovery count missing
-entity and binary targets respectively. Rejected selections can return reasons alongside `error` without
+selectors and addresses. Catalogue discovery counts missing entity
+references. Source discovery counts unmatched or ambiguous HTTP destinations. Rejected selections can return reasons alongside `error` without
 a graph. An empty inventory has no reason groups. Hiding nodes and filtering
 relationships in the browser do not change discovery coverage.
 
@@ -98,8 +112,11 @@ as `kind`. Omitted or empty `roots` search all captured implementation source.
 Supply up to 16 choices as `{"folder":"src"}` (use `.` for the workspace)
 or `{"file":"…","version":"…"}` with an optional declaration `entity` ID.
 The union counts each file once. A declaration root selects just that
-declaration, with the containing file available for context. Targets are
-entry files recognised by the same landmarks as Browse. The case-insensitive
+declaration, with the containing file available for context. Targets include
+Browse landmarks, signatures with partially parsed bodies and explicit
+Cargo and npm binary paths. Set `include_support` to true to include
+test, example and tool paths. `hidden_support` counts those excluded by the
+path hint. `target_omissions` reports skipped manifest inputs and paths. The case-insensitive
 substring filter matches paths and declaration names and accepts up to 256
 UTF-8 bytes. An invalid selection gives **400**, an expired capture **409**.
 
@@ -107,8 +124,10 @@ Each page returns `snapshot`, `files`, `partial` and `unavailable` file counts
 before filtering, the filtered `matching` count, up to 32 `items` and offsets
 `previous` (zero at the start) and `next` (null at the end). Captured source
 with no registered analyzer contributes to `files` and `unavailable`.
-Files and targets include `encoding` and a starting `line` of 1 for UTF-8
-or null for unsupported text.
+Files and targets include `encoding` and a starting `line`, null for
+unsupported text. Targets use the entry location where known and otherwise
+start at line 1. An optional `purpose` identifies a path hint. Target
+`evidence` lists up to 16 manifest sites for a file.
 
 Declarations carry the one-based `line` and zero-based UTF-8 byte `column`
 of the name, falling back to the declaration span start. The picker uses
@@ -239,7 +258,11 @@ Relationship definitions with `implementation: true` identify possible
 implementation roles at the destination. `map.links` contains individual
 relationships with `from`, `to`, `kind`, `label`, `source` and an optional
 `target` site. Only links with `lookup` provide a host and setting for code
-search. The browser never derives either from a graph ID.
+search. The browser never derives either from a graph ID. A source-matched
+link can instead supply `operation.client` and `operation.server` with
+versioned source sites and byte columns. The matched route supplies the
+label. An adaptive index includes `connected` and `searchable` flags for
+cross-participant references and configured address lookups, respectively.
 
 Omitting `provider` retains the original Compose response and accepts `file`
 as an alias for `scope`. Without a file ID, the host

@@ -1189,3 +1189,5 @@ mod scale;
 
 #[path = "architecture/discovery.rs"]
 mod discovery;
+#[path = "architecture/source_http.rs"]
+mod source_http;

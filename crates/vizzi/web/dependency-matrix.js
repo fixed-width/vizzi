@@ -7,7 +7,7 @@ import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { nearScrollEnd } from '/matches.js';
 
-installAppHeader(document.querySelector('header'));
+const appHeader=installAppHeader(document.querySelector('header'));
 const editorDelivery = installWorkspaceDelivery({
   mode: 'matrix',
   ready: () => true,
@@ -220,6 +220,7 @@ followChanges({
   session: () => ({
     receive(change) {
       latest = change.status;
+      appHeader.observe(latest.snapshot);
       stream = change.stream;
       startup.receive(latest, stream);
       if (!shown && !request && !retry && latest.snapshot) {

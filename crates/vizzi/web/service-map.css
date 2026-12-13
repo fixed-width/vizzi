@@ -423,3 +423,26 @@ button.impl-name strong { color:var(--link) }
 .origin-sites:empty { display:none }
 #declaration-source .origin-sites { margin-bottom:10px }
 .origin-sites button { color:var(--link); padding:3px 7px; font-size:11px }
+
+#landing { flex:1; min-height:0; padding:clamp(24px,9vh,110px) 16px 24px; overflow:auto; background:var(--background) }
+#landing>* { max-width:720px; margin:0 auto; padding:0 }
+#landing #empty { font-size:12px; color:var(--muted); margin-top:16px }
+#landing #empty-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:18px }
+#landing #pinned { flex-basis:100%; min-width:0 }
+#landing #coverage { margin-left:0 }
+.architecture-guide { width:100%; max-width:720px; text-align:left }
+.architecture-guide h2 { font-size:clamp(18px,2vw,23px); font-weight:650; line-height:1.3 }
+.architecture-guide p { color:var(--muted); max-width:64ch; margin:10px 0 20px }
+.architecture-guide nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:10px }
+.architecture-guide a { display:flex; flex-direction:column; color:var(--muted); background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:15px; text-decoration:none; font-size:12px }
+.architecture-guide a:hover { border-color:var(--link); background:var(--hover) }
+.architecture-guide strong { font-size:14px; color:var(--link); margin-bottom:6px }
+.architecture-guide strong::after { content:"→"; float:right }
+#graph:has(.architecture-guide) { background:var(--background) }
+#graph .architecture-guide { margin:auto; padding:22px; flex:none }
+#impl-include { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:12px }
+#impl-preview .origin-sites { margin-bottom:10px }
+#manual-grouping { color:var(--link); order:1; margin:8px 12px; align-self:flex-start; background:transparent }
+.direct-operation { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; font-size:12px }
+.direct-operation button { color:var(--link) }
+[data-kind=http] { --ink:var(--type) }

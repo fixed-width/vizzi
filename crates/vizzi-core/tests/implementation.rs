@@ -73,28 +73,17 @@ fn targets_follow_execution_landmarks_across_the_builtin_analyzers() {
         ("compose.yaml", "services: {}"),
     ];
     let snapshot = capture(&files);
-    let programs = vizzi_core::architecture::discover(
+    let view = vizzi_core::architecture::discover(
         &snapshot,
         vizzi_core::architecture::providers(),
-        vizzi_core::architecture::Query {
-            provider: Some("programs"),
-            ..Default::default()
-        },
+        Default::default(),
     )
-    .unwrap()
-    .map
     .unwrap();
-    assert_eq!(programs.nodes.len(), 11);
-    assert!(programs.links.is_empty());
+    assert!(view.providers.iter().all(|p| p.id != "programs"));
+    assert!(view.map.is_none_or(|g| g.nodes.is_empty()));
     let targets = page(&snapshot, json!({"kind":"targets"}));
     let rows = targets["items"].as_array().unwrap();
     for (path, _) in &files[..11] {
-        let candidate = &programs.nodes[*path];
-        assert_eq!(candidate.source.path, *path);
-        assert_eq!(
-            serde_json::to_value(candidate).unwrap()["suggest_file"],
-            true
-        );
         let item = rows
             .iter()
             .find(|row| row["path"] == *path)
@@ -392,22 +381,48 @@ fn programs_point_to_entry_sites_and_separate_recovered_bodies_from_landmarks() 
         ("local.cpp", "namespace local { int main(){ int x = ; } }"),
         ("broken.c", "int main(int, @@) { return 0; }"),
     ]);
-    let graph = vizzi_core::architecture::discover(
-        &snapshot,
-        vizzi_core::architecture::providers(),
-        Default::default(),
-    )
-    .unwrap()
-    .map
-    .unwrap();
-    assert_eq!(graph.nodes["good.c"].source.line, 3);
+    let entries = page(&snapshot, json!({"kind":"targets"}));
+    let item = |path: &str| {
+        entries["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["path"] == path)
+            .unwrap()
+    };
+    assert_eq!(item("good.c")["line"], 3);
     for id in ["partial.c", "partial.rs"] {
-        assert_eq!(graph.nodes[id].source.line, 2);
+        assert_eq!(item(id)["line"], 2);
         assert_eq!(
-            graph.nodes[id].root_reason,
-            Some("Entry signature · body needs syntax recovery")
+            item(id)["target"],
+            "Entry signature · body needs syntax recovery"
         );
     }
-    assert_eq!(graph.nodes.len(), 3);
-    assert_eq!(page(&snapshot, json!({"kind":"targets"}))["matching"], 1);
+    assert_eq!(entries["matching"], 3);
+}
+
+#[test]
+fn support_file_names_leave_application_targets_visible_and_can_be_included() {
+    let s = capture(&[
+        ("cmd/main.rs", "fn main(){}"),
+        ("cmd/test.rs", "fn main(){}"),
+        ("cmd/demo.py", "if __name__ == '__main__': main()"),
+        (
+            "cmd/Example.java",
+            "class Example { public static void main(String[] args) {} }",
+        ),
+        ("cmd/build.rs", "fn main(){}"),
+        ("cmd/cli_test.go", "package main\nfunc main(){}"),
+        (
+            "cmd/TestHarness.cs",
+            "class TestHarness { static void Main(){} }",
+        ),
+    ]);
+    let visible = page(&s, json!({"kind":"targets"}));
+    assert_eq!(visible["matching"], 1);
+    assert_eq!(visible["items"][0]["path"], "cmd/main.rs");
+    assert_eq!(visible["hidden_support"], 6);
+    let all = page(&s, json!({"kind":"targets","include_support":true}));
+    assert_eq!(all["matching"], 7);
+    assert_eq!(page(&s, json!({"kind":"files"}))["matching"], 7);
 }

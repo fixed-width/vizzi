@@ -19,7 +19,18 @@ try {
    const {installAppHeader}=await import('/app-header.js');
    window.preservedControls=document.querySelector('[data-header-controls]');window.actions=0;
    document.querySelector('#action').onclick=()=>actions++;
-   installAppHeader(document.querySelector('header'));
+   const modes=installAppHeader(document.querySelector('header'));
+   if (document.querySelector('.view-navigation a[href="/architecture"]')) throw Error('Ungated Architecture link');
+   const fetch=window.fetch;
+   try {
+    let release;
+    window.fetch=()=>new Promise(resolve=>{release=resolve;});
+    const pending=modes.observe('previous');
+    modes.showArchitecture(true);
+    release(Response.json({snapshot:'previous',available:false}));
+    await pending;
+    if (!modes.architecture) throw Error('An earlier check replaced the active map');
+   } finally {window.fetch=fetch;}
   });
   const navigation=page.getByRole('navigation',{name:'View modes',exact:true});
   assert.deepEqual(await navigation.getByRole('link').allTextContents(),modes.map(([,text])=>text));

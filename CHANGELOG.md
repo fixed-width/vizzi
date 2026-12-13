@@ -8,11 +8,15 @@ remains in Git and the project documentation.
 
 ### Added
 
+- **HTTP in source** finds possible service connections from literal client
+  addresses and matching routes. Inspect both ends and trace either side
+  without a deployment manifest.
+
 - In **Architecture → Component map**, group files and declarations by
   responsibility, mark shared code and switch back to the structural view.
   After a refresh, review changed and missing members before reusing groups.
 
-- Discover candidate programs and Backstage catalogue entities in
+- Discover Backstage catalogue entities in
   **Architecture**. Associate a component with deployments, workloads and
   source selections across systems in the same tab.
 - Inspect inherited and overridden Compose settings and follow Kubernetes
@@ -43,8 +47,8 @@ remains in Git and the project documentation.
 - Open **Component map** inside an implementation to explore modules,
   packages, files and declarations. Follow imports and possible calls to
   their source, including repeated references and calls within one file.
-- In **Architecture**, open a standalone application or choose a focused
-  service’s **Implementation**. Combine captured folders, entry files and
+- In **Architecture**, choose a service’s **Implementation**.
+  Combine captured folders, entry files and
   declarations, preview the source and reuse separate choices for each role.
 - Open **Architecture → Coverage** to see why declarations or connections
   are missing, where to look in the captured files and what to check next.
@@ -71,6 +75,19 @@ remains in Git and the project documentation.
   See which file, variable lines or defaults contributed to a link.
 - Select an address and use **Find code** to compare possible HTTP and gRPC
   callers and handlers. Browse captured `.proto` contracts alongside the code.
+
+### Changed
+
+- **Architecture** and **Find in Architecture** appear when discovery
+  connects distinct participants. For standalone applications use Browse,
+  Dependencies and Explore. Entry files are available through a service’s
+  **Implementation → Targets**, with tests, examples and tools opt-in.
+
+### Fixed
+
+- **Find code** follows nested router prefixes and checks the outer
+  application's listener. It skips HTTP clients that resemble handlers
+  and addresses changed by compound assignments.
 
 ## 0.5.0 - 2026-12-11
 

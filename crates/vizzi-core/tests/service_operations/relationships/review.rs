@@ -441,3 +441,29 @@ fn a_router_defined_outside_a_function_keeps_its_listener_unless_shadowed() {
         assert_eq!(data.matches[0].operation, "GET /inner");
     }
 }
+
+#[test]
+fn configured_search_uses_complete_routes_across_nested_mounts() {
+    let s = snapshot(&[
+        (
+            "ui/calls.js",
+            "fetch('http://api:8000/items/4');fetch('http://api:8000/v2/items/4');fetch('http://api:9000/v2/items/4')",
+        ),
+        (
+            "api/main.js",
+            "app.use('/v2',router); app.listen(8000); router.use('/items',inner); inner.get('/4',run)",
+        ),
+    ]);
+    let result = find(&s, "ui", "api", "api", "API").unwrap();
+    assert_eq!(result.matches.len(), 1);
+    let handler = &result.matches[0];
+    assert_eq!(handler.operation, "GET /v2/items/4");
+    assert_eq!(
+        handler
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "prefix")
+            .count(),
+        2
+    );
+}

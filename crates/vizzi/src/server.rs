@@ -119,6 +119,8 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/architecture/relationships", axum::routing::post(service_map::relationships)
             .layer::<_,std::convert::Infallible>(axum::Extension(Arc::new(vizzi_core::architecture::relationships::Catalog::default())))
             .layer(axum::extract::DefaultBodyLimit::max(5 * 1024 * 1024)))
+        .route("/api/architecture/availability", get(service_map::availability)
+            .layer::<_,std::convert::Infallible>(axum::Extension(Arc::new(service_map::Availability::default()))))
         .route("/api/architecture/systems", get(service_map::systems))
         .route("/api/architecture/page", axum::routing::post(service_map::page).layer(axum::extract::DefaultBodyLimit::max(5 * 1024 * 1024)))
         .route("/api/architecture/sources", axum::routing::post(service_map::sources).layer(axum::extract::DefaultBodyLimit::max(128 * 1024)))

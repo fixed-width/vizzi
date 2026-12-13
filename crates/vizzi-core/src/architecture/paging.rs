@@ -123,6 +123,8 @@ fn summary(graph: Graph) -> Value {
         })
         .collect();
     json!({"nodes":nodes,"pairs":pairs.len(),"references":graph.links.len(),
+        "connected":super::connected(Some(&graph)),
+        "searchable":graph.links.iter().any(|link|link.lookup.is_some()),
         "unresolved":graph.unresolved,"omissions":graph.omissions})
 }
 

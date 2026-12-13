@@ -724,3 +724,71 @@ async fn maximum_responsibility_plan_allows_evidence_and_rejects_oversized_reque
     assert_eq!(request(serde_json::to_vec(&q).unwrap()).await, 200);
     assert_eq!(request(vec![b' '; 512 * 1024 + 1]).await, 413);
 }
+
+#[tokio::test]
+async fn architecture_navigation_tracks_each_pinned_capture_without_publishing_the_graph() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let manifest = root.path().join("compose.yaml");
+    fs::write(root.path().join("app.rs"), "fn main(){}").unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("analysis")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("context".into()).unwrap());
+    let router = server::router(app.clone());
+    let publish = || {
+        app.publish(
+            app.request(),
+            engine.refresh(None, &|| false).unwrap().unwrap(),
+        );
+        app.snapshot().unwrap().id().as_str().to_owned()
+    };
+    let check = async |snapshot: &str| {
+        server::diagnostic(
+            router.clone(),
+            Value::Null,
+            &format!("/api/architecture/availability?snapshot={snapshot}"),
+        )
+        .await
+        .unwrap()
+    };
+    assert_eq!(check("missing").await.status, 409);
+    let initial = publish();
+    let verify = async |id: &str, available: bool| {
+        let reply = check(id).await;
+        assert_eq!(reply.status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply.body).unwrap(),
+            json!({"snapshot":id,"available":available})
+        );
+    };
+    verify(&initial, false).await;
+    fs::write(&manifest, "services: {one: {depends_on: [one]}, two: {}}").unwrap();
+    verify(&publish(), false).await;
+    fs::write(&manifest, "services: {one: {depends_on: [two]}, two: {}}").unwrap();
+    let connected = publish();
+    verify(&connected, true).await;
+    verify(&connected, true).await;
+    fs::write(&manifest, "services: {one: {}}").unwrap();
+    let last = publish();
+    verify(&last, false).await;
+    verify(&connected, true).await;
+    verify(&last, false).await;
+    fs::create_dir_all(root.path().join("services/api")).unwrap();
+    fs::create_dir_all(root.path().join("services/web")).unwrap();
+    fs::write(
+        root.path().join("services/api/main.py"),
+        "@app.get('/list')\ndef serve():pass",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("services/web/main.go"),
+        "package main\nfunc main(){http.Get(\"http://api/list\")}",
+    )
+    .unwrap();
+    verify(&publish(), true).await;
+}

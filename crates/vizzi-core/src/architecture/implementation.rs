@@ -1,7 +1,7 @@
-//! Paged implementation choices over existing capture metadata. No source reads or builds.
+//! Paged implementation choices over captured source and bounded manifest reads.
 pub mod components;
 
-use super::Site;
+use super::{Site, programs};
 use crate::{
     model::{
         Coverage, Document, DocumentVersion, EntityId, FileId, Snapshot, SnapshotId, SourceEncoding,
@@ -41,6 +41,8 @@ enum Root {
 pub struct Query {
     kind: Kind,
     #[serde(default)]
+    include_support: bool,
+    #[serde(default)]
     roots: Vec<Root>,
     #[serde(default)]
     filter: String,
@@ -63,6 +65,10 @@ enum Item {
         line: Option<usize>,
         language: String,
         target: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        purpose: Option<&'static str>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<super::Evidence>,
     },
     Reference {
         #[serde(flatten)]
@@ -91,6 +97,8 @@ pub struct Page {
     files: usize,
     partial: usize,
     unavailable: usize,
+    hidden_support: usize,
+    target_omissions: usize,
     matching: usize,
     items: Vec<Item>,
     previous: usize,
@@ -202,6 +210,8 @@ fn file_item(doc: &Document, language: &str, target: Option<&'static str>) -> It
         line: (doc.captured().line_count() > 0).then_some(1),
         language: language.into(),
         target,
+        evidence: vec![],
+        purpose: None,
     }
 }
 
@@ -244,7 +254,14 @@ pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> 
         return Err("Choose captured source folders, files or declarations from this capture.");
     }
 
+    let manifests = if query.kind == Kind::Targets {
+        programs::Manifests::read(snapshot)?
+    } else {
+        Default::default()
+    };
     let mut page = Page {
+        hidden_support: 0,
+        target_omissions: manifests.omissions,
         snapshot: snapshot.id().clone(),
         files: 0,
         partial: 0,
@@ -297,11 +314,43 @@ pub fn select(snapshot: &Snapshot, query: &Query) -> Result<Page, &'static str> 
                 }
                 previous = path;
             }
-            Kind::Files | Kind::Targets => {
-                let target = target(doc);
-                if (query.kind == Kind::Files || target.is_some() && whole) && matches(path) {
-                    page.add(offset, || file_item(doc, language, target));
+            Kind::Files => {
+                if matches(path) {
+                    page.add(offset, || file_item(doc, language, target(doc)));
                 }
+            }
+            Kind::Targets => {
+                if !whole || !matches(path) {
+                    continue;
+                }
+                let Some(reason) = programs::entry(doc).or_else(|| {
+                    manifests
+                        .paths
+                        .contains_key(path)
+                        .then_some("Declared binary path")
+                }) else {
+                    continue;
+                };
+                let purpose = programs::support(path);
+                if purpose.is_some() && !query.include_support {
+                    page.hidden_support += 1;
+                    continue;
+                }
+                page.add(offset, || Item::File {
+                    file: doc.id().clone(),
+                    version: doc.version().clone(),
+                    path: path.into(),
+                    encoding: doc.encoding(),
+                    line: doc
+                        .analyses()
+                        .iter()
+                        .find_map(|a| a.entry_candidate_line)
+                        .or_else(|| (doc.captured().line_count() > 0).then_some(1)),
+                    language: language.into(),
+                    target: Some(reason),
+                    purpose,
+                    evidence: manifests.evidence(path),
+                });
             }
             Kind::Declarations => {
                 let path_matches = matches(path);

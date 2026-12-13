@@ -56,7 +56,8 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     closeEditor=editResponsibilities({snapshot,roots,book,transport,preview,displayName,position,read,
       commit(data){closeEditor=null;load(false,!!book.saved,data);}});
   }
-  edit.onclick=editor;
+  const manual=root.querySelector('#manual-grouping');
+  manual.onclick=edit.onclick=editor;
   responsibilities.onclick=()=>{
     if (!book.saved || book.saved.snapshot!==snapshot) editor();
     else load(false,true);
@@ -399,7 +400,8 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     custom=byResponsibility;
     modules.setAttribute('aria-pressed',!byDeclaration && !custom);
     responsibilities.setAttribute('aria-pressed',custom);
-    edit.hidden=!book.saved;
+    manual.hidden=!!book.saved;
+    responsibilities.hidden=edit.hidden=!book.saved;
     const stale=book.saved && book.saved.snapshot!==snapshot;
     edit.textContent=stale?'Review groups':'Edit groups';
     edit.setAttribute('aria-label',stale?'Review responsibilities':'Edit responsibilities');
@@ -482,7 +484,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
   load(false);
   return () => {
     closeEditor?.();
-    edit.onclick=responsibilities.onclick=null;
+    manual.onclick=edit.onclick=responsibilities.onclick=null;
     observer.disconnect();
     loading?.abort();
     resetEvidence();

@@ -223,8 +223,13 @@ impl<'s, T> Locals<'s, T> {
                 true,
             ),
             "short_var_declaration" => (field("left"), field("right"), true),
+            "augmented_assignment"
+            | "augmented_assignment_expression"
+            | "operator_assignment"
+            | "compound_assignment_expr" => (field("left"), None, false),
             "assignment" | "assignment_expression" | "assignment_statement" => {
-                (field("left"), field("right"), false)
+                let plain = field("operator").is_none_or(|op| part(text, op) == "=");
+                (field("left"), field("right").filter(|_| plain), false)
             }
             _ => return,
         };
@@ -279,6 +284,12 @@ impl<'s, T> Locals<'s, T> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HttpValue {
+    Client,
+    Options,
+}
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct Value<'s> {
     pub source: Option<(Address<'s>, usize)>,
@@ -288,6 +299,7 @@ pub(super) struct Value<'s> {
     pub group: Option<(&'s str, usize)>,
     pub field: Option<&'s str>,
     pub conditional: bool,
+    pub http: Option<HttpValue>,
 }
 
 pub(super) type Flow<'s> = Locals<'s, Value<'s>>;
@@ -408,6 +420,12 @@ impl<'s> Flow<'s> {
             return None;
         }
         let node = unparenthesized(argument(node));
+        if matches!(node.kind(), "object" | "dictionary" | "hash") {
+            return Some(Value {
+                http: Some(HttpValue::Options),
+                ..Default::default()
+            });
+        }
         let raw = part(text, node);
         if let Some(address) = direct(text, node) {
             return Some(Value {
@@ -481,6 +499,26 @@ impl<'s> Flow<'s> {
         };
         constructor = constructor.trim();
         let name = syntax::terminal(constructor);
+        if matches!(
+            constructor,
+            "axios.create"
+                | "axios"
+                | "requests.Session"
+                | "requests.session"
+                | "httpx.Client"
+                | "httpx.AsyncClient"
+                | "reqwest::Client::new"
+                | "reqwest::Client::builder"
+                | "http.Client"
+                | "HttpClient.newHttpClient"
+                | "Net::HTTP"
+        ) || name == "HttpClient"
+        {
+            return Some(Value {
+                http: Some(HttpValue::Client),
+                ..Default::default()
+            });
+        }
         let factory = service_name(constructor).is_some();
         let channel = name.ends_with("CreateClient")
             || name == "createClient"

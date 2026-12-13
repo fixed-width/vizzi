@@ -73,6 +73,12 @@ pub(crate) fn literal<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
     if !matches!(quote, '"' | '\'' | '`') {
         return None;
     }
+    if node
+        .named_children(&mut node.walk())
+        .any(|part| matches!(part.kind(), "interpolation" | "template_substitution"))
+    {
+        return None;
+    }
     let value = s.strip_prefix(quote)?.strip_suffix(quote)?;
     (!value.contains([quote, '\\', '\n'])).then_some(value)
 }
@@ -159,6 +165,12 @@ impl<'a, 's> Invocation<'a, 's> {
             callee: target,
             truncated,
         })
+    }
+
+    pub(super) fn decorated(&self) -> bool {
+        matches!(self.node.kind(), "annotation" | "attribute")
+            || self.node.parent().is_some_and(|p| p.kind() == "decorator")
+            || self.node.child_by_field_name("block").is_some()
     }
 
     pub fn name_range(&self, text: &str) -> std::ops::Range<usize> {
@@ -298,10 +310,7 @@ pub(crate) fn route(text: &str, call: &Invocation<'_, '_>) -> Option<String> {
     {
         return pattern(method, literal(text, *call.args.get(1)?)?);
     }
-    let decorated = matches!(call.node.kind(), "annotation" | "attribute")
-        || call.node.parent().is_some_and(|p| p.kind() == "decorator")
-        || call.node.child_by_field_name("block").is_some();
-    if !decorated && call.args.len() < 2 {
+    if !call.decorated() && call.args.len() < 2 {
         return None;
     }
     pattern(verb(call.name)?, first)
