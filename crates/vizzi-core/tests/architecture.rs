@@ -1159,3 +1159,6 @@ services:
     assert_eq!(coverage["unknown_destination"]["count"], 1);
     assert_eq!(coverage["unknown_destination"]["locations"][0]["line"], 11);
 }
+
+#[path = "architecture/scale.rs"]
+mod scale;

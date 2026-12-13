@@ -256,6 +256,8 @@ the environments stay distinct and unchanged evidence remains in place.
 
 ### A4. Group services by a boundary the reader recognises
 
+Implemented in [Groups](../how-to/inspect-services.md#group-services).
+
 Offer declared boundaries such as a namespace and let readers create their
 own groups. Label the source of each grouping and retain an ungrouped area.
 Expand a group connection to see the exact pairs and their evidence.
@@ -265,6 +267,8 @@ the group must never create an A → B path. A shared image, directory or binary
 alone cannot merge roles. Changing a group leaves the evidence unchanged.
 
 ### A5. Show the repository's available systems
+
+Implemented in [Systems](../how-to/inspect-services.md#switch-between-systems).
 
 List available scopes across discovery methods in one repository overview.
 Show their inputs, which selection is active and which scopes remain unexplored.
@@ -277,6 +281,9 @@ prompts for any missing inputs without silently changing its meaning.
 
 ### A7. Explore a scope larger than one graph response
 
+Implemented in [paged maps](../how-to/inspect-services.md#explore-a-paged-map).
+See the [scale measurements](../development/service-map-evidence.md#large-system-measurements).
+
 Measure the cost of inventory, overview, expansion, refresh and peak memory
 separately. Provide bounded summaries and fetch neighbours and occurrences on
 demand. Preserve the [current limits](../how-to/inspect-services.md#when-a-connection-is-missing)
@@ -288,6 +295,8 @@ into the browser. Cancelling a request or editing the input cannot mix captures.
 Compare results with an independently counted inventory.
 
 ### A8. Return to a map after edits
+
+Implemented in [refresh and return](../how-to/inspect-services.md#refresh-after-edits).
 
 Keep the reader's groups, viewport and open evidence when refreshing an
 unchanged selection. Recheck locations against the new capture and make stale

@@ -378,6 +378,81 @@ A follow-up covering YAML sequences, prerequisites and binding names caught
 `Group` and `tree_sitter::Node` lack `Default`. No mutations survived or
 timed out. The focused runs do not cover every parser rule.
 
+## Large system measurements
+
+For [milestone 4](../plans/architecture-view.md#4-large-monorepos) the
+[release measurement](../../experiments/service-map/measure-scale.mjs)
+uses the [same OpenTelemetry Demo source](#visual-overview-baseline)
+at `a099e92e` (717 regular files, base Compose, no supplied variables).
+The synthetic Compose systems have one collector, one isolated participant
+and one address per worker. The reference cases have two participants
+and a separate setting for every address. The host received identical
+inputs for each full and compact comparison. Each row reports the median
+of five runs with fresh hosts, empty caches, two workers and a 1440 × 900
+Chromium viewport.
+
+| Workload | Projection | Opening bytes | Systems inventory ms | Overview ms | Expand ms | Refresh ms | Native peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OpenTelemetry Demo | Full | 27,251 | 64.9 | 843.8 | 46.9 | 49.9 | 71.5 |
+| OpenTelemetry Demo | Compact | 7,612 | 65.3 | 841.4 | 62.6 | 50.0 | 71.7 |
+| 102 participants | Full | 67,788 | 65.0 | 128.2 | 47.1 | 50.0 | 16.2 |
+| 102 participants | Compact | 11,140 | 65.7 | 153.4 | 63.3 | 50.2 | 16.3 |
+| 512 participants | Full | 338,388 | 76.7 | 170.4 | 162.3 | 49.9 | 17.8 |
+| 512 participants | Compact | 49,680 | 65.1 | 136.1 | 63.5 | 50.0 | 18.1 |
+| 513 participants | Compact | 49,774 | 64.4 | 136.3 | 62.8 | 49.9 | 18.2 |
+| 4,096 references | Full | 1,526,811 | 59.3 | 233.6 | 31.2 | 99.9 | 21.7 |
+| 4,096 references | Compact | 1,959 | 49.6 | 133.4 | 64.2 | 50.1 | 21.7 |
+| 4,097 references | Compact | 1,959 | 49.5 | 140.9 | 63.5 | 50.1 | 21.9 |
+
+The full endpoint rejected all five runs at each over-limit size.
+Opening bytes count the initial map response only. Overview starts at
+navigation after host startup and ends with an enabled provider selector.
+Systems inventory measures opening the repository dialog separately.
+Expansion ends when the collector's declaration becomes available.
+Refresh requests the same capture and waits for the control to re-enable.
+Each measurement includes two animation frames after the DOM update.
+Linux `VmHWM` measures the native process only. The current view opens in
+Overview, so the navigation measurement includes work that the original
+baseline measured separately. The two-way comparison here also intercepts
+the projection choice in Playwright. Compare the paired rows directly.
+
+Paging reduced transfer size. For 512 participants it also reduced the
+work of expanding a hub. For the two-node map, another native request
+made expansion slower. The host still resolves the complete bounded
+graph for each page and the measured peak memory barely changed. On the
+4,096-reference full map the overview ranged from 137.3 to 249.7 ms.
+These timings do not measure comprehension, browser memory or edit latency.
+
+The [native fixtures](../../crates/vizzi-core/tests/architecture/scale.rs)
+count independently constructed participants and references on both sides
+of each response limit for Compose and Kubernetes. They also check the
+4,096-node index boundary, exact group pairs, cross-page locations and
+the final inventory entry. The [Chromium checks](../../experiments/browser/architecture-systems.test.mjs)
+cover a late response during a switch, a broken scope, temporary bindings,
+a scrolled table and a pin whose final participant disappears. A capture
+change rechecks code candidates. A trail can be resumed in the same
+unbound configuration and capture.
+
+Four serial mutation runs used the architecture test binary with the
+`scale` filter and passed their unmodified baselines. The first caught 36
+of 37. We added an assertion on outgoing counts. The second caught 21 of
+22, prompting an explicit inventory page-length check. The third caught
+16 of 17 and exposed a missing assertion on the exact pair's total.
+The last run caught all eight selected occurrence mutations. Each prior
+survivor was caught on a follow-up run. There were no timeouts or build
+failures. The runs overlap and sample only the native paging logic.
+
+Review checks exercise paged implementation choices through both the
+implementation picker and handler traces. On a 515-participant Kubernetes
+map, the 33rd workload remained selectable with the workload hidden and
+the diagram filtered to addresses. A failed request offered a retry.
+Chromium also checked configuration switches during group editing,
+temporary build folders, distinct and ambiguous protobuf contracts,
+member pages and focus, unpinning on empty maps, and a refresh from
+513 to 512 participants. A separate serial run passed its unmodified
+baseline and caught all 15 selected mutations in paging and relationship
+selection, with no timeouts or build failures.
+
 [addresses]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/.env#L81-L169
 [targets]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/compose.yaml#L135-L145
 [client]: https://github.com/open-telemetry/opentelemetry-demo/blob/a099e92e31106ccd7466378655365bcafbfd5ccf/src/checkout/main.go#L131-L145

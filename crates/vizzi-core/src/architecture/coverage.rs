@@ -138,7 +138,7 @@ pub(super) const CONFLICT: Reason = Reason::new(
 pub(super) const GRAPH_LIMIT: Reason = Reason::new(
     "graph_limit",
     "Map limit reached",
-    "Narrow the selection to at most 512 nodes and 4,096 references.",
+    "Narrow the selection. A full map supports 512 nodes and 4,096 references. A paged map supports 4,096 nodes and 32,768 references.",
 );
 pub(super) const UNKNOWN: Reason = Reason::new(
     "unknown_destination",

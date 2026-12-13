@@ -16,7 +16,6 @@ use variables::Variables;
 pub const MAX_BYTES: usize = 1024 * 1024;
 /// Maximum byte length for explicitly supplied dotenv bindings.
 pub const MAX_VARIABLE_BYTES: usize = 256 * 1024;
-const MAX_LINKS: usize = 4096;
 const ENV_FILE: Reason = Reason::new(
     "indirect_settings",
     "Compose env_file is not read",
@@ -99,6 +98,7 @@ struct Sources<'a> {
 
 #[derive(Default)]
 struct Model<'a, 's> {
+    limits: super::Limits,
     sources: Option<Sources<'s>>,
     map: ServiceMap,
     declarations: BTreeMap<(&'a str, Field<'a>), Declaration<'a>>,
@@ -276,9 +276,9 @@ impl<'a> Model<'a, '_> {
                 return Err("Duplicate service name");
             }
             if !self.map.services.contains_key(name) {
-                if self.map.services.len() >= 512 {
+                if self.map.services.len() >= self.limits.nodes {
                     self.record(coverage::GRAPH_LIMIT, overlay, Some(line));
-                    return Err("Map exceeds 512 service entries");
+                    return Err(self.limits.node_limit());
                 }
                 self.map.services.insert(name.into(), line);
                 if overlay {
@@ -329,13 +329,13 @@ impl<'a> Model<'a, '_> {
                 self.map.omissions += 1;
                 continue;
             };
-            if self.map.links.len() >= MAX_LINKS {
+            if self.map.links.len() >= self.limits.links {
                 self.record(
                     coverage::GRAPH_LIMIT,
                     declaration.overlay,
                     Some(declaration.line),
                 );
-                return Err("Map exceeds 4096 matched references");
+                return Err(self.limits.link_limit());
             }
             self.map.links.push(Link {
                 from: from.into(),
@@ -373,7 +373,14 @@ pub fn configured_in(
     bindings: &str,
     workspace: Option<(&crate::model::Snapshot, &str)>,
 ) -> Result<ServiceMap, &'static str> {
-    project(base, overlay, &Variables::parse(bindings)?, workspace, None)
+    project(
+        base,
+        overlay,
+        &Variables::parse(bindings)?,
+        workspace,
+        None,
+        Default::default(),
+    )
 }
 
 fn project(
@@ -382,8 +389,10 @@ fn project(
     variables: &Variables,
     workspace: Option<(&Snapshot, &str)>,
     sources: Option<Sources<'_>>,
+    limits: super::Limits,
 ) -> Result<ServiceMap, &'static str> {
     let mut model = Model {
+        limits,
         sources,
         ..Model::default()
     };
@@ -475,6 +484,7 @@ impl Provider for Compose {
                 overlay,
                 coverage: input.coverage,
             }),
+            input.limits,
         )
         .map_err(Error::Data)?;
         let origin = |added| {
@@ -487,7 +497,7 @@ impl Provider for Compose {
         let mut graph = Graph {
             omissions: map.omissions,
             unresolved: map.unresolved,
-            ..Graph::default()
+            ..input.graph()
         };
         for (id, line) in map.services {
             let mut node = Entity::new(

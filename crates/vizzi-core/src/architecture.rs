@@ -4,6 +4,7 @@ mod coverage;
 pub use coverage::{Coverage, Reason};
 pub mod implementation;
 mod kubernetes;
+pub mod paging;
 mod yaml;
 
 use crate::model::{Document, DocumentVersion, FileId, Snapshot, SnapshotId, SourceReadError};
@@ -195,9 +196,44 @@ pub struct Link {
     pub used_default: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    nodes: usize,
+    links: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            nodes: 512,
+            links: 4096,
+        }
+    }
+}
+
+impl Limits {
+    fn node_limit(self) -> &'static str {
+        if self.nodes == Self::default().nodes {
+            "Map exceeds 512 nodes"
+        } else {
+            "Index exceeds 4096 nodes"
+        }
+    }
+
+    fn link_limit(self) -> &'static str {
+        if self.links == Self::default().links {
+            "Map exceeds 4096 references"
+        } else {
+            "Index exceeds 32768 references"
+        }
+    }
+}
+
 /// All facts belong to one provider, selection and immutable capture.
 #[derive(Debug, Default, Serialize)]
 pub struct Graph {
+    #[serde(skip)]
+    limits: Limits,
     /// Keys are opaque and local to this selection.
     pub nodes: BTreeMap<String, Node>,
     /// Ordered observations behind the rendered connections.
@@ -215,8 +251,8 @@ impl Graph {
         if id.is_empty() || self.nodes.contains_key(&id) {
             return Err(Error::Data("Duplicate or empty architecture identifier"));
         }
-        if self.nodes.len() >= 512 {
-            return Err(Error::Data("Map exceeds 512 nodes"));
+        if self.nodes.len() >= self.limits.nodes {
+            return Err(Error::Data(self.limits.node_limit()));
         }
         self.nodes.insert(id, node);
         Ok(())
@@ -232,8 +268,8 @@ impl Graph {
         doc: &Document,
         line: usize,
     ) -> Result<&mut Link, Error> {
-        if self.links.len() >= 4096 {
-            return Err(Error::Data("Map exceeds 4096 references"));
+        if self.links.len() >= self.limits.links {
+            return Err(Error::Data(self.limits.link_limit()));
         }
         self.links.push(Link {
             from: from.into(),
@@ -249,7 +285,7 @@ impl Graph {
         Ok(self.links.last_mut().expect("just inserted link"))
     }
 
-    fn validate(&self, snapshot: &Snapshot, info: Info) -> Result<(), Error> {
+    fn validate(&self, snapshot: &Snapshot, info: Info, limits: Limits) -> Result<(), Error> {
         let valid = |site: &Site| {
             snapshot.file_by_path(&site.path).is_some_and(|doc| {
                 doc.id() == &site.file
@@ -257,8 +293,8 @@ impl Graph {
                     && (1..=doc.captured().line_count()).contains(&site.line)
             })
         };
-        if self.nodes.len() > 512
-            || self.links.len() > 4096
+        if self.nodes.len() > limits.nodes
+            || self.links.len() > limits.links
             || self
                 .nodes
                 .iter()
@@ -281,6 +317,7 @@ impl Graph {
 
 /// Provider input after scope selection and capability checks.
 pub struct Input<'a> {
+    limits: Limits,
     /// Report omitted or rejected inputs independently of the graph.
     pub coverage: &'a mut Coverage,
     /// All available evidence is bound to this snapshot.
@@ -293,8 +330,22 @@ pub struct Input<'a> {
     pub bindings: &'a str,
 }
 
+impl Input<'_> {
+    /// Start a graph respecting the caller's projection budget.
+    pub fn graph(&self) -> Graph {
+        Graph {
+            limits: self.limits,
+            ..Default::default()
+        }
+    }
+}
+
 /// A discovery adapter needs no access to the host, browser or filesystem.
 pub trait Provider: Sync {
+    /// When context represents a declared grouping, name its basis.
+    fn grouping(&self) -> Option<&'static str> {
+        None
+    }
     /// Stable identity, capabilities and relationship semantics.
     fn info(&self) -> Info;
     /// List independently selectable scopes in default order without reading contents.
@@ -337,6 +388,9 @@ pub struct Query<'a> {
 /// One response for the inventory, selection and graph.
 #[derive(Debug, Serialize)]
 pub struct View<'a> {
+    /// The grouping basis for node contexts, when declared by the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grouping: Option<&'static str>,
     /// Bounded examples grouped by reason, including rejected selections.
     pub coverage: Coverage,
     /// Source capture shared by all sites.
@@ -368,6 +422,15 @@ pub fn discover<'a>(
     snapshot: &'a Snapshot,
     registry: &[&dyn Provider],
     query: Query<'_>,
+) -> Result<View<'a>, Error> {
+    project(snapshot, registry, query, Limits::default())
+}
+
+fn project<'a>(
+    snapshot: &'a Snapshot,
+    registry: &[&dyn Provider],
+    query: Query<'_>,
+    limits: Limits,
 ) -> Result<View<'a>, Error> {
     let mut providers = Vec::new();
     let mut ids = BTreeSet::new();
@@ -431,6 +494,7 @@ pub fn discover<'a>(
         return Err(Error::Invalid("Choose a distinct overlay"));
     }
     let mut view = View {
+        grouping: provider.grouping(),
         coverage: Coverage::default(),
         snapshot: snapshot.id().clone(),
         providers,
@@ -443,6 +507,7 @@ pub fn discover<'a>(
     };
     if let Some(scope) = &view.selected {
         let input = Input {
+            limits,
             coverage: &mut view.coverage,
             snapshot,
             scope,
@@ -454,7 +519,7 @@ pub fn discover<'a>(
             return Err(Error::Invalid("Invalid coverage location for this capture"));
         }
         match projection.and_then(|graph| {
-            graph.validate(snapshot, info)?;
+            graph.validate(snapshot, info, limits)?;
             Ok(graph)
         }) {
             Ok(graph) => view.map = Some(graph),

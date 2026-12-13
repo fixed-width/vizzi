@@ -50,6 +50,8 @@ limits there.
    unsupported constructs in `omissions`, including unresolved references
    in both `omissions` and `unresolved`.
 
+Start with `input.graph()` to inherit the requested full or indexed
+projection budget. Apply the same budget to provider-local collections.
 Create each participant with `Node::new` and `Graph::add_node`. Provide
 `context` to distinguish repeated names and `root` for an optional captured
 source-folder suggestion. Give a static `root_reason` describing the evidence
@@ -57,6 +59,11 @@ for the suggestion. A reader can replace it or associate the same code with
 several roles. Keys are opaque. Only compare them within the
 chosen provider, scope and configuration. Source evidence also depends on
 the snapshot. The service map keeps provider projections separate.
+When `context` represents an explicit grouping, implement the optional
+`grouping` method with its reader-facing name. Kubernetes uses Namespace.
+Leave this unset for labels that do not declare boundaries. The
+[paging layer](../../crates/vizzi-core/src/architecture/paging.rs)
+groups only the direct occurrences supplied by the provider.
 
 Use `Graph::connect` for each occurrence. The browser groups repeated links
 for display and lets readers choose the supporting occurrence. The source
@@ -100,7 +107,11 @@ Exercise `architecture::discover` with the new provider in isolation and in a
 mixed registry. Check duplicate keys, missing scopes, ambiguous targets, partial
 input and version mismatches. Shared validation checks site identity, line bounds,
 endpoints and declared relationship types before publication. The graph limits
-are 512 nodes and 4,096 written relationships.
+are 512 nodes and 4,096 written relationships for full responses.
+The opt-in compact projection admits up to 4,096 nodes and 32,768
+relationships and keeps detailed evidence in separate pages. Reject
+an oversized graph as a unit. Preserve per-input read limits and count
+any skipped sources separately in coverage.
 
 Add a [browser fixture](../../experiments/browser/service-map.test.mjs) covering
 method changes, filter meaning and navigation to both locations. Use more than

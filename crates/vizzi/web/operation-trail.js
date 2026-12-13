@@ -22,6 +22,40 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     for(const update of controls)update();
   }
 
+  // Link ordinals are local to the same immutable configuration. Do not
+  // retain a whole graph, a pending request or a picker in the workspace.
+  function bookmark() {
+    if(!active)return;
+    const links=current().map.links;
+    const coordinates=({link,via,parent,forward})=>({
+      link:links.indexOf(link),via:links.indexOf(via),parent:parent?.number,forward,
+    });
+    const records=hops.map(hop=>{
+      const {number,client,server,matches,index,which,status,pin,note,join,checking}=hop;
+      return {number,client,server,matches,index,which,status,pin,note,join,checking,...coordinates(hop)};
+    });
+    return {records,active:active.number,pending:pending && coordinates(pending)};
+  }
+
+  function resume(saved) {
+    const view=current();
+    const links=view.map.links;
+    const resolve=record=>({...record,view,link:links[record.link],via:links[record.via],
+      parent:record.parent && hops[record.parent-1]});
+    request=new AbortController();
+    for(const record of saved.records){
+      const hop=resolve(record);
+      hops.push(hop);
+      if(hop.parent && hop.checking) {
+        if(hop.forward)void check(hop,hop.parent,hop);
+        else void check(hop,hop,hop.parent);
+      }
+    }
+    active=hops[saved.active-1];
+    pending=saved.pending && resolve(saved.pending);
+    render();
+  }
+
   // A declaration may own a call or an attribute outside its name line.
   // Ask the projection to locate the exact endpoint before reusing a narrow root.
   async function covers(view,choices,side,site,signal) {
@@ -159,6 +193,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     } catch(error) {
       hop.note='Gap in '+label+' · '+error.message;
     }
+    hop.checking=false;
     if(!signal.aborted && current()===hop.view && active===hop)render();
   }
 
@@ -171,6 +206,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     active=hop;
     pending=null;
     if(branch) {
+      hop.checking=true;
       hop.note='Checking the middle service…';
       if(hop.forward)void check(hop,hop.parent,hop);
       else void check(hop,hop,hop.parent);
@@ -194,5 +230,5 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     pending={parent:active,link,via:match.via,forward:true};
     render();
   }
-  return {reset,save,register,trace,sameSite,fromSite};
+  return {reset,save,register,trace,sameSite,fromSite,bookmark,resume};
 }

@@ -8,6 +8,12 @@ remains in Git and the project documentation.
 
 ### Added
 
+- In **Architecture → Systems**, browse deployment inputs across the
+  repository and return to a previous configuration. **Groups** shows
+  namespace or reader-defined boundaries and the exact pairs behind each count.
+- Explore larger systems through a searchable inventory and pages of
+  neighbours and references. Refresh after edits to recheck open evidence,
+  keep your place and read pins from their original capture.
 - Follow a possible operation in **Architecture** from a handler to its
   helpers or back from an exit. Inspect a step in Explore, find the roles
   sharing its source and return to the same branch.
