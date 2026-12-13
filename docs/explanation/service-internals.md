@@ -87,6 +87,13 @@ then the added value of names and text against that baseline. Ask for the
 evidence behind borderline assignments and allow shared or unassigned code.
 A suggested partition should be easy to discard.
 
+The [first grouping comparison](../development/service-internals-evidence.md#held-out-comparison)
+found different trade-offs when the same responsibilities were arranged
+in different files. Vizzi therefore offers [manual responsibility groups](../how-to/inspect-services.md#group-code-by-responsibility)
+alongside the structural map. A shared helper stays one participant with
+separate incoming references. A boundary around its callers would suggest
+a common purpose that the source alone does not establish.
+
 ### Treat model assistance as an experiment
 
 [Wang et al., 2026 preprint](https://arxiv.org/abs/2610.36894) use model-derived

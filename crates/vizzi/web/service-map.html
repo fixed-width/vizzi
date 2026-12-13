@@ -121,6 +121,8 @@
         <div role="group" aria-label="Group components">
           <button id="by-module">By module</button>
           <button id="by-declaration">By declaration</button>
+          <button id="by-responsibility">By responsibility</button>
+          <button id="edit-responsibilities" aria-haspopup="dialog" hidden>Edit groups</button>
         </div>
         <div role="group" aria-label="Across this implementation">
           <button id="component-entries" aria-label="Entry points" disabled>Entry points</button>
@@ -172,6 +174,7 @@
     </div>
   </div>
 </dialog>
+<dialog id="responsibility-editor" aria-label="Edit responsibilities"></dialog>
 <dialog id="declaration-preview" aria-labelledby="declaration-title">
   <form method="dialog"><button aria-label="Close declaration">×</button></form>
   <h2 id="declaration-title">Service declaration</h2>

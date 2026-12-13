@@ -297,6 +297,100 @@ The browser checks cover clearing and restarting a trail, declaration
 scope, variables-file changes, partial role results and navigation in
 a sandboxed iframe with the VS Code webview's popup restrictions.
 
+## Responsibility grouping
+
+For [milestone 7](../plans/architecture-view.md#7-architectural-interpretation)
+the product decision is **keep reader-defined groups**. Dependency clustering
+alone combined too many unrelated tasks. Text and names helped on some
+questions but broke up genuine groups and were sensitive to renaming.
+
+### Manual view
+
+The [native checks](../../crates/vizzi-core/tests/implementation/responsibilities.rs)
+split two handlers in one file, combined each with logic in another folder
+and put a repository in a shared group. Two written calls into that repository
+remained two distinct sites. Tracing one handler reached the repository
+without traversing the other handler. A declaration can override a file
+default. A package import into a split Go package still points to the package.
+The [cross-language cases](../../crates/vizzi-core/tests/implementation/components.rs)
+exercised grouping across all eleven analyzers.
+
+[Chromium](../../experiments/browser/architecture-responsibilities.test.mjs)
+checked the same Browse link before and after regrouping, a retained
+source preview, operation evidence, cancellation, paging, removal and
+role isolation across Compose and Kubernetes. A refresh moved one
+declaration and removed another. The editor required review of both
+and kept the unchanged helper. We inspected the layout at 390 and
+1,240 pixels wide.
+
+Two overlapping serial mutation runs passed their unmodified baselines.
+Of 46 selected mutations, 42 were caught, one failed to compile and three
+survived. Tests for an earlier file version, a mismatched file and entity,
+and the 512/513 final group boundary caught the survivors. That follow-up
+caught 13 of 14 selected mutations. The same invalid change to a Rust
+`let` chain failed to compile in both runs. There were no timeouts.
+The initial filter excluded generated `Default::default` replacements.
+These counts apply to the native regrouping module only.
+
+The review cases split and merged callers and registrations, verified
+file-level locations outside assigned declarations and distinguished a
+unique Java type import from an ambiguous package match. Chromium compared
+the exact source link before and after returning from a trace. The host
+test opened a declarations page with 64 groups, 256 members and 128 peers
+and rejected requests over 512 KiB.
+
+### Held-out comparison
+
+The [offline experiment](../../experiments/service-map/grouping/README.md)
+used CPython 3.12.3's HTTP server and client, held out of the implementation
+fixtures. We fixed one reference partition of 45 methods into seven tasks
+before inspecting the scores. Of 990 unordered method pairs, 129 shared
+a task. The moves column gives the fewest individual reassignments after
+optimal group relabelling. It is a lower bound on correction work.
+
+| Original source | Groups | Moves | Correct pairs | False pairs | Missed pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| File or native Python module | 2 | 29 | 129 | 411 | 0 |
+| Containing package | 1 | 37 | 129 | 861 | 0 |
+| Call components | 4 | 34 | 108 | 713 | 21 |
+| Calls filtered by body text | 25 | 28 | 29 | 59 | 100 |
+| Calls filtered by text or name | 21 | 29 | 40 | 108 | 89 |
+
+All three fresh captures per layout gave the same memberships for each
+strategy. Moving classes into separate modules across three folders changed
+319 pair decisions for files and native modules, reducing their correction
+count to nine. The containing package comparison changed 483 pair decisions
+and required 23 moves. The call-based strategies were unchanged by layout.
+Replacing method identifiers with opaque tokens changed 56 pair decisions
+for the text strategy and 116 for text or name. Both then required 29
+moves. File, package, module and unfiltered call membership survived renaming.
+
+The call comparison includes unique-name candidates. Clustering uses
+undirected connectivity, so a single uncertain call can merge two large
+groups. A false pair counts two methods placed together despite different
+reference tasks. It does not mean a new edge was added. This experiment
+never writes a proposal into a product map. The reference is a judgement
+on one application. It cannot establish performance across projects or
+languages.
+
+### Names and reader evidence
+
+With the original 21 text-or-name groups held fixed, a common identifier
+word gave three repeated labels, `send`, `head` and `read`. One Codex
+naming pass on the six multi-member lists reduced this to one, `head`.
+The 17-member group labelled “Server request handling and logging” still
+included directory listing and CGI dispatch. Calling it “send” was
+especially misleading because the name was also used for client data
+transmission. A clearer title cannot repair this membership. These labels
+were generated in the same development session with access to the example,
+so the comparison is descriptive and unblinded.
+
+Independent reader accuracy, time to evidence and actual correction effort
+are **unmeasured**. The [trial controls](../../experiments/service-map/grouping/README.md#run-a-reader-trial)
+record first-choice accuracy and elapsed time across repeat rounds. Review
+mode exposes the joins and accepts explicit rejections. The scripted tests
+of these controls are excluded from reader outcomes.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

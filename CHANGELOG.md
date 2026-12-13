@@ -8,6 +8,10 @@ remains in Git and the project documentation.
 
 ### Added
 
+- In **Architecture → Component map**, group files and declarations by
+  responsibility, mark shared code and switch back to the structural view.
+  After a refresh, review changed and missing members before reusing groups.
+
 - Discover candidate programs and Backstage catalogue entities in
   **Architecture**. Associate a component with deployments, workloads and
   source selections across systems in the same tab.

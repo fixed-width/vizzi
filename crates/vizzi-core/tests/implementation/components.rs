@@ -245,6 +245,26 @@ fn written_relationships_and_candidate_calls_work_for_every_analyzer() {
     ] {
         let snapshot = capture(&[(file, source), (peer, code), ("__init__.py", "")]);
         let map = all(&snapshot);
+        let assign = |path| {
+            let doc = snapshot.file_by_path(path).unwrap();
+            json!({"file":doc.id(),"version":doc.version()})
+        };
+        let grouped = read(
+            &Catalog::default(),
+            &snapshot,
+            json!({
+                "roots":[{"folder":"."}],"responsibilities":[
+                    {"name":"Send","members":[assign(file)]},
+                    {"name":"Storage","shared":true,"members":[assign(peer)]}
+                ]
+            }),
+        )
+        .unwrap();
+        let send = group(&grouped, "Send");
+        let storage = group(&grouped, "Storage");
+        edge(&grouped, send, storage, kind);
+        edge(&grouped, send, storage, "candidate");
+        assert_eq!(grouped["coverage"], map["coverage"]);
         let edges = map["edges"].as_array().unwrap();
         let reference = edges
             .iter()
@@ -644,3 +664,6 @@ fn ruby_path_matching_does_not_promote_a_declaration_to_a_whole_file() {
             .any(|e| e["kind"] == "require" && e["to"].is_null())
     );
 }
+
+#[path = "responsibilities.rs"]
+mod responsibilities;

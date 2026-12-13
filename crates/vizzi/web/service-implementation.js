@@ -1,3 +1,4 @@
+import { responsibilityLibrary } from '/service-responsibilities.js';
 import { componentMap } from '/service-components.js';
 
 // A choice belongs to one reader, role, configuration and capture. The map stays mounted.
@@ -28,6 +29,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
   const results = get('results');
   const kinds = [...get('kinds').children];
   const choices = new Map();
+  const plans = responsibilityLibrary();
   const configurations = new WeakMap();
   let sequence = 0, capture, temporary;
 
@@ -119,6 +121,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       disposeMap = componentMap(get('map'), {
         transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
         addresses, qualifiedName,explore,jump,
+        book:plans(roleKey,selection.map(root),capture),
         relationships:deployed ? (site,mode)=>relationships({target:role,site,mode,roots:selection.length===1 && !selection[0].file?
           {[role]:selection[0].path}:undefined}) : null,
         openPeer(link,site) {

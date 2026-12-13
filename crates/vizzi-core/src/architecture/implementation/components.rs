@@ -3,6 +3,8 @@ mod boundaries;
 mod build;
 mod imports;
 mod operation;
+mod responsibilities;
+use responsibilities::Responsibility;
 
 use super::{Item, Root, declaration_item, file_item, position, source_language, target};
 use crate::architecture::Lookup;
@@ -43,6 +45,8 @@ pub struct Query {
     peers: Vec<Lookup>,
     #[serde(default)]
     by_declaration: bool,
+    #[serde(default)]
+    responsibilities: Vec<Responsibility>,
     detail: Option<Detail>,
     #[serde(default)]
     offset: usize,
@@ -51,6 +55,9 @@ pub struct Query {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Detail {
+    Review {
+        members: Vec<Root>,
+    },
     Operation(operation::Request),
     Locations(operation::Location),
     Files {
@@ -87,6 +94,12 @@ struct Map {
     #[serde(skip)]
     peers: Vec<Lookup>,
     by_declaration: bool,
+    #[serde(skip)]
+    responsibilities: Vec<Responsibility>,
+    // A file can contribute declarations to multiple groups. Only its
+    // default owner can represent positions outside those declarations.
+    #[serde(skip)]
+    file_owners: BTreeMap<usize, usize>,
     groups: Vec<Group>,
     edges: Vec<Edge>,
     coverage: Coverage,
@@ -154,6 +167,7 @@ struct Edge {
 }
 
 struct Occurrence {
+    target_file: Option<usize>,
     doc: usize,
     span: Range<usize>,
     spelling: String,
@@ -193,6 +207,7 @@ pub struct Reply(Body);
 #[serde(untagged)]
 enum Body {
     Overview(Arc<Map>),
+    Review(responsibilities::Review),
     Details(Page),
     Operation(operation::Trace),
     Locations(operation::Locations),
@@ -208,6 +223,7 @@ impl Catalog {
                         && map.roots == query.roots
                         && map.peers == query.peers
                         && map.by_declaration == query.by_declaration
+                        && map.responsibilities == query.responsibilities
                 })
                 .cloned()
         });
@@ -224,6 +240,10 @@ impl Catalog {
             return Ok(Reply(Body::Overview(map)));
         };
         let page = match *detail {
+            Detail::Review { ref members } => {
+                return responsibilities::review(snapshot, &map, members)
+                    .map(|result| Reply(Body::Review(result)));
+            }
             Detail::Locations(ref location) => {
                 return operation::locate(snapshot, &map, location)
                     .map(|locations| Reply(Body::Locations(locations)));

@@ -1,6 +1,6 @@
 //! File-level references use captured syntax only. Name matches never imply a build.
 use super::{
-    Coverage, Occurrence, Result,
+    Coverage, Member, Occurrence, Result,
     build::{File, Groups, Links},
 };
 use crate::{
@@ -55,8 +55,15 @@ fn enclosing_namespace(file: &File, offset: usize) -> Option<usize> {
         .map(|(_, group)| group)
 }
 
+#[derive(Clone, Copy)]
+struct NamespaceMatch {
+    group: usize,
+    // A Java import can identify a type. A C# using names the namespace.
+    declaration: Option<Member>,
+}
+
 #[derive(Default)]
-struct Namespaces<'a>(BTreeMap<(&'a str, String), Option<usize>>);
+struct Namespaces<'a>(BTreeMap<(&'a str, String), Option<NamespaceMatch>>);
 impl<'a> Namespaces<'a> {
     fn new(files: &'a [File], groups: &Groups) -> Self {
         let mut names = Self::default();
@@ -78,15 +85,23 @@ impl<'a> Namespaces<'a> {
                     }
                     _ => continue,
                 };
+                let declaration = (key.0 == "java").then_some(d.member);
                 names
                     .0
                     .entry(key)
                     .and_modify(|entry| {
-                        if *entry != Some(d.group) {
-                            *entry = None
+                        if let Some(hit) = entry {
+                            if hit.group == d.group {
+                                hit.declaration = None;
+                            } else {
+                                *entry = None;
+                            }
                         }
                     })
-                    .or_insert(Some(d.group));
+                    .or_insert(Some(NamespaceMatch {
+                        group: d.group,
+                        declaration,
+                    }));
             }
         }
         names
@@ -97,7 +112,7 @@ impl<'a> Namespaces<'a> {
         language: &str,
         tree: &tree_sitter::Tree,
         text: &str,
-        mut visit: impl FnMut(Range<usize>, Option<usize>),
+        mut visit: impl FnMut(Range<usize>, Option<NamespaceMatch>),
     ) -> bool {
         let root = tree.root_node();
         for (count, node) in directives(root).enumerate() {
@@ -214,7 +229,9 @@ pub(super) fn collect(
                     "import",
                     "Written import or using directive, captured name match",
                     span,
-                    Ok(to),
+                    Ok(to.map(|hit| hit.group)),
+                    None,
+                    to.and_then(|hit| hit.declaration),
                 ))
             })
         } else {
@@ -233,11 +250,23 @@ pub(super) fn collect(
                         })
                         .transpose()
                 };
-                found.push((labels(kind), kind.label(), span, destination))
+                // A representative Go source file cannot stand in for a whole package.
+                let target_file = path
+                    .filter(|_| kind != Kind::GoImport)
+                    .and_then(|p| paths.get(p))
+                    .map(|(f, _)| f.index);
+                found.push((
+                    labels(kind),
+                    kind.label(),
+                    span,
+                    destination,
+                    target_file,
+                    None,
+                ))
             })
         };
         coverage.imports_limited += usize::from(!complete);
-        for (kind, explanation, span, to) in found {
+        for (kind, explanation, span, to, target_file, target) in found {
             let Some(raw) = text.get(span.clone()).filter(|s| !s.is_empty()) else {
                 continue;
             };
@@ -260,6 +289,7 @@ pub(super) fn collect(
                 kind,
                 explanation,
                 Occurrence {
+                    target_file,
                     caller: None,
                     alternatives: vec![],
                     additional: 0,
@@ -268,7 +298,7 @@ pub(super) fn collect(
                     span,
                     spelling,
                     terminal: None,
-                    target: None,
+                    target,
                 },
             )?;
         }

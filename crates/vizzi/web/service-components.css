@@ -101,3 +101,54 @@
 @media (max-width:850px) {
   .component-inspector #component-operation { display:block }
 }
+
+/* Membership editing is a draft over the same captured selection. */
+#edit-responsibilities { color:var(--link) }
+#responsibility-editor {
+  width:min(960px,96vw); max-width:96vw; max-height:94dvh; padding:18px;
+  overflow:auto; overflow-wrap:anywhere;
+}
+#responsibility-editor[open] { display:flex; flex-direction:column; gap:12px }
+#responsibility-editor p { margin:0; font-size:12px; color:var(--muted) }
+#responsibility-editor .catalog-actions { margin:0 }
+#responsibility-editor .review-needed { color:var(--error-text) }
+#responsibility-editor button { overflow-wrap:anywhere; text-align:left; padding:5px 8px }
+#responsibility-editor .catalog-actions button { background:var(--accent-fill); color:var(--on-accent) }
+.responsibility-columns { display:grid; grid-template-columns:minmax(180px,24%) minmax(0,1fr); min-height:0; height:min(61dvh,560px) }
+.responsibility-sidebar,.responsibility-edit { display:flex; flex-direction:column; gap:10px; min-width:0; min-height:0 }
+.responsibility-sidebar { border-right:1px solid var(--border); padding-right:14px }
+.responsibility-sidebar > button { color:var(--link) }
+.responsibility-list,.responsibility-choices,.responsibility-members,.responsibility-preview { overflow:auto; min-height:0 }
+.responsibility-list button,.responsibility-choice button { width:100%; display:grid; border:0; gap:2px }
+.responsibility-list button[aria-pressed=true] small { color:inherit }
+.responsibility-edit { padding-left:14px }
+.responsibility-name,.responsibility-filters,.responsibility-members,.responsibility-member {
+  display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:12px;
+}
+.responsibility-name label { display:flex; align-items:center; white-space:nowrap }
+.responsibility-name > input,.responsibility-filters input { flex:1 1 150px; background:var(--background) }
+.responsibility-members { flex:none; max-height:15dvh }
+.responsibility-member { max-width:100%; border:1px solid var(--border); border-radius:5px; gap:2px; background:var(--surface) }
+.responsibility-member button { border:0; background:transparent; color:var(--link) }
+.responsibility-member span { padding:3px 6px }
+.responsibility-choices { flex:1; min-height:94px; border-block:1px solid var(--border) }
+.responsibility-choice { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; border-bottom:1px solid var(--faint-border) }
+.responsibility-choice:has(:checked) button { color:var(--link) }
+.responsibility-choice > small { max-width:18ch }
+.responsibility-choice input { width:16px; height:16px; cursor:pointer }
+.responsibility-preview:empty { display:none }
+.responsibility-preview { max-height:22dvh; flex:none }
+[data-basis="shared"] summary small { color:var(--type) }
+@media(max-width:720px){
+  #responsibility-editor { padding:12px }
+  .responsibility-columns { display:flex; flex-direction:column; height:auto; overflow:auto; gap:10px }
+  .responsibility-sidebar { flex:none; border:0; padding:0 }
+  .responsibility-list { display:flex; flex-wrap:wrap; max-height:15dvh }
+  .responsibility-list button { width:auto; max-width:100% }
+  .responsibility-edit { padding:0; flex:none }
+  .responsibility-choices { flex:none; height:24dvh }
+}
+
+.retained-source { padding:0 12px 8px; border-bottom:1px solid var(--border) }
+.retained-source .evidence-heading { padding-inline:0; border:0 }
+.retained-source pre { max-height:14dvh }
