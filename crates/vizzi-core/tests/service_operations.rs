@@ -776,3 +776,6 @@ fn generated_paths_are_free_but_content_inspection_consumes_a_read() {
     assert_eq!(result.client.skipped, 201);
     assert_eq!(result.client.scanned, 0);
 }
+
+#[path = "service_operations/relationships.rs"]
+mod relationships;

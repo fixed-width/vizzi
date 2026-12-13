@@ -319,6 +319,9 @@ recognise ambiguity when the distinguishing evidence is removed.
 
 ### B2. Follow a message through its channel
 
+Implemented in [Relationships → Messages](../how-to/inspect-services.md#follow-a-message).
+See the [relationship checks](../development/service-map-evidence.md#relationship-checks).
+
 Show publisher → topic on a specific broker → subscribers. Expose the publish
 site, message contract when known, subscriptions and consumer groups independently.
 Reuse B1 for each branch. A broker address alone supports only an address link.
@@ -331,6 +334,8 @@ point the opposite way without reversing message flow.
 
 ### B4. Explain how an HTTP request reaches a handler
 
+Implemented in [HTTP routing evidence](../how-to/inspect-services.md#check-http-routing).
+
 Extend verb and literal path matching with separately inspectable evidence
 for ports, base paths, route templates and gateway rewrites. Start with a
 literal prefix rewrite. Leave dynamic or ambiguous segments visible as gaps.
@@ -341,6 +346,8 @@ verb or a match based only on the final path segment.
 
 ### B5. Connect a gRPC invocation to its receiver
 
+Implemented in [gRPC receiver evidence](../how-to/inspect-services.md#check-a-grpc-receiver).
+
 Follow the configured target into client construction, invocation, qualified
 protobuf operation and server registration. Show where the chain is uncertain.
 
@@ -349,6 +356,8 @@ targets. The selected receiver distinguishes them. An unused generated client
 or an uncalled RPC declaration supplies no invocation.
 
 ### B6. Find possible callers from a handler or contract
+
+Implemented in [Find possible callers](../how-to/inspect-services.md#find-possible-callers).
 
 Use B3–B5 to look upstream across unopened folders in the selected system.
 Report the scope searched, partial results and the evidence for each caller.

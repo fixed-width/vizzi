@@ -629,3 +629,43 @@ fn only_direct_bounded_rpc_property_names_create_handlers() {
         format!("gRPC · {name}")
     );
 }
+
+#[test]
+fn discovered_subscriptions_trace_to_their_callback_at_the_invocation_site() {
+    for (file, code, method) in [
+        (
+            "worker.js",
+            "q.consume('orders',run); function run(){db.query(1)}",
+            "consume",
+        ),
+        (
+            "worker.py",
+            "q.listen('orders',run)\ndef run(): db.query(1)",
+            "listen",
+        ),
+        (
+            "worker.ts",
+            "q.subscribeConsumer('orders',run); function run(){db.query(1)}",
+            "subscribeConsumer",
+        ),
+        (
+            "worker.py",
+            "q.subscribe(callback=run, topic='orders', group_id='log')\ndef run(): db.query(1)",
+            "subscribe",
+        ),
+    ] {
+        let s = capture(&[(file, code)]);
+        let entries = query(&s, json!({"kind":"entries","category":"subscriber"})).unwrap();
+        assert_eq!(entries["matching"], 1, "{method} {entries}");
+        let item = &entries["items"][0]["source"];
+        let result = trace(
+            &s,
+            json!({"kind":"server","file":item["file"],"version":item["version"],"line":1,"column":code.find(method).unwrap()}),
+            "outgoing",
+        );
+        assert!(
+            steps(&result).iter().any(|r| r["kind"] == "data_access"),
+            "{method} {result}"
+        );
+    }
+}

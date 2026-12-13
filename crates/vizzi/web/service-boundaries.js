@@ -28,13 +28,17 @@ export function categoryFilter(heading, kind, reload) {
   };
 }
 
-export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName,follow}) {
+export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName,follow,relationships}) {
   const {kind,explanation,targets:choices,additional,peers} = entry.boundary;
   reader.append(element('small','boundary-note',explanation));
   const controls = element('div','boundary-actions');
   const preview = element('div');
   let choice;
   controls.append(action('Follow operation','Follow operation',()=>follow(choice)));
+  if(relationships && kind==='handler')controls.append(action('Find callers','Find callers',
+    ()=>relationships(entry.boundary.operation??entry.source,'callers')));
+  if(relationships && ['publication','subscriber'].includes(kind))controls.append(action('Follow channel','Follow channel',
+    ()=>relationships(entry.boundary.operation??entry.source,'messages')));
   if (choices.length) {
     if (choices.length > 1) {
       const noun = choices[0].kind === 'implementation' ? 'marked implementations'

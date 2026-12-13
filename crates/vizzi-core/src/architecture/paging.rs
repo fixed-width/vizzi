@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-const INDEX: Limits = Limits {
+pub(super) const INDEX: Limits = Limits {
     nodes: 4096,
     links: 32768,
 };

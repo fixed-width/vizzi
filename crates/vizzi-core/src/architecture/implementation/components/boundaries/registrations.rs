@@ -74,49 +74,22 @@ pub(super) fn rpc<'a>(text: &'a str, node: Node<'_>) -> Option<(Range<usize>, Ac
     ))
 }
 
-// Only known method and layer calls preserve a method router in their receiver.
-pub(super) fn methods<'tree, 's>(
-    text: &'s str,
-    route: &Invocation<'tree, 's>,
-) -> Vec<(Invocation<'tree, 's>, Action<'s>)> {
-    let mut found = Vec::new();
-    if route.name != "route" || route.args.len() != 2 {
-        return found;
+pub(super) fn method<'s>(text: &'s str, method: &syntax::MethodRoute<'_, 's>) -> Action<'s> {
+    Action {
+        kind: "handler",
+        explanation: "HTTP method on a route registration",
+        label: method
+            .operation
+            .clone()
+            .unwrap_or_else(|| method.call.name.into()),
+        entry: true,
+        peers: vec![],
+        callback: method
+            .call
+            .args
+            .first()
+            .and_then(|&node| callback(text, node)),
     }
-    let Some(path) = syntax::literal(text, route.args[0]).filter(|path| path.starts_with('/'))
-    else {
-        return found;
-    };
-    let mut next = Some(route.args[1]);
-    while let Some(call) =
-        next.and_then(|node| Invocation::new(text, crate::syntax::unparenthesized(node)))
-    {
-        next = call
-            .callee
-            .child_by_field_name("value")
-            .or_else(|| call.callee.child_by_field_name("object"))
-            .or_else(|| call.node.child_by_field_name("receiver"));
-        match call.name {
-            "layer" | "route_layer" => continue,
-            "get" | "post" | "put" | "delete" | "patch" | "head" | "options" | "trace" => {}
-            _ => break,
-        }
-        let label =
-            syntax::http(&call.name.to_ascii_uppercase(), path).unwrap_or_else(|| call.name.into());
-        let handler = call.args.first().and_then(|&node| callback(text, node));
-        found.push((
-            call,
-            Action {
-                kind: "handler",
-                explanation: "HTTP method on a route registration",
-                label,
-                entry: true,
-                peers: vec![],
-                callback: handler,
-            },
-        ));
-    }
-    found
 }
 
 pub(super) fn recognise<'a>(
@@ -142,11 +115,24 @@ pub(super) fn recognise<'a>(
     let mut network = vec![];
     let mut route = syntax::route(text, call);
     let (kind, explanation, entry) = match name {
-        "subscribe" | "addsubscriber" | "registersubscriber" | "onsubscribe" => (
-            "subscriber",
-            "Subscription call. The callback can be supplied at runtime.",
-            true,
-        ),
+        _ if syntax::subscription(text, call) => {
+            if !call.truncated
+                && let Some(callback) = call.args.iter().find_map(|&arg| {
+                    crate::service_map::operations::flow::named(
+                        text,
+                        arg,
+                        &["callback", "handler", "listener"],
+                    )
+                })
+            {
+                handler = Some(callback);
+            }
+            (
+                "subscriber",
+                "Subscription call. The callback can be supplied at runtime.",
+                true,
+            )
+        }
         "on" | "once" | "addeventlistener" | "addlistener" | "setcallback" | "registercallback"
         | "addcallback" | "registerhook" | "addhook" | "settimeout" | "setinterval" => {
             if matches!(name, "settimeout" | "setinterval") {

@@ -5,6 +5,7 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
+import { relationships } from '/service-relationships.js';
 import { implementationPicker } from '/service-implementation.js';
 import { architectureHost } from '/architecture-links.js';
 import { declarationAnchor } from '/service-trace.js';
@@ -56,11 +57,17 @@ const systems = systemPicker(get('systems-dialog'),{
 });
 const open = new Map();
 const implementations = implementationPicker({transport, qualifiedName, openPeer,explore:exploreLink,readPage,
+  relationships:options=>relations.show(options),
   preview: (name, site, signal, cache) => excerpt(name, site, signal, null, true, cache)});
 const operations=operationTrail(get('operation-trail'),{
   current:()=>view,qualifiedName,openLink:openPeer,transport,getPin:()=>pinnedEvidence,setPin,
+  openMessage:message=>relations.show({message}),
   selected:id=>implementations.selectionFor(view,id,bindings),
   implementation:(id,jump)=>implementations(view,id,bindings,jump),
+});
+const relations=relationships(get('relationships-dialog'),{
+  current:()=>view,qualifiedName,read:relationshipSearch,operations,preview:excerpt,openLink:openPeer,
+  selected:id=>implementations.selectionFor(view,id,bindings),
 });
 const architectureTab=architectureHost({
   lookup:source=>implementations.associations(view,bindings,source),
@@ -106,6 +113,7 @@ async function transport(url, options) {
 
 function updateStatus() {
   const old = view && latest !== view.snapshot;
+  get('relationships').disabled=Boolean(loading) || !hasNodes(view);
   get('impl-stale').hidden = !old;
   get('systems').disabled = get('open-application').disabled = get('role-implementation').disabled = Boolean(loading) || !view;
   for (const link of document.querySelectorAll('[data-current-source]')) link.hidden = link.dataset.currentSource !== latest;
@@ -222,6 +230,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     paging?.abort();
     restoration?.abort();
     get('implementation').close();
+    get('relationships-dialog').close();
     changes([]);
     view = result;
     systems.remember(view,variables,saved);
@@ -729,6 +738,28 @@ function updateCounts(visible) {
     (filtered === 1 ? ' more pair' : ' more pairs') + ' excluded by evidence type.';
 }
 
+async function relationshipSearch(capture,detail,signal,roots={}) {
+  if(capture!==view)throw new Error('The selected system changed.');
+  if(detail.kind==='code') {
+    for(const id of Object.keys(view.map.nodes)){
+      const selection=implementations.selectionFor(view,id,bindings);
+      if(!Object.hasOwn(roots,id) && selection?.length===1 && !selection[0].file)
+        Object.defineProperty(roots,id,{value:selection[0].path,enumerable:true});
+    }
+  }
+  const request={snapshot:view.snapshot,provider:view.provider,scope:view.selected.id,
+    overlay:view.overlay?.id,detail,roots};
+  if(bindings)request.bindings=await bindings.text();
+  signal.throwIfAborted();
+  const data=await transport('/api/architecture/relationships',{method:'POST',signal,redirect:'error',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
+  signal.throwIfAborted();
+  if(capture!==view || data.snapshot!==capture.snapshot || data.provider!==capture.provider ||
+      data.scope!==capture.selected.id || data.overlay!==(capture.overlay?.id??null))
+    throw new Error('Evidence belongs to another system or capture.');
+  return data;
+}
+
 async function readPage(detail,signal) {
   const capture=view;
   const request={snapshot:capture.snapshot,provider:capture.provider,scope:capture.selected.id,
@@ -916,7 +947,7 @@ function referenceContent(pair, link, target) {
   const declarations = () => showPair(qualifiedName(pair.from), link.source, qualifiedName(pair.to), target);
   declarations();
   const code=link.lookup && codeSearch(search, {
-    link, view, transport, showPair, declarations, signal: request.signal,operations,
+    link, view, read:relationshipSearch, callers:relations.show, showPair, declarations, signal: request.signal,operations,
     selected:id=>implementations.selectionFor(view,id,bindings),
   });
   return {request, search, fragments,code};
@@ -1178,6 +1209,7 @@ followChanges({
   }),
 });
 get('systems').onclick=systems.show;
+get('relationships').onclick=()=>relations.show({focus:focusId});
 get('refresh').onclick = () => latest ? load(latest, view?.selected?.id, view?.overlay?.id, bindings) : startup.activate();
 get('open-application').onclick = () => implementations(view);
 get('role-implementation').onclick = () => implementations(view, focusId, bindings);

@@ -22,7 +22,7 @@ function participants(view, role, provider) {
   return matches;
 }
 
-export function implementationPicker({transport, qualifiedName, preview, openPeer, explore, readPage}) {
+export function implementationPicker({transport, qualifiedName, preview, openPeer, explore, readPage, relationships}) {
   const dialog = document.getElementById('implementation');
   const input = get('search');
   const results = get('results');
@@ -119,6 +119,8 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       disposeMap = componentMap(get('map'), {
         transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
         addresses, qualifiedName,explore,jump,
+        relationships:deployed ? (site,mode)=>relationships({target:role,site,mode,roots:selection.length===1 && !selection[0].file?
+          {[role]:selection[0].path}:undefined}) : null,
         openPeer(link,site) {
           dialog.close();
           openPeer(view,link,site);

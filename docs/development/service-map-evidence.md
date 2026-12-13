@@ -210,6 +210,56 @@ and [DNS naming conventions](https://kubernetes.io/docs/concepts/services-networ
 motivate the provider's namespace and matching checks. See the
 [provider guide](architecture-discovery.md) for the shared validation contract.
 
+## Relationship checks
+
+For [milestone 5](../plans/architecture-view.md#5-richer-relationships)
+we repeated the six Checkout destination searches on the 717-file
+OpenTelemetry Demo archive at `a099e92e`. We used the base Compose file,
+explicit `src/<role>` folders for Checkout and the six receivers, and
+synthetic local addresses for the six settings. The release host read the
+captured source. No application service or broker ran.
+
+The reverse searches recovered the eight operations in the earlier
+[source checks](#following-configured-addresses-into-source).
+For Payment, Checkout copies a field and can substitute a different client
+before the call. The candidate now shows the possible constructor,
+field-name match and conditional override alongside the protobuf declaration
+and JavaScript registration. Cart and Currency still have gaps in registration
+evidence. This check does not establish runtime routing or automatic recovery
+of the demo's Kafka setup.
+
+The [native cases](../../crates/vizzi-core/tests/service_operations/relationships.rs)
+exercise broker and RPC client binding across all 11 source analyzers.
+They distinguish identical method names on different receivers and
+protobuf packages, reject a wrong verb or port, and keep both possible
+backends when the prefix rewrite omits its target. A caller in a separate
+Compose environment stays out of the selected results. A changed route
+or handler invalidates matches while an unrelated source edit permits reuse.
+The [browser scenarios](../../experiments/browser/architecture-relationships.test.mjs)
+check the two branches of a message trail, independent group and contract
+evidence, same-named topics on distinct brokers, gateway handoff, reverse
+searches from a handler and a contract, limited coverage and a narrow
+Kubernetes workspace.
+
+The serial mutation runs used the service operation test binary with
+the relationship tests selected. All unmodified baselines passed. The
+first run caught 24 of 26. Both survivors would admit ordinary addresses
+as implementation aliases. A negative test for an unrelated upstream
+caller caught those changes in a follow-up that caught all 14 selected
+mutations. Another run caught 15 of 18. We added checks for a shared
+direct and gateway budget, identical ports on different hosts and an
+unspecified port. All ten follow-up mutations were caught. The runs overlap.
+There were no build failures or timeouts, and no claim of exhaustive coverage.
+
+Review regressions distinguish Kubernetes workloads sharing a Service,
+effective routes on one manifest line, same-line RPC contracts, field-bound
+clients and service inheritance. They also check mounted listener ports,
+query boundaries, bounded rewrites, Rust method routers, named topics and
+callback ownership. Chromium followed both direct and forwarded callers,
+restored an overridden backend folder, and traced a message across a Pod
+selector. A further serial run passed its unmodified baseline and caught all
+23 selected native mutations without timeouts or build failures.
+
 ## Visual overview baseline
 
 For [A1](../plans/architecture-view.md#a1-open-a-visual-overview-of-the-selected-system)

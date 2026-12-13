@@ -91,6 +91,7 @@ struct Declaration<'a> {
 }
 
 struct Sources<'a> {
+    routing: &'a mut Vec<super::Routing>,
     base: &'a Document,
     overlay: Option<&'a Document>,
     coverage: &'a mut Coverage,
@@ -337,6 +338,9 @@ impl<'a> Model<'a, '_> {
                 );
                 return Err(self.limits.link_limit());
             }
+            if let (Some(sources), Some(_)) = (&mut self.sources, setting) {
+                sources.routing.push(super::Routing::parse(&value.text));
+            }
             self.map.links.push(Link {
                 from: from.into(),
                 to: to.into(),
@@ -409,7 +413,7 @@ fn project(
     model.project(variables)
 }
 
-use super::{Error, Graph, Info, Input, Lookup, Node as Entity, Provider, Relation, Scope};
+use super::{Error, Graph, Info, Input, Node as Entity, Provider, Relation, Scope};
 use crate::{
     model::{Document, Snapshot},
     policy::is_compose,
@@ -474,12 +478,14 @@ impl Provider for Compose {
             input.coverage.note(BINDINGS);
             Error::Data(message)
         })?;
+        let mut routing = vec![];
         let mut map = project(
             &base,
             extra.as_deref(),
             &variables,
             Some((input.snapshot, doc.path())),
             Some(Sources {
+                routing: &mut routing,
                 base: doc,
                 overlay,
                 coverage: input.coverage,
@@ -510,6 +516,7 @@ impl Provider for Compose {
             node.root_reason = map.root_reasons.remove(&id);
             graph.add_node(id, node)?;
         }
+        let mut routing = routing.into_iter();
         for reference in map.links {
             let kind = if reference.setting.is_some() {
                 "address"
@@ -524,10 +531,13 @@ impl Provider for Compose {
                 origin(reference.overlay),
                 reference.line,
             )?;
-            link.lookup = reference.setting.map(|setting| Lookup {
-                setting,
-                host: reference.to,
-            });
+            if let Some(setting) = reference.setting {
+                link.address(
+                    setting,
+                    reference.to,
+                    routing.next().expect("one route per address"),
+                );
+            }
             link.variable_lines = reference.variable_lines;
             link.used_default = reference.used_default;
         }

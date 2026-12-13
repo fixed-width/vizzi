@@ -5,6 +5,7 @@ pub use coverage::{Coverage, Reason};
 pub mod implementation;
 mod kubernetes;
 pub mod paging;
+pub mod relationships;
 mod yaml;
 
 use crate::model::{Document, DocumentVersion, FileId, Snapshot, SnapshotId, SourceReadError};
@@ -47,7 +48,7 @@ pub(crate) fn identifier(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
-fn address(value: &str) -> Option<&str> {
+pub(crate) fn address(value: &str) -> Option<&str> {
     static ENDPOINT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\A(?:[a-zA-Z][a-zA-Z0-9+.-]*://([a-zA-Z0-9_.-]+)(?::[0-9]+)?(?:[/?#][^\s]*)?|([a-zA-Z0-9_.-]+):[0-9]+)\z").unwrap()
     });
@@ -173,6 +174,48 @@ pub struct Lookup {
     pub setting: String,
 }
 
+/// A possible transport endpoint. A channel also requires a written topic
+/// and a publication or subscription associated with this binding.
+#[derive(Debug)]
+pub struct Transport {
+    /// The setting read by the application.
+    pub setting: String,
+    /// The host spelling in this deployment.
+    pub host: String,
+}
+
+// These constraints can originate in an uploaded file. Never echo their
+// values into a graph, diagnostic or operation label.
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Routing {
+    pub port: Option<u16>,
+    pub base: String,
+    pub path_ended: bool,
+    pub invalid: bool,
+}
+
+impl Routing {
+    pub(crate) fn parse(value: &str) -> Self {
+        let rest = value.split_once("://").map_or(value, |(_, r)| r);
+        let bare = rest.split(['?', '#']).next().unwrap_or_default();
+        let (host, base) = bare.split_at(bare.find('/').unwrap_or(bare.len()));
+        let raw = host.split_once(':').map(|(_, p)| p);
+        let port = raw.and_then(|p| p.parse::<u16>().ok()).filter(|&n| n > 0);
+        let invalid =
+            raw.is_some() && port.is_none() || base.len() > 512 || base.contains(['$', '{', '}']);
+        Self {
+            port,
+            path_ended: bare.len() != rest.len(),
+            base: if invalid {
+                String::new()
+            } else {
+                base.to_owned()
+            },
+            invalid,
+        }
+    }
+}
+
 /// A single written relationship. Parallel occurrences remain distinct.
 #[derive(Debug, Serialize)]
 pub struct Link {
@@ -190,10 +233,26 @@ pub struct Link {
     pub target: Option<Site>,
     /// Only address evidence with a usable hostname and setting supports code lookup.
     pub lookup: Option<Lookup>,
+    /// A possible channel binding independent of request lookup.
+    #[serde(skip)]
+    pub transport: Option<Transport>,
+    #[serde(skip)]
+    pub(crate) routing: Routing,
     /// Contributing lines of any explicit bindings, without their contents.
     pub variable_lines: Vec<usize>,
     /// Whether resolving this reference used a fallback.
     pub used_default: bool,
+}
+
+impl Link {
+    pub(super) fn address(&mut self, setting: String, host: String, routing: Routing) {
+        self.transport = Some(Transport {
+            setting: setting.clone(),
+            host: host.clone(),
+        });
+        self.lookup = Some(Lookup { setting, host });
+        self.routing = routing;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -279,6 +338,8 @@ impl Graph {
             source: Site::at(doc, line),
             target: None,
             lookup: None,
+            transport: None,
+            routing: Routing::default(),
             variable_lines: Vec::new(),
             used_default: false,
         });

@@ -398,7 +398,11 @@ test('reopening with different variables never replays a temporary build folder'
   await click('Open system k8s');
   await page.locator('#provider:enabled').waitFor();
   const searches=[];
-  page.on('request',request=>{if(request.url().includes('/api/service-map/code?'))searches.push(request.url());});
+  page.on('request',request=>{
+    const path=new URL(request.url()).pathname;
+    if(path==='/api/service-map/code' ||
+        (path==='/api/architecture/relationships' && request.postDataJSON().detail.kind==='code'))searches.push(path);
+  });
   await click('Systems');
   await click(/^Reopen compose.yaml .*Variables required/);
   await page.getByLabel('Variables file for compose.yaml').setInputFiles(file('new'));
@@ -487,7 +491,7 @@ for(const trace of [false,true]){
   });
 }
 
-test('RPC bookmark leaves indistinguishable contracts for the reader to resolve',async t=>{
+test('RPC bookmark restores the second same-line contract by byte column',async t=>{
   const files={...rpcSystem,'a.proto':rpc.replace(' }',' rpc Send(Request) returns (Reply); }')};
   delete files['b.proto'];
   const {page,click}=await open(t,files);
@@ -500,8 +504,25 @@ test('RPC bookmark leaves indistinguishable contracts for the reader to resolve'
   await page.locator('#provider:enabled').waitFor();
   await click('Systems');
   await click('Open system compose.yaml');
+  await candidates.waitFor();
+  assert.equal(await candidates.evaluate(el=>el.selectedIndex),1);
+});
+
+test('RPC bookmark leaves identical candidate evidence for the reader to resolve',async t=>{
+  const {page,click}=await secondContract(t);
+  await click('Systems');
+  await click('Open system k8s');
+  await page.locator('#provider:enabled').waitFor();
+  await page.route('**/api/architecture/relationships',async route=>{
+    const response=await route.fetch();
+    const data=await response.json();
+    data.matches.push(data.matches[1]);
+    await route.fulfill({response,json:data});
+  });
+  await click('Systems');
+  await click('Open system compose.yaml');
   await page.getByText(/previous code candidate is ambiguous/).waitFor();
-  assert.equal(await candidates.count(),0);
+  assert.equal(await page.getByRole('combobox',{name:'Code candidate'}).count(),0);
 });
 
 test('paged workload lookup failure never assigns the service as a fallback role',async t=>{

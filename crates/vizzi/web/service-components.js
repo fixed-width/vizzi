@@ -42,7 +42,7 @@ function connections(groups, edges, visible) {
   return [...pairs.values()];
 }
 
-export function componentMap(root, {snapshot,roots,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump}) {
+export function componentMap(root, {snapshot,roots,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump,relationships}) {
   const peers = addresses.slice(0,128).map(link=>link.lookup);
   const get = name => root.querySelector('#component-' + name);
   const diagram = get('diagram'), list = get('groups'), search = get('search');
@@ -315,7 +315,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
         if (entry.boundary) {
           select(String(entry.boundary.group),false);
           const {group,index}=entry.boundary;
-          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName,
+          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName,relationships,
             follow:choice=>operation.start({kind:query.kind,group,index,choice},query.kind==='entries'?'outgoing':'incoming')});
           return;
         }

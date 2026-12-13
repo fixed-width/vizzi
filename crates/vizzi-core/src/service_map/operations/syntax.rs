@@ -33,6 +33,28 @@ pub(crate) fn terminal(s: &str) -> &str {
     s.rsplit(['.', '>', ':']).next().unwrap_or_default().trim()
 }
 
+pub(crate) fn keyword(node: Node<'_>) -> bool {
+    matches!(node.kind(), "keyword_argument" | "pair")
+        || (node.kind() == "argument" && node.child_by_field_name("name").is_some())
+}
+
+pub(crate) fn subscription(text: &str, call: &Invocation<'_, '_>) -> bool {
+    let normalized = call.name.replace('_', "").to_ascii_lowercase();
+    match normalized.trim_end_matches("async") {
+        "subscribe" | "subscribeconsumer" | "registersubscriber" | "addsubscriber"
+        | "onsubscribe" => true,
+        // A bare consume(event) inside a handler is not a subscription.
+        "consume" => call.args.len() > 1 || super::flow::receiver(call).is_some(),
+        // An HTTP listener's port is not a channel registration.
+        "listen" => call.args.first().is_some_and(|n| {
+            let raw = part(text, *n);
+            raw.parse::<u16>().is_err()
+                && literal(text, *n).is_none_or(crate::architecture::identifier)
+        }),
+        _ => false,
+    }
+}
+
 /// The key in a JavaScript or TypeScript addService implementation object.
 pub(crate) fn rpc_property<'tree>(text: &str, node: Node<'tree>) -> Option<Node<'tree>> {
     if node.kind() != "pair" {
@@ -196,7 +218,7 @@ impl<'s> Bindings<'s> {
         found
     }
 
-    fn evidence(&self, text: &str, root: Node<'_>, key: &str) -> Option<usize> {
+    pub(super) fn evidence(&self, text: &str, root: Node<'_>, key: &str) -> Option<usize> {
         let mut line = None;
         visit(root, |n| {
             if literal(text, n) == Some(key) || (identifier(n) && part(text, n) == key) {
@@ -212,7 +234,7 @@ impl<'s> Bindings<'s> {
     }
 }
 
-fn verb(name: &str) -> Option<&'static str> {
+pub(super) fn verb(name: &str) -> Option<&'static str> {
     match name
         .trim_end_matches("Async")
         .to_ascii_lowercase()
@@ -242,18 +264,39 @@ pub(crate) fn http(method: &str, path: &str) -> Option<String> {
     Some(format!("{method} {path}"))
 }
 
+pub(super) fn parameter(segment: &str) -> bool {
+    let name = segment
+        .strip_prefix(':')
+        .or_else(|| segment.strip_prefix('{')?.strip_suffix('}'))
+        .or_else(|| segment.strip_prefix('<')?.strip_suffix('>'));
+    name.is_some_and(word)
+}
+
+fn pattern(method: &str, path: &str) -> Option<String> {
+    if path.len() > 512 || !path.starts_with('/') || path.contains("//") {
+        return None;
+    }
+    path.split('/')
+        .all(|s| {
+            parameter(s)
+                || s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+        })
+        .then(|| format!("{method} {path}"))
+}
+
 pub(crate) fn route(text: &str, call: &Invocation<'_, '_>) -> Option<String> {
     let first = literal(text, *call.args.first()?)?;
     if matches!(call.name, "Handle" | "HandleFunc") {
         let (method, path) = first.split_once(' ')?;
-        return http(verb(method)?, path);
+        return pattern(verb(method)?, path);
     }
     if matches!(
         call.name,
         "route" | "Route" | "request" | "register_route" | "add_route"
     ) && let Some(method) = verb(first)
     {
-        return http(method, literal(text, *call.args.get(1)?)?);
+        return pattern(method, literal(text, *call.args.get(1)?)?);
     }
     let decorated = matches!(call.node.kind(), "annotation" | "attribute")
         || call.node.parent().is_some_and(|p| p.kind() == "decorator")
@@ -261,7 +304,55 @@ pub(crate) fn route(text: &str, call: &Invocation<'_, '_>) -> Option<String> {
     if !decorated && call.args.len() < 2 {
         return None;
     }
-    http(verb(call.name)?, first)
+    pattern(verb(call.name)?, first)
+}
+
+pub(crate) struct MethodRoute<'tree, 's> {
+    pub call: Invocation<'tree, 's>,
+    pub operation: Option<String>,
+    pub span: std::ops::Range<usize>,
+}
+
+// Only known method and layer calls preserve a method router in their receiver.
+pub(crate) fn method_routes<'tree, 's>(
+    text: &'s str,
+    route: &Invocation<'tree, 's>,
+) -> Vec<MethodRoute<'tree, 's>> {
+    let mut found = Vec::new();
+    if route.name != "route" || route.args.len() != 2 {
+        return found;
+    }
+    let Some(path) = literal(text, route.args[0]).filter(|path| path.starts_with('/')) else {
+        return found;
+    };
+    let mut next = Some(route.args[1]);
+    while let Some(call) =
+        next.and_then(|node| Invocation::new(text, crate::syntax::unparenthesized(node)))
+    {
+        next = call
+            .callee
+            .child_by_field_name("value")
+            .or_else(|| call.callee.child_by_field_name("object"))
+            .or_else(|| call.node.child_by_field_name("receiver"));
+        match call.name {
+            "layer" | "route_layer" => continue,
+            "get" | "post" | "put" | "delete" | "patch" | "head" | "options" | "trace" => {}
+            _ => break,
+        }
+        let operation = pattern(&call.name.to_ascii_uppercase(), path);
+        let span = call.name_range(text);
+        found.push(MethodRoute {
+            call,
+            operation,
+            span,
+        });
+    }
+    // A single registration belongs to route(). Chained verbs each need
+    // their own name span, including when written on the same line.
+    if let [single] = found.as_mut_slice() {
+        single.span = route.name_range(text);
+    }
+    found
 }
 
 fn fetch_method(text: &str, options: Node<'_>) -> Option<&'static str> {
@@ -345,36 +436,4 @@ pub(crate) fn request_url<'tree>(
         url
     };
     Some((method, url))
-}
-
-pub(super) fn request(
-    text: &str,
-    call: &Invocation<'_, '_>,
-    host: &str,
-    key: &str,
-    bindings: &Bindings<'_>,
-) -> Option<(String, Option<usize>)> {
-    let (method, url) = request_url(text, call)?;
-    let (base, suffix) = url_parts(text, url)?;
-    if let Some(raw) = literal(text, base) {
-        let raw = format!("{raw}{suffix}");
-        let authority = raw
-            .strip_prefix("http://")
-            .or_else(|| raw.strip_prefix("https://"))?;
-        let (server, path) = authority.split_once('/')?;
-        if let Some((name, port)) = server.split_once(':') {
-            if name != host
-                || !port.bytes().all(|b| b.is_ascii_digit())
-                || port.parse::<u16>().is_err()
-            {
-                return None;
-            }
-        } else if server != host {
-            return None;
-        }
-        let path = path.split(['?', '#']).next()?;
-        return Some((http(method, &format!("/{path}"))?, None));
-    }
-    let bound = bindings.evidence(text, base, key)?;
-    Some((http(method, &suffix)?, Some(bound)))
 }

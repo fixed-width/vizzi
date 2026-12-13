@@ -1,7 +1,15 @@
 import { endpointAnchor } from '/service-trace.js';
 
 const maximum = 24;
-const matchOf = hop => hop.matches[hop.index];
+const matchOf = hop => hop.message ? {
+  client:hop.message.publisher.site, server:hop.message.subscriber.site, operation:hop.message.channel.topic,
+} : hop.matches[hop.index];
+// Message endpoints are used only for continuing a trail, never as a call edge.
+const ends = hop => hop.message ? {from:hop.message.publisher.role,to:hop.message.subscriber.role} :
+  {from:hop.link.from,to:matchOf(hop).receiver??hop.link.to};
+function serverFolder(hop){
+  return matchOf(hop).receiver_root??hop.server;
+}
 const sameSite = (a,b) => a && b && a.file===b.file && a.version===b.version &&
   a.line===b.line && a.column===b.column;
 const folderChoice = path => [{type:'folder',path,reason:'Find code folder'}];
@@ -9,7 +17,7 @@ const root = item => item.file ? {file:item.file,version:item.version,entity:ite
 
 // A trail records the reader's choices independently of the evidence tabs.
 // The native trace must reach the precise next client expression for a join.
-export function operationTrail(panel,{current,qualifiedName,openLink,implementation,selected,transport,getPin,setPin}) {
+export function operationTrail(panel,{current,qualifiedName,openLink,openMessage,implementation,selected,transport,getPin,setPin}) {
   let hops=[],active,pending,request;
   const controls=new Set();
   function reset(){
@@ -32,7 +40,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     });
     const records=hops.map(hop=>{
       const {number,client,server,matches,index,which,status,pin,note,join,checking}=hop;
-      return {number,client,server,matches,index,which,status,pin,note,join,checking,...coordinates(hop)};
+      return {number,client,server,matches,index,which,status,pin,note,join,checking,message:hop.message,...coordinates(hop)};
     });
     return {records,active:active.number,pending:pending && coordinates(pending)};
   }
@@ -82,24 +90,29 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
   function trace(record,side) {
     if(record.view!==current())return;
     const site=matchOf(record)[side];
-    const role=side==='client'?record.link.from:record.link.to;
+    const role=side==='client'?ends(record).from:ends(record).to;
     implementation(role,{
       async resolve(id,signal) {
+        if(side==='server' && matchOf(record).receiver_root)return folderChoice(serverFolder(record));
         const choices=selected(id);
-        return await covers(record.view,choices,side,site,signal) ? choices : folderChoice(record[side]);
+        return await covers(record.view,choices,side,site,signal) ? choices : folderChoice(side==='server'?serverFolder(record):record.client);
       },
       start:endpointAnchor(side,site),
       direction:side==='client'?'incoming':'outgoing'});
   }
 
   // A Kubernetes Service can lead to several workloads. Never join by label.
-  function neighbours(view,link,forward) {
-    const role=forward?link.to:link.from;
+  function implementations(view,role,forward) {
     const types=new Set(view.providers.find(p=>p.id===view.provider).relations.filter(r=>r.implementation).map(r=>r.id));
     const via=new Map([[role,null]]);
     for(const edge of view.map.links){
       if(types.has(edge.kind) && (forward?edge.from:edge.to)===role)via.set(forward?edge.to:edge.from,edge);
     }
+    return via;
+  }
+
+  function neighbours(view,link,forward) {
+    const via=implementations(view,forward?link.to:link.from,forward);
     return view.map.links.filter(edge=>edge.lookup && via.has(forward?edge.from:edge.to))
       .map(edge=>({edge,via:via.get(forward?edge.from:edge.to)}));
   }
@@ -112,7 +125,9 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     bar.append(element('strong','','Operation trail'));
     for(const hop of hops){
       const via = hop.parent ? (hop.forward ? hop.parent.number+' → ' : hop.parent.number+' ← ') : '';
-      const title=via+hop.number+' · '+qualifiedName(hop.link.from)+' → '+qualifiedName(hop.link.to)+' · '+matchOf(hop).operation;
+      const title=via+hop.number+' · '+qualifiedName(ends(hop).from)+' → '+
+        (hop.message ? hop.message.channel.topic+' on '+qualifiedName(hop.message.channel.broker)+' → '+qualifiedName(ends(hop).to)
+          : qualifiedName(hop.link.to)+(matchOf(hop).receiver?' → '+qualifiedName(ends(hop).to):'')+' · '+matchOf(hop).operation);
       const button=action('Revisit hop '+title,title,()=>revisit(hop));
       button.setAttribute('aria-pressed',hop===active);
       button.title=title;
@@ -128,7 +143,12 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
       const view=current();
       const hop=active;
       const link=hop.link;
-      summary.append(element('span','',hop.note || 'Possible match · '+link.label+' · '+link.source.path+' · line '+link.source.line));
+      if(hop.message){
+        summary.append(element('span','',hop.note || 'Possible delivery · Publication and subscription on the same broker'),
+          action('Other subscribers','Other subscribers',()=>openMessage(hop.message)),
+          action('Trace publisher','Trace publisher',()=>trace(hop,'client')),
+          action('Trace subscriber','Trace subscriber',()=>trace(hop,'server')));
+      }else summary.append(element('span','',hop.note || 'Possible match · '+link.label+' · '+link.source.path+' · line '+link.source.line));
       if(hop.via) {
         const via=hop.via;
         summary.append(action('Inspect workload selection','Selector · '+via.source.path+' · line '+via.source.line,()=>openLink(view,via)));
@@ -138,7 +158,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
         implementation(middle,{selection,start:endpointAnchor('server',start),direction:'outgoing',focus:end});
       }));
       for(const forward of [false,true]) {
-        const options=neighbours(view,link,forward);
+        const options=neighbours(view,ends(hop),forward);
         const counts=new Map();
         for(const {edge} of options)counts.set(edge.from+'/'+edge.to,(counts.get(edge.from+'/'+edge.to)??0)+1);
         for(const {edge,via} of options){
@@ -161,14 +181,15 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
     if(hop.view!==current())return;
     pending=null;
     active=hop;
-    const code=openLink(hop.view,hop.link);
+    const code=hop.message ? null : openLink(hop.view,hop.link);
     if(getPin()!==hop.pin)setPin(hop.pin);
     code?.resume(hop);
     render();
+    if(hop.message)openMessage(hop.message);
   }
 
   async function check(hop,first,second) {
-    const middle=second.link.from;
+    const middle=ends(second).from;
     const label=qualifiedName(middle);
     const start=matchOf(first).server, end=matchOf(second).client;
     const choices=selected(middle);
@@ -177,7 +198,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
       const covered=await covers(hop.view,choices,'server',start,signal) &&
         await covers(hop.view,choices,'client',end,signal);
       if (signal.aborted) return;
-      const selection=covered ? choices : first.server===second.client ? folderChoice(first.server) : null;
+      const selection=covered ? choices : serverFolder(first)===second.client ? folderChoice(second.client) : null;
       if(!selection)throw new Error('The two searches use different folders. Choose an implementation that includes both sites.');
       hop.join={middle,selection,start,end};
       const roots=selection.map(root);
@@ -200,7 +221,16 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
   function save(record){
     if(record.view!==current()||hops.length>=maximum)return;
     request??=new AbortController();
-    const branch=pending?.link===record.link ? pending : null;
+    let branch=pending && pending.link===record.link ? pending : null;
+    if(record.message && active) {
+      const sibling=active.message && sameSite(active.message.publisher.site,record.message.publisher.site)
+        && active.message.channel.broker===record.message.channel.broker;
+      const parent=sibling?active.parent:active;
+      if(parent){
+        const via=implementations(record.view,ends(parent).to,true).get(ends(record).from);
+        if(via!==undefined)branch={parent,forward:true,via};
+      }
+    }
     const hop={...record,...branch,number:hops.length+1,pin:getPin()};
     hops.push(hop);
     active=hop;
@@ -212,6 +242,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
       else void check(hop,hop,hop.parent);
     }
     render();
+    return true;
   }
 
   function register(button,link,signal){
@@ -225,7 +256,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,implementat
   }
   function fromSite(link) {
     if(!active || active.view!==current())return;
-    const match=neighbours(active.view,active.link,true).find(option=>option.edge===link);
+    const match=neighbours(active.view,ends(active),true).find(option=>option.edge===link);
     if(!match)return;
     pending={parent:active,link,via:match.via,forward:true};
     render();

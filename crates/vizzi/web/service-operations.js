@@ -1,5 +1,7 @@
+import { labels as proofLabels, explain, gapName } from '/service-relationships.js';
+
 // Each search belongs to a specific written address in an open evidence pair.
-export function codeSearch(root, { link, view, transport, showPair, declarations, signal,operations,selected }) {
+export function codeSearch(root, { link, view, read, callers, showPair, declarations, signal,operations,selected }) {
   root.append(document.getElementById('operations-controls').content.cloneNode(true));
   const form = root.querySelector('form');
   const { client, server, back } = form.elements;
@@ -8,6 +10,9 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
   const picker = results.querySelector('select');
   const tabs = results.querySelectorAll('[data-site]');
   const save = results.querySelector('.save-hop');
+  const proof = results.querySelector('.match-evidence');
+  const gaps=element('div','search-gaps');
+  form.after(gaps);
   const initial = status.textContent;
   const nodes = view.map.nodes;
   function suggestion(id) {
@@ -18,7 +23,7 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
   client.value = suggestion(link.from);
   server.value = suggestion(link.to);
 
-  let request, matches, site, currentSite;
+  let request, matches, site, currentSite, showingGap;
   const record=()=>({link,view,client:client.value,server:server.value,matches,index:picker.selectedIndex,
     which:currentSite,status:status.textContent});
   if(view.index)save.hidden=true;
@@ -33,8 +38,10 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
 
   function restore() {
     cancel();
-    if (!results.hidden) declarations();
+    if (!results.hidden || showingGap) declarations();
+    showingGap=false;
     back.hidden = results.hidden = true;
+    gaps.replaceChildren();
     status.textContent = initial;
   }
   back.onclick = () => {site=null;restore();};
@@ -49,11 +56,27 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
       button.setAttribute('aria-pressed', site === which);
     }
     const labels = { client: nodes[link.from].label, binding: 'Setting mention', contract: 'RPC contract' };
-    showPair(labels[which], match[which], nodes[link.to].label, match.server);
-    results.querySelector('small').textContent = match.contract
-      ? 'Candidate from RPC, service and method names. The setting appears in the caller file. The receiver is unverified.'
-      : 'Candidate from HTTP method, literal path and ' +
-        (match.binding ? 'setting or field spelling.' : 'literal hostname.') + ' Routing is unverified.';
+    const evidence=match.evidence??[];
+    proof.replaceChildren();
+    for(const [index,item] of evidence.entries()){
+      const label=proofLabels[item.kind]??item.kind;
+      const id='proof-'+index;
+      const button=action(label,label,()=>show(id));
+      button.setAttribute('aria-pressed',id===which);
+      proof.append(button);
+    }
+    const item=evidence.find((_,i)=>which==='proof-'+i);
+    showPair(item?proofLabels[item.kind]:labels[which],item?.site??match[which],nodes[match.receiver??link.to].label,match.server);
+    const upstream=site=>{
+      const roots={[link.from]:client.value,[link.to]:server.value};
+      if(match.receiver)roots[match.receiver]=match.receiver_root;
+      callers({target:match.receiver??link.to,site,roots});
+    };
+    results.querySelector('.handler-callers').onclick=()=>upstream(match.server);
+    const contract=results.querySelector('.contract-callers');
+    contract.hidden=!match.contract;
+    contract.onclick=()=>upstream(match.contract);
+    results.querySelector('small').textContent = explain(match);
   }
   function present(index,which) {
     picker.replaceChildren(...matches.map((match, index) =>
@@ -71,17 +94,24 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
     restore();
     request = new AbortController();
     const { signal: pending } = request;
-    const params = new URLSearchParams({
-      snapshot: view.snapshot, host: link.lookup.host, setting: link.lookup.setting,
-      from_root: client.value, to_root: server.value,
-    });
+    const detail={kind:'code',from:link.from,to:link.to,setting:link.lookup.setting,
+      site:link.source,from_root:client.value,to_root:server.value};
     status.textContent = 'Checking calls, registrations and protobuf contracts…';
     back.hidden = false;
     try {
-      const response = await transport('/api/service-map/code?' + params, { signal: pending });
+      const roots=saved?.receiver_root?{[saved.receiver]:saved.receiver_root}:{};
+      const response = await read(view,detail,pending,roots);
       if (pending.aborted) return;
       if (response.snapshot !== view.snapshot) throw new Error('The code search belongs to another capture.');
       matches = response.matches;
+      for(const gap of response.gaps??[]){
+        const name=gapName(gap.kind)+' · '+gap.site.path+' · line '+gap.site.line;
+        gaps.append(action(name,name,()=>{
+          showingGap=true;
+          results.hidden=true;
+          showPair(gapName(gap.kind),gap.site,'Configured address',link.source);
+        }));
+      }
       const { client: callers, server: handlers, schemas, limited } = response;
       const skipped = callers.skipped + handlers.skipped + schemas.skipped;
       const generated = callers.generated + handlers.generated;
@@ -96,9 +126,12 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
       if(saved) {
         const sameContract=match=>saved.contract==null ? match.contract==null :
           operations.sameSite(saved.contract,match.contract);
-        const candidates=matches.filter(match=>match.operation===saved.operation &&
+        const candidates=matches.filter(match=>match.operation===saved.operation && match.receiver===saved.receiver &&
           operations.sameSite(match.client,saved.left) && operations.sameSite(match.server,saved.right) &&
-          sameContract(match) && match[saved.which]);
+          sameContract(match) && (saved.proof ? match.evidence?.some(item=>item.kind===saved.proof.kind &&
+            operations.sameSite(item.site,saved.proof.site)) : match[saved.which]));
+        if(saved.proof && candidates.length===1)saved.which='proof-'+candidates[0].evidence.findIndex(item=>
+          item.kind===saved.proof.kind && operations.sameSite(item.site,saved.proof.site));
         if(candidates.length===1)present(matches.indexOf(candidates[0]),saved.which);
         else if(candidates.length)status.textContent='The previous code candidate is ambiguous. Run Find code to choose again.';
         else status.textContent='The previous code candidate changed or is missing. Run Find code to choose again.';
@@ -116,7 +149,9 @@ export function codeSearch(root, { link, view, transport, showPair, declarations
     bookmark(){
       if(results.hidden)return;
       const match=matches[picker.selectedIndex];
-      return {operation:match.operation,left:match.client,right:match.server,contract:match.contract,which:currentSite,
+      return {operation:match.operation,receiver:match.receiver,receiver_root:match.receiver_root,
+        left:match.client,right:match.server,contract:match.contract,which:currentSite,
+        proof:match.evidence?.find((_,i)=>currentSite==='proof-'+i),
         client:client.value,server:server.value};
     },
     recheck(saved){

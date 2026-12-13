@@ -9,7 +9,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 use vizzi_core::{
-    architecture::{self, Error, Scope, implementation, paging},
+    architecture::{self, Error, Scope, implementation, paging, relationships},
     service_map,
 };
 
@@ -64,6 +64,29 @@ pub(super) async fn systems(
     source_work(move || {
         answer(
             paging::systems(&snapshot, architecture::providers(), &inventory)
+                .map(|data| Json(data).into_response()),
+        )
+    })
+    .await?
+}
+
+#[derive(Deserialize)]
+pub(super) struct Relationships {
+    snapshot: String,
+    #[serde(flatten)]
+    search: relationships::Request,
+}
+
+pub(super) async fn relationships(
+    State(app): State<Arc<Application>>,
+    axum::Extension(catalog): axum::Extension<Arc<relationships::Catalog>>,
+    Json(request): Json<Relationships>,
+) -> Result<Response, ApiError> {
+    let snapshot = pin(&app, &request.snapshot)?;
+    source_work(move || {
+        answer(
+            catalog
+                .read(&snapshot, &request.search)
                 .map(|data| Json(data).into_response()),
         )
     })

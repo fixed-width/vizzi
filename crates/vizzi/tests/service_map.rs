@@ -577,3 +577,77 @@ async fn paged_maps_pin_the_scope_and_reapply_only_explicit_transient_bindings()
     assert_eq!(page("expired", scope, "").await.0, 409);
     assert_eq!(page(id, "other", "").await.0, 404);
 }
+
+#[tokio::test]
+async fn relationship_search_pins_the_configuration_and_never_echoes_transient_values() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use serde_json::json;
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("compose.yaml"),
+        "services: {client: {environment: [TARGET]}, api: {}}",
+    )
+    .unwrap();
+    for (folder, file, code) in [
+        ("ui", "job.js", "fetch(process.env.TARGET+'/ready')"),
+        (
+            "api",
+            "server.py",
+            "@router.get('/v1/ready')\ndef ok(): pass",
+        ),
+    ] {
+        fs::create_dir(root.path().join(folder)).unwrap();
+        fs::write(root.path().join(folder).join(file), code).unwrap();
+    }
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("cache")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("relationships".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let capture = app.snapshot().unwrap();
+    let id = capture.id().as_str();
+    let scope = capture.file_by_path("compose.yaml").unwrap().id().as_str();
+    let router = server::router(app);
+    let read = async |snapshot: &str, scope: &str, bindings: &str| {
+        let body = json!({"snapshot":snapshot,"provider":"compose","scope":scope,"bindings":bindings,
+            "roots":{"client":"ui","api":"api"},"detail":{"kind":"callers","target":"api"}});
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post("/api/architecture/relationships")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        (
+            response.status().as_u16(),
+            to_bytes(response.into_body(), 65536).await.unwrap(),
+        )
+    };
+    let (status, data) = read(id, scope, "TARGET=http://api:9001/v1\nSECRET=private").await;
+    assert_eq!(status, 200);
+    let bytes = std::str::from_utf8(&data).unwrap();
+    assert!(!bytes.contains("private") && !bytes.contains("9001"));
+    let found: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(found["matches"][0]["from"], "client", "{found}");
+    assert_eq!(found["reused"], 0);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&read(id, scope, "").await.1).unwrap()["matches"],
+        json!([])
+    );
+    assert_eq!(read("stale", scope, "").await.0, 409);
+    assert_eq!(read(id, "wrong", "").await.0, 404);
+}
