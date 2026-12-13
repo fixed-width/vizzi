@@ -117,6 +117,26 @@ workloads, namespace, selectors and configured addresses. Neither provider
 establishes observed traffic. The [research rationale](docs/explanation/service-maps.md)
 explores how to extend this model across service boundaries.
 
+An [implementation selection](docs/how-to/inspect-services.md#choose-an-implementation)
+can start from a role or from captured source alone. Execution landmarks,
+file versions and declaration identities come from the same capture as Browse.
+Provider hints and reader choices remain separate. Several roles can share
+code, and a role with multiple candidate implementations keeps every choice
+available. The tab scopes selections to the role, configuration and capture.
+
+The [component map](docs/how-to/inspect-services.md#inspect-the-component-map)
+projects that selection by language module, with a file fallback, or by
+declaration. It reuses module identities, written source references and call
+facts. Each relationship retains its source occurrences. Candidate matches
+stay distinct from source-local call bindings. This projection is independent
+of the file and directory axes in Dependencies.
+
+[Entry points and exits](docs/how-to/inspect-services.md#locate-entry-points-and-exits)
+stay attached to the selected implementation and its source evidence. A
+registration, a declaration and a possible target have distinct roles.
+Network sites can refer back to the selected deployment's address evidence.
+Neither a role assignment nor a configured address proves execution.
+
 An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
 The reader controls the client and server folders. Build paths suggest where
 to look, without assigning ownership. On demand, the native host binds both

@@ -129,7 +129,7 @@ pub enum LandmarkKind {
 }
 
 impl LandmarkKind {
-    pub(super) fn for_document(doc: &Document) -> Option<Self> {
+    pub(crate) fn for_document(doc: &Document) -> Option<Self> {
         let filename = doc.path().rsplit('/').next().unwrap_or(doc.path());
         if is_readme(filename) {
             Some(Self::Readme)

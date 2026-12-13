@@ -142,6 +142,9 @@ when a registration has several possible implementations.
 
 ### S1. Choose the implementation to open
 
+Implemented in [Open application and Implementation](../how-to/inspect-services.md#choose-an-implementation).
+See the [source selection checks](../development/service-internals-evidence.md#implementation-selection).
+
 Enter from A2 or select captured folders, an executable target or a declaration
 directly in the workspace. Show why each source root was suggested. Let the
 reader narrow or combine roots and reuse the choice for this role. Keep the
@@ -153,6 +156,9 @@ share one binary. Selecting one leaves the other roles intact. A Kubernetes
 Service with two matching workloads lets the reader choose which to inspect.
 
 ### S2. Map the internal components
+
+Implemented in [Component map](../how-to/inspect-services.md#inspect-the-component-map).
+See the [component checks](../development/service-internals-evidence.md#component-map).
 
 Start with declared modules, packages and explicit component definitions
 where available. Show the basis of each boundary. Fall back to clearly
@@ -168,6 +174,9 @@ between the same two groups retain distinct meanings. No grouping changes
 the Dependencies matrix.
 
 ### S3. Locate entry points and exits
+
+Implemented in [Entry points and exits](../how-to/inspect-services.md#locate-entry-points-and-exits).
+See the [entry and exit checks](../development/service-internals-evidence.md#entry-points-and-exits).
 
 Show how work enters each part and where it can leave. Include commands,
 public functions, registered handlers, subscribers and callbacks when evidence

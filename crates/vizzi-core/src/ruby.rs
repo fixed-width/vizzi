@@ -51,7 +51,7 @@ impl LanguageAdapter for RubyAdapter {
         CALLS.supported()
     }
 }
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if !matches!(node.kind(), "if" | "if_modifier")
         || node
             .parent()

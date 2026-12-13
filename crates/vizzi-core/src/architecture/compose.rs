@@ -72,6 +72,9 @@ pub struct ServiceMap {
     pub overlay_services: BTreeSet<String>,
     /// Suggested folders from build declarations, restricted to captured source directories.
     pub source_roots: BTreeMap<String, String>,
+    /// Evidence for suggested folders, separate from the legacy response.
+    #[serde(skip)]
+    pub root_reasons: BTreeMap<String, &'static str>,
 }
 
 // A later setting shadows the original even if its new value is external or unresolved.
@@ -389,7 +392,10 @@ fn project(
         model.layer(overlay, true)?;
     }
     if let Some((snapshot, path)) = workspace {
-        model.map.source_roots = builds::roots(&model.builds, variables, snapshot, path);
+        for (name, folder, reason) in builds::roots(&model.builds, variables, snapshot, path) {
+            model.map.source_roots.insert(name.into(), folder);
+            model.map.root_reasons.insert(name.into(), reason);
+        }
     }
     model.project(variables)
 }
@@ -491,6 +497,7 @@ impl Provider for Compose {
                 line,
             );
             node.root = map.source_roots.remove(&id);
+            node.root_reason = map.root_reasons.remove(&id);
             graph.add_node(id, node)?;
         }
         for reference in map.links {

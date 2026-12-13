@@ -26,6 +26,8 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope` and `overlay` IDs | Provider metadata, available scopes, selected graph or diagnostic |
 | `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
+| `POST /api/architecture/sources` | JSON with required `snapshot` and `kind`, optional `filter`, `roots` and `offset` | One page of captured implementation choices and syntax coverage |
+| `POST /api/architecture/components` | JSON with required `snapshot` and `roots`, optional `by_declaration`, `detail` and `offset` | Component groups and typed relationships, or a page of supporting source locations |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
 
 The [Architecture view](../how-to/inspect-services.md) at `/architecture` uses the
@@ -54,8 +56,81 @@ addresses. Rejected selections can return reasons alongside `error` without
 a graph. An empty inventory has no reason groups. Hiding nodes and filtering
 relationships in the browser do not change discovery coverage.
 
+Implementation queries accept `folders`, `targets`, `files` or `declarations`
+as `kind`. Omitted or empty `roots` search all captured implementation source.
+Supply up to 16 choices as `{"folder":"src"}` (use `.` for the workspace)
+or `{"file":"…","version":"…"}` with an optional declaration `entity` ID.
+The union counts each file once. A declaration root selects just that
+declaration, with the containing file available for context. Targets are
+entry files recognised by the same landmarks as Browse. The case-insensitive
+substring filter matches paths and declaration names and accepts up to 256
+UTF-8 bytes. An invalid selection gives **400**, an expired capture **409**.
+
+Each page returns `snapshot`, `files`, `partial` and `unavailable` file counts
+before filtering, the filtered `matching` count, up to 32 `items` and offsets
+`previous` (zero at the start) and `next` (null at the end). Captured source
+with no registered analyzer contributes to `files` and `unavailable`.
+Files and targets include `encoding` and a starting `line` of 1 for UTF-8
+or null for unsupported text.
+
+Declarations carry the one-based `line` and zero-based UTF-8 byte `column`
+of the name, falling back to the declaration span start. The picker uses
+[`prefer_full_line`](WINDOWS.md#pinned-windows) to preserve short lines and
+start long fragments at that column. Display names and kinds use the outline
+limits of 128 and 32 UTF-8 bytes with `name_truncated` and `kind_truncated`
+flags. Filtering uses the complete name. Selection uses `entity`.
+
+Component queries require 1–16 explicit source roots in the same format.
+The default grouping uses captured module identities with a file fallback.
+`by_declaration: true` separates declarations and omits file-level imports.
+Both return `snapshot`, `by_declaration`, `groups`, `edges` and `coverage`.
+Group counts cover files, declarations and the subset of declared types
+and interfaces. Each edge has a kind, explanation, count, source group
+index `from` and destination group index `to`. A null destination keeps
+unmatched evidence accessible.
+
+Repeat the same capture, roots and grouping with
+`"detail":{"kind":"declarations","index":0}` to inspect the first group.
+`files`, `declarations` and `types` use zero-based group indices.
+`occurrences` uses a zero-based edge index. These indices apply only to
+that projection. Each page returns up to 32 `items` with a `source` and an
+optional call `target`, plus `matching`, `previous`, `next` and `snapshot`.
+Source coordinates work with the same pinned windows as the picker.
+
+Each group also reports `entries` and `exits`. Use `"detail":{"kind":"entries"}`
+or `"detail":{"kind":"exits"}` for the entire selection. Set `detail.index`
+to a group index to narrow the list. Optional `detail.category` filters the
+page by evidence kind. The `categories` object gives counts before category
+filtering and is absent when there are no results.
+
+For these pages, `item.boundary` gives the group index, kind, explanation,
+`targets`, the number of `additional` matches and `peers`. Each target
+includes its own source and role. The maximum is eight targets per site.
+The projection admits up to 16,384 entry and exit records in total.
+`coverage.boundaries_limited` counts unavailable scans and a reached record
+limit. Syntax scans share the byte allowances below with import discovery.
+
+The optional top-level `peers` array accepts up to 128 ordered
+`{"host":"…","setting":"…"}` pairs from the selected role's outgoing
+`lookup` records. Repeat the same list on every detail request. The cache
+key includes these pairs. Network evidence returns only matching array
+indices in `boundary.peers`. The browser retains the original link, provider
+identity and configuration, including which occurrence supplied the address.
+No variables file is sent to the component endpoint.
+
+The map accepts up to 1,024 files, 512 groups, 16,384 declarations,
+4,096 typed edges and 16,384 occurrences. Invalid or oversized selections
+and unknown indices return **400**. Expired captures return **409**.
+Import scans use resident source up to 256 KiB per file, 8 MiB in total
+and 128 references per file. C# directives inside namespaces and conditional
+branches share that file limit. The map shows written occurrences without
+evaluating preprocessor conditions. Coverage reports missing or incomplete
+syntax, limited call evidence and limited import scans separately.
+
 `map.nodes` associates local IDs with a kind, display label, optional context,
-source site and optional source folder. `map.links` contains individual
+source site, optional source folder and `root_reason` describing its basis.
+Relationship definitions with `implementation: true` identify possible
+implementation roles at the destination. `map.links` contains individual
 relationships with `from`, `to`, `kind`, `label`, `source` and an optional
 `target` site. Only links with `lookup` provide a host and setting for code
 search. The browser never derives either from a graph ID.

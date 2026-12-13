@@ -88,6 +88,153 @@ Selecting that implementation as the only target of the loop would require
 more information about the active plugins. A reader should be able to start
 at this hook without defining a network service.
 
+## Implementation selection
+
+For [S1](../plans/architecture-view.md#s1-choose-the-implementation-to-open),
+we opened the Checkout role in the same OpenTelemetry Demo revision in
+Chromium. The base Compose file alone supplied no folder suggestion.
+Filtering **Targets** by `checkout` found `src/checkout/main.go` among 258
+captured source files. After opening that file, filtering **Declarations**
+by `PlaceOrder` opened the [handler][order]. Its Browse link carried the
+capture, file version and line 192. We checked the preview at desktop and
+phone widths without building the demo.
+
+The [native fixtures](../../crates/vizzi-core/tests/implementation.rs) exercise
+entry files for all 11 built-in analyzers, overlapping folders, declarations
+in one file, incomplete syntax and paging. The [browser checks](../../experiments/browser/service-implementation.test.mjs)
+also cover a standalone application, three roles sharing a Go command,
+two Pods matching a Service, configuration changes, busy reads and capture
+refreshes. A rejected deployment still allowed standalone selection.
+
+With an empty analyzer registry, the picker retained Python and Rust files,
+counted both as missing syntax and identified `__main__.py` by its filename.
+In Chromium, two JavaScript functions with the same name on one line opened
+at their respective byte columns after long multibyte comments. A non-UTF-8
+entry file remained selectable and the picker explained why no preview
+was available. A separate Python fixture used a 500,000-byte identifier.
+Filtering by its suffix returned a 675-byte declaration page in the release
+build, and selecting the shortened label opened the original source.
+
+Two serial cargo-mutants runs passed their unmodified baselines. The
+selection tests caught 64 mutations, and the provider tests caught 10.
+Two replacements failed to compile because `Page` and `Relation` lack
+`Default`. No mutations timed out. In each run, replacing `<` with `<=`
+in a folder prefix search survived. These comparisons are equivalent here.
+The prefix is empty or ends with a slash, and [document validation](../../crates/vizzi-core/src/model.rs)
+rejects both as file paths. The runs focused on source selection, build
+folder suggestions and the implementation relationship marker.
+
+After the picker review, a third serial run passed its unmodified baseline
+and caught all 25 selected mutations in source eligibility, filtering,
+declaration positions and window handling. None timed out or failed to build.
+
+## Component map
+
+For [S2](../plans/architecture-view.md#s2-map-the-internal-components) we
+opened Vizzi's own `crates/vizzi-core/src/architecture` folder in a local
+release build. The map found ten Rust modules across ten files. Four files
+reported incomplete call evidence. We expanded the Kubernetes module, opened
+calls to possible peers and switched to the declaration view. We checked the
+map in Chromium at 1,500 and 390 pixels wide.
+
+The folder also demonstrates a limitation of name matching. A collection
+call named `push` can match the same name on an unrelated local type.
+**Show call candidates** controls these links. A count refers to written
+sites, and the source preview lets readers check the receiver. A component
+with incoming and outgoing links provides no proof of a path through it.
+
+The [component fixtures](../../crates/vizzi-core/tests/implementation/components.rs)
+check written references and candidate calls across all 11 analyzers,
+including a Go package split across files. They cover a shared helper, cycles,
+an isolate, ambiguous names, source-only files, repeated occurrences, paging
+and cache invalidation. A matrix projection made before component selection
+matched one made afterwards. The [browser checks](../../experiments/browser/service-implementation.test.mjs)
+cover a standalone Python program, a Compose role and a Kubernetes Service
+with a choice of workloads. A focused serial cargo-mutants run passed the
+unmodified baseline and caught all 33 selected changes to grouping, scope,
+call selection and relationship kinds. None timed out or failed to build.
+
+The review fixtures check type counts against their detail pages for C,
+C++, C# and Java. C++ candidates use the parsed terminal identifier even
+after comments or a long qualifier. A second matching definition leaves the
+call unresolved. Chromium followed a C# directive inside a conditional
+namespace block, a Java annotation import, a Ruby reference to a file with
+several groups and a top-level Ruby call into a module.
+
+The focused review run passed its unmodified baseline. Tests caught 26 of
+28 selected mutations. Reversing either the first-child or next-sibling
+check in the directive walker caused a 23-second timeout. Neither timeout
+counts as a caught mutation. No mutations survived or failed to build.
+
+## Entry points and exits
+
+For [S3](../plans/architecture-view.md#s3-locate-entry-points-and-exits)
+we selected `crates/vizzi/src/server.rs` and
+`crates/vizzi/src/server/service_map.rs` in Vizzi's own release build.
+The **Handler registration** list showed separate locations for chained
+routes, including three on a single line. In Chromium we followed
+`GET /api/service-map/code` to the possible `code` target in the second
+module. Selecting **Possible registered target** there returned to the
+same route. The call inventory reported incomplete evidence for both
+files. We checked the layout at 1,480 and 390 pixels wide.
+
+The [native fixtures](../../crates/vizzi-core/tests/implementation/boundaries.rs)
+exercise commands, function visibility, subscriptions, publication, data
+access and address matching across all 11 analyzers. The [browser checks](../../experiments/browser/service-implementation.test.mjs)
+include a non-HTTP worker, an unresolved callback, a hook contract with two
+marked implementations, and competing same-name targets. A Compose test
+distinguishes two settings for the same destination. A Kubernetes test
+opens one of two selected workloads and follows its own address back to
+the peer. A broker address with no publication produces no publication site.
+
+These are syntax checks. Language conventions provide different evidence
+for public functions, from explicit exports to a naming convention.
+Registration and exit recognition depends on supported calls and markers.
+For plugin hooks, `hookspec` and `hookimpl` markers share a name, optionally
+supplied by a literal `specname`. Ordinary functions sharing that name
+do not count as marked implementations. Name-based callback candidates
+can include unrelated functions. Receivers, active plugins, data flow
+through wrappers and deployment state require separate verification.
+
+Two focused serial cargo-mutants runs passed their unmodified baselines.
+The first caught all 32 selected mutations. The second caught 18 of 20.
+One replacement used an invalid Rust let chain. The survivor introduced
+duplicate reverse entries for local callbacks and hook declarations.
+The strengthened tests caught it on a separate rerun with a passing
+baseline. No mutations timed out.
+
+The [review regressions](../../crates/vizzi-core/tests/implementation/boundaries/regressions.rs)
+check declaration ownership through a 180-route chain, transparent callback
+scopes, exact callee locations, safe labels and address shadowing. In the
+release build, selecting the `router` declaration in `crates/vizzi/src/server.rs`
+and selecting the entire file both yielded 110 handler registrations owned
+by `router`. Both included `GET /api/service-map/code` on line 118. In
+`server/companion.rs`, `GET` and `POST` on line 80 appeared separately.
+Including the rest of that file exposed `view` and `edit` as their respective
+possible targets.
+
+Two serial review runs passed their unmodified baselines. The first caught
+26 mutations in ownership, registration, visibility and address handling.
+The second caught five more in parameter binding, nested writes and request
+address extraction. Neither run had timeouts or build failures.
+
+### Ruby visibility cost
+
+We timed local component overview requests in the release build after the
+source capture was ready. Each fixture contained one Ruby class with the
+indicated number of empty public methods. We alternated folders to avoid
+reusing the last projection and checked the entry count on each response.
+The figures are medians of three requests per size in milliseconds.
+
+| Methods | Scanning preceding siblings per method | Tracking visibility in source order |
+| ---: | ---: | ---: |
+| 1,000 | 502 | 9.4 |
+| 2,000 | 2,037 | 17.4 |
+| 4,000 | 8,512 | 36.2 |
+
+These local timings include the HTTP round trip and JSON decoding. They
+exclude workspace startup, capture and browser rendering.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

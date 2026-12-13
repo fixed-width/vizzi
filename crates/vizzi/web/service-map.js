@@ -5,6 +5,7 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import { codeSearch } from '/service-operations.js';
+import { implementationPicker } from '/service-implementation.js';
 import { branchConnections, neighbourhood, overviewLayout } from '/service-overview.js';
 import { visibleMap } from '/service-summary.js';
 import { drawSummary } from '/service-summary-view.js';
@@ -44,6 +45,8 @@ let expanded = new Set();
 let bindings;
 let diagramLayout, pairs = new Map();
 const open = new Map();
+const implementations = implementationPicker({transport, qualifiedName, openPeer,
+  preview: (name, site, signal) => excerpt(name, site, signal, null, true)});
 
 function report(error) {
   get('error').hidden = !error;
@@ -58,6 +61,8 @@ async function transport(url, options) {
 
 function updateStatus() {
   const old = view && latest !== view.snapshot;
+  get('impl-stale').hidden = !old;
+  get('open-application').disabled = get('role-implementation').disabled = Boolean(loading) || !view;
   for (const link of document.querySelectorAll('[data-current-source]')) link.hidden = old;
   provider.disabled = Boolean(loading) || !view;
   files.disabled = Boolean(loading) || !view?.scopes.length;
@@ -530,6 +535,7 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   get('overview').title = returnView ? 'Return to overview (Escape in the diagram)' : 'Show the full selection';
   get('overview').setAttribute('aria-pressed', overview);
   get('collapse').hidden = overview;
+  get('role-implementation').hidden = overview;
   get('collapse').disabled = expanded.size < 2;
   get('center').setAttribute('aria-pressed', !overview);
   get('center').hidden = !nodeCount;
@@ -648,7 +654,21 @@ function referenceContent(pair, link, target) {
   return {request, search, fragments};
 }
 
-function inspect(pair, kind) {
+function openPeer(capture, link) {
+  if (view !== capture || !view.map.links.includes(link)) return;
+  const next = new Set(hidden);
+  next.delete(link.from);
+  next.delete(link.to);
+  setVisibility(next);
+  filter = link.kind;
+  focusService(link.from);
+  const pair = pairs.get(JSON.stringify([link.from,link.to]));
+  inspect(pair, link.kind, link);
+  selection.state = navigation();
+  selection.occurrence.focus();
+}
+
+function inspect(pair, kind, reference) {
   const key = filter + '/' + pair.id;
   if (!open.has(key)) {
     const panel = element('div');
@@ -710,7 +730,10 @@ function inspect(pair, kind) {
     };
   }
   selection = open.get(key);
-  if (kind && pair.links[selection.occurrence.selectedIndex].kind !== kind) {
+  if (reference && pair.links[selection.occurrence.selectedIndex] !== reference) {
+    selection.occurrence.selectedIndex = pair.links.indexOf(reference);
+    selection.occurrence.onchange();
+  } else if (kind && pair.links[selection.occurrence.selectedIndex].kind !== kind) {
     selection.occurrence.selectedIndex = pair.links.findIndex(link => link.kind === kind);
     selection.occurrence.onchange();
   } else if (!selection.content) selection.occurrence.onchange();
@@ -746,7 +769,7 @@ function sourceLink(label, line, {file, version}) {
   return link;
 }
 
-function excerpt(name, descriptor, signal, pinnedWindow) {
+function excerpt(name, descriptor, signal, pinnedWindow, implementation = false) {
   const { snapshot } = view;
   const { file, version, path, line } = descriptor;
   const pinned = Boolean(pinnedWindow);
@@ -765,7 +788,8 @@ function excerpt(name, descriptor, signal, pinnedWindow) {
   pin.disabled = !pinned;
   header.append(element('strong', '', heading));
   header.append(element('small', '', path));
-  header.append(sourceLink('Open in Browse', line, descriptor), pin);
+  header.append(sourceLink('Open in Browse', line, descriptor));
+  if (!implementation) header.append(pin);
   const preview = createSourceExcerpt();
   excerpts.add(preview);
   signal.addEventListener('abort', () => {
@@ -779,7 +803,12 @@ function excerpt(name, descriptor, signal, pinnedWindow) {
     return card;
   }
   preview.code.textContent = 'Loading source…';
-  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: 6, outline_count: 1, reflow: true });
+  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: implementation ? 24 : 6, outline_count: 1, reflow: true });
+  if (descriptor.column != null) {
+    params.set('column_line', line);
+    params.set('column', descriptor.column);
+    params.set('prefer_full_line', 'true');
+  }
   transport('/api/window?' + params, {signal}).then(source => {
     if (signal.aborted) return;
     if (source.snapshot !== snapshot || source.file !== file || source.version !== version) {
@@ -810,6 +839,8 @@ followChanges({
   }),
 });
 get('refresh').onclick = () => latest ? load(latest, view?.selected?.id, view?.overlay?.id, bindings) : startup.activate();
+get('open-application').onclick = () => implementations(view);
+get('role-implementation').onclick = () => implementations(view, focusId, bindings);
 provider.onchange = () => load(view.snapshot, undefined, undefined, undefined, provider.value);
 files.onchange = () => load(view.snapshot, files.value);
 get('configure').onclick = () => {

@@ -118,7 +118,7 @@ impl LanguageAdapter for Dialect {
     }
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if node.kind() != "if_statement"
         || node
             .parent()
@@ -221,6 +221,13 @@ fn named_method(node: Node<'_>) -> bool {
         })
 }
 
+pub(crate) fn owns_calls(kind: &str) -> bool {
+    !matches!(
+        kind,
+        "callback" | "object" | "signature" | "computed_method"
+    )
+}
+
 fn declaration(node: Node<'_>, text: &str) -> Option<Declaration> {
     let kind = match node.kind() {
         "function_declaration" | "generator_function_declaration" => "function",
@@ -243,7 +250,7 @@ fn declaration(node: Node<'_>, text: &str) -> Option<Declaration> {
                     .is_some_and(|parent| parent.kind() == "arguments") =>
         {
             let mut declaration = Declaration::at(node, "callback", "callback".into());
-            declaration.owns_calls = false;
+            declaration.owns_calls = owns_calls(declaration.kind);
             return Some(declaration);
         }
         _ => return None,
@@ -290,7 +297,7 @@ fn declaration(node: Node<'_>, text: &str) -> Option<Declaration> {
     declaration.identity = identity;
     declaration.definition_anchor = (name.kind() == "string").then(|| name.start_byte());
     declaration.name_span = (name.kind() != "computed_property_name").then_some(range);
-    declaration.owns_calls = !matches!(kind, "object" | "signature" | "computed_method");
+    declaration.owns_calls = owns_calls(kind);
     Some(declaration)
 }
 

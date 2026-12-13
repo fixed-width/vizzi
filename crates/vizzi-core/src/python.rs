@@ -60,7 +60,7 @@ impl LanguageAdapter for PythonAdapter {
         CALLS.supported()
     }
 }
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if node.kind() != "if_statement" || node.parent().is_none_or(|parent| parent.kind() != "module")
     {
         return false;

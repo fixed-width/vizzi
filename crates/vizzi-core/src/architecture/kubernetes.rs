@@ -69,7 +69,7 @@ impl Provider for Kubernetes {
             empty: "No Kubernetes manifests in this capture. Look for YAML in k8s or kubernetes directories, or files named *.k8s.yaml.",
             relations: const {
                 &[
-                    Relation::new("selector", "Selectors", "Selects"),
+                    Relation::new("selector", "Selectors", "Selects").with_implementations(),
                     Relation::new("address", "Addresses", "Address"),
                 ]
             },

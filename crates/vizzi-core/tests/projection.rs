@@ -432,3 +432,25 @@ fn multibyte_labels_round_down_at_both_exact_display_boundaries() {
     assert!(row.name_truncated);
     assert!(row.kind_truncated);
 }
+
+#[test]
+fn preview_columns_keep_whole_lines_when_they_fit_the_window() {
+    let budget = vizzi_core::projection::SOURCE_BYTES / 2;
+    let captured = document(
+        &format!("{}\r\n{}!", "a".repeat(budget), "b".repeat(budget)),
+        &[],
+    );
+    let read = |line, column, prefer_full_line| {
+        let query = serde_json::from_value(serde_json::json!({
+            "line_count":2, "column_line":line, "column":column, "prefer_full_line":prefer_full_line
+        }))
+        .unwrap();
+        captured.window(&query, None).unwrap().lines
+    };
+    assert_eq!(read(1, 7, true)[0].column, 0);
+    assert_eq!(read(1, 7, false)[0].column, 7);
+    let clipped = read(2, budget, true);
+    assert_eq!(clipped[0].column, 0);
+    assert_eq!(clipped[1].column, budget);
+    assert_eq!(clipped[1].text, "!");
+}

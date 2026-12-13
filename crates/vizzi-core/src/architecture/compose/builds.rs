@@ -1,6 +1,6 @@
 //! Build paths suggest search scopes only. Never open the context or Dockerfile.
 use super::{Variables, key, mapping, scalar};
-use crate::model::Snapshot;
+use crate::{architecture::implementation::source_language, model::Snapshot};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
@@ -71,28 +71,30 @@ fn append_path<'a>(parts: &mut Vec<&'a str>, path: &'a str) -> Option<()> {
     Some(())
 }
 
-pub(super) fn roots(
-    builds: &BTreeMap<&str, Build<'_>>,
+pub(super) fn roots<'a>(
+    builds: &BTreeMap<&'a str, Build<'_>>,
     variables: &Variables,
     snapshot: &Snapshot,
     path: &str,
-) -> BTreeMap<String, String> {
+) -> impl Iterator<Item = (&'a str, String, &'static str)> {
     let parent = path.rsplit_once('/').map_or("", |(name, _)| name);
     let docs = snapshot.documents();
-    builds
-        .iter()
-        .filter_map(|(&name, build)| {
-            let folder = build.folder(parent, variables)?;
-            if folder.is_empty() {
-                return None;
-            }
-            let prefix = format!("{folder}/");
-            let start = docs.partition_point(|d| d.path() < prefix.as_str());
-            docs[start..]
-                .iter()
-                .take_while(|d| d.path().starts_with(&prefix))
-                .any(|d| d.classification().assigned_language().is_some())
-                .then(|| (name.to_owned(), folder))
-        })
-        .collect()
+    builds.iter().filter_map(move |(&name, build)| {
+        let folder = build.folder(parent, variables)?;
+        if folder.is_empty() {
+            return None;
+        }
+        let prefix = format!("{folder}/");
+        let start = docs.partition_point(|d| d.path() < prefix.as_str());
+        let reason = if build.dockerfile.is_some() {
+            "Compose Dockerfile directory"
+        } else {
+            "Compose build context"
+        };
+        docs[start..]
+            .iter()
+            .take_while(|d| d.path().starts_with(&prefix))
+            .any(|d| source_language(d).is_some())
+            .then_some((name, folder, reason))
+    })
 }

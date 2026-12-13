@@ -134,6 +134,10 @@ fn compose_keeps_distinct_relationships_overlay_evidence_and_code_search() {
     .unwrap();
     let map = view.map.unwrap();
     assert_eq!(map.nodes["api"].root.as_deref(), Some("app"));
+    assert_eq!(
+        serde_json::to_value(&map.nodes["api"]).unwrap()["root_reason"],
+        "Compose build context"
+    );
     assert_eq!(map.links.len(), 2);
     assert_eq!(map.links[0].kind, "startup");
     assert!(map.links[0].lookup.is_none());
@@ -320,6 +324,21 @@ spec:
     assert_eq!(coverage["invalid_labels"]["count"], 1);
     assert!(coverage.get("conflicting_declarations").is_none());
     assert!(coverage.get("unmatched_selector").is_none());
+    let providers = serde_json::to_value(&view.providers).unwrap();
+    let relations = &providers
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "kubernetes")
+        .unwrap()["relations"];
+    let candidates: Vec<_> = relations
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["implementation"] == true)
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(candidates, ["selector"]);
     let graph = view.map.unwrap();
     assert_eq!(graph.nodes.len(), 4);
     assert_eq!(graph.links.len(), 4);

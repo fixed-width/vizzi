@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/app-header.css">
   <link rel="stylesheet" href="/service-graph.css">
   <link rel="stylesheet" href="/service-map.css">
+  <link rel="stylesheet" href="/service-components.css">
   <script defer src="/service-graph.js"></script>
   <script type="module" src="/service-map.js"></script>
 </head>
@@ -17,6 +18,7 @@
 <header data-app-view="architecture">
   <div data-header-controls>
     <h1>Architecture</h1>
+    <button id="open-application" aria-haspopup="dialog" disabled>Open application</button>
     <label>Discovery method <select id="provider" disabled></select></label>
     <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
     <button id="configure" aria-haspopup="dialog" disabled>Configuration</button>
@@ -71,6 +73,7 @@
     <section id="graph" aria-label="Connections" tabindex="0"></section>
     <div class="legend">
       <span id="connection-hint">Select a connection to inspect the supporting declarations.</span>
+      <button id="role-implementation" aria-haspopup="dialog" hidden>Implementation</button>
       <button id="coverage" aria-haspopup="dialog">Coverage</button>
     </div>
     <section id="evidence" aria-label="Source evidence">
@@ -79,6 +82,85 @@
     </section>
   </div>
 </main>
+<dialog id="implementation" aria-labelledby="implementation-title">
+  <div class="impl-heading">
+    <div>
+      <h2 id="implementation-title"></h2>
+      <div id="impl-context"></div>
+      <div id="impl-stale" hidden>New source is available. Close this view and refresh Architecture to switch captures.</div>
+    </div>
+    <button id="impl-switch" hidden>Change role</button>
+    <form method="dialog"><button aria-label="Close implementation">×</button></form>
+  </div>
+  <div id="impl-roles"></div>
+  <div id="impl-body">
+    <div class="impl-selection">
+      <div>
+        <strong id="impl-role"></strong>
+        <section id="impl-roots" aria-label="Selected source"></section>
+      </div>
+      <div class="impl-actions">
+        <button id="impl-toggle-map" hidden>Component map</button>
+        <button id="impl-cancel">Cancel changes</button>
+        <button id="impl-edit">Edit selection</button>
+        <button id="impl-apply">Open implementation</button>
+      </div>
+    </div>
+    <section id="impl-map" aria-label="Internal components" hidden>
+      <div class="component-toolbar">
+        <div role="group" aria-label="Group components">
+          <button id="by-module">By module</button>
+          <button id="by-declaration">By declaration</button>
+        </div>
+        <div role="group" aria-label="Across this implementation">
+          <button id="component-entries" aria-label="Entry points" disabled>Entry points</button>
+          <button id="component-exits" aria-label="Exits" disabled>Exits</button>
+        </div>
+        <label><input id="component-candidates" type="checkbox" checked> Show call candidates</label>
+        <span id="component-status" role="status"></span>
+        <div>
+          <button id="component-out" aria-label="Zoom component map out">−</button>
+          <button id="component-fit">Fit</button>
+          <button id="component-in" aria-label="Zoom component map in">+</button>
+        </div>
+      </div>
+      <div class="component-workspace">
+        <div class="component-library">
+          <input type="search" id="component-search" placeholder="Find component" aria-label="Find component">
+          <div id="component-groups"></div>
+        </div>
+        <div class="component-inspector">
+          <section id="component-diagram" aria-label="Component diagram" tabindex="0"></section>
+          <section id="component-evidence" aria-label="Component evidence"></section>
+        </div>
+      </div>
+      <div id="component-coverage"></div>
+    </section>
+    <div class="impl-layout">
+      <div class="impl-library">
+        <div id="impl-kinds" role="group" aria-label="Source type">
+          <button data-kind="folders">Folders</button>
+          <button data-kind="targets">Targets</button>
+          <button data-kind="files">Files</button>
+          <button data-kind="declarations">Declarations</button>
+        </div>
+        <div id="impl-within" hidden><button id="impl-all">All folders</button><strong></strong></div>
+        <input type="search" id="impl-search" aria-label="Filter source" spellcheck="false" placeholder="Filter by path or declaration">
+        <section id="impl-results" aria-label="Source results"></section>
+        <div class="impl-paging">
+          <span id="impl-status" role="status"></span>
+          <button id="impl-prev">Previous</button>
+          <button id="impl-next">Next</button>
+        </div>
+      </div>
+      <div class="impl-detail">
+        <div id="impl-hint"></div>
+        <section id="impl-preview" aria-label="Source preview"></section>
+        <div id="impl-coverage"></div>
+      </div>
+    </div>
+  </div>
+</dialog>
 <dialog id="declaration-preview" aria-labelledby="declaration-title">
   <form method="dialog"><button aria-label="Close declaration">×</button></form>
   <h2 id="declaration-title">Service declaration</h2>

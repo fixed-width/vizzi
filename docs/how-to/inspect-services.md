@@ -1,4 +1,9 @@
-# Inspect services in Docker Compose and Kubernetes
+# Inspect services and applications in Architecture
+
+To start directly from source, [choose an implementation](#choose-an-implementation).
+To start from a deployment, select the configuration you want to inspect.
+
+## Open a system map
 
 Open **Architecture** in the workspace header. Under **Discovery method** choose
 **Docker Compose** and a **Compose file**, or **Kubernetes** and a
@@ -97,6 +102,120 @@ Use **Tab** to move between controls and **Enter** to select a node,
 connection or declaration. Returning to Overview puts keyboard focus back
 on the node, inventory entry, toolbar button or evidence tab you used to
 open the neighbourhood.
+
+## Choose an implementation
+
+Open **Architecture → Open application** to start from source. This works
+even without deployment files. To associate source with a role, focus a
+service or workload on the map and choose **Implementation** below the
+diagram. For a Kubernetes Service with selector matches, choose a matching
+workload. Use **Change role** to inspect another match.
+
+1. Review any suggested folder. Compose uses the Dockerfile directory or
+   build context when it contains captured code. A build may include shared
+   files. Remove an unsuitable suggestion with **×**.
+2. Select a folder name to look inside it, or choose **Add** to include the
+   entire subtree. **All folders** returns to the workspace. Combine up to
+   16 choices. **Use only** replaces the current selection with one choice.
+3. To narrow the selection, use **Targets**, **Files** or **Declarations**.
+   Filter by path or declaration name. Select a result to preview its source.
+   Targets are files with [execution entry-point landmarks](../reference/languages.md#execution-entry-point-landmarks).
+   Vizzi does not build or run the program. For several commands in one
+   file, add the specific declarations you want.
+4. Choose **Open implementation**. Switch between files, targets and
+   declarations within the selection. Overlapping folders count each file
+   once. A declaration alone includes only that declaration in the list.
+   Adding its whole file or a containing folder includes the other declarations too.
+   For declarations on the same line, compare the byte positions. The first
+   byte is 1. An ellipsis marks a shortened label. Filtering still searches
+   the complete name.
+5. Choose **Open in Browse** to read the surrounding code, or **Edit selection**
+   to change what you included. Press **Escape** to return to the map.
+
+Files without a language analyzer remain selectable, though declaration
+results can be incomplete. For a file with **Unsupported encoding**, use
+a UTF-8 copy to enable previews.
+
+Reopening the same role in this tab and capture restores its selection.
+Roles can share source. Each provider, scope, overlay and selected variables
+file keeps separate choices. The standalone application has its own choice.
+Changing captures or reloading the page clears them. If newer source arrives,
+close the dialog and refresh Architecture before opening the new version in Browse.
+
+## Inspect the component map
+
+After [opening an implementation](#choose-an-implementation), choose
+**Component map**. Start with **By module** for a package spread across
+files. Try **By declaration** to see the functions of a single-file
+application and the calls between them.
+
+1. Select a node or expand its name in the list. Each group explains its
+   boundary and shows the source root or declaration location. **Captured
+   file** groups code without a known module and references to an entire
+   file that spans several groups. For example, a top-level Ruby call can
+   belong to the file while its possible target belongs to a module.
+2. Select a file, declaration or type count to inspect its members. **Types
+   & interfaces** includes classes, traits, type aliases, C# delegates and
+   Java annotation interfaces.
+   Use **Next** and **Previous** to see the members beyond the current page.
+   Select a row to preview its source or **Open in Browse** for more context.
+3. Follow an arrow from the referring group to its destination. A loop stays
+   inside one group. The list below the diagram breaks down **Mixed**
+   connections by evidence kind. Select a count, then an occurrence. For a
+   matched call, switch between **Call site** and **Target declaration**.
+   Choose **Connections** to return to the list.
+4. Use **Find component** to locate a shared helper or an isolated file.
+   Busy diagrams focus on one group and up to twelve connections. The
+   list includes every group and its incoming, outgoing and unmatched
+   references. Select another group to bring it into view.
+5. Choose **Back to source** to return to your files. If a selection is too
+   large, choose **Edit selection** and narrow it to a folder or a few files.
+
+**Call candidate** means exactly one compatible declaration name matched
+within the selection. Other code or a different receiver can change the
+answer. Clear **Show call candidates** to hide these links while keeping
+the other evidence. **Bound call** has source-local binding evidence. Neither establishes
+that a call ran. File-level imports appear only **By module** and require
+the referring file to be in scope. Selecting one declaration from a file
+includes its own calls. A missing match can reflect an ambiguous name,
+an external target or incomplete analysis.
+
+## Locate entry points and exits
+
+Open the [component map](#inspect-the-component-map). **Entry points** and
+**Exits** above the diagram cover the selected implementation. Expand a
+group and choose its own entry or exit count to inspect just that group.
+
+1. Choose **Entry points** and filter by kind. For a command, look for an
+   execution landmark. For a worker without an HTTP listener, try
+   **Subscription** or **Callback registration**. The preview shows the
+   written registration and the reason it was included. When several HTTP
+   methods share a route, select each method to inspect its own handler.
+2. Use **Related source** to switch between the registration and an inline
+   callback, a marked implementation or a possible target. Compare all the
+   alternatives before attributing behaviour to a plugin. For example, a
+   Python **Hook contract** can have several marked implementations. Which
+   plugins are active depends on the running application.
+3. If a registration refers to code in another group by name, look for
+   **Possible registered target** in that group to return to the registration.
+   **Unresolved callback** means the registration is visible but Vizzi
+   couldn't identify its implementation in the selection.
+4. Choose **Exits**. Filter for network requests, possible publications,
+   data access or possible outgoing calls. Check the highlighted expression.
+   A method named `publish` is a clue. An address for a broker alone provides
+   no publication evidence. Unresolved calls may turn out to be local.
+5. For a deployed role, **Open peer** returns to the system map and selects
+   the specific address setting that matched the request. For a Kubernetes
+   Service, the chosen workload supplies the outgoing settings. Standalone
+   applications have no configured peers. A request can have a known address
+   even when its HTTP method depends on runtime options. In that case
+   **Open peer** can work while **Find code** has no operation match.
+
+These lists use captured syntax, names and conventions. Visibility rules,
+wrappers, dynamic registration and runtime configuration can change what
+actually runs. The preview offers up to eight matching declarations per site
+and reports additional matches. Narrow the selection to inspect alternatives
+outside that set. If scans reached a limit, try a smaller selection.
 
 ## Follow a Kubernetes address to a workload
 

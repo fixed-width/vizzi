@@ -801,6 +801,25 @@ impl ModuleIndex {
         (module_rule(&analysis.context.language)?.fact)(self, doc, analysis, ordinal)
     }
 
+    /// File-wide membership for imports or a file with no emitted declarations.
+    pub(crate) fn file_module(&self, doc: &Document, analysis: &Analysis) -> Option<Module> {
+        if analysis.coverage != Coverage::Syntax {
+            return None;
+        }
+        match analysis.context.language.as_str() {
+            "rust" => self.rust_module(doc, Vec::new()),
+            "ruby" | "csharp" => None, // These depend on the enclosing declaration.
+            _ => self.for_fact(doc, analysis, 0),
+        }
+    }
+
+    pub(crate) fn description(module: &Module) -> &'static str {
+        module_rule(module.language)
+            .expect("known module rule")
+            .kind
+            .tooltip
+    }
+
     fn ruby_fact(&self, analysis: &Analysis, ordinal: usize) -> Option<Module> {
         let mut modules = vec![];
         let mut found_module = false;
@@ -835,7 +854,6 @@ impl ModuleIndex {
     }
 
     fn rust_fact(&self, doc: &Document, analysis: &Analysis, ordinal: usize) -> Option<Module> {
-        let base = self.rust.get(doc.path())?.as_ref()?;
         let mut names = vec![];
         let mut parent = analysis.facts.get(ordinal)?.parent;
         for _ in 0..16 {
@@ -854,6 +872,11 @@ impl ModuleIndex {
             return None;
         }
         names.reverse();
+        self.rust_module(doc, names)
+    }
+
+    fn rust_module(&self, doc: &Document, names: Vec<String>) -> Option<Module> {
+        let base = self.rust.get(doc.path())?.as_ref()?;
         let mut parts = vec![base.label.clone()];
         parts.extend(base.names.iter().cloned());
         parts.extend(names);

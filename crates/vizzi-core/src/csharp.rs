@@ -266,7 +266,7 @@ fn is_top_level_statement(node: Node<'_>) -> bool {
     parent.kind() == "compilation_unit"
 }
 
-fn entry_point(node: Node<'_>, text: &str) -> bool {
+pub(crate) fn entry_point(node: Node<'_>, text: &str) -> bool {
     if is_top_level_statement(node) {
         return true;
     }

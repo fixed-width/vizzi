@@ -257,3 +257,52 @@ dialog::backdrop { background:#10203070 }
   #trail button { max-width:21ch }
   .reading,.legend { gap:4px }
 }
+
+#role-implementation { flex:none; color:var(--link) }
+#implementation {
+  padding:0; width:min(1100px,96vw); max-width:96vw; max-height:94dvh;
+  overflow:auto; overflow-wrap:anywhere;
+}
+.impl-heading,.impl-selection,.impl-actions,.impl-paging,#impl-kinds,#impl-roots,.impl-row {
+  display:flex; align-items:center; gap:8px;
+}
+.impl-heading,.impl-selection { padding:14px 18px; border-bottom:1px solid var(--border) }
+.impl-heading > div,.impl-selection > div:first-child,.impl-name,#impl-status { flex:1; min-width:0 }
+.impl-heading h2 { font-size:17px; margin-bottom:2px }
+#impl-context,#impl-hint,#impl-coverage,#impl-status { color:var(--muted); font-size:12px }
+#impl-stale { color:var(--error-text) }
+#impl-roles { padding:18px; display:grid; gap:8px }
+#impl-roles button { text-align:left; overflow-wrap:anywhere }
+#impl-roles small { display:block }
+#impl-roots,.impl-actions,#impl-kinds { flex-wrap:wrap }
+#impl-roots { margin-top:5px; max-height:18vh; overflow:auto; font-size:12px }
+.impl-chip { background:var(--active-bg); padding:5px 9px; border-radius:6px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 8px }
+.impl-chip button { grid-area:1/2/3; align-self:center; padding:1px 5px; border:0; background:transparent }
+.impl-chip small { grid-column:1 }
+#impl-apply { color:var(--on-accent); background:var(--accent-fill); font-weight:600 }
+.impl-layout { display:grid; grid-template-columns:minmax(0, 44%) minmax(0, 1fr); height:clamp(345px,60dvh,640px) }
+.impl-library,.impl-detail { min-width:0; padding:14px 18px; display:flex; flex-direction:column; gap:10px }
+.impl-library { border-right:1px solid var(--border); min-height:0 }
+.impl-detail { background:var(--background); overflow:auto }
+#impl-kinds { gap:4px }
+#impl-within { display:flex; align-items:center; gap:8px; font-size:12px }
+#impl-all { flex:none }
+#impl-kinds button,.impl-paging button,.impl-row button:not(.impl-name) { padding:5px 8px }
+#impl-results { flex:1; overflow:auto; border-top:1px solid var(--border) }
+.impl-row { border-bottom:1px solid var(--faint-border); padding:5px; gap:5px }
+.impl-row.current { background:var(--active-bg); box-shadow:inset 3px 0 var(--accent-fill) }
+.impl-name { text-align:left; background:transparent; border:0; padding:4px 6px; overflow-wrap:anywhere; font-size:12px }
+.impl-name > * { display:block }
+button.impl-name strong { color:var(--link) }
+#impl-preview article { background:var(--paper) }
+#impl-preview pre { max-height:39dvh }
+#impl-coverage { margin-top:auto }
+@media (max-width:840px) {
+  .impl-heading,.impl-selection,.impl-library,.impl-detail { padding:10px 12px }
+  .impl-selection { align-items:start; flex-direction:column }
+  .impl-selection > div { max-width:100% }
+  .impl-layout { display:block; height:auto }
+  .impl-library { border:none }
+  #impl-results { flex:auto; max-height:30dvh }
+  #impl-preview pre { max-height:32dvh }
+}
