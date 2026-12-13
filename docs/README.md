@@ -37,6 +37,7 @@ branches together, with shared module labels.
 - [Explore large systems and refresh after edits](how-to/inspect-services.md#explore-a-paged-map)
 - [Open an application or service implementation](how-to/inspect-services.md#choose-an-implementation)
 - [Inspect an application's components](how-to/inspect-services.md#inspect-the-component-map)
+- [Group code by responsibility and review changes](how-to/inspect-services.md#group-code-by-responsibility)
 - [Locate entry points and exits](how-to/inspect-services.md#locate-entry-points-and-exits)
 - [Follow an operation and inspect a helper in Explore](how-to/inspect-services.md#follow-an-operation)
 - [Build a trail across services](how-to/inspect-services.md#build-a-trail-across-services)

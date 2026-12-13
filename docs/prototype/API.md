@@ -128,6 +128,34 @@ and interfaces. Each edge has a kind, explanation, count, source group
 index `from` and destination group index `to`. A null destination keeps
 unmatched evidence accessible.
 
+For reader-defined grouping, omit `by_declaration` and pass
+`responsibilities`, an array of up to 64 objects. Each contains a distinct
+`name` (up to 128 UTF-8 bytes), optional `shared` boolean and nonempty
+`members`. Members are versioned file roots with an optional declaration
+`entity`. Across the array, supply up to 256 unique members. The enclosing
+implementation must include each member. Declaration-only roots cannot
+assign an entire file. An explicit declaration overrides a file selection.
+Unknown, stale or duplicate assignments return **400**. Omission or an
+empty array requests the original grouping. The component route accepts a
+JSON body up to 512 KiB so a detail query can repeat the full membership
+plan, selected roots and peer settings. Larger requests return **413**.
+
+The returned groups use `basis` values `responsibility` and `shared` for
+reader groups. Unassigned sites retain their structural context. Group
+file counts include contributing files and can overlap. Regrouping retains
+the resolved sites, call bindings and alternatives. Cross-group exits and
+reverse registration entries use the projected endpoints. A line lookup
+outside declarations uses the default owner of the file. A unique Java
+type import retains its target declaration. Reader groups are included in the projection cache
+key and must be repeated for all detail and operation requests.
+
+To check an earlier selection against the current roots, request
+`detail.kind = "review"` with `detail.members` in the same format. The reply
+contains the current `snapshot` and one `items` entry per input in order.
+Each is a current file or declaration item for the exact file and entity
+identity, or null for a missing or out-of-scope member. This lookup alone
+never applies an assignment. Compare the returned versions before reuse.
+
 Repeat the same capture, roots and grouping with
 `"detail":{"kind":"declarations","index":0}` to inspect the first group.
 `files`, `declarations` and `types` use zero-based group indices.

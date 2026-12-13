@@ -8,11 +8,11 @@ use crate::{
 use std::collections::BTreeMap;
 
 const FILES: usize = 1024;
-const GROUPS: usize = 512;
+pub(super) const GROUPS: usize = 512;
 const MEMBERS: usize = 16384;
 const SITES: usize = 16384;
 const EDGES: usize = 4096;
-const LIMIT: &str =
+pub(super) const LIMIT: &str =
     "Selection exceeds the component map limit. Choose fewer folders, files or declarations.";
 
 #[derive(Clone, Copy)]
@@ -58,7 +58,7 @@ impl<'a> Names<'a> {
 #[derive(Default)]
 pub(super) struct Links {
     counts: BTreeMap<(usize, Option<usize>, &'static str, &'static str), usize>,
-    edges: Vec<Edge>,
+    pub(super) edges: Vec<Edge>,
     total: usize,
 }
 
@@ -271,6 +271,7 @@ impl File<'_> {
                     kind,
                     reason,
                     Occurrence {
+                        target_file: None,
                         caller: call
                             .owner
                             .and_then(|n| self.declarations.get(&(a, n)))
@@ -413,14 +414,37 @@ pub(super) fn project(snapshot: &Snapshot, query: &Query) -> Result<Map> {
         query.by_declaration,
         &mut inventory,
     )?;
-    inventory.finish(snapshot, &mut groups, &mut links.edges, &mut coverage);
-    Ok(Map {
+    let file_owners = files
+        .iter()
+        .filter(|f| f.whole)
+        .filter_map(|file| {
+            let owner = file
+                .base
+                .or_else(|| {
+                    groups
+                        .ids
+                        .get(&format!("file:{}", file.doc.id().as_str()))
+                        .copied()
+                })
+                .or_else(|| file.single_group())?;
+            Some((file.index, owner))
+        })
+        .collect();
+    let mut map = Map {
+        responsibilities: vec![],
         snapshot: snapshot.id().clone(),
         peers: query.peers.clone(),
         roots: query.roots.clone(),
         by_declaration: query.by_declaration,
+        file_owners,
         groups: groups.entries,
         edges: links.edges,
         coverage,
-    })
+    };
+    if !query.responsibilities.is_empty() {
+        super::responsibilities::apply(snapshot, &mut map, &query.responsibilities, inventory)?;
+    } else {
+        inventory.finish(snapshot, &mut map.groups, &mut map.edges, &mut map.coverage);
+    }
+    Ok(map)
 }

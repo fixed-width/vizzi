@@ -660,9 +660,11 @@ struct Association {
 }
 
 pub(super) fn locate(snapshot: &Snapshot, map: &Map, location: &Location) -> Result<Locations> {
-    let doc = snapshot
-        .file(location.file.as_str())
-        .filter(|doc| doc.version() == &location.version)
+    let (doc_index, doc) = snapshot
+        .documents()
+        .iter()
+        .enumerate()
+        .find(|(_, doc)| doc.id() == &location.file && doc.version() == &location.version)
         .ok_or("Location is outside the capture")?;
     let line = location
         .line
@@ -677,24 +679,17 @@ pub(super) fn locate(snapshot: &Snapshot, map: &Map, location: &Location) -> Res
                 .ok_or("Invalid source column")
         })
         .transpose()?;
-    let whole = super::super::membership(&map.roots, doc).is_some_and(|(whole, _)| whole);
     let mut items = vec![];
-    let groups: Vec<_> = map
+    for (index, group) in map
         .groups
         .iter()
         .enumerate()
-        .filter(|(_, group)| {
-            group
-                .files
-                .iter()
-                .any(|&i| snapshot.documents()[i].id() == doc.id())
-        })
-        .collect();
-    for &(index, group) in &groups {
+        .filter(|(_, group)| group.files.contains(&doc_index))
+    {
         let member = group
             .declarations
             .iter()
-            .filter(|m| snapshot.documents()[m.doc].id() == doc.id())
+            .filter(|m| m.doc == doc_index)
             .filter_map(|m| {
                 if location.entity.is_none() && line.is_none() {
                     return None;
@@ -719,9 +714,7 @@ pub(super) fn locate(snapshot: &Snapshot, map: &Map, location: &Location) -> Res
             .map(|(_, m)| m);
         let source = if let Some(m) = member {
             m.item(snapshot)
-        } else if location.entity.is_none()
-            && (line.is_none() || (whole && (groups.len() == 1 || group.declarations.is_empty())))
-        {
+        } else if location.entity.is_none() && line.is_none() {
             super::file_item(
                 doc,
                 super::source_language(doc).expect("selected file"),
@@ -735,6 +728,22 @@ pub(super) fn locate(snapshot: &Snapshot, map: &Map, location: &Location) -> Res
             label: group.label.clone(),
             root: group.root.clone(),
             source,
+        });
+    }
+    if items.is_empty()
+        && location.entity.is_none()
+        && let Some(&index) = map.file_owners.get(&doc_index)
+    {
+        let group = &map.groups[index];
+        items.push(Association {
+            group: index,
+            label: group.label.clone(),
+            root: group.root.clone(),
+            source: super::file_item(
+                doc,
+                super::source_language(doc).expect("selected file"),
+                super::target(doc),
+            ),
         });
     }
     Ok(Locations {

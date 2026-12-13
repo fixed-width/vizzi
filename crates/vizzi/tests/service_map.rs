@@ -500,6 +500,25 @@ async fn component_map_and_evidence_are_bound_to_the_same_capture_and_selection(
     assert_eq!(details["snapshot"], snapshot.id().as_str());
     assert_eq!(details["items"][0]["source"]["line"], 2);
     assert_eq!(details["items"][0]["target"]["line"], 3);
+    let member = &details["items"][0]["target"];
+    let mut grouped = query.clone();
+    grouped["responsibilities"] = json!([{
+        "name":"Storage","shared":true,
+        "members":[{"file":member["file"],"version":member["version"],"entity":member["entity"]}]
+    }]);
+    let (status, regrouped) = request(grouped.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(regrouped["items"], details["items"]);
+    grouped["detail"] = Value::Null;
+    let (status, regrouped) = request(grouped.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(regrouped["groups"][0]["basis"], "shared");
+    assert_eq!(regrouped["edges"][0]["to"], 0);
+    grouped["responsibilities"][0]["members"][0]["version"] = json!("wrong");
+    assert_eq!(request(grouped).await.0, 400);
+    query["detail"] = Value::Null;
+    assert_eq!(request(query.clone()).await.1, overview);
+    query["detail"] = json!({"kind":"occurrences","index":0});
     query["detail"]["index"] = json!(1);
     assert_eq!(request(query.clone()).await.0, 400);
     query["roots"] = json!([]);
@@ -650,4 +669,58 @@ async fn relationship_search_pins_the_configuration_and_never_echoes_transient_v
     );
     assert_eq!(read("stale", scope, "").await.0, 409);
     assert_eq!(read(id, "wrong", "").await.0, 404);
+}
+
+#[tokio::test]
+async fn maximum_responsibility_plan_allows_evidence_and_rejects_oversized_requests() {
+    use axum::{body::Body, http::Request};
+    use serde_json::json;
+    use tower::ServiceExt;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let source = (0..256)
+        .map(|n| format!("def task{n}(): pass\n"))
+        .collect::<String>();
+    fs::write(root.path().join("tasks.py"), source).unwrap();
+    let engine = Engine::new(
+        Directory::open(root.path()).unwrap(),
+        Cache::new(cache.path().join("analysis")),
+        1,
+    )
+    .unwrap();
+    let app = Arc::new(Application::new("components".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap();
+    let doc = snapshot.file_by_path("tasks.py").unwrap();
+    let router = server::router(app);
+    let request = async |payload: Vec<u8>| {
+        router
+            .clone()
+            .oneshot(
+                Request::post("/api/architecture/components")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let groups=(0..64).map(|i|{
+        let members=(i*4..i*4+4).map(|n|json!({"file":doc.id(),"version":doc.version(),"entity":doc.entry(n).unwrap().id})).collect::<Vec<_>>();
+        json!({"name":format!("{i:0128}"),"members":members,"shared":false})
+    }).collect::<Vec<_>>();
+    let peers = (0..128)
+        .map(|i| json!({"host":format!("{i:0256}"),"setting":"S".repeat(256)}))
+        .collect::<Vec<_>>();
+    let mut q = json!({"snapshot":snapshot.id(),"roots":[{"folder":"."}],"peers":peers,"responsibilities":groups});
+    assert!(q.to_string().len() > 128 * 1024);
+    assert_eq!(request(serde_json::to_vec(&q).unwrap()).await, 200);
+    q["detail"] = json!({"kind":"declarations","index":63});
+    assert_eq!(request(serde_json::to_vec(&q).unwrap()).await, 200);
+    assert_eq!(request(vec![b' '; 512 * 1024 + 1]).await, 413);
 }

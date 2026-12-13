@@ -449,6 +449,8 @@ to keep manual grouping alone is a valid outcome of the evaluation.
 
 ### S5. Describe the same application in different ways
 
+Implemented in [By responsibility](../how-to/inspect-services.md#group-code-by-responsibility).
+
 Let readers build a second view by responsibility alongside the original
 structural view. Support splitting a file by declaration, combining parts
 across folders and marking code as shared. Keep reader labels, framework rules
@@ -460,6 +462,11 @@ group. All source links and original memberships survive. A moved or deleted
 member needs visible revalidation.
 
 ### S6. Evaluate automatic grouping before adopting it
+
+[Automated comparison and decision](../development/service-internals-evidence.md#responsibility-grouping)
+recorded. Keep manual grouping in the product. Automatic proposals remain in
+the [offline experiment](../../experiments/service-map/grouping/README.md).
+Independent reader accuracy and actual editing effort remain unmeasured.
 
 Compare file and package grouping with dependency clustering, then add source
 text and naming cues. Evaluate optional model-generated names separately

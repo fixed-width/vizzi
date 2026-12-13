@@ -1,3 +1,4 @@
+import { editResponsibilities, partition } from '/service-responsibilities.js';
 import { overviewLayout } from '/service-overview.js';
 import { kinds, categoryFilter, renderBoundary } from '/service-boundaries.js';
 import { operationViewer, declarationAnchor } from '/service-trace.js';
@@ -11,7 +12,7 @@ const describe = (count, one, many) => count + ' ' + (count === 1 ? one : many);
 
 function diagramRoles(groups) {
   const suffixes = groups.map(({basis,label}) => {
-    if (basis === 'declaration') return label;
+    if (['declaration','responsibility','shared'].includes(basis)) return label;
     const separator = basis === 'file' ? /[/]/ : /::|[/.]/;
     return label.split(separator).at(-1) || label;
   });
@@ -42,25 +43,46 @@ function connections(groups, edges, visible) {
   return [...pairs.values()];
 }
 
-export function componentMap(root, {snapshot,roots,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump,relationships}) {
+export function componentMap(root, {snapshot,roots,book,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump,relationships}) {
   const peers = addresses.slice(0,128).map(link=>link.lookup);
   const get = name => root.querySelector('#component-' + name);
   const diagram = get('diagram'), list = get('groups'), search = get('search');
   const evidence = get('evidence'), status = get('status');
   const modules = root.querySelector('#by-module'), declarations = root.querySelector('#by-declaration');
+  const responsibilities=root.querySelector('#by-responsibility');
+  const edit=root.querySelector('#edit-responsibilities');
+  let custom=false, closeEditor;
+  function editor(){
+    closeEditor=editResponsibilities({snapshot,roots,book,transport,preview,displayName,position,read,
+      commit(data){closeEditor=null;load(false,!!book.saved,data);}});
+  }
+  edit.onclick=editor;
+  responsibilities.onclick=()=>{
+    if (!book.saved || book.saved.snapshot!==snapshot) editor();
+    else load(false,true);
+  };
   const candidates = get('candidates');
   candidates.checked = true;
   const visibleEdge = edge => candidates.checked || edge.kind !== 'candidate';
   let groups, edges, pairs, visible, roles, active, byDeclaration, compact, zoom, scaleGraph;
   let loading, detail, fragment;
-  let camera;
-  const operation=operationViewer({panel:get('operation'),evidence,diagram,list,read,preview,displayName,groups:()=>groups,
+  let camera, previous, tracePreview;
+  function rememberSource(name,item,signal,cache={}) {
+    previous={name,item,cache};
+    return preview(name,item,signal,cache);
+  }
+  const operation=operationViewer({panel:get('operation'),evidence,diagram,list,read,displayName,groups:()=>groups,
+    preview(name,item,signal,cache){
+      tracePreview={name,item,cache};
+      return preview(name,item,signal,cache);
+    },
     candidates,addresses,qualifiedName,openPeer,explore,
     centreStep(id){
       camera ??= {active,top:diagram.scrollTop,left:diagram.scrollLeft};
       select(id,false);
     },
     restoreCamera(){
+      tracePreview=null;
       if (!camera || !groups) return;
       select(camera.active,true);
       diagram.scrollTo(camera.left,camera.top);
@@ -71,7 +93,8 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
   function read(signal, params = {}) {
     return transport('/api/architecture/components', {
       method:'POST', signal, headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({snapshot, roots, peers, by_declaration:byDeclaration, ...params}),
+      body:JSON.stringify({snapshot, roots, peers, by_declaration:byDeclaration,
+        responsibilities:custom?partition(book.saved.groups):undefined, ...params}),
     }).then(data => {
       if (data.snapshot !== snapshot) throw new Error('Component evidence belongs to a different capture.');
       return data;
@@ -171,6 +194,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
       const id = String(index);
       const row = element('details','component');
       row.dataset.id = id;
+      row.dataset.basis=group.basis;
       const summary = element('summary');
       summary.append(element('strong','',group.label),element('small','',group.explanation));
       row.append(summary);
@@ -305,7 +329,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
         fragment = new AbortController();
         container.replaceChildren(item.encoding === 'unsupported'
           ? element('p','','Source is not UTF-8. Text preview is unavailable.')
-          : preview(name(item),item,fragment.signal));
+          : rememberSource(name(item),item,fragment.signal));
       };
       const show = (entry,i,target=false) => {
         for (const [n,row] of [...items.children].entries()) row.setAttribute('aria-pressed',n===i);
@@ -320,7 +344,8 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
           return;
         }
         if (entry.target) {
-          const switchTo = target ? 'Call site' : 'Target declaration';
+          const site = edges[query.index]?.kind==='import' ? 'Import site' : 'Call site';
+          const switchTo = target ? site : 'Target declaration';
           reader.append(action(switchTo,switchTo,() => show(entry,i,!target)));
         }
         const container = element('div');
@@ -365,11 +390,19 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
   }
   candidates.onchange = project;
 
-  async function load(expandDeclarations) {
+  async function load(expandDeclarations,byResponsibility=false,verified) {
     loading?.abort();
+    // Back to evidence restores the mounted source without another preview call.
+    if (!get('operation').hidden && tracePreview) previous=tracePreview;
     resetEvidence();
     byDeclaration = expandDeclarations;
-    modules.setAttribute('aria-pressed',!byDeclaration);
+    custom=byResponsibility;
+    modules.setAttribute('aria-pressed',!byDeclaration && !custom);
+    responsibilities.setAttribute('aria-pressed',custom);
+    edit.hidden=!book.saved;
+    const stale=book.saved && book.saved.snapshot!==snapshot;
+    edit.textContent=stale?'Review groups':'Edit groups';
+    edit.setAttribute('aria-label',stale?'Review responsibilities':'Edit responsibilities');
     declarations.setAttribute('aria-pressed',byDeclaration);
     diagram.replaceChildren();
     list.replaceChildren();
@@ -385,7 +418,7 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
     loading = new AbortController();
     const {signal} = loading;
     try {
-      const data = await read(signal);
+      const data = verified ?? await read(signal);
       if (signal.aborted) return;
       if (data.by_declaration !== byDeclaration) throw new Error('Unexpected component grouping.');
       ({groups,edges} = data);
@@ -399,6 +432,21 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
       roles = diagramRoles(groups);
       zoom = 1;
       project();
+      if (previous && !jump) {
+        // Numeric group and edge indices are local to a projection. Carry
+        // only the selected immutable source window across a regrouping.
+        const {name,item,cache}=previous;
+        const heading=element('div','evidence-heading');
+        heading.append(element('strong','','Previous source'),
+          action('Dismiss previous source','Dismiss',()=>{previous=null;connectionList();}));
+        if(item.kind==='function'){
+          heading.append(action('Follow operation','Follow operation',()=>operation.start(declarationAnchor(item),'outgoing')),explore(item));
+        }
+        fragment=new AbortController();
+        const card=element('div','retained-source');
+        card.append(heading,preview(name,item,fragment.signal,cache));
+        evidence.prepend(card);
+      }
       candidates.disabled = false;
       search.disabled = false;
       for (const kind of ['entries','exits']) {
@@ -409,6 +457,8 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
       }
       const {partial, unavailable, calls_limited, imports_limited,boundaries_limited} = data.coverage;
       get('coverage').textContent = [
+        stale && 'Review earlier memberships before using this view.',
+        custom ? 'Reader groups use captured source. File and module groups retain unassigned evidence.' :
         byDeclaration ? 'Calls only. Imports belong to files.' : 'File groups fill gaps in module information.',
         'Call candidates match a unique name in this selection. Runtime targets may differ.',
         partial && 'Some syntax is incomplete.',unavailable && 'Some files lack syntax.',
@@ -431,6 +481,8 @@ export function componentMap(root, {snapshot,roots,transport,preview,displayName
   declarations.onclick = () => load(true);
   load(false);
   return () => {
+    closeEditor?.();
+    edit.onclick=responsibilities.onclick=null;
     observer.disconnect();
     loading?.abort();
     resetEvidence();

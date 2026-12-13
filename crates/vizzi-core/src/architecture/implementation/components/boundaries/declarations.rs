@@ -228,7 +228,7 @@ impl Inventory<'_> {
             point
                 .choices
                 .push(("implementation", Site::Declaration(dest.member)));
-            self.record(dest.group, true, point, None);
+            self.record(dest.group, true, point.owned(Some(dest.member)), None);
             if let Some(call) = &call {
                 self.classify(file, text, call);
             }

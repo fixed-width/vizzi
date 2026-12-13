@@ -141,6 +141,15 @@ facts. Each relationship retains its source occurrences. Candidate matches
 stay distinct from source-local call bindings. This projection is independent
 of the file and directory axes in Dependencies.
 
+A [responsibility view](docs/how-to/inspect-services.md#group-code-by-responsibility)
+is a reader projection over the same resolved component facts. Group membership
+can change the endpoints displayed for a site but cannot supply a call target
+or an operation step. Files provide defaults, and individual declarations can
+override them. Shared code has its own group. The tab isolates plans by role,
+configuration and source selection. Earlier assignments require revalidation
+against the selected capture before reuse. Automatic grouping remains a
+[separate experiment](docs/development/service-internals-evidence.md#responsibility-grouping).
+
 [Entry points and exits](docs/how-to/inspect-services.md#locate-entry-points-and-exits)
 stay attached to the selected implementation and its source evidence. A
 registration, a declaration and a possible target have distinct roles.

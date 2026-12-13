@@ -303,10 +303,69 @@ application and the calls between them.
 within the selection. Other code or a different receiver can change the
 answer. Clear **Show call candidates** to hide these links while keeping
 the other evidence. **Bound call** has source-local binding evidence. Neither establishes
-that a call ran. File-level imports appear only **By module** and require
-the referring file to be in scope. Selecting one declaration from a file
+that a call ran. File-level imports appear **By module** and **By
+responsibility** when the referring file is in scope. For a Java import
+with one matching type, switch between **Import site** and **Target
+declaration**. Selecting one declaration from a file
 includes its own calls. A missing match can reflect an ambiguous name,
 an external target or incomplete analysis.
+
+## Group code by responsibility
+
+Use this when the folders tell you about technical layers but you want to
+see how a task spans them. For example, two HTTP handlers can live in one
+file, use different business logic and both call a database helper.
+
+1. [Open an implementation](#choose-an-implementation) covering those
+   layers. Choose **Component map → By responsibility**.
+2. Enter a **Group name**, such as Orders. In **Declarations**, select
+   the order handler. Choose **Files** and select the file containing
+   the order logic. Select a name to preview source and use its checkbox
+   to assign it. A file can be selected as a whole only if the original
+   selection includes the whole file.
+3. Choose **New responsibility**. Enter Payment and select the payment
+   handler and its supporting code. Selecting a member already assigned
+   elsewhere moves it. An explicit declaration always takes precedence
+   over its file. Removing that declaration's assignment reveals the
+   file's default again.
+4. Add a Repository group, select **Shared code** and add the database
+   helper. This marks a single group as shared. Each caller still needs
+   its own supporting reference.
+5. Choose **Apply view**. Select an arrow to compare the written sites
+   and targets. You can [trace an operation](#follow-an-operation) from
+   the same declarations and inspect framework registrations separately.
+   A path through a group alone does not establish a call.
+6. Switch to **By module** or **By declaration**. **Previous source**
+   keeps the last preview available across the switch. Return with
+   **By responsibility**. To change or remove a group, choose **Edit
+   groups**, select it and apply the changes. Removing the final group
+   returns to the structural map. **Cancel** discards the draft.
+
+Regrouping updates which calls leave a group and which callbacks are
+registered from another group. The calls and registrations themselves
+keep their original source sites.
+
+A structural group can remain for unassigned declarations, top-level
+statements, imports or a package split between responsibilities. A file
+can contribute declarations to several groups. File counts can therefore
+overlap. You can create up to 64 groups with 256 explicit members in total.
+A name can contain up to 128 UTF-8 bytes.
+
+### Review memberships after edits
+
+The tab remembers groups separately for each role, configuration and
+implementation selection. After **Refresh to latest**, select the source
+again and open **Component map → Review groups**. If you had to select
+different roots, choose **By responsibility → Review earlier groups** to
+check the last plan for the same role. Reopening with a replacement
+variables file starts a separate configuration.
+
+Review changed members against their new source. Choose **Confirm** to
+keep a matching declaration or file. When an item is missing, renamed
+or outside the selection, remove its old entry with **×** and choose
+the replacement yourself. A moved declaration in another file never
+inherits an assignment by name. Remove groups left empty, then choose
+**Apply view**. Closing or reloading the tab discards these choices.
 
 ## Locate entry points and exits
 

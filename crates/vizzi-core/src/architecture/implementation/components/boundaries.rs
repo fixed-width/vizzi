@@ -466,10 +466,28 @@ impl<'a> Inventory<'a> {
         self.record(group, action.entry, point, lookup);
     }
 
+    // Keep the captured lookup keys and candidates. Only their group IDs
+    // change, before we decide which calls and registrations cross groups.
+    pub(super) fn regroup(
+        &mut self,
+        mut project: impl FnMut(usize, usize, Option<Member>) -> usize,
+    ) {
+        for pending in &mut self.pending {
+            let (doc, member) = match pending.point.site {
+                Site::Declaration(m) => (m.doc, Some(m)),
+                Site::File(doc) | Site::Written(doc, ..) => (doc, pending.point.owner),
+            };
+            pending.group = project(pending.group, doc, member);
+        }
+        for target in self.names.values_mut().flatten() {
+            target.group = project(target.group, target.member.doc, Some(target.member));
+        }
+    }
+
     pub fn finish(
         mut self,
         snapshot: &Snapshot,
-        groups: &mut Groups,
+        groups: &mut [Group],
         edges: &mut [Edge],
         coverage: &mut Coverage,
     ) {
@@ -520,7 +538,7 @@ impl<'a> Inventory<'a> {
             ..
         } in self.pending
         {
-            let g = &mut groups.entries[group];
+            let g = &mut groups[group];
             (if entry { &mut g.entries } else { &mut g.exits }).push(point);
         }
     }

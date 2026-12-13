@@ -56,6 +56,7 @@ experiments; use DESIGN.md and the current user guides to determine the active s
   and the [interactive service map experiment](../../experiments/service-map/README.md)
 - [Looking inside a service or standalone application](../explanation/service-internals.md)
   with [source checks in Vizzi, OpenTelemetry Demo and pytest](service-internals-evidence.md)
+  and the [responsibility grouping experiment](../../experiments/service-map/grouping/README.md)
 - [CI, action locking and release protections](ci.md)
 - [Publish a release](../how-to/release.md)
 
