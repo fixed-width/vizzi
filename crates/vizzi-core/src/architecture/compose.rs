@@ -1,14 +1,16 @@
 //! Deployment evidence from explicitly selected Compose inputs.
 
 mod builds;
+mod extends;
 use super::{
     Coverage, Reason, address, coverage, identifier,
     yaml::{contents, items, key, mapping, scalar, sequence_items},
 };
+use super::{Evidence, Site};
 mod variables;
 
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use tree_sitter::{Node, Parser};
 use variables::Variables;
 
@@ -24,7 +26,7 @@ const ENV_FILE: Reason = Reason::new(
 const DECLARATION: Reason = Reason::new(
     "unsupported_declaration",
     "Unsupported Compose declaration",
-    "Use direct declarations and literal service names in depends_on. Includes, extensions and YAML aliases are not expanded.",
+    "Use direct declarations and literal service names in depends_on. Named extends definitions use captured files only. Includes and YAML aliases are not expanded.",
 );
 const MAPPING: Reason = Reason::new(
     "services_mapping",
@@ -77,13 +79,55 @@ pub struct ServiceMap {
 }
 
 // A later setting shadows the original even if its new value is external or unresolved.
-#[derive(Ord, PartialOrd, Eq, PartialEq)]
+#[derive(Clone, Ord, PartialOrd, Eq, PartialEq)]
 enum Field<'a> {
     Prerequisite(&'a str),
     Setting(&'a str),
 }
 
+const OVERRIDE_LIMIT: Reason = Reason::new(
+    "override_limit",
+    "Older Compose overrides omitted",
+    "Only the 16 most recent distinct replaced locations are shown for each setting. The effective setting is still checked.",
+);
+
+#[derive(Default)]
+struct History {
+    // At most one inheritance chain per layer, each bounded by the resolver.
+    via: Vec<Evidence>,
+    replaced: VecDeque<Site>,
+    limited: bool,
+}
+
+impl History {
+    fn replace(&mut self, doc: &Document, line: usize) {
+        const LIMIT: usize = 16;
+        if let Some(i) = self
+            .replaced
+            .iter()
+            .position(|s| s.file == *doc.id() && s.line == line)
+        {
+            self.replaced.remove(i);
+        } else if self.replaced.len() == LIMIT {
+            self.replaced.pop_back();
+            self.limited = true;
+        }
+        self.replaced.push_front(Site::at(doc, line));
+    }
+
+    fn evidence(mut self) -> Vec<Evidence> {
+        self.via
+            .extend(self.replaced.into_iter().map(|site| Evidence {
+                label: "Overridden setting",
+                site,
+            }));
+        self.via
+    }
+}
+
 struct Declaration<'a> {
+    doc: Option<&'a Document>,
+    history: History,
     overlay: bool,
     offset: usize,
     line: usize,
@@ -92,15 +136,20 @@ struct Declaration<'a> {
 
 struct Sources<'a> {
     routing: &'a mut Vec<super::Routing>,
+    origins: &'a mut Vec<(Site, Vec<Evidence>)>,
+    definitions: &'a mut BTreeMap<String, Vec<Evidence>>,
+    library: &'a extends::Library<'a>,
     base: &'a Document,
     overlay: Option<&'a Document>,
     coverage: &'a mut Coverage,
 }
 
 #[derive(Default)]
-struct Model<'a, 's> {
+struct Model<'a> {
+    inherited: Option<&'a Document>,
+    chain: Vec<Evidence>,
     limits: super::Limits,
-    sources: Option<Sources<'s>>,
+    sources: Option<Sources<'a>>,
     map: ServiceMap,
     declarations: BTreeMap<(&'a str, Field<'a>), Declaration<'a>>,
     builds: BTreeMap<&'a str, builds::Build<'a>>,
@@ -138,14 +187,17 @@ fn entry<'a>(
     identifier(name).then_some((Field::Setting(name), raw))
 }
 
-impl<'a> Model<'a, '_> {
+impl<'a> Model<'a> {
+    fn document(&self, overlay: bool) -> Option<&'a Document> {
+        let sources = self.sources.as_ref()?;
+        self.inherited.or(if overlay {
+            sources.overlay
+        } else {
+            Some(sources.base)
+        })
+    }
     fn record(&mut self, reason: Reason, overlay: bool, line: Option<usize>) {
-        if let Some(sources) = &mut self.sources {
-            let doc = if overlay {
-                sources.overlay.expect("selected overlay")
-            } else {
-                sources.base
-            };
+        if let (Some(doc), Some(sources)) = (self.document(overlay), &mut self.sources) {
             sources.coverage.record(reason, doc, line);
         }
     }
@@ -168,7 +220,11 @@ impl<'a> Model<'a, '_> {
     ) -> Result<(), &'static str> {
         let environment = match key(text, field) {
             Some("build") => {
-                self.builds.entry(from).or_default().apply(text, field);
+                self.builds.entry(from).or_default().apply(
+                    text,
+                    field,
+                    self.inherited.map(Document::path),
+                );
                 return Ok(());
             }
             Some("env_file") => {
@@ -190,6 +246,7 @@ impl<'a> Model<'a, '_> {
             }
             Some("environment") => true,
             Some("depends_on") => false,
+            Some("extends") if self.sources.is_some() => return Ok(()),
             Some("extends" | "<<") | None => return self.omit(overlay, field),
             _ => return Ok(()),
         };
@@ -202,13 +259,40 @@ impl<'a> Model<'a, '_> {
             _ => return self.omit(overlay, field),
         };
         for node in items(value) {
-            let Some((key, value)) = entry(text, node, environment, sequence) else {
+            let Some((field, value)) = entry(text, node, environment, sequence) else {
+                // A readable key still replaces the parent's setting when
+                // its new value uses unsupported YAML (e.g. an alias).
+                if environment
+                    && !sequence
+                    && let Some(name) = key(text, node)
+                {
+                    self.declarations.remove(&(from, Field::Setting(name)));
+                }
                 self.omit(overlay, node)?;
                 continue;
             };
+            let doc = self.document(overlay);
+            let mut history = History::default();
+            if let Some(previous) = self.declarations.remove(&(from, field.clone()))
+                && let Some(doc) = previous.doc
+            {
+                history = previous.history;
+                history.replace(doc, previous.line);
+            }
+            for item in &self.chain {
+                if !history
+                    .via
+                    .iter()
+                    .any(|e| e.site.file == item.site.file && e.site.line == item.site.line)
+                {
+                    history.via.push(item.clone());
+                }
+            }
             self.declarations.insert(
-                (from, key),
+                (from, field),
                 Declaration {
+                    doc,
+                    history,
                     overlay,
                     offset: node.start_byte(),
                     line: node.start_position().row + 1,
@@ -290,6 +374,28 @@ impl<'a> Model<'a, '_> {
                 self.omit(overlay, pair)?;
                 continue;
             };
+            if let Some(library) = self.sources.as_ref().map(|s| s.library) {
+                library.apply(overlay, name, |doc, text, pair, chain| {
+                    let sources = self.sources.as_mut().unwrap();
+                    let definitions = sources.definitions.entry(name.into()).or_default();
+                    definitions.push(Evidence {
+                        label: "Inherited service",
+                        site: Site::at(doc, pair.start_position().row + 1),
+                    });
+                    self.inherited = Some(doc);
+                    self.chain = chain;
+                    let fields = pair
+                        .child_by_field_name("value")
+                        .and_then(mapping)
+                        .ok_or("Missing inherited definition")?;
+                    for field in fields {
+                        self.inspect(text, name, field, overlay)?;
+                    }
+                    self.inherited = None;
+                    self.chain.clear();
+                    Ok(())
+                })?;
+            }
             for field in fields {
                 self.inspect(text, name, field, overlay)?;
             }
@@ -301,6 +407,7 @@ impl<'a> Model<'a, '_> {
         let mut declarations: Vec<_> = std::mem::take(&mut self.declarations).into_iter().collect();
         declarations.sort_unstable_by_key(|(_, d)| (d.overlay, d.offset));
         for ((from, key), declaration) in declarations {
+            self.inherited = declaration.doc;
             let value;
             let (target, setting) = match key {
                 Field::Prerequisite(name) => {
@@ -340,6 +447,16 @@ impl<'a> Model<'a, '_> {
             }
             if let (Some(sources), Some(_)) = (&mut self.sources, setting) {
                 sources.routing.push(super::Routing::parse(&value.text));
+            }
+            if declaration.history.limited {
+                self.record(OVERRIDE_LIMIT, declaration.overlay, Some(declaration.line));
+                self.map.omissions += 1;
+            }
+            if let (Some(sources), Some(doc)) = (&mut self.sources, declaration.doc) {
+                sources.origins.push((
+                    Site::at(doc, declaration.line),
+                    declaration.history.evidence(),
+                ));
             }
             self.map.links.push(Link {
                 from: from.into(),
@@ -442,7 +559,7 @@ impl Provider for Compose {
             id: "compose",
             label: "Docker Compose",
             scope_label: "Compose file",
-            help: "Startup order follows depends_on. Addresses follow environment settings matching a service key. Unresolved references count settings that could not be expanded. Unmatched destinations count as other omissions. Includes, extensions and YAML aliases are not expanded.",
+            help: "Startup order follows depends_on. Addresses follow environment settings matching a service key. Unresolved references count settings that could not be expanded. Unmatched destinations count as other omissions. Named extends definitions use captured files only. Includes and YAML aliases are not expanded.",
             empty: "No Compose files in this capture. Look for compose.yaml, docker-compose.yml or a named variant.",
             relations: const {
                 &[
@@ -478,6 +595,14 @@ impl Provider for Compose {
             input.coverage.note(BINDINGS);
             Error::Data(message)
         })?;
+        let library = extends::Library::prepare(
+            input.snapshot,
+            (doc, &base),
+            overlay.zip(extra.as_deref()),
+            input.coverage,
+        )?;
+        let mut origins = vec![];
+        let mut definitions = BTreeMap::new();
         let mut routing = vec![];
         let mut map = project(
             &base,
@@ -486,6 +611,9 @@ impl Provider for Compose {
             Some((input.snapshot, doc.path())),
             Some(Sources {
                 routing: &mut routing,
+                origins: &mut origins,
+                definitions: &mut definitions,
+                library: &library,
                 base: doc,
                 overlay,
                 coverage: input.coverage,
@@ -501,10 +629,13 @@ impl Provider for Compose {
             }
         };
         let mut graph = Graph {
-            omissions: map.omissions,
+            omissions: map.omissions + library.omissions,
             unresolved: map.unresolved,
             ..input.graph()
         };
+        for doc in library.documents() {
+            graph.inputs.insert(doc.id().clone(), doc.version().clone());
+        }
         for (id, line) in map.services {
             let mut node = Entity::new(
                 "Service",
@@ -512,12 +643,13 @@ impl Provider for Compose {
                 origin(map.overlay_services.contains(&id)),
                 line,
             );
+            node.evidence = definitions.remove(&id).unwrap_or_default();
             node.root = map.source_roots.remove(&id);
             node.root_reason = map.root_reasons.remove(&id);
             graph.add_node(id, node)?;
         }
         let mut routing = routing.into_iter();
-        for reference in map.links {
+        for (reference, (site, evidence)) in map.links.into_iter().zip(origins) {
             let kind = if reference.setting.is_some() {
                 "address"
             } else {
@@ -531,6 +663,8 @@ impl Provider for Compose {
                 origin(reference.overlay),
                 reference.line,
             )?;
+            link.source = site;
+            link.evidence = evidence;
             if let Some(setting) = reference.setting {
                 link.address(
                     setting,

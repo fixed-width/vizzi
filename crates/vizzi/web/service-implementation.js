@@ -164,9 +164,13 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       get('body').hidden = false;
       get('role').textContent = deployed ? qualifiedName(id) : 'Selected source';
       const folder = deployed && view.map.nodes[id].root;
-      const initial = folder ? [{type:'folder', path:folder, reason:view.map.nodes[id].root_reason}] : [];
+      const node = deployed && view.map.nodes[id];
+      const initial = node?.suggest_file
+        ? [{type:'file', ...node.source, reason:node.root_reason}]
+        : folder ? [{type:'folder', path:folder, reason:node.root_reason}] : [];
       setMode(!saved, saved ?? initial);
-      if (jump) toggle.click();
+      if (jump?.previewOnly) jump=null;
+      else if (jump) toggle.click();
       else if (dialog.open) input.focus();
     }
 

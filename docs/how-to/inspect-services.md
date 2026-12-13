@@ -1,14 +1,15 @@
 # Inspect services and applications in Architecture
 
-To start directly from source, [choose an implementation](#choose-an-implementation).
-To start from a deployment, select the configuration you want to inspect.
+Start with [candidate programs](#discover-programs), a
+[service catalogue](#read-a-catalogue) or a deployment. You can also
+[choose source manually](#choose-an-implementation) at any time.
 
 ## Open a system map
 
 Open **Architecture** in the workspace header. Under **Discovery method** choose
-**Docker Compose** and a **Compose file**, or **Kubernetes** and a
-**Manifest folder**. Vizzi opens the first method with eligible inputs,
-preferring Compose if both are available. You can explore saved files without
+**Docker Compose** and a **Compose file**, **Kubernetes** and a
+**Manifest folder**, **Backstage catalogue** or **Candidate programs**.
+Vizzi opens the first of those methods with eligible inputs. You can explore saved files without
 a build, language servers, Docker or cluster access. Choose **Systems** to
 compare the available inputs across discovery methods.
 
@@ -42,6 +43,64 @@ compare the available inputs across discovery methods.
    latest** [rechecks open evidence](#refresh-after-edits). Browse links are
    available for the current capture only.
 
+## Discover programs
+
+1. Choose **Candidate programs**. Search the inventory by file or folder.
+   **Groups** collects entries by folder. The test label is a path hint,
+   including folders such as `tests` and `fixtures`.
+2. Focus a candidate and select the source location above the graph to
+   check the entry and any supporting project manifest. A nearby manifest
+   gives context. A **Declared binary path** comes from an explicit Cargo
+   `[[bin]]` path or a `package.json` `bin` entry. Each button opens the
+   line containing the path value.
+3. Choose **Implementation**. The entry file is already selected. Add
+   supporting folders or shared libraries if needed, then choose **Open
+   implementation**. Two commands using the same library remain separate.
+
+Entries include [Browse landmarks](../reference/languages.md#execution-entry-point-landmarks).
+An entry signature with a partially parsed body carries a separate warning.
+Check **Coverage** for files where grammar recovery might hide other programs.
+Imports and entry points create no network links. To inspect a missing
+program, use **Open application**.
+
+## Read a catalogue
+
+Choose **Backstage catalogue** to open the captured
+[catalogue descriptors](../reference/languages.md#shared-limits).
+Names include the namespace. Choose **Groups** for the declared systems.
+Filter by **Ownership** or **Membership** to see who owns a component
+or where it belongs. Select its source location and **Declared owner**
+to inspect an owner even if the corresponding group is absent.
+
+Compare **Provides API** and **Consumes API**. Each arrow leads to a
+declared API. To investigate an actual call site, switch to the deployment
+and [follow a configured address](#follow-an-address-into-code). Vizzi
+reads local descriptors only. Locations and remote substitutions stay
+outside this selection.
+
+## Associate participants across systems
+
+1. Focus a participant. Choose **Associations**, give the logical service a
+   name and choose **Start association**. Close the dialog.
+2. Switch systems and focus the corresponding role or workload. Choose
+   **Associations** and **Add to** the named service. Repeat for another
+   deployment. Identical names in other environments stay separate.
+3. Add a program the same way. For a folder or individual declaration, first
+   save a selection through **Open application**. In **Associations**, use
+   **Add application source**. The association keeps that selection even if
+   you later choose another application.
+4. Open a member to revisit its system and focus it, or choose an attached
+   source selection to inspect it. A configuration using temporary variables
+   asks for its file again. Each file selection gets a separate number,
+   even if the filename is unchanged. Explicitly add the participant again
+   to associate the new configuration. Check the provider, scope, supporting declaration
+   and **Reader choice** label before treating roles as related.
+5. **Unlink** removes one member. **Remove association** removes the whole
+   set. Both operations leave the original graphs and their evidence intact.
+
+Associations belong to this tab and capture. Refreshing to a different
+capture clears them so a reused name cannot inherit an old mapping.
+
 ## Switch between systems
 
 1. Open **Systems** to see eligible Compose files and Kubernetes manifest
@@ -61,7 +120,8 @@ compare the available inputs across discovery methods.
 ## Group services
 
 Choose **Overview → Groups**. Kubernetes participants start in their
-namespaces. **Ungrouped** holds participants without a declared or reader
+namespaces, catalogue entities in their systems and programs in folders.
+**Ungrouped** holds participants without a declared or reader
 group. Sharing an image or source folder leaves services separate.
 
 Choose **New group**, enter a name, select members and choose **Save group**.
@@ -69,7 +129,7 @@ Use **Find members** to narrow the list. Adding a member to another reader
 group moves it there. Expand a group to see its members or edit it.
 Large groups show 32 members at a time. Returning to Overview restores
 the member page and keyboard focus on the participant you opened.
-Removing a reader group reveals each member's namespace or returns it to
+Removing a reader group reveals each member's original group or returns it to
 **Ungrouped**.
 
 Choose a group connection to see its directed pairs. Select one pair for
@@ -351,11 +411,22 @@ can expire, preventing further reads. Close the implementation and choose
    several workloads. An empty or absent selector creates no links.
 
 Vizzi recognises v1 Services and Pods and apps/v1 Deployments, StatefulSets,
-DaemonSets and ReplicaSets. It reads literal container environment values.
-Service names can also use `name.namespace.svc` or
-`name.namespace.svc.cluster.local`. The map does not render templates,
-follow ConfigMaps or Secrets, or inspect running Pods. A selector match
-does not establish that a workload is serving traffic.
+DaemonSets and ReplicaSets. Service names can also use `name.namespace.svc`
+or `name.namespace.svc.cluster.local`. A selector match does not establish
+that a workload is serving traffic.
+
+### Trace a ConfigMap setting
+
+Select an address. The left source card shows the container setting.
+Choose **ConfigMap data** above the card to inspect the originating key.
+Vizzi follows `env.valueFrom.configMapKeyRef` and `envFrom.configMapRef`
+to v1 ConfigMap `data` in the same namespace and folder. An import can
+supply a prefix. Later imports replace earlier entries. Explicit `env`
+settings take precedence within each container. A missing or opaque later
+import can hide earlier settings. An empty mapping leaves them intact.
+Check **Coverage** for unresolved
+references. Secret values, templates and live cluster state are never
+resolved. Source previews still show captured text.
 
 ## Follow an address into code
 
@@ -494,6 +565,25 @@ removes them. You can return to a trail for the same capture and configuration
 without temporary bindings. A new capture or reselecting a variables file
 starts a fresh trail.
 
+## Check a split Compose project
+
+Choose the Compose file that declares the roles you want to inspect.
+A literal `extends` service name can refer to another definition in that
+file. A mapping with `service` and `file` can reference another
+[captured YAML file](../reference/languages.md#shared-limits). A referenced
+file contributes only the named service and its ancestors.
+
+Select an address. The left source card shows the effective setting.
+Use **Extends** to step through the references or **Overridden setting**
+to compare a replaced declaration. Vizzi shows the 16 most recent distinct
+override locations per setting. Check **Coverage** for older omissions.
+An unsupported replacement value hides the inherited address.
+Focus a service and select its
+declaration to inspect inherited definitions even without a matching
+address. A local or overlay setting replaces an inherited one even if
+the new value cannot be resolved. **Coverage** lists missing definitions,
+paths outside the capture, cycles and limits.
+
 ## Resolve Compose addresses and compare configurations
 
 If a service passes through `PAYMENT_ADDR` or uses a placeholder such as
@@ -546,7 +636,7 @@ skipped before analysis has a path only.
 | Missing variable binding | Check the effective Compose entry, including the overlay. Supply the missing value through **Configuration** using a sanitised file. |
 | Unsupported pass-through name | A bare name such as `SERVICE-URL` cannot be supplied in a variables file. Give it a value in Compose or reference a supported name, for example `SERVICE-URL=${SERVICE_URL}`. |
 | Unsupported Compose declaration | Check for YAML merges or aliases. Use literal service names in `depends_on`. |
-| Compose `env_file` or Kubernetes `envFrom` | Inspect the referenced configuration separately. Each listed file or reference counts once, regardless of how many settings it contains. |
+| Compose `env_file` or unavailable Kubernetes `envFrom` | Inspect the referenced configuration separately. Check that a ConfigMap is captured in the selected folder and namespace. |
 | No destination in this selection | Check the declared name and scope, including the Kubernetes namespace. The destination may be outside the selection or missing from the capture. Its location is unknown. |
 | Conflicting declarations | Inspect both declarations and select one environment. A duplicate identity prevents the map from loading. A selector matching several workloads is valid and keeps all matches. |
 | Setting has no recognised address | Ordinary settings also appear here. Check the format only if you expect a network address. |
@@ -554,13 +644,13 @@ skipped before analysis has a path only.
 
 Compose counts unavailable expansions as unresolved. A resolved address that
 doesn't match a declared service counts as another omission. Kubernetes
-counts `env` entries without literal values, unmatched addresses and selectors
+counts unresolved environment references, unmatched addresses and selectors
 with no matches as unresolved. An empty provider inventory shows the file selection
 rules. If the selection was rejected, the reasons cover only what discovery
 reached before it stopped.
 
-The Compose map reads direct declarations. It does not follow includes,
-`extends`, `env_file`, network aliases or YAML aliases. Nested defaults,
+The Compose map follows direct declarations and named inheritance.
+Includes, `env_file`, network aliases and YAML aliases remain unsupported. Nested defaults,
 multiline assignments and escaped quotes are unsupported. An unsupported
 override can prevent the map from loading. Coverage never displays supplied
 variable values. Opening a captured manifest in Browse shows its original

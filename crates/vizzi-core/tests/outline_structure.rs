@@ -178,6 +178,7 @@ fn escaped_hierarchy_labels_and_styles_still_fit_the_document_window_budget() {
     let analysis = Analysis {
         calls: None,
         has_entry_point: false,
+        entry_candidate_line: None,
         content: ContentId::derive(&[text.as_bytes()]),
         context: Context {
             language: "fixture".into(),

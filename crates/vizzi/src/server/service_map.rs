@@ -262,6 +262,18 @@ fn legacy(view: architecture::View<'_>) -> Response {
         map.links = graph
             .links
             .into_iter()
+            .filter(|link| {
+                // A legacy coordinate can identify only the base or overlay.
+                let supported = added(&link.source.path)
+                    || view
+                        .selected
+                        .as_ref()
+                        .is_some_and(|s| s.label == link.source.path);
+                if !supported {
+                    map.omissions += 1;
+                }
+                supported
+            })
             .map(|link| service_map::Link {
                 from: link.from,
                 to: link.to,

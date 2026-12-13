@@ -1,32 +1,23 @@
 //! Kubernetes manifests are considered together only within the selected folder.
+mod settings;
 use super::{
     Coverage, Error, Graph, Info, Input, Node as Entity, Provider, Reason, Relation, Scope, Site,
     address, coverage, identifier,
-    yaml::{items, key, mapping, scalar, sequence_items},
+    yaml::{field, key, mapping, namespace, scalar, sequence_items},
 };
 use crate::{
     model::{Document, Snapshot},
     policy::is_kubernetes,
 };
 use std::collections::BTreeMap;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 pub(super) struct Kubernetes;
 
-const FILE_LIMIT: Reason = Reason::new(
-    "file_limit",
-    "Folder exceeds 128 files",
-    "Select a smaller manifest folder for one environment.",
-);
-const BYTE_LIMIT: Reason = Reason::new(
-    "byte_limit",
-    "Folder exceeds 4 MiB",
-    "Reduce the combined size of the manifests in the selected folder.",
-);
 const RESOURCE: Reason = Reason::new(
     "unsupported_resource",
     "Unsupported Kubernetes resource",
-    "Check the API version and kind. Use v1 Services or Pods, or supported apps/v1 workloads.",
+    "Check the API version and kind. Use v1 Services, Pods, ConfigMaps with data or supported apps/v1 workloads.",
 );
 const METADATA: Reason = Reason::new(
     "invalid_metadata",
@@ -41,12 +32,12 @@ const LABELS: Reason = Reason::new(
 const INDIRECT: Reason = Reason::new(
     "indirect_value",
     "No literal environment value",
-    "Check the container configuration. References to ConfigMaps and Secrets are not expanded.",
+    "Check the container configuration. Use an explicit ConfigMap key in this namespace and folder. Secrets stay opaque.",
 );
 const ENV_FROM: Reason = Reason::new(
     "indirect_settings",
-    "Kubernetes envFrom is not expanded",
-    "Check the referenced configuration separately. Only literal environment entries can supply addresses.",
+    "Kubernetes envFrom source unavailable",
+    "Check the ConfigMap name and folder. A later unknown source can shadow earlier keys. Secrets stay opaque.",
 );
 const ENVIRONMENT: Reason = Reason::new(
     "unsupported_environment",
@@ -68,7 +59,7 @@ impl Provider for Kubernetes {
             id: "kubernetes",
             label: "Kubernetes",
             scope_label: "Manifest folder",
-            help: "Each folder is independent. Addresses reference Services by DNS name. A selector can match several Pods or workload templates in the same namespace. The map keeps every match. An omitted namespace means default. Templates and live cluster state are not evaluated.",
+            help: "Each folder is independent. Addresses reference Services by DNS name. A selector can match several Pods or workload templates in the same namespace. The map keeps every match. An omitted namespace means default. ConfigMap data is local to the folder and namespace. Secrets, templates and live cluster state are not evaluated.",
             empty: "No Kubernetes manifests in this capture. Look for YAML in k8s or kubernetes directories, or files named *.k8s.yaml.",
             relations: const {
                 &[
@@ -103,72 +94,17 @@ impl Provider for Kubernetes {
     }
 
     fn discover(&self, input: Input<'_>) -> Result<Graph, Error> {
-        let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_yaml::LANGUAGE.into())
-            .map_err(|_| Error::Data("YAML parser unavailable"))?;
         let mut model = Manifests {
             graph: input.graph(),
             ..Default::default()
         };
-        let mut remaining = 4 * 1024 * 1024;
-        for (index, &doc) in input.scope.documents.iter().enumerate() {
-            let bytes = doc.captured().len();
-            let skip = if index >= 128 {
-                Some(FILE_LIMIT)
-            } else if bytes > 1024 * 1024 {
-                Some(coverage::FILE_SIZE)
-            } else if bytes > remaining {
-                Some(BYTE_LIMIT)
-            } else {
-                None
-            };
-            if let Some(reason) = skip {
-                input.coverage.record(reason, doc, None);
-                continue;
-            }
-            remaining -= bytes;
-            let Some(text) = doc.captured().read_text(1024 * 1024)? else {
-                input.coverage.record(coverage::ENCODING, doc, None);
-                continue;
-            };
-            let tree = parser
-                .parse(text.as_bytes(), None)
-                .ok_or(Error::Data("YAML parsing failed"))?;
-            if tree.root_node().has_error() {
-                input.coverage.record(coverage::YAML, doc, None);
-                continue;
-            }
-            for document in items(tree.root_node()) {
-                // A trailing YAML separator can introduce an empty document.
-                if items(document).is_empty() {
-                    continue;
-                }
-                model.object(doc, &text, document, input.coverage)?;
-            }
-        }
+        super::yaml::visit(
+            input.scope.documents.as_slice(),
+            input.coverage,
+            |doc, text, node, coverage| model.object(doc, text, node, coverage),
+        )?;
         model.resolve(input.coverage)
     }
-}
-
-fn field<'a>(text: &str, node: Node<'a>, name: &str) -> Option<Node<'a>> {
-    let pair = mapping(node)?
-        .into_iter()
-        .find(|&item| key(text, item) == Some(name))?;
-    pair.child_by_field_name("value")
-}
-
-fn namespace<'a>(text: &'a str, metadata: Node<'_>) -> Option<&'a str> {
-    let mut merged = false;
-    for pair in mapping(metadata)? {
-        match key(text, pair)? {
-            "namespace" => return scalar(text, pair.child_by_field_name("value")?),
-            "<<" => merged = true,
-            _ => {}
-        }
-    }
-    // A merge may set the namespace, but cannot override a direct declaration.
-    (!merged).then_some("default")
 }
 
 fn sequence<'a>(
@@ -212,6 +148,7 @@ struct LabelSet<'a> {
 }
 
 struct Reference<'a> {
+    origin: Option<Site>,
     routing: super::Routing,
     doc: &'a Document,
     line: usize,
@@ -226,7 +163,7 @@ struct Manifests<'a> {
     graph: Graph,
     selectors: Vec<LabelSet<'a>>,
     pods: Vec<LabelSet<'a>>,
-    addresses: Vec<Reference<'a>>,
+    settings: settings::Settings<'a>,
 }
 
 impl<'a> Manifests<'a> {
@@ -239,6 +176,7 @@ impl<'a> Manifests<'a> {
     ) -> Result<(), Error> {
         let value = |name| field(text, node, name).and_then(|n| scalar(text, n));
         let kind = match (value("apiVersion"), value("kind")) {
+            (Some("v1"), Some("ConfigMap")) if field(text, node, "data").is_some() => "ConfigMap",
             (Some("v1"), Some("Service")) => "Service",
             (Some("v1"), Some("Pod")) => "Pod",
             (Some("apps/v1"), Some("Deployment")) => "Deployment",
@@ -265,6 +203,16 @@ impl<'a> Manifests<'a> {
             return Ok(());
         };
         let id = format!("{namespace}/{kind}/{name}");
+        if kind == "ConfigMap" {
+            return self.settings.config(
+                doc,
+                text,
+                node,
+                id,
+                site.start_position().row + 1,
+                coverage,
+            );
+        }
         let mut resource = Entity::new(kind, name, doc, site.start_position().row + 1);
         resource.context = Some(namespace.to_owned());
         if let Some(first) = self.graph.nodes.get(&id) {
@@ -311,41 +259,7 @@ impl<'a> Manifests<'a> {
         }
         if let Some(spec) = pod.and_then(|p| field(text, p, "spec")) {
             for container in sequence(text, spec, "containers", doc, coverage) {
-                for config in sequence(text, container, "envFrom", doc, coverage) {
-                    coverage.record(ENV_FROM, doc, Some(config.start_position().row + 1));
-                }
-                for env in sequence(text, container, "env", doc, coverage) {
-                    let setting = field(text, env, "name")
-                        .and_then(|n| scalar(text, n))
-                        .filter(|s| identifier(s));
-                    let Some(value) = field(text, env, "value") else {
-                        self.graph.unresolved += 1;
-                        coverage.record(INDIRECT, doc, Some(env.start_position().row + 1));
-                        continue;
-                    };
-                    let line = value.start_position().row + 1;
-                    if let (Some(setting), Some(raw)) = (setting, scalar(text, value)) {
-                        let Some(host) = address(raw).filter(|s| identifier(s)) else {
-                            coverage.record(coverage::NON_ADDRESS, doc, Some(line));
-                            continue;
-                        };
-                        if self.addresses.len() >= self.graph.limits.links {
-                            coverage.record(coverage::GRAPH_LIMIT, doc, Some(line));
-                            return Err(Error::Data("Too many configured addresses"));
-                        }
-                        self.addresses.push(Reference {
-                            routing: super::Routing::parse(raw),
-                            doc,
-                            line,
-                            from: id.clone(),
-                            namespace: namespace.into(),
-                            host: host.into(),
-                            setting: setting.into(),
-                        });
-                    } else {
-                        coverage.record(ENVIRONMENT, doc, Some(line));
-                    }
-                }
+                self.settings.container(doc, text, container, &id, coverage);
             }
         }
         Ok(())
@@ -387,7 +301,7 @@ impl<'a> Manifests<'a> {
                 coverage.record(NO_SELECTOR_MATCH, selector.doc, Some(selector.line));
             }
         }
-        for reference in self.addresses {
+        for reference in self.settings.resolve(&mut self.graph, coverage)? {
             let parts: Vec<_> = reference.host.trim_end_matches('.').split('.').collect();
             let target = match parts.as_slice() {
                 [name] => Some(format!("{}/Service/{name}", reference.namespace)),
@@ -414,6 +328,12 @@ impl<'a> Manifests<'a> {
                 .inspect_err(|_| {
                     coverage.record(coverage::GRAPH_LIMIT, reference.doc, Some(reference.line))
                 })?;
+            if let Some(site) = reference.origin {
+                edge.evidence.push(super::Evidence {
+                    label: "ConfigMap data",
+                    site,
+                });
+            }
             edge.address(reference.setting, reference.host, reference.routing);
         }
         self.graph.omissions = coverage.total();

@@ -437,6 +437,7 @@ fn java_cues_keep_descriptor_identity_when_deferred_files_fill_the_source_budget
         calls: None,
         coloring: None,
         has_entry_point: false,
+        entry_candidate_line: None,
         content: ContentId::derive(&[content.as_bytes()]),
         context: caller.analyses()[0].context.clone(),
         coverage: Coverage::Deferred,

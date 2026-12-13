@@ -1,6 +1,8 @@
 //! Architecture discovery over immutable source captures.
+mod backstage;
 pub mod compose;
 mod coverage;
+mod programs;
 pub use coverage::{Coverage, Reason};
 pub mod implementation;
 mod kubernetes;
@@ -38,6 +40,29 @@ impl Site {
             line,
         }
     }
+}
+
+// Resolve only names in the capture, without consulting a live filesystem.
+fn relative_file(base: &str, path: &str) -> Option<String> {
+    if path.len() > 4096
+        || path.starts_with('/')
+        || path.contains(['\\', ':', '$'])
+        || matches!(path.rsplit('/').next()?, "" | "." | "..")
+    {
+        return None;
+    }
+    let mut parts: Vec<_> = base.split('/').collect();
+    parts.pop()?;
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 pub(crate) fn identifier(name: &str) -> bool {
@@ -118,6 +143,15 @@ pub struct Scope<'a> {
     pub documents: Vec<&'a Document>,
 }
 
+/// Additional source evidence, in resolution order. Labels never contain values.
+#[derive(Debug, Clone, Serialize)]
+pub struct Evidence {
+    /// How this location contributes to the finding.
+    pub label: &'static str,
+    /// Captured origin.
+    pub site: Site,
+}
+
 impl<'a> Scope<'a> {
     /// Group documents without inferring relationships from folder membership.
     pub fn new(
@@ -144,6 +178,12 @@ pub struct Node {
     pub context: Option<String>,
     /// Where this participant is declared.
     pub source: Site,
+    /// Suggest the exact source file in the implementation picker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub suggest_file: bool,
+    /// Supporting declarations such as project metadata.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
     /// Optional suggested search scope for operation matching.
     pub root: Option<String>,
     /// Static explanation of the source folder suggestion.
@@ -158,6 +198,8 @@ impl Node {
             label: label.into(),
             context: None,
             source: Site::at(doc, line),
+            suggest_file: false,
+            evidence: Vec::new(),
             root: None,
             root_reason: None,
         }
@@ -229,6 +271,9 @@ pub struct Link {
     pub label: String,
     /// Source of this relationship, potentially in a third document.
     pub source: Site,
+    /// Indirection or overridden declarations contributing to this occurrence.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
     /// Destination evidence when more specific than the declaration.
     pub target: Option<Site>,
     /// Only address evidence with a usable hostname and setting supports code lookup.
@@ -291,6 +336,9 @@ impl Limits {
 /// All facts belong to one provider, selection and immutable capture.
 #[derive(Debug, Default, Serialize)]
 pub struct Graph {
+    // Provider inputs reached indirectly from the selected scope.
+    #[serde(skip)]
+    inputs: BTreeMap<FileId, DocumentVersion>,
     #[serde(skip)]
     limits: Limits,
     /// Keys are opaque and local to this selection.
@@ -336,6 +384,7 @@ impl Graph {
             kind,
             label: label.into(),
             source: Site::at(doc, line),
+            evidence: Vec::new(),
             target: None,
             lookup: None,
             transport: None,
@@ -347,25 +396,37 @@ impl Graph {
     }
 
     fn validate(&self, snapshot: &Snapshot, info: Info, limits: Limits) -> Result<(), Error> {
-        let valid = |site: &Site| {
-            snapshot.file_by_path(&site.path).is_some_and(|doc| {
+        let document = |site: &Site| {
+            snapshot.file_by_path(&site.path).filter(|doc| {
                 doc.id() == &site.file
                     && doc.version() == &site.version
                     && (1..=doc.captured().line_count()).contains(&site.line)
             })
         };
+        let supported = |items: &[Evidence]| {
+            items
+                .iter()
+                .all(|item| !item.label.is_empty() && document(&item.site).is_some())
+        };
         if self.nodes.len() > limits.nodes
             || self.links.len() > limits.links
-            || self
-                .nodes
-                .iter()
-                .any(|(id, node)| id.is_empty() || !valid(&node.source))
+            || self.nodes.iter().any(|(id, node)| {
+                id.is_empty()
+                    || !supported(&node.evidence)
+                    || document(&node.source).is_none_or(|doc| {
+                        node.suggest_file && implementation::source_language(doc).is_none()
+                    })
+            })
             || self.links.iter().any(|link| {
                 !self.nodes.contains_key(&link.from)
                     || !self.nodes.contains_key(&link.to)
                     || !info.relations.iter().any(|r| r.id == link.kind)
-                    || !valid(&link.source)
-                    || !link.target.as_ref().is_none_or(valid)
+                    || document(&link.source).is_none()
+                    || !supported(&link.evidence)
+                    || link
+                        .target
+                        .as_ref()
+                        .is_some_and(|site| document(site).is_none())
             })
         {
             return Err(Error::Data(
@@ -474,7 +535,12 @@ pub struct View<'a> {
 
 /// Built-in adapters in default selection order.
 pub fn providers() -> &'static [&'static dyn Provider] {
-    static ALL: [&dyn Provider; 2] = [&compose::Compose, &kubernetes::Kubernetes];
+    static ALL: [&dyn Provider; 4] = [
+        &compose::Compose,
+        &kubernetes::Kubernetes,
+        &backstage::Backstage,
+        &programs::Programs,
+    ];
     &ALL
 }
 

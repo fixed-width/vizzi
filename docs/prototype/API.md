@@ -37,7 +37,7 @@ The [Architecture view](../how-to/inspect-services.md) at `/architecture` uses t
 same retained snapshot and source windows as Browse. The previous
 `/dependencies/services` path serves the same page. Send `provider=auto` to
 start with the first available [discovery provider](../development/architecture-discovery.md),
-or choose `provider=compose` or `provider=kubernetes`. The response gives
+or choose `compose`, `kubernetes`, `backstage` or `programs` explicitly. The response gives
 `providers` with relationship definitions and capabilities, the active
 `provider`, its `scopes` and the `selected` and optional `overlay` scopes.
 Use their opaque `id` values for subsequent requests. Unknown providers or
@@ -87,8 +87,9 @@ Groups never include submitted binding values or raw source text.
 
 On success the counts explain `map.omissions`, including the subset
 `map.unresolved`. Compose counts failed setting expansion in that subset.
-Kubernetes includes missing literal values and unmatched selectors and
-addresses. Rejected selections can return reasons alongside `error` without
+Kubernetes includes unavailable environment references and unmatched
+selectors and addresses. Catalogue and program discovery count missing
+entity and binary targets respectively. Rejected selections can return reasons alongside `error` without
 a graph. An empty inventory has no reason groups. Hiding nodes and filtering
 relationships in the browser do not change discovery coverage.
 
@@ -197,6 +198,15 @@ syntax, limited call evidence and limited import scans separately.
 
 `map.nodes` associates local IDs with a kind, display label, optional context,
 source site, optional source folder and `root_reason` describing its basis.
+A node with `suggest_file: true` suggests its exact captured file for
+implementation selection. Nodes and links can include `evidence`, a list
+of additional declarations with a static `label` and versioned `site`.
+For a Compose setting, `source` identifies the effective entry. Other sites
+include inheritance references and superseded settings. For Kubernetes,
+`source` identifies the environment reference and a ConfigMap data key
+can supply additional evidence. Associations between selections are
+tab-local reader state and never enter this projection.
+
 Relationship definitions with `implementation: true` identify possible
 implementation roles at the destination. `map.links` contains individual
 relationships with `from`, `to`, `kind`, `label`, `source` and an optional
@@ -212,15 +222,17 @@ has no selection. Parse and size errors leave the inventory available with
 `map: null`. In a map, `services` associates names with one-based declaration lines.
 Each link gives `from`, `to`, `line` and `setting`. A null setting denotes
 `depends_on`. A link's `overlay` flag selects the descriptor that supplied its
-reference. The original declaration stays bound to the base file except for
+reference. The legacy format counts links originating outside those two
+files as omissions because it has no field for a third input. The original
+declaration stays bound to the base file except for
 names in `overlay_services`. Address references carry the environment key,
 `variable_lines` and `used_default`. No variable values are returned. The
 browser requests Compose text separately when the reader selects evidence.
 `unresolved` counts settings with unavailable values within `omissions`.
 
 `source_roots` suggests directories containing captured implementation files.
-It resolves local build paths relative to the primary descriptor and Dockerfile
-paths relative to the build context. The original `GET /api/service-map/code` accepts workspace-relative
+Local build paths use the primary descriptor directory or the inherited
+definition’s directory. Dockerfile paths are relative to the build context. The original `GET /api/service-map/code` accepts workspace-relative
 folders or `.`, a service key and an environment key. It does not receive the
 variables file. Results include one `snapshot`, `matches`, a `limited` flag and
 `client`, `server` and `schemas` counts. Each candidate supplies `operation`,

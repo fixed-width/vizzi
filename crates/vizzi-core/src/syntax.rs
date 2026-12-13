@@ -68,6 +68,25 @@ type Collector = fn(tree_sitter::Node<'_>, &str, &mut Vec<Declaration>);
 type Scope = fn(tree_sitter::Node<'_>, &str) -> Option<(&'static str, String)>;
 type CollectCalls = fn(tree_sitter::Node<'_>, &str, &ScopeFacts, &mut CallFacts);
 type EntryPoint = fn(tree_sitter::Node<'_>, &str) -> bool;
+// An intact entry header is useful to Architecture even when the parser
+// recovered inside its body. Browse still requires the entire node.
+fn recovered_body(node: tree_sitter::Node<'_>) -> bool {
+    let Some(body) = node
+        .child_by_field_name("body")
+        .or_else(|| node.child_by_field_name("consequence"))
+    else {
+        return false;
+    };
+    body.has_error()
+        && !body.is_missing()
+        && !body.is_error()
+        && !body
+            .children(&mut body.walk())
+            .any(|child| child.is_missing())
+        && node
+            .children(&mut node.walk())
+            .all(|child| child == body || !child.has_error())
+}
 type FollowingScope = fn(tree_sitter::Node<'_>) -> Option<(tree_sitter::Node<'_>, usize)>;
 type FinishAnalysis =
     fn(tree_sitter::Node<'_>, &str, &ScopeFacts, &mut Analysis, &dyn Fn() -> bool) -> bool;
@@ -276,6 +295,7 @@ impl SyntaxAnalyzer {
             facts: Vec::new(),
             diagnostics: Vec::new(),
             has_entry_point: false,
+            entry_candidate_line: None,
         };
         let Ok(text) = std::str::from_utf8(bytes) else {
             analysis.coverage = Coverage::Unavailable;
@@ -351,9 +371,13 @@ impl SyntaxAnalyzer {
                 && self
                     .entry_point
                     .is_some_and(|recognize| recognize(node, text))
-                && !node.has_error()
             {
-                analysis.has_entry_point = true;
+                if !node.has_error() {
+                    analysis.has_entry_point = true;
+                    analysis.entry_candidate_line = Some(node.start_position().row + 1);
+                } else if analysis.entry_candidate_line.is_none() && recovered_body(node) {
+                    analysis.entry_candidate_line = Some(node.start_position().row + 1);
+                }
             }
             (self.declarations)(node, text, &mut declarations);
             if !declarations.is_empty() {

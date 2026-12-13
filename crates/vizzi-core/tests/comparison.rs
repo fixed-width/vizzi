@@ -654,6 +654,7 @@ fn analysis_coverage_changes_identity_without_inventing_a_content_change() {
                     calls: None,
                     coloring: None,
                     has_entry_point: false,
+                    entry_candidate_line: None,
                     content: ContentId::derive(&[bytes]),
                     context: Context {
                         language: "rust".into(),

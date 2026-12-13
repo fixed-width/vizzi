@@ -16,6 +16,8 @@ accidentally connect a staging caller to a production destination.
 | --- | --- | --- | --- |
 | [Docker Compose](../../crates/vizzi-core/src/architecture/compose.rs) | One file, optionally with one explicit overlay | Service key | Startup prerequisite or configured address |
 | [Kubernetes](../../crates/vizzi-core/src/architecture/kubernetes.rs) | Captured manifests in a single directory | Namespace, resource kind and name | Service selector against Pod labels, or configured address |
+| [Backstage](../../crates/vizzi-core/src/architecture/backstage.rs) | Captured catalogue descriptors in one workspace | Lowercase kind, namespace and name | Declared owner, system membership and API provision or consumption |
+| [Programs](../../crates/vizzi-core/src/architecture/programs.rs) | Workspace entry files and manifests | Exact workspace-relative entry path | No edges. A candidate suggests one source file. |
 | [Test provider](../../crates/vizzi-core/tests/architecture.rs) | A workspace containing source files | Workspace-relative source path | Synthetic import between two files |
 
 The test provider exercises a non-YAML interface. It is deliberately absent from
@@ -73,6 +75,13 @@ Otherwise the view opens the target node's declaration. Set `lookup` only when
 an observed setting and host can seed [operation matching](../how-to/inspect-services.md#follow-an-address-into-code).
 The host can differ from the node key. Never copy variable values into evidence.
 
+Set `suggest_file` for an exact source suggestion. Its node site must be
+an eligible implementation file. An optional `evidence` list on a node or
+link keeps additional versioned sites with static labels. Shared validation
+checks every supporting site. Record the version of each indirectly reached
+input in the graph cache dependencies. A changed input can alter the
+effective setting even when the selected descriptor has not changed.
+
 Set `transport` independently when a written address can also identify
 a broker binding. The channel search checks source expressions against the
 binding, then uses the scoped destination ID and literal topic as its key.
@@ -98,8 +107,8 @@ there is no captured document, such as a rejected transient configuration.
 Keep raw values, expanded addresses and parser excerpts out of every reason.
 
 Count one occurrence per omitted entry, including repeated entries on one
-line. Record each Compose `env_file` or Kubernetes `envFrom` item at its own
-source line. Empty lists contribute zero and a scalar `env_file` counts once.
+line. Record each Compose `env_file` or unavailable Kubernetes `envFrom`
+item at its own source line. Empty lists contribute zero and a scalar `env_file` counts once.
 Check that a reference uses supported syntax before reporting a missing
 binding or destination.
 
@@ -110,6 +119,47 @@ input before returning `Error::Data` so the reader can investigate it even
 when no graph can be published. A missing destination alone provides no
 evidence that a peer is external. Preserve all matches for relationships
 that allow multiple targets.
+
+## Built-in discovery boundaries
+
+- [Programs](../../crates/vizzi-core/src/architecture/programs.rs) reuse
+  entry recognition during analysis. The first complete entry takes
+  precedence over a recovered body with an intact signature. Only the
+  complete case sets the syntax landmark used in Browse. A declared binary
+  path must resolve to an eligible source file inside the capture. Inspect
+  at most 512 binary manifests, 1 MiB per file and 4 MiB total. Nearby
+  manifests are context only.
+- The catalogue uses the [field-specific Backstage defaults](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind-component)
+  for references. A missing namespace on an entity means `default`.
+  An unqualified owner, system or API reference uses the entity's namespace.
+  Entity names are case insensitive within a kind and namespace. The
+  catalogue accepts `backstage.io/v1alpha1` and `backstage.io/v1beta1`
+  descriptors for System, Component, Resource, API, Group and User.
+  It shares the manifest reader with Kubernetes. Each selection admits
+  128 YAML files, 1 MiB per file and 4 MiB total.
+- [Compose inheritance](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/)
+  resolves a named service before applying direct fields and then the
+  selected overlay. File paths are literal, relative to the referencing
+  file. Limit a chain to 16 ancestors. Read at most 32 additional files
+  and 4 MiB combined. Repeated service expansions consume an 8 MiB budget.
+  Each effective setting retains up to 16 distinct replaced locations.
+  A broken chain contributes no inherited fields. Independent selected
+  roles still appear. The text-only Compose helper has no capture to
+  resolve external definitions against.
+- [Kubernetes ConfigMap settings](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
+  are resolved per container after collecting the selected folder. Consider
+  direct `data` mappings only. Count each imported key against the graph's
+  relationship allowance before expanding `envFrom`. A later unknown import
+  invalidates preceding imports. Validate [ConfigMap keys](https://github.com/kubernetes/apimachinery/blob/master/pkg/util/validation/validation.go#L373-L388)
+  separately from environment names. Explicit entries take precedence. Never
+  look up Secret data or serialize address values as supporting evidence.
+- A [reader association](../../crates/vizzi/web/service-associations.js)
+  records references to system visits and captured source selections.
+  A visit identifies provider, scope, overlay and the transient configuration
+  token. Associations also require the identity of the selected file.
+  Reopening a visit can restore navigation with new input while keeping
+  its participants separate. A new snapshot retires those associations. The reader must choose
+  again before any newly captured evidence can be associated.
 
 ## Register and verify
 

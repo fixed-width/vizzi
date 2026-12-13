@@ -27,6 +27,12 @@ pub fn is_compose(path: &str) -> bool {
     })
 }
 
+/// Backstage descriptors use a conventional filename or an explicit suffix.
+pub(crate) fn is_catalogue(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    matches!(name.rsplit_once('.'), Some((stem, "yaml" | "yml")) if stem=="catalog-info" || stem.ends_with(".catalog-info") || stem.ends_with(".backstage"))
+}
+
 /// Match conventional manifest names or Kubernetes directories without
 /// admitting arbitrary YAML elsewhere in a workspace.
 pub fn is_kubernetes(path: &str) -> bool {
@@ -36,10 +42,12 @@ pub fn is_kubernetes(path: &str) -> bool {
         return false;
     };
     !is_compose(file)
+        && !is_catalogue(file)
         && (matches!(
             stem,
             "deployment"
                 | "service"
+                | "configmap"
                 | "statefulset"
                 | "daemonset"
                 | "replicaset"
@@ -459,7 +467,7 @@ impl SourcePolicy {
         let filename = path.rsplit('/').next().unwrap_or(path);
         let filename_provenance = || Provenance::ExplicitScope { scope: path.into() };
         let schema = has_suffix(filename, "proto");
-        if schema || is_compose(filename) || is_kubernetes(path) {
+        if schema || is_catalogue(filename) || is_compose(filename) || is_kubernetes(path) {
             return Ok(Some(Classification::SourceOnly {
                 language: Some(if schema { "protobuf" } else { "yaml" }.into()),
                 provenance: filename_provenance(),

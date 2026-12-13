@@ -21,6 +21,7 @@ fn document(text: &str, names: &[String]) -> Arc<Document> {
                 calls: None,
                 coloring: None,
                 has_entry_point: false,
+                entry_candidate_line: None,
                 content: ContentId::derive(&[text.as_bytes()]),
                 context: Context {
                     language: "fixture".into(),
