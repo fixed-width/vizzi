@@ -37,6 +37,8 @@ branches together, with shared module labels.
 - [Locate entry points and exits](how-to/inspect-services.md#locate-entry-points-and-exits)
 - [Follow an operation and inspect a helper in Explore](how-to/inspect-services.md#follow-an-operation)
 - [Build a trail across services](how-to/inspect-services.md#build-a-trail-across-services)
+- [Follow a message through its broker and topic](how-to/inspect-services.md#follow-a-message)
+- [Find possible callers of a handler or contract](how-to/inspect-services.md#find-possible-callers)
 - [Inspect dependencies between files and directories](how-to/inspect-dependencies.md)
 - [Review working changes or two Git commits](how-to/review-local-changes.md)
 - [Save source locations and use VS Code](how-to/investigate-with-vscode.md)

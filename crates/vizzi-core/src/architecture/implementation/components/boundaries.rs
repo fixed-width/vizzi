@@ -54,6 +54,7 @@ impl Site {
 }
 
 pub(super) struct Point {
+    operation: Option<usize>,
     pub(super) owner: Option<Member>,
     pub(super) kind: &'static str,
     pub(super) explanation: &'static str,
@@ -66,6 +67,7 @@ pub(super) struct Point {
 impl Point {
     fn new(kind: &'static str, explanation: &'static str, site: Site) -> Self {
         Self {
+            operation: None,
             owner: None,
             kind,
             explanation,
@@ -84,6 +86,13 @@ impl Point {
             source: self.site.item(snapshot),
             target: None,
             boundary: Some(Evidence {
+                operation: self.operation.and_then(|byte| match self.site {
+                    Site::Written(doc, _, _) => Some(crate::service_map::operations::Endpoint::at(
+                        &snapshot.documents()[doc],
+                        byte,
+                    )),
+                    _ => None,
+                }),
                 index,
                 group,
                 kind: self.kind,
@@ -105,6 +114,8 @@ impl Point {
 
 #[derive(Serialize)]
 pub(super) struct Evidence {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<crate::service_map::operations::Endpoint>,
     index: usize,
     group: usize,
     kind: &'static str,
@@ -403,7 +414,7 @@ impl<'a> Inventory<'a> {
             }
             if let (Some(action), Some(call)) = (action, call) {
                 self.classify(file, text, &call);
-                let methods = registrations::methods(text, &call);
+                let methods = syntax::method_routes(text, &call);
                 if methods.is_empty() {
                     self.record_action(
                         file,
@@ -414,15 +425,10 @@ impl<'a> Inventory<'a> {
                         action,
                     );
                 } else {
-                    let single = methods.len() == 1;
-                    for (method, action) in methods {
-                        self.classify(file, text, &method);
-                        let span = if single {
-                            call.name_range(text)
-                        } else {
-                            method.name_range(text)
-                        };
-                        self.record_action(file, language, group, member, span, action);
+                    for method in methods {
+                        self.classify(file, text, &method.call);
+                        let action = registrations::method(text, &method);
+                        self.record_action(file, language, group, member, method.span, action);
                     }
                 }
             }

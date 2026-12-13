@@ -28,6 +28,7 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
 | `GET /api/architecture/systems` | Required `snapshot`, optional `filter`, `offset`, or `provider` and `scope` together | Metadata for up to 64 systems or their input documents |
 | `POST /api/architecture/page` | JSON with `snapshot`, explicit `provider`, `scope` and `detail`. Optional `overlay` and transient `bindings` | Group counts, directed pairs or source occurrences |
+| `POST /api/architecture/relationships` | Same configuration, `detail` and optional `roots` mapping role IDs to source folders | Operation evidence, possible callers or broker-scoped message channels |
 | `POST /api/architecture/sources` | JSON with required `snapshot` and `kind`, optional `filter`, `roots` and `offset` | One page of captured implementation choices and syntax coverage |
 | `POST /api/architecture/components` | JSON with required `snapshot` and `roots`, optional `peers`, `by_declaration`, `detail` and `offset` | Component groups, evidence pages, operation traces and associated locations |
 | `GET /api/events` | None; `Last-Event-ID` does not request replay | Latest-state `workspace` events over SSE, followed by changes |
@@ -219,14 +220,41 @@ browser requests Compose text separately when the reader selects evidence.
 
 `source_roots` suggests directories containing captured implementation files.
 It resolves local build paths relative to the primary descriptor and Dockerfile
-paths relative to the build context. The code search accepts workspace-relative
+paths relative to the build context. The original `GET /api/service-map/code` accepts workspace-relative
 folders or `.`, a service key and an environment key. It does not receive the
 variables file. Results include one `snapshot`, `matches`, a `limited` flag and
 `client`, `server` and `schemas` counts. Each candidate supplies `operation`,
 `client`, `server`, optional `binding` and optional `contract` sites. Sites
 bind a file ID, path, version and one-based line for the window reader.
-Client and server sites also carry the zero-based UTF-8 byte `column`
+Client, server and RPC contract sites also carry the zero-based UTF-8 byte `column`
 to distinguish operations on the same line.
+
+The Architecture browser uses `POST /api/architecture/relationships`. It
+accepts up to 5 MiB of JSON with the same configuration as the page endpoint,
+including the optional overlay and up to 256 KiB of transient variables. It
+reprojects the selection before searching. Each reply repeats `snapshot`,
+`provider`, `scope`, `overlay` and the graph's `omissions` count. A missing
+participant or address returns **404**, an invalid folder **400** and an
+expired capture **409**.
+
+| `detail.kind` | Selection and result |
+| --- | --- |
+| `code` | Supply `from`, `to`, `setting`, `from_root`, `to_root` and an optional written `site`. Returns candidate operations with configuration and routing evidence. |
+| `callers` | Supply the role ID `target`. Optional `site` selects a handler or contract by `file`, `version`, `line` and optional `column`. Each match has an address, participant IDs, optional selector, search folders and candidate. `searched` and `probes` give direct and gateway coverage. `reused`, `unmapped`, `limited` and `partial` describe the search. |
+| `messages` | Each item in `channels` gives the `broker`, `topic`, broker `declaration`, `publishers` and `subscribers`. Each participant has a role, call site, topic site, binding, address and optional message contract or consumer group evidence. `coverage`, `schemas`, `gaps`, `unmapped` and `limited` describe omissions. |
+
+Candidates have `evidence` entries with a `kind` and `site`, per-candidate
+`gaps` and an `ambiguous` flag. A forwarded candidate includes the backend
+role ID in `receiver` and the actual folder searched in `receiver_root`.
+Keep the original gateway folder for reverse searches and use the backend
+folder when tracing the handler.
+Search-level `gaps` carry locations for unresolved expressions. Each client,
+server and schema scan admits up to 128 files, 4 MiB total and 256 KiB per
+file. Each `pathRewrite` object supplies up to 32 entries. Further entries
+set `limited`. A search considers up to 32 configured backends within
+the same server scan budget. A reverse lookup checks up to 16 addresses
+and returns up to 64 candidates. Message discovery shares one scan across
+the selected role folders and retains up to 512 publication and subscription sites.
 
 With `find=true`, a nonempty `filter` searches file paths and lexical declaration
 names. The response includes a ranked `matches` page and map files from the same

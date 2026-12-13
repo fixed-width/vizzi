@@ -1,7 +1,7 @@
 //! Kubernetes manifests are considered together only within the selected folder.
 use super::{
-    Coverage, Error, Graph, Info, Input, Lookup, Node as Entity, Provider, Reason, Relation, Scope,
-    Site, address, coverage, identifier,
+    Coverage, Error, Graph, Info, Input, Node as Entity, Provider, Reason, Relation, Scope, Site,
+    address, coverage, identifier,
     yaml::{items, key, mapping, scalar, sequence_items},
 };
 use crate::{
@@ -212,6 +212,7 @@ struct LabelSet<'a> {
 }
 
 struct Reference<'a> {
+    routing: super::Routing,
     doc: &'a Document,
     line: usize,
     from: String,
@@ -333,6 +334,7 @@ impl<'a> Manifests<'a> {
                             return Err(Error::Data("Too many configured addresses"));
                         }
                         self.addresses.push(Reference {
+                            routing: super::Routing::parse(raw),
                             doc,
                             line,
                             from: id.clone(),
@@ -412,10 +414,7 @@ impl<'a> Manifests<'a> {
                 .inspect_err(|_| {
                     coverage.record(coverage::GRAPH_LIMIT, reference.doc, Some(reference.line))
                 })?;
-            edge.lookup = Some(Lookup {
-                host: reference.host,
-                setting: reference.setting,
-            });
+            edge.address(reference.setting, reference.host, reference.routing);
         }
         self.graph.omissions = coverage.total();
         Ok(self.graph)

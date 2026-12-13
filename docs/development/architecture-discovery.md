@@ -73,6 +73,21 @@ Otherwise the view opens the target node's declaration. Set `lookup` only when
 an observed setting and host can seed [operation matching](../how-to/inspect-services.md#follow-an-address-into-code).
 The host can differ from the node key. Never copy variable values into evidence.
 
+Set `transport` independently when a written address can also identify
+a broker binding. The channel search checks source expressions against the
+binding, then uses the scoped destination ID and literal topic as its key.
+It never creates direct calls between publishers and subscribers. The
+built-in adapters use `Link::address` for both kinds of lookup and keep port
+and base path constraints private to the native projection.
+
+The [relationships search](../../crates/vizzi-core/src/architecture/relationships.rs)
+uses the provider's implementation relations to find upstream callers.
+A selector can connect a workload to its Service. Startup prerequisites
+and ordinary address links cannot supply that association. The per-host
+cache holds up to 32 results keyed by configuration inputs, role and
+address, source folders, relevant file versions and protobuf schemas.
+Searches using supplied bindings bypass the cache.
+
 ## Report gaps
 
 Define each [reason](../../crates/vizzi-core/src/architecture/coverage.rs)

@@ -19,6 +19,7 @@
   <div data-header-controls>
     <h1>Architecture</h1>
     <button id="systems" aria-haspopup="dialog" disabled>Systems</button>
+    <button id="relationships" aria-haspopup="dialog" disabled>Relationships</button>
     <button id="open-application" aria-haspopup="dialog" disabled>Open application</button>
     <label>Discovery method <select id="provider" disabled></select></label>
     <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
@@ -35,6 +36,7 @@
 <div id="error" role="alert" hidden><span></span></div>
 <div id="changes" role="status" hidden></div>
 <dialog id="systems-dialog" class="catalog" aria-label="Repository systems"></dialog>
+<dialog id="relationships-dialog" aria-label="System relationships"></dialog>
 <dialog id="group-editor" class="catalog" aria-label="Edit group"></dialog>
 <p id="empty" hidden></p>
 <div id="empty-actions" hidden></div>
@@ -186,6 +188,9 @@
     <button data-site="client">Client call</button>
     <button data-site="binding">Setting mention</button>
     <button data-site="contract">RPC contract</button>
+    <span class="match-evidence"></span>
+    <button class="handler-callers">Callers of handler</button>
+    <button class="contract-callers">Callers of contract</button>
     <button class="trace-client">Trace client</button>
     <button class="trace-handler">Trace handler</button>
     <button class="save-hop">Start trail</button>

@@ -378,24 +378,92 @@ does not establish that a workload is serving traffic.
    `.proto` file. **Client call** returns to the invocation. You can pin any
    fragment, open it in Browse or return to **Map evidence**.
 
-HTTP matches use the verb and literal path. Vizzi combines literal path
-segments after the base address and skips paths with dynamic segments.
-For example, a client that adds
-`"/active"` to a configured address in a GET request can match a Python
-`@router.get("/active")` route. A literal URL can also match by service hostname.
-The search does not verify ports, proxy rewrites, path prefixes or dynamic paths.
-
-For gRPC, Vizzi looks for a protobuf operation, a compatible client name and
-invocation, and a matching service and method name on the server side. The
-environment key must occur in the client file. A file can contain many clients,
-so check the receiver before concluding which service handles a call.
-
 These are syntax matches. The search can miss indirect configuration, wrappers
 and unfamiliar framework conventions. Each of the two folders and the separate
 workspace-wide schema scan gets a budget of 128 files and 4 MiB, with at most
 256 KiB per file. Recognised generated filenames are skipped before reading.
 Files identified by a generated header still consume the read budget. Vizzi shows up to
 64 candidate pairs and reports when a result limit is reached.
+
+### Check HTTP routing
+
+Check the complete request path and HTTP method first. A query string does
+not select a different handler. Choose **Base path** or **Configured port**
+to inspect the deployment entry. **Request port** and **Listener port**
+show explicit values written in source. A known port mismatch rules out
+that candidate.
+
+For a GET request to `/api/orders/42`, a router mounted at `/api` can
+match `/orders/:id`. Inspect **Route prefix** and **Route template** to
+check both pieces. A placeholder such as `:id`, `{id}` or `<id>` matches one
+nonempty segment. A dynamic segment can leave a gap. Choosing the gap
+shows where to check the expression.
+
+**Prefix rewrite** shows a literal rewrite such as
+`rewritePrefix('/public', '/internal')`. A proxy can also specify a
+literal target and a leading `pathRewrite` rule in `createProxyMiddleware`.
+Use **Forwarding address** to check a configured backend. When several
+destinations remain possible, inspect each candidate before following it.
+If a Kubernetes Service selects several gateway workloads, assign each
+workload its own source folder. A rewrite needs forwarding evidence from
+the same workload. Check **Search coverage** when a rewrite table has
+more than 32 entries.
+
+### Check a gRPC receiver
+
+Compare **Setting mention**, **Client channel**, **Client construction**
+and **Client call** when available. Follow the receiver of the invocation,
+especially if two stubs offer the same method. **RPC contract** shows the
+package, service and method. **Server registration** shows a supported
+registration separately from the implementation. Check the uncertainty
+notes for a field matched by name, a conditional override, an unresolved
+target or missing registration. A static match cannot establish which
+instance received the request.
+
+## Find possible callers
+
+1. In **Find code**, choose **Callers of handler** or **Callers of contract**.
+   You can also choose **Find callers** on a handler in a deployed
+   implementation's component map. For a broader search, choose
+   **Relationships → Callers** and select a destination.
+2. Open **Source folders**. Vizzi starts with a single saved selection
+   or a build suggestion for each role, including roles you haven't opened.
+   Choose a role, enter a workspace-relative folder and select **Use folder**
+   to correct or supply a scope. For Kubernetes, include the caller and the
+   receiving workload. Avoid broad folders containing several environments.
+3. Select a caller to compare its address, invocation, route or contract
+   and possible handler. Use **Open address evidence** on a full map to
+   continue in the operation trail. **All handlers** removes the selected
+   location constraint.
+4. Check **Search coverage** for the folders and limits. Each search examines
+   up to 16 configured address pairs including gateway checks and returns
+   up to 64 matches. Partial results can omit callers. **Search again** can
+   reuse unchanged evidence when no variables file is active.
+
+For a forwarded request, **Callers of handler** checks the receiving role.
+It can find clients that contact the backend directly as well as clients
+that reach it through the gateway.
+
+## Follow a message
+
+1. Open **Relationships → Messages**, or choose **Follow channel** on
+   a publication or subscription in a deployed implementation. Check
+   **Source folders** for the participating roles.
+2. Select the topic **on the intended broker**. Two brokers can have the
+   same topic. Inspect a **Publication**, its binding and the configured
+   address. **Message contract** opens a uniquely matched protobuf message
+   declaration when the payload constructor identifies one.
+3. Inspect each **Subscription** and its **Consumer group** when written.
+   A subscription is evidence of possible consumption. The source cannot
+   tell which member of a group processed a particular message.
+4. On a full map, choose **Follow to** for one subscriber. Use **Trace
+   publisher** or **Trace subscriber** to inspect the code. Choose **Other
+   subscribers** to branch and revisit the original numbered hop.
+
+The search recognises literal topics in supported publish and subscribe
+calls when the receiver or an explicit broker argument leads to a configured
+setting or host. Wrappers, runtime topic lookups and generated code can
+leave gaps. A broker address by itself adds no message path.
 
 ## Build a trail across services
 
@@ -437,7 +505,8 @@ If a service passes through `PAYMENT_ADDR` or uses a placeholder such as
    address cannot be resolved, the previous address disappears.
 2. Optionally choose a **Variables file**. Use a sanitised copy with only the
    settings you need. Vizzi sends the entire selected file to its local process
-   when you apply, refresh or request a group or detail page. The file stays
+   when you apply, refresh, request a detail page or search relationships.
+   The file stays
    with the active configuration in this tab. The host looks
    up values for that request only. It never loads your shell environment or
    automatically opens a nearby `.env`.

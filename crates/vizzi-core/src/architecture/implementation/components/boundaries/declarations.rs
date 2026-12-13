@@ -212,6 +212,7 @@ impl Inventory<'_> {
                 continue;
             }
             let kind = match normal.as_str() {
+                _ if call.as_ref().is_some_and(|c| syntax::subscription(text, c)) => "subscriber",
                 "subscribe" | "subscriber" | "kafkalistener" | "rabbitlistener"
                 | "eventlistener" | "messagelistener" => "subscriber",
                 "callback" | "eventhandler" => "callback",
@@ -221,6 +222,9 @@ impl Inventory<'_> {
                 _ => continue,
             };
             let mut point = Point::new(kind, "Registration marker on this declaration", source());
+            if matches!(kind, "handler" | "subscriber") {
+                point.operation = call.as_ref().map(|c| c.name_range(text).start);
+            }
             point
                 .choices
                 .push(("implementation", Site::Declaration(dest.member)));

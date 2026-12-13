@@ -1,12 +1,16 @@
 //! Bounded syntax matches between two selected source directories in one capture.
 //! These are reading candidates. No runtime or type-resolution claims are made.
+pub(crate) mod flow;
+mod http;
+pub(crate) mod messages;
+mod rpc;
 pub(crate) mod syntax;
 
 pub use crate::architecture::Site;
 use crate::architecture::identifier;
 use crate::model::{Document, Snapshot, SnapshotId, SourceReadError};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use syntax::{Bindings, Invocation, part, visit};
 use tree_sitter::{Node, Parser};
 
@@ -27,7 +31,7 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    fn at(doc: &Document, byte: usize) -> Self {
+    pub(crate) fn at(doc: &Document, byte: usize) -> Self {
         let line = doc.lines(&(byte..byte + 1)).start;
         let column = byte
             - doc
@@ -50,8 +54,20 @@ impl std::ops::Deref for Endpoint {
 }
 
 /// One client and one possible server registration or implementation.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Candidate {
+    /// Receiver selected through a gateway, when distinct from the configured peer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<String>,
+    /// Exact search folder for the receiving role when a gateway forwards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver_root: Option<String>,
+    /// Additional independently inspectable support for this candidate.
+    pub evidence: Vec<Evidence>,
+    /// Missing links in this particular chain.
+    pub gaps: Vec<&'static str>,
+    /// Competing registrations, contracts or unbound receivers.
+    pub ambiguous: bool,
     /// HTTP verb and literal path, or qualified protobuf service and method.
     pub operation: String,
     /// Outgoing request construction or invocation.
@@ -61,12 +77,14 @@ pub struct Candidate {
     /// Server-side source evidence.
     pub server: Endpoint,
     /// Protobuf declaration for RPC matches.
-    pub contract: Option<Site>,
+    pub contract: Option<Endpoint>,
 }
 
 /// Independent coverage for each search scope.
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Coverage {
+    #[serde(skip)]
+    admitted: usize,
     /// Number of eligible documents inspected.
     pub scanned: usize,
     /// Eligible inputs skipped because of generated bindings, limits or unreadable syntax.
@@ -111,8 +129,10 @@ fn generated_header(source: &str) -> bool {
 }
 
 /// Results from one pinned snapshot, preserving competing endpoints.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Results {
+    /// Unresolved expressions that could not be matched safely.
+    pub gaps: Vec<Evidence>,
     /// Shared source observation for every returned site.
     pub snapshot: SnapshotId,
     /// One entry per combination of evidence, in stable order.
@@ -127,24 +147,50 @@ pub struct Results {
     pub limited: bool,
 }
 
+pub(crate) fn contains(folder: &str, path: &str) -> bool {
+    folder == "."
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
 fn scan(
     snapshot: &Snapshot,
     folder: Option<&str>,
-    mut inspect: impl FnMut(&Document, &str, Node<'_>),
+    inspect: impl FnMut(&Document, &str, Node<'_>),
+) -> Result<Coverage, SourceReadError> {
+    scan_matching(
+        snapshot,
+        folder.is_none(),
+        |d| folder.is_none_or(|f| contains(f, d.path())),
+        inspect,
+    )
+}
+
+fn scan_matching(
+    snapshot: &Snapshot,
+    schemas: bool,
+    include: impl Fn(&Document) -> bool,
+    inspect: impl FnMut(&Document, &str, Node<'_>),
 ) -> Result<Coverage, SourceReadError> {
     let mut coverage = Coverage::default();
+    scan_into(snapshot, schemas, include, inspect, &mut coverage)?;
+    Ok(coverage)
+}
+
+fn scan_into(
+    snapshot: &Snapshot,
+    schemas: bool,
+    include: impl Fn(&Document) -> bool,
+    mut inspect: impl FnMut(&Document, &str, Node<'_>),
+    coverage: &mut Coverage,
+) -> Result<(), SourceReadError> {
     let mut parser = Parser::new();
-    let mut admitted = 0;
     for doc in snapshot.documents() {
-        let language = if let Some(folder) = folder {
-            if folder != "."
-                && !doc
-                    .path()
-                    .strip_prefix(folder)
-                    .is_some_and(|tail| tail.starts_with('/'))
-            {
-                continue;
-            }
+        if !include(doc) {
+            continue;
+        }
+        let language = if !schemas {
             let Some(grammar) = crate::dependency_matrix::source_grammar(doc) else {
                 continue;
             };
@@ -155,13 +201,13 @@ fn scan(
             }
             tree_sitter_proto::LANGUAGE.into()
         };
-        if folder.is_some() && generated_path(doc.path()) {
+        if !schemas && generated_path(doc.path()) {
             coverage.generated += 1;
             coverage.skipped += 1;
             continue;
         }
         let bytes = doc.captured().len();
-        if admitted >= MAX_FILES
+        if coverage.admitted >= MAX_FILES
             || bytes > MAX_FILE_BYTES
             || coverage.bytes + bytes > MAX_TOTAL_BYTES
             || parser.set_language(&language).is_err()
@@ -169,11 +215,11 @@ fn scan(
             coverage.skipped += 1;
             continue;
         }
-        admitted += 1;
+        coverage.admitted += 1;
         coverage.bytes += bytes;
         let source = doc.captured().read_text(MAX_FILE_BYTES)?;
         let parsed = source.as_deref().and_then(|text| {
-            if folder.is_some() && generated_header(text) {
+            if !schemas && generated_header(text) {
                 coverage.generated += 1;
                 return None;
             }
@@ -189,13 +235,14 @@ fn scan(
         }
         inspect(doc, text, tree.root_node());
     }
-    Ok(coverage)
+    Ok(())
 }
 
 struct Rpc {
     service: String,
+    qualified: String,
     name: String,
-    site: Site,
+    site: Endpoint,
 }
 
 fn child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
@@ -241,16 +288,81 @@ fn definitions(
         }
         rpcs.push(Rpc {
             service: normal(service),
+            qualified: normal(&format!("{prefix}{service}")),
             name: format!("{prefix}{service}/{method}"),
-            site: Site::at(doc, node.start_position().row + 1),
+            site: Endpoint::at(doc, node.start_byte()),
         });
     });
 }
 
+/// A bounded reason and its exact source anchor. No interpolated values.
+#[derive(Clone, Debug, Serialize)]
+pub struct Evidence {
+    /// The supported step or reason why it could not be followed.
+    pub kind: &'static str,
+    /// A location in the selected capture.
+    pub site: Endpoint,
+}
+
+#[derive(Clone)]
+pub(crate) struct Backend {
+    pub host: String,
+    pub port: Option<u16>,
+    pub role: String,
+    pub folder: String,
+    pub site: Site,
+}
+
+#[derive(Clone)]
+struct Hit {
+    site: Endpoint,
+    binding: Option<Site>,
+    evidence: Vec<Evidence>,
+    gaps: Vec<&'static str>,
+    port: Option<u16>,
+    backend: Option<Backend>,
+}
+impl Hit {
+    fn new(doc: &Document, byte: usize) -> Self {
+        Self {
+            site: Endpoint::at(doc, byte),
+            binding: None,
+            evidence: vec![],
+            gaps: vec![],
+            port: None,
+            backend: None,
+        }
+    }
+    fn prove(&mut self, kind: &'static str, site: Endpoint) {
+        self.evidence.push(Evidence { kind, site });
+    }
+}
+
+struct Peer<'a> {
+    host: &'a str,
+    setting: &'a str,
+    routing: &'a crate::architecture::Routing,
+    source: Option<&'a Site>,
+}
+impl Peer<'_> {
+    fn config(&self, hit: &Hit) -> Endpoint {
+        Endpoint {
+            site: self
+                .source
+                .cloned()
+                .or_else(|| hit.binding.clone())
+                .unwrap_or_else(|| hit.site.site.clone()),
+            column: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Sites {
-    http: BTreeMap<String, Vec<(Endpoint, Option<Site>)>>,
-    rpc: BTreeMap<usize, Vec<(Endpoint, Option<Site>)>>,
+    http: BTreeMap<String, Vec<Hit>>,
+    rpc: BTreeMap<usize, Vec<Hit>>,
+    gaps: Vec<Evidence>,
+    routes: http::Routes,
     count: usize,
     limited: bool,
 }
@@ -275,49 +387,65 @@ fn implementation<'s>(text: &'s str, node: Node<'_>) -> Option<&'s str> {
 }
 
 impl Sites {
+    fn add_http(&mut self, op: String, hit: Hit) {
+        self.http.entry(op).or_default().push(hit);
+        self.count += 1;
+    }
+    fn gap(&mut self, kind: &'static str, site: Endpoint) {
+        if self.gaps.len() < 64 {
+            self.gaps.push(Evidence { kind, site });
+        } else {
+            self.limited = true;
+        }
+    }
     fn collect(
         &mut self,
         doc: &Document,
         text: &str,
         root: Node<'_>,
-        client: Option<(&str, &str)>,
+        peer: Option<&Peer<'_>>,
         rpcs: &[Rpc],
     ) {
-        let bindings = client.map(|(_, key)| Bindings::read(text, root, key));
-        let mut markers = BTreeSet::new();
-        let mut methods = BTreeMap::<String, Vec<usize>>::new();
+        let bindings = peer.map(|p| Bindings::read(text, root, p.setting));
+        let mut markers = rpc::Markers::default();
+        let mut methods = BTreeMap::<String, Vec<rpc::Method>>::new();
         let mut method_count = 0;
+        let mut routes = http::Routes::default();
+        if peer.is_none() {
+            let mut locals = flow::Locals::<()>::default();
+            visit(root, |node| {
+                locals.observe(text, node, |_, _| None, |_| None);
+                if let Some(call) = Invocation::new(text, node) {
+                    routes.observe(doc, text, &call, &locals);
+                }
+            });
+        }
+        let mut flow = flow::Flow::default();
         visit(root, |node| {
             if self.count >= MAX_SITES {
                 self.limited = true;
                 return;
             }
-            if syntax::identifier(node) && node.end_byte() - node.start_byte() <= 256 {
-                markers.insert(normal(part(text, node)));
-            }
-            if let Some((owner, member)) = syntax::qualified_marker(text, node) {
-                markers.insert(format!("{}::{member}", normal(owner)));
-            }
+            flow.record(text, node);
             let call = Invocation::new(text, node);
-            let byte = call
-                .as_ref()
-                .map_or(node.start_byte(), |call| call.name_range(text).start);
             if let Some(call) = &call {
-                let hit = match (client, &bindings) {
-                    (Some((host, key)), Some(found)) => {
-                        syntax::request(text, call, host, key, found)
+                if let (Some(peer), Some(bindings)) = (peer, &bindings) {
+                    match http::request(doc, text, call, peer, bindings, &flow) {
+                        Ok(Some((op, hit))) => self.add_http(op, hit),
+                        Err(reason) => {
+                            self.gap(reason, Endpoint::at(doc, call.name_range(text).start))
+                        }
+                        _ => {}
                     }
-                    _ => syntax::route(text, call).map(|route| (route, None)),
-                };
-                if let Some((operation, binding)) = hit {
-                    self.http
-                        .entry(operation)
-                        .or_default()
-                        .push((Endpoint::at(doc, byte), binding.map(|n| Site::at(doc, n))));
-                    self.count += 1;
+                } else {
+                    routes.handler(self, doc, text, call, &flow);
                 }
             }
-            let name = if client.is_some() {
+            if rpcs.is_empty() {
+                return;
+            }
+            markers.observe(text, node, call.as_ref(), &flow);
+            let name = if peer.is_some() {
                 call.as_ref().map(|c| c.name)
             } else {
                 implementation(text, node)
@@ -327,52 +455,35 @@ impl Sites {
                     self.limited = true;
                     return;
                 }
-                methods.entry(normal(name)).or_default().push(byte);
+                let method = if peer.is_some() {
+                    let Some(method) = rpc::Method::client(text, call.as_ref().unwrap(), &flow)
+                    else {
+                        return;
+                    };
+                    method
+                } else {
+                    rpc::Method::server(text, node)
+                };
+                methods.entry(normal(name)).or_default().push(method);
                 method_count += 1;
             }
         });
+        self.routes.extend(routes, &mut self.limited);
         let binding = bindings.and_then(|b| b.line);
-        if client.is_some() && binding.is_none() {
-            return;
-        }
+        let names = rpcs.iter().map(|rpc| rpc.qualified.clone()).collect();
         for (index, rpc) in rpcs.iter().enumerate() {
-            let service = &rpc.service;
-            let compatible = if client.is_some() {
-                [
-                    format!("{service}client"),
-                    format!("new{service}client"),
-                    format!("{service}stub"),
-                    format!("{service}blockingstub"),
-                    format!("{service}grpc"),
-                    format!("{service}::Stub"),
-                    format!("{service}::NewStub"),
-                ]
-                .iter()
-                .any(|n| markers.contains(n))
-            } else {
-                markers.contains(service)
-                    || markers.contains(&format!("{service}::Service"))
-                    || markers.contains(&format!("register{service}server"))
-                    || markers.contains(&format!("unimplemented{service}server"))
-                    || ["server", "servicer", "base", "implbase"]
-                        .iter()
-                        .any(|s| markers.contains(&format!("{service}{s}")))
-            };
-            if !compatible {
-                continue;
-            }
-            let method = normal(rpc.name.rsplit('/').next().unwrap_or_default());
-            for name in [&method, &format!("{method}async")] {
-                for &byte in methods.get(name).into_iter().flatten() {
+            let name = normal(rpc.name.rsplit('/').next().unwrap_or_default());
+            for method in [&name, &format!("{name}async")] {
+                for occurrence in methods.get(method).into_iter().flatten() {
                     if self.count >= MAX_SITES {
                         self.limited = true;
                         return;
                     }
-                    self.rpc
-                        .entry(index)
-                        .or_default()
-                        .push((Endpoint::at(doc, byte), binding.map(|n| Site::at(doc, n))));
-                    self.count += 1;
+                    if let Some(hit) = markers.resolve(doc, rpc, occurrence, peer, binding, &names)
+                    {
+                        self.rpc.entry(index).or_default().push(hit);
+                        self.count += 1;
+                    }
                 }
             }
         }
@@ -383,36 +494,157 @@ impl Results {
     fn join(
         &mut self,
         name: &str,
-        contract: Option<&Site>,
-        clients: &[(Endpoint, Option<Site>)],
-        servers: &[(Endpoint, Option<Site>)],
+        contract: Option<&Endpoint>,
+        client: &Hit,
+        server: &Hit,
+        rule: Option<&Endpoint>,
     ) {
-        for (client, binding) in clients {
-            for (server, _) in servers {
-                if self.matches.len() >= MAX_MATCHES {
-                    self.limited = true;
-                    return;
+        if self.matches.len() >= MAX_MATCHES {
+            self.limited = true;
+            return;
+        }
+        let mut evidence = client.evidence.clone();
+        if let Some(site) = rule {
+            evidence.push(Evidence {
+                kind: "rewrite",
+                site: site.clone(),
+            });
+        }
+        if let Some(backend) = &server.backend {
+            evidence.push(Evidence {
+                kind: "forwarding_address",
+                site: Endpoint {
+                    site: backend.site.clone(),
+                    column: 0,
+                },
+            });
+        }
+        evidence.extend_from_slice(&server.evidence);
+        let mut gaps = client.gaps.clone();
+        gaps.extend_from_slice(&server.gaps);
+        self.matches.push(Candidate {
+            receiver: server.backend.as_ref().map(|b| b.role.clone()),
+            receiver_root: server.backend.as_ref().map(|b| b.folder.clone()),
+            operation: name.into(),
+            client: client.site.clone(),
+            server: server.site.clone(),
+            binding: client.binding.clone(),
+            contract: contract.cloned(),
+            evidence,
+            gaps,
+            ambiguous: false,
+        });
+    }
+    fn join_http(&mut self, callers: &Sites, targets: &Sites) {
+        let mut budget = MAX_SITES * MAX_SITES;
+        for (name, clients) in &callers.http {
+            let Some((method, path)) = name.split_once(' ') else {
+                continue;
+            };
+            let options = targets.routes.alternatives(method, path);
+            let ambiguous = options.len() > 1;
+            for (op, rule) in options {
+                for (route, servers) in &targets.http {
+                    if budget == 0 {
+                        self.limited = true;
+                        return;
+                    }
+                    budget -= 1;
+                    if !http::compatible(&op, route) {
+                        continue;
+                    }
+                    for client in clients {
+                        for server in servers {
+                            if budget == 0 {
+                                self.limited = true;
+                                return;
+                            }
+                            budget -= 1;
+                            if !rule.map_or(server.backend.is_none(), |rule| {
+                                rule.allows(server.backend.as_ref())
+                            }) {
+                                continue;
+                            }
+                            if self.matches.len() >= MAX_MATCHES {
+                                self.limited = true;
+                                return;
+                            }
+                            let port = server.backend.as_ref().map_or(client.port, |b| {
+                                b.port.or_else(|| rule.and_then(http::Rewrite::target_port))
+                            });
+                            if let (Some(a), Some(b)) = (port, server.port)
+                                && a != b
+                            {
+                                if self.gaps.len() < 64 {
+                                    self.gaps.push(Evidence {
+                                        kind: "port_mismatch",
+                                        site: server.site.clone(),
+                                    });
+                                }
+                                continue;
+                            }
+                            self.join(route, None, client, server, rule.map(|r| &r.site));
+                            if ambiguous && let Some(last) = self.matches.last_mut() {
+                                last.gaps.push("ambiguous_rewrite");
+                            }
+                        }
+                    }
                 }
-                self.matches.push(Candidate {
-                    operation: name.to_owned(),
-                    client: client.clone(),
-                    binding: binding.clone(),
-                    server: server.clone(),
-                    contract: contract.cloned(),
-                });
             }
         }
     }
 }
 
-/// Inspect only captured files under the selected folders and shared protobuf schemas.
-/// Names and paths are lookup constraints, never native filesystem paths.
+/// Inspect captured source under the selected folders, using explicit host and setting evidence.
 pub fn find(
     snapshot: &Snapshot,
     from: &str,
     to: &str,
     host: &str,
     setting: &str,
+) -> Result<Results, SourceReadError> {
+    search(
+        snapshot,
+        from,
+        to,
+        Peer {
+            host,
+            setting,
+            routing: &Default::default(),
+            source: None,
+        },
+        &[],
+    )
+}
+
+pub(crate) fn configured(
+    snapshot: &Snapshot,
+    from: &str,
+    to: &str,
+    link: &crate::architecture::Link,
+    backends: &[Backend],
+) -> Result<Results, SourceReadError> {
+    let lookup = link.lookup.as_ref().expect("selected an address");
+    search(
+        snapshot,
+        from,
+        to,
+        Peer {
+            host: &lookup.host,
+            setting: &lookup.setting,
+            routing: &link.routing,
+            source: Some(&link.source),
+        },
+        backends,
+    )
+}
+
+fn search(
+    snapshot: &Snapshot,
+    from: &str,
+    to: &str,
+    peer: Peer<'_>,
+    backends: &[Backend],
 ) -> Result<Results, SourceReadError> {
     let mut rpcs = vec![];
     let mut limited = false;
@@ -422,11 +654,57 @@ pub fn find(
     let mut callers = Sites::default();
     let mut targets = Sites::default();
     let client = scan(snapshot, Some(from), |d, t, r| {
-        callers.collect(d, t, r, Some((host, setting)), &rpcs)
+        callers.collect(d, t, r, Some(&peer), &rpcs)
     })?;
-    let server = scan(snapshot, Some(to), |d, t, r| {
+    let mut server = scan(snapshot, Some(to), |d, t, r| {
         targets.collect(d, t, r, None, &rpcs)
     })?;
+    // Expand only explicit proxy rules. Ordinary adjacent addresses do not
+    // establish forwarding. All destinations share the original server budget.
+    let relevant: Vec<_> = backends
+        .iter()
+        .take(32)
+        .filter(|b| targets.routes.needs(b))
+        .collect();
+    if backends.len() > 32 {
+        limited = true;
+    }
+    for site in targets.routes.missing(&relevant).take(64) {
+        targets.gaps.push(Evidence {
+            kind: "unmapped_gateway",
+            site: site.clone(),
+        });
+    }
+    if !relevant.is_empty() {
+        scan_into(
+            snapshot,
+            false,
+            |d| relevant.iter().any(|b| contains(&b.folder, d.path())),
+            |d, t, r| {
+                let mut extra = Sites::default();
+                extra.collect(d, t, r, None, &[]);
+                targets.limited |= extra.limited;
+                for backend in relevant
+                    .iter()
+                    .copied()
+                    .filter(|b| contains(&b.folder, d.path()))
+                {
+                    for (op, handlers) in &extra.http {
+                        for handler in handlers {
+                            if targets.count >= MAX_SITES {
+                                targets.limited = true;
+                                return;
+                            }
+                            let mut hit = handler.clone();
+                            hit.backend = Some(backend.clone());
+                            targets.add_http(op.clone(), hit);
+                        }
+                    }
+                }
+            },
+            &mut server,
+        )?;
+    }
     let mut result = Results {
         snapshot: snapshot.id().clone(),
         matches: vec![],
@@ -434,17 +712,36 @@ pub fn find(
         server,
         schemas,
         limited: limited || callers.limited || targets.limited,
+        gaps: std::mem::take(&mut callers.gaps),
     };
-    for (name, clients) in &callers.http {
-        if let Some(servers) = targets.http.get(name) {
-            result.join(name, None, clients, servers);
+    result.gaps.extend(targets.gaps.iter().cloned());
+    result.join_http(&callers, &targets);
+    'rpc: for (index, clients) in &callers.rpc {
+        if let Some(servers) = targets.rpc.get(index) {
+            for client in clients {
+                for server in servers {
+                    if result.matches.len() >= MAX_MATCHES {
+                        result.limited = true;
+                        break 'rpc;
+                    }
+                    let rpc = &rpcs[*index];
+                    result.join(&rpc.name, Some(&rpc.site), client, server, None);
+                }
+            }
         }
     }
-    for (id, clients) in &callers.rpc {
-        if let Some(servers) = targets.rpc.get(id) {
-            let rpc = &rpcs[*id];
-            result.join(&rpc.name, Some(&rpc.site), clients, servers);
-        }
+    for i in 0..result.matches.len() {
+        let candidate = &result.matches[i];
+        let source = &candidate.client;
+        let ambiguous = result.matches.iter().enumerate().any(|(j, c)| {
+            j != i
+                && source.file == c.client.file
+                && ((source.line == c.client.line && source.column == c.client.column)
+                    || (candidate.gaps.contains(&"unverified_target")
+                        && c.operation == candidate.operation
+                        && c.gaps.contains(&"unverified_target")))
+        });
+        result.matches[i].ambiguous = ambiguous;
     }
     Ok(result)
 }

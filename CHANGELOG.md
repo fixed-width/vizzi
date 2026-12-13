@@ -8,6 +8,12 @@ remains in Git and the project documentation.
 
 ### Added
 
+- In **Architecture → Relationships**, follow a publication through its
+  broker and topic to possible subscribers, compare consumer groups and
+  revisit each branch in the operation trail.
+- Inspect HTTP routing and gRPC receiver evidence in **Find code**. Search
+  upstream from a handler or protobuf contract across the selected system,
+  with source locations, competing candidates and scan coverage.
 - In **Architecture → Systems**, browse deployment inputs across the
   repository and return to a previous configuration. **Groups** shows
   namespace or reader-defined boundaries and the exact pairs behind each count.

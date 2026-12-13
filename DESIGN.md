@@ -144,6 +144,19 @@ scopes and protobuf contracts to one retained capture. Shared syntax rules
 produce candidate pairs with file, version, line and byte column. These stay
 separate from observed traffic and from provider-verified symbol definitions.
 
+The [relationships search](docs/how-to/inspect-services.md#find-possible-callers)
+uses the selected deployment to bound upstream searches. HTTP candidates
+keep evidence for routing constraints. RPC candidates keep the receiver,
+contract and registration evidence separately. An upstream gateway must
+have a matching written rewrite before it can connect a caller to a backend.
+Cached results depend on the selected inputs, relevant source folders and
+schema versions. Searches with temporary bindings bypass the cache.
+
+A [message channel](docs/how-to/inspect-services.md#follow-a-message)
+is local to a broker role and a topic. Publications and subscriptions each
+need a written site linked to that transport. A subscriber can be a startup
+prerequisite of its producer. The two relationships stay independent.
+
 An [operation](docs/how-to/inspect-services.md#follow-an-operation)
 follows calls between individual declarations in the selection. Grouping
 controls presentation only. A [trail](docs/how-to/inspect-services.md#build-a-trail-across-services)
