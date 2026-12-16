@@ -1,5 +1,5 @@
 use super::{
-    DEFAULT_SEMANTIC_POSITIONS, MAX_FILE_BYTES, admit_source, cargo,
+    DEFAULT_SEMANTIC_POSITIONS, MAX_REFERENCES, admit_source, cargo,
     references::{Rules, WrittenReferences},
     semantic::FileSites,
 };
@@ -197,10 +197,11 @@ impl ScanCache {
     fn references(
         &self,
         key: Key,
+        limit: usize,
         scan: impl FnOnce() -> Option<WrittenReferences>,
     ) -> Option<Arc<WrittenReferences>> {
         if let Ok(state) = self.state.lock()
-            && let Some(found) = state.scans.get(&key)
+            && let Some(found) = state.lookup(&key, limit)
         {
             return Some(found.clone());
         }
@@ -208,10 +209,21 @@ impl ScanCache {
         let Ok(mut state) = self.state.lock() else {
             return Some(written);
         };
-        if let Some(found) = state.scans.get(&key) {
+        if let Some(found) = state.lookup(&key, limit) {
             return Some(found.clone());
         }
-        if state.insert(key, written.clone(), self.limits) {
+        // Keep the bounded initial-grid cache independent of project size.
+        // A full scan can return all references from the same parse.
+        let retained = if written.items.len() > MAX_REFERENCES {
+            Arc::new(WrittenReferences {
+                items: written.items[..MAX_REFERENCES].into(),
+                truncated: true,
+                recovered: written.recovered,
+            })
+        } else {
+            written.clone()
+        };
+        if state.insert(key, retained, self.limits) {
             self.dirty.store(true, Ordering::Release);
         }
         Some(written)
@@ -219,6 +231,12 @@ impl ScanCache {
 }
 
 impl CacheState {
+    fn lookup(&self, key: &Key, limit: usize) -> Option<&Arc<WrittenReferences>> {
+        self.scans
+            .get(key)
+            .filter(|hit| !hit.truncated || limit <= hit.items.len())
+    }
+
     fn insert(
         &mut self,
         key: Key,
@@ -302,17 +320,19 @@ pub(super) struct PageScan<'a, 'cache> {
     retained_sites: BTreeMap<SiteKey, Arc<FileSites>>,
     budget: (usize, usize),
     pub(super) semantic_budget: (usize, usize),
+    pub(super) max_file_bytes: usize,
+    pub(super) reference_limit: usize,
     parser: Parser,
     cache: &'cache ScanCache,
     cancelled: &'cache dyn Fn() -> bool,
 }
 
-fn lexical_candidate(doc: &Document) -> Option<LexicalFile<'_>> {
+fn lexical_candidate(doc: &Document, max_file_bytes: usize) -> Option<LexicalFile<'_>> {
     if cargo::is_manifest(doc) {
         return (doc.bytes() <= cargo::MAX_BYTES).then_some(LexicalFile::Manifest(None));
     }
     let rules = Rules::for_language(doc.classification().assigned_language()?)?;
-    (doc.bytes() <= MAX_FILE_BYTES).then(|| LexicalFile::Source {
+    (doc.bytes() <= max_file_bytes).then(|| LexicalFile::Source {
         key: (rules, doc.content().clone()),
         written: None,
     })
@@ -323,13 +343,15 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         groups: &[&'a [Arc<Document>]],
         cache: &'cache ScanCache,
         mut budget: (usize, usize),
+        max_file_bytes: usize,
+        reference_limit: usize,
         cancelled: &'cache dyn Fn() -> bool,
     ) -> Option<Self> {
         let semantic_budget = budget;
         let documents = || groups.iter().flat_map(|&row| row).map(Arc::as_ref);
         let reserved = super::reserve_initial(
             &mut budget,
-            documents().filter(|doc| lexical_candidate(doc).is_some()),
+            documents().filter(|doc| lexical_candidate(doc, max_file_bytes).is_some()),
             cancelled,
         )?;
         let mut admitted = BTreeMap::new();
@@ -337,7 +359,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
             if cancelled() {
                 return None;
             }
-            let Some(file) = lexical_candidate(doc) else {
+            let Some(file) = lexical_candidate(doc, max_file_bytes) else {
                 continue;
             };
             #[cfg(test)]
@@ -354,7 +376,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         if let Ok(state) = cache.state.lock() {
             for file in admitted.values_mut() {
                 if let LexicalFile::Source { key, written } = file {
-                    *written = state.scans.get(key).cloned();
+                    *written = state.lookup(key, reference_limit).cloned();
                 }
             }
         }
@@ -363,6 +385,8 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
             retained_sites: BTreeMap::new(),
             budget,
             semantic_budget,
+            max_file_bytes,
+            reference_limit,
             parser: Parser::new(),
             cache,
             cancelled,
@@ -474,7 +498,10 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         {
             *written = self
                 .cache
-                .references(key.clone(), || key.0.scan(&tree, text, self.cancelled));
+                .references(key.clone(), self.reference_limit, || {
+                    key.0
+                        .scan_with_limit(&tree, text, self.reference_limit, self.cancelled)
+                });
         }
         Some(tree)
     }
@@ -485,9 +512,9 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         };
         let rules = key.0;
         written.or_else(|| {
-            self.cache.references(key, || {
+            self.cache.references(key, self.reference_limit, || {
                 let tree = self.parse(&rules.grammar(), text)?;
-                rules.scan(&tree, text, self.cancelled)
+                rules.scan_with_limit(&tree, text, self.reference_limit, self.cancelled)
             })
         })
     }
@@ -511,7 +538,7 @@ mod tests {
             poll == 8
         };
         let cache = ScanCache::default();
-        let mut scan = PageScan::new(&[], &cache, (0, 0), &cancelled).unwrap();
+        let mut scan = PageScan::new(&[], &cache, (0, 0), 0, MAX_REFERENCES, &cancelled).unwrap();
         let grammar = Rules::TypeScript.grammar();
         let source = "let value = 0;\n".repeat(4096);
         assert!(scan.parse(&grammar, &source).is_none());
@@ -531,7 +558,7 @@ mod tests {
         for index in 0..=2 {
             assert!(
                 cache
-                    .references(key(index), || {
+                    .references(key(index), MAX_REFERENCES, || {
                         Some(WrittenReferences {
                             items: Box::new([]),
                             truncated: false,
@@ -541,8 +568,8 @@ mod tests {
                     .is_some()
             );
         }
-        assert!(cache.references(key(0), || None).is_none());
-        assert!(cache.references(key(2), || None).is_some());
+        assert!(cache.references(key(0), MAX_REFERENCES, || None).is_none());
+        assert!(cache.references(key(2), MAX_REFERENCES, || None).is_some());
     }
 
     #[test]
@@ -559,11 +586,15 @@ mod tests {
         for index in 0..=2 {
             assert!(
                 cache
-                    .references(key(index), || rules.scan(&tree, &source, &|| false))
+                    .references(key(index), MAX_REFERENCES, || rules.scan(
+                        &tree,
+                        &source,
+                        &|| false
+                    ))
                     .is_some()
             );
         }
-        assert!(cache.references(key(0), || None).is_none());
-        assert!(cache.references(key(2), || None).is_some());
+        assert!(cache.references(key(0), MAX_REFERENCES, || None).is_none());
+        assert!(cache.references(key(2), MAX_REFERENCES, || None).is_some());
     }
 }

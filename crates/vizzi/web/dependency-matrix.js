@@ -1,3 +1,4 @@
+import { projectScan } from '/dependency-project.js';
 import { installAppHeader } from '/app-header.js';
 import { installAppearance, installCodeLayout, mapFileTypes } from '/appearance.js';
 import { createSourceExcerpt } from '/source-layout.js';
@@ -62,6 +63,7 @@ const offsetParam = Number(query.get('offset'));
 const initialOffset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
 const sessionKey = 'vizzi.dependency-matrix.v1';
 const matrixSettings = document.querySelector('main').dataset;
+const project = matrixSettings.project === 'true' ? projectScan(element('project-scan'), transport) : undefined;
 const sessionPageLimit = Number(matrixSettings.cachePages);
 const sessionLimit = Number(matrixSettings.cacheCodeUnits);
 directory.value = initialScope;
@@ -113,13 +115,14 @@ function rememberShown(blocked) {
 }
 
 window.addEventListener('pagehide', () => {
+  project?.interrupt();
   request?.abort();
   cancelEvidenceFilter();
   if (!shown) return;
   const view = rememberShown();
   cancelCoverageRead();
   const { scope, data, stream } = shown;
-  const position = { stream, scope, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open,
+  const position = { stream, scope, projectPause: project?.pauseReason, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open,
     coverage: view.coverage };
   const stored = { ...position, snapshot: data.snapshot, pages: [] };
   let size = JSON.stringify(stored).length;
@@ -225,12 +228,14 @@ const startup = createStartup({
 followChanges({
   session: () => ({
     receive(change) {
+      if (stream !== change.stream || latest?.snapshot !== change.status.snapshot) project?.interrupt(true);
       latest = change.status;
       appHeader.observe(latest.snapshot);
       stream = change.stream;
       startup.receive(latest, stream);
       if (!shown && !request && !retry && latest.snapshot) {
         const stored = saved?.stream === stream ? saved : undefined;
+        project?.restorePause(stored?.projectPause);
         saved = undefined;
         if (Array.isArray(stored?.pages)) {
           for (const page of [...stored.pages].reverse()) {
@@ -331,7 +336,10 @@ function showAnalysisProgress(update) {
     waiting: update.first ? 'Waiting for the first definition from ' + provider : 'Resolving definitions with ' + provider,
     resolving: 'Resolving definitions',
   }[update.stage];
-  analysisCounts.textContent = update.selected ? lookupSummary(update) : '';
+  analysisCounts.textContent = update.batch
+    ? lookupNumber.format(update.batch[0]) + ' of ' + lookupNumber.format(update.batch[1]) +
+      ' files processed · ' + lookupNumber.format(update.checked) + ' positions checked'
+    : update.selected ? lookupSummary(update) : '';
   if (!label || (phaseTimer && analysisStatus.textContent === label)) return;
   stopPhaseTimer();
   analysisStatus.textContent = label;
@@ -381,6 +389,8 @@ function maybeEnrich() {
   const pending = data.source_pending || data.preview || (!data.lookup_counts && data.semantic_available);
   if (!blocked && pending && (data.source_pending || latest?.snapshot === data.snapshot)) {
     void load(data.snapshot, scope, data.offset, { enrich: true });
+  } else if (!blocked && !pending && latest?.snapshot === data.snapshot && shown.stream === stream) {
+    project?.ready(shown);
   }
 }
 
@@ -389,6 +399,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
   const key = pageKey(snapshot, scope, offset);
   if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
       key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
+  project?.interrupt(refresh);
   if (!enrich) rememberShown();
   request?.abort();
   stopPhaseTimer();
@@ -465,7 +476,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
       enriching = false;
       region.setAttribute('aria-busy', 'false');
       controls();
-      if (loaded && !enrich) maybeEnrich();
+      if (loaded) maybeEnrich();
     }
   }
 }
@@ -702,7 +713,8 @@ function updateEvidenceStatus(extent) {
   const kindCounts = Object.entries(selection.kinds).map(([kind, count]) => kindLabel(kind) + ' (' + count + ')');
   evidenceStatus.textContent = 'Showing ' + extent + ' of ' + selection.count +
     (selection.count === 1 ? ' reference. ' : ' references. ') + kindCounts.join(' · ') +
-    (selection.cycle ? '. Part of an observed cycle.' : '.');
+    (selection.cycle ? '. Part of an observed cycle.' : '.') +
+    (selection.indexed ? ' Search covers the first ' + lookupNumber.format(selection.indexed) + ' locations.' : '');
 }
 
 function createEvidenceEntry(item) {
@@ -828,7 +840,7 @@ async function filterEvidence(reading) {
   const { snapshot, evidence_key: key, cells } = shown.data;
   const result = { snapshot, key, cell: cells.indexOf(selection), filter, regex,
     items: filter ? [] : selection.evidence.slice(0, evidencePageSize).map((item, index) => retainEvidence({ ...item, index })),
-    total: selection.count };
+    total: selection.indexed ?? selection.count };
   const extent = Math.max(evidencePageSize, reading?.extent ?? 0);
   const preview = reading ? (reading.preview >= 0 ? reading.preview : undefined) : expandedEvidence?.index;
   evidenceFilter.removeAttribute('aria-invalid');
@@ -991,7 +1003,7 @@ function openCoverage(reading, focus = true, evidenceScroll = evidenceList.scrol
   element('coverage-reason-label').hidden = !groups.length;
   const restored = groups.find(group => group.reason === reading?.reason);
   if (restored) coverageReason.value = restored.reason;
-  void loadCoverage(restored && reading.offset < restored.count ? reading.offset : 0);
+  void loadCoverage(restored && reading.offset < (restored.indexed ?? restored.count) ? reading.offset : 0);
   if (focus) element('coverage-heading').focus();
 }
 
@@ -1025,7 +1037,12 @@ async function loadCoverage(offset, paging = false) {
     coverageStatus.textContent = 'No coverage gaps reported for this page.';
     return;
   }
-  const { snapshot, coverage_key: key } = shown.data;
+  const { snapshot, coverage_key: key, coverage_groups: groups } = shown.data;
+  const group = groups.find(item => item.reason === reason);
+  if (group.indexed === 0) {
+    coverageStatus.textContent = 'The detail limit was reached before any locations for this reason could be saved.';
+    return;
+  }
   const controller = new AbortController();
   coverageRead = controller;
   coverageStatus.textContent = 'Loading affected locations…';
@@ -1045,6 +1062,10 @@ async function loadCoverage(offset, paging = false) {
       coverageStatus.textContent = quantity(page.total, 'location');
     } else {
       coverageStatus.textContent = `${lookupNumber.format(page.offset + 1)}–${lookupNumber.format(end)} of ${lookupNumber.format(page.total)} locations`;
+    }
+    if (group.indexed !== undefined) {
+      coverageStatus.textContent += ' · ' + lookupNumber.format(group.indexed) +
+        ' of ' + lookupNumber.format(group.count) + ' affected locations retained';
     }
     coveragePrevious.disabled = page.previous === null;
     coverageNext.disabled = page.next === null;
@@ -1125,7 +1146,7 @@ coveragePrevious.addEventListener('click', () => void loadCoverage(coveragePage.
 coverageNext.addEventListener('click', () => void loadCoverage(coveragePage.next, true));
 retryCoverage.addEventListener('click', () => void loadCoverage(coverageOffset));
 
-function renderCoverage({ coverage, coverage_groups: groups = [], semantic_errors: errors = {} }) {
+function renderCoverage({ coverage, details_limited, coverage_groups: groups = [], semantic_errors: errors = {} }) {
   const table = node('table');
   table.setAttribute('aria-label', 'Evidence coverage by language');
   const headings = table.createTHead().insertRow();
@@ -1145,6 +1166,7 @@ function renderCoverage({ coverage, coverage_groups: groups = [], semantic_error
     outsideCount += counts.outside ?? 0;
   }
   const reasons = groups.map(coverageReasonLabel);
+  if (details_limited) reasons.unshift('Only some evidence and coverage locations fit in memory. Open a smaller directory for details');
   element('coverage-reasons').textContent = reasons.length ? reasons.join(', ') + '.' : '';
   element('coverage-warning').hidden = reasons.length === 0;
   const outside = element('coverage-outside');
@@ -1181,6 +1203,7 @@ order.addEventListener('change', () => {
   if (shown) renderMatrix();
 });
 resolve.addEventListener('click', () => {
+  project?.foregroundStopped(enriching);
   if (enriching) {
     shown.blocked = true;
     rememberShown();

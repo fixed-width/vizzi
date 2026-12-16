@@ -9,7 +9,7 @@ use std::{
 };
 use vizzi::trust::{Decision, Scope};
 use vizzi::{application::MatrixCacheLimits, language_servers::Configuration};
-use vizzi_core::dependency_matrix::MatrixLimits;
+use vizzi_core::dependency_matrix::{MatrixLimits, ScanMode};
 use vizzi_core::policy::{Assignment, FamilyLanguage, PolicyConfig};
 
 const FILE_BYTES: u64 = 1024 * 1024;
@@ -35,16 +35,31 @@ pub(super) struct Compare {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(super) struct DependencyMatrixLimits {
-    pub semantic_positions_per_file: usize,
+    pub scan: ScanMode,
+    #[serde(deserialize_with = "matrix_file_limit")]
+    pub max_file_kib: usize,
+    pub semantic_positions_per_file: Option<usize>,
     pub external_columns: usize,
     #[serde(deserialize_with = "crate::config_table::deserialize")]
     pub cache: MatrixCacheLimits,
+}
+
+fn matrix_file_limit<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    let value = usize::deserialize(deserializer)?;
+    if !(1..=32768).contains(&value) {
+        return Err(serde::de::Error::custom(
+            "max-file-kib must be between 1 and 32768",
+        ));
+    }
+    Ok(value)
 }
 
 impl Default for DependencyMatrixLimits {
     fn default() -> Self {
         let defaults = MatrixLimits::default();
         Self {
+            scan: defaults.scan,
+            max_file_kib: defaults.max_file_kib,
             semantic_positions_per_file: defaults.semantic_positions_per_file,
             external_columns: defaults.external_columns,
             cache: MatrixCacheLimits::default(),

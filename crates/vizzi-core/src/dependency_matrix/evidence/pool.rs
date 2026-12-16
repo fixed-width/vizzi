@@ -19,6 +19,8 @@ pub struct IndexPool {
 /// Ordered inspector membership for one page in an [`IndexPool`].
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct PageIndexes {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    totals: BTreeMap<CoverageReason, usize>,
     evidence: Option<Vec<Vec<usize>>>,
     coverage: Option<BTreeMap<CoverageReason, Vec<usize>>>,
 }
@@ -58,6 +60,9 @@ impl IndexPool {
                 })
                 .collect()
         });
+        let totals = coverage
+            .map(|index| index.totals.clone())
+            .unwrap_or_default();
         let coverage = coverage.map(|index| {
             let names: Vec<_> = index
                 .targets
@@ -86,7 +91,11 @@ impl IndexPool {
                 })
                 .collect()
         });
-        PageIndexes { evidence, coverage }
+        PageIndexes {
+            evidence,
+            coverage,
+            totals,
+        }
     }
 
     /// Reconstructs a completed page's evidence from its saved selection.
@@ -147,6 +156,7 @@ impl IndexPool {
             })
             .collect::<Option<_>>()?;
         Some(CoverageIndex {
+            totals: page.totals.clone(),
             targets: names,
             groups,
         })

@@ -33,7 +33,9 @@ const input = await workspace({ files: {
 
 let host, chrome;
 try {
-  host = await startHost(input, 1);
+  const pageConfig = join(input.root, '..', 'page.toml');
+  await writeFile(pageConfig, '[limits.dependency-matrix]\nscan = "page"\n');
+  host = await startHost({ ...input, sourceArguments: ['--config', pageConfig] }, 1);
   chrome = await browser({ desktopBus: false });
   const page = await chrome.newPage({ viewport: { width: 1260, height: 850 } });
   page.setDefaultTimeout(10000);

@@ -25,7 +25,7 @@ use std::{
 use tokio::sync::{Semaphore, mpsc, watch};
 use vizzi_core::{
     dependency_matrix::{
-        CoverageLocation, CoverageReason, DeferredReason, Evidence, ExternalColumn, Kind,
+        CoverageLocation, CoverageReason, DeferredReason, Evidence, ExternalColumn, Kind, ScanMode,
         SemanticResolver, SemanticTarget,
     },
     model::{ContentId, Document, DocumentVersion, Snapshot},
@@ -68,6 +68,8 @@ struct CoverageGroup {
     reason: CoverageReason,
     label: &'static str,
     count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    indexed: Option<usize>,
 }
 
 pub(super) async fn coverage(
@@ -299,6 +301,62 @@ pub(super) struct MatrixQuery {
     refresh: bool,
     #[serde(default)]
     resume: bool,
+    #[serde(skip)]
+    background: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ProjectQuery {
+    snapshot: String,
+    offset: Option<usize>,
+}
+
+/// Warm one root page without allocating a tab grid or evicting the open inspectors.
+pub(super) async fn project(
+    State(app): State<Arc<Application>>,
+    Query(query): Query<ProjectQuery>,
+    provider: Option<Extension<Arc<dyn Provider>>>,
+) -> Result<Response, ApiError> {
+    if app.dependency_matrix().limits().scan != ScanMode::Project {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Project scanning is disabled.".into(),
+        ));
+    }
+    let page = MatrixQuery {
+        snapshot: query.snapshot,
+        scope: None,
+        offset: query.offset,
+        source_only: false,
+        stream: true,
+        refresh: false,
+        resume: true,
+        background: true,
+    };
+    let Some(bytes) = matrix_bytes(app, page, provider.map(|Extension(p)| p), None, None).await?
+    else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let mut summary: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&bytes)
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Invalid project page".into(),
+            )
+        })?;
+    summary.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "snapshot"
+                | "offset"
+                | "total"
+                | "page_size"
+                | "coverage"
+                | "lookup_counts"
+                | "semantic_errors"
+        )
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(summary)).into_response())
 }
 
 pub(super) async fn load(
@@ -337,10 +395,14 @@ enum Progress {
         first: bool,
         checked: usize,
         selected: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        batch: Option<(usize, usize)>,
     },
     Resolving {
         checked: usize,
         selected: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        batch: Option<(usize, usize)>,
     },
 }
 
@@ -452,7 +514,7 @@ async fn matrix_bytes(
         None
     };
     let provider = provider.filter(|_| semantic_available && !query.source_only);
-    if provider.is_some() {
+    if provider.is_some() || query.background {
         require_current(&app, &snapshot)?;
     }
     drop(snapshot);
@@ -469,7 +531,7 @@ async fn matrix_bytes(
         )
     })?;
     let snapshot = pinned(&app, &query.snapshot)?;
-    if provider.is_some() {
+    if provider.is_some() || query.background {
         require_current(&app, &snapshot)?;
     }
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -479,35 +541,45 @@ async fn matrix_bytes(
         let is_cancelled = || cancelled.load(Ordering::Acquire);
         let projector = app.dependency_matrix();
         let cache = app.matrix_cache();
-        let configuration = prepare
-            .as_ref()
-            .or(provider.as_ref())
-            .map(|provider| provider.matrix_configuration());
+        let current_configuration = || {
+            prepare
+                .as_ref()
+                .or(provider.as_ref())
+                .map(|provider| provider.matrix_configuration())
+        };
+        let configuration = current_configuration();
+        let source_page = !semantic_available && projector.limits().scan == ScanMode::Project;
+        let page_key = std::cell::LazyCell::new(|| {
+            PageKey::new(
+                scope.clone(),
+                offset,
+                configuration
+                    .as_ref()
+                    .map(|value| format!("provider/{value}"))
+                    .unwrap_or_default(),
+                projector.limits(),
+            )
+            .with_sources(&snapshot)
+        });
         if let Some(cache) = cache {
             cache.prepare(projector);
-            if query.source_only
+            if (query.source_only || query.background)
                 && query.resume
                 && !query.refresh
-                && let Some(configuration) = &configuration
+                && (source_page || configuration.is_some())
                 && is_current(&app, &snapshot)
                 && let Some(RestoredPage {
                     matrix: bytes,
                     evidence: Some((key, index)),
                     coverage: Some((coverage_key, coverage_index)),
-                }) = cache.restored_page(
-                    snapshot.id(),
-                    &PageKey::new(
-                        scope.clone(),
-                        offset,
-                        configuration.clone(),
-                        projector.limits(),
-                    ),
-                )
+                }) = cache.restored_page(snapshot.id(), &page_key)
                 && is_current(&app, &snapshot)
-                && prepare
-                    .as_ref()
-                    .is_some_and(|provider| provider.matrix_configuration() == *configuration)
+                && current_configuration() == configuration
             {
+                if query.background {
+                    return Ok(Some(bytes));
+                }
+                cache.promote(snapshot.id(), &page_key);
                 app.matrix_evidence().retain_coverage(
                     coverage_key,
                     snapshot.id().clone(),
@@ -551,6 +623,8 @@ async fn matrix_bytes(
             selected: 0,
             bounded_lookups: !query.stream,
             pass: LookupPass::Single,
+            batch: None,
+            allow_preview: preview.is_some(),
             last_progress: None,
             progress,
             context_changed: false,
@@ -599,9 +673,17 @@ async fn matrix_bytes(
                 &matrix,
                 resolver.as_ref(),
                 semantic_available,
-                query.source_only && !query.stream,
+                query.source_only
+                    && !query.stream
+                    && matrix.coverage.values().any(|c| {
+                        c.syntax_scan_limited > 0
+                            || (projector.limits().scan == ScanMode::Project
+                                && c.syntax_reference_limited > 0)
+                    }),
             )?;
-            let save = query.stream && !interim && complete;
+            let save = query.stream
+                && !interim
+                && (complete || (source_page && is_current(&app, &snapshot)));
             if is_cancelled() {
                 return Ok(None);
             }
@@ -610,6 +692,9 @@ async fn matrix_bytes(
                 .filter(|_| save)
                 .and_then(|resolver| resolver.observed.take());
             let validate = || {
+                if query.background {
+                    require_current(&app, &snapshot)?;
+                }
                 if let Some(resolver) = &resolver {
                     if configuration.as_deref()
                         != Some(resolver.provider.matrix_configuration().as_str())
@@ -621,27 +706,21 @@ async fn matrix_bytes(
                 Ok(())
             };
             if let Some(cache) = cache.filter(|_| !interim) {
-                let page = if save
-                    && cache.saves_pages()
-                    && let Some(configuration) = &configuration
-                {
+                let page = if save && cache.saves_pages() {
                     serde_json::value::RawValue::from_string(
                         String::from_utf8_lossy(&bytes).into_owned(),
                     )
                     .ok()
                     .map(|data| SavedPage {
-                        key: PageKey::new(
-                            scope.clone(),
-                            offset,
-                            configuration.clone(),
-                            projector.limits(),
-                        ),
+                        background: query.background,
+                        key: page_key.clone(),
                         matrix: data,
                         evidence: Some(&matrix.evidence_index),
                         coverage: Some(&matrix.coverage_index),
                         lookups: observed
                             .filter(|batch| !batch.is_empty())
-                            .map(|batch| batch.finish(configuration.clone())),
+                            .zip(configuration.as_ref())
+                            .map(|(batch, configuration)| batch.finish(configuration.clone())),
                     })
                 } else {
                     None
@@ -652,6 +731,9 @@ async fn matrix_bytes(
             }
             if is_cancelled() {
                 return Ok(None);
+            }
+            if query.background {
+                return Ok(Some(bytes));
             }
             app.matrix_evidence().retain_coverage(
                 coverage_key,
@@ -700,7 +782,7 @@ fn encode_matrix(
     matrix: &vizzi_core::dependency_matrix::Matrix<'_>,
     resolver: Option<&MatrixResolver<'_>>,
     semantic_available: bool,
-    source_only: bool,
+    source_pending: bool,
 ) -> Result<EncodedMatrix, ApiError> {
     let (detail, lookup_counts) = if let Some(resolver) = resolver {
         resolver.require_fresh(false)?;
@@ -780,16 +862,20 @@ fn encode_matrix(
         coverage_groups: matrix
             .coverage_index
             .coverage_groups()
-            .map(|(reason, count)| CoverageGroup {
-                reason,
-                label: reason.label(),
-                count,
+            .map(|(reason, count)| {
+                let retained = matrix.coverage_index.coverage_len(reason);
+                CoverageGroup {
+                    reason,
+                    label: reason.label(),
+                    count,
+                    indexed: (retained < count).then_some(retained),
+                }
             })
             .collect(),
         kind_labels,
         semantic_errors: detail,
         semantic_available,
-        source_pending: source_only && matrix.coverage.values().any(|c| c.syntax_scan_limited > 0),
+        source_pending,
         lookup_counts,
         saved_scan: resolver.filter(|resolver| resolver.replay).map(|_| true),
     })
@@ -884,6 +970,8 @@ struct MatrixResolver<'provider> {
     selected: usize,
     bounded_lookups: bool,
     pass: LookupPass,
+    batch: Option<(usize, usize)>,
+    allow_preview: bool,
     last_progress: Option<Instant>,
     progress: Option<ProgressSender>,
     context_changed: bool,
@@ -1119,8 +1207,21 @@ impl SemanticResolver for MatrixResolver<'_> {
         self.provider.repository_provider(document).is_some()
     }
 
+    fn begin_batch(&mut self, processed: usize, total: usize) {
+        self.batch = Some((processed, total));
+        // A subset of the page cannot establish a complete saved replay.
+        // Recheck individual hits against the live provider across batches.
+        self.resume = false;
+        if processed == 0 {
+            self.selected = 0;
+        }
+    }
+
     fn prepare(&mut self, positions: &mut dyn Iterator<Item = (&Document, usize)>) {
-        if self.bounded_lookups || matches!(self.pass, LookupPass::Complete(_)) {
+        if self.bounded_lookups
+            || matches!(self.pass, LookupPass::Preview(_))
+            || (matches!(self.pass, LookupPass::Complete(_)) && self.batch.is_none())
+        {
             return;
         }
         if self.resume
@@ -1159,7 +1260,10 @@ impl SemanticResolver for MatrixResolver<'_> {
         } else {
             self.retained_answers = self.app.matrix_answers().retain(positions);
         }
-        if !self.replay
+        if self.allow_preview
+            && !self.replay
+            && self.requests == 0
+            && matches!(self.pass, LookupPass::Single)
             && self.selected.saturating_sub(self.retained_answers.len()) > 2 * PREVIEW_POSITIONS
         {
             self.pass = LookupPass::Preview(VecDeque::new());
@@ -1167,15 +1271,20 @@ impl SemanticResolver for MatrixResolver<'_> {
     }
 
     fn positions_selected(&mut self, count: usize) {
-        if matches!(self.pass, LookupPass::Complete(_)) && count != self.selected {
-            self.context_changed = true;
+        if self.batch.is_some() {
+            self.selected += count;
+        } else {
+            if matches!(self.pass, LookupPass::Complete(_)) && count != self.selected {
+                self.context_changed = true;
+            }
+            self.selected = count;
         }
-        self.selected = count;
         report(
             &self.progress,
             Progress::Resolving {
                 checked: self.requests,
-                selected: count,
+                selected: self.selected,
+                batch: self.batch,
             },
         );
     }
@@ -1320,6 +1429,7 @@ impl MatrixResolver<'_> {
                         first: lookup.requests == 1,
                         checked: self.requests - 1,
                         selected: self.selected,
+                        batch: self.batch,
                     },
                     definitions::RepositoryPhase::Waiting => return,
                 },

@@ -1103,7 +1103,7 @@ async fn overlapping_scan_pins_hits_before_early_misses_can_evict_them() {
     app.set_matrix_cache_limits(toml::from_str("[answers]\nmib = 1").unwrap())
         .unwrap();
     app.set_matrix_limits(vizzi_core::dependency_matrix::MatrixLimits {
-        semantic_positions_per_file: 2_048,
+        semantic_positions_per_file: Some(2_048),
         ..Default::default()
     })
     .unwrap();
@@ -1507,4 +1507,260 @@ async fn evidence_over_the_memory_budget_pages_across_blocks_and_preserves_provi
         assert_eq!(page["items"][3]["target"], "target.ts");
         assert_eq!(page["items"][3]["semantic_context"], "0");
     }
+}
+
+#[tokio::test]
+async fn project_stream_counts_each_batch_and_background_work_keeps_visible_evidence() {
+    let _inspector = INSPECTOR.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..300).map(|i| format!("app/{i:04}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), "value();"))
+        .collect();
+    files.extend([("lib/lib.rs", "fn run() { value(); }"), ("target.ts", "")]);
+    let (app, snapshot) = matrix_application(root.path(), cache.path(), &files);
+    app.set_matrix_cache_limits(toml::from_str("[evidence]\npages=1").unwrap())
+        .unwrap();
+    let provider = Arc::new(AllDefinitions::default());
+    let route = router(app).layer(Extension(provider.clone() as Arc<dyn Provider>));
+    let fetch = |path: &str| {
+        route.clone().oneshot(
+            Request::get(format!("/api/dependency-matrix{path}snapshot={snapshot}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let visible = json_response(fetch("?").await.unwrap()).await;
+    let evidence = evidence_endpoint(&snapshot, &visible, 0);
+    let summary = json_response(fetch("/project?").await.unwrap()).await;
+    assert_eq!(summary["snapshot"], snapshot);
+    assert_eq!(summary["lookup_counts"]["selected"], 301);
+    assert_eq!(summary["lookup_counts"]["checked"], 301);
+    assert_eq!(summary["coverage"]["typescript"]["scanned"], 301);
+    assert!(summary.get("cells").is_none());
+    let response = route
+        .clone()
+        .oneshot(Request::get(evidence).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = fetch("?stream=true&")
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let event: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&body).unwrap().lines().last().unwrap()).unwrap();
+    let grid = &event["matrix"];
+    assert_eq!(grid["lookup_counts"]["selected"], 301);
+    assert_eq!(grid["lookup_counts"]["reused"], 301);
+    assert_eq!(grid["cells"][0]["count"], 300);
+    assert_eq!(grid["cells"][1]["count"], 1);
+}
+
+#[tokio::test]
+async fn dense_source_only_pages_automatically_request_the_full_pass() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let imports = "import './target.ts';\n".repeat(145);
+    for scan in ["project", "page"] {
+        let (app, snapshot) = matrix_application(
+            root.path(),
+            cache.path(),
+            &[("app.ts", &imports), ("target.ts", "")],
+        );
+        app.set_matrix_limits(serde_json::from_value(serde_json::json!({"scan":scan})).unwrap())
+            .unwrap();
+        let grid = json_response(
+            router(app)
+                .oneshot(
+                    Request::get(format!(
+                        "/api/dependency-matrix?source_only=true&snapshot={snapshot}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+                )
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(grid["source_pending"] == true, scan == "project");
+    }
+}
+
+#[tokio::test]
+async fn a_background_source_page_reopens_with_its_complete_evidence() {
+    let _inspector = INSPECTOR.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let imports = "import './target.ts';\n".repeat(155);
+    let (app, snapshot) = matrix_application(
+        root.path(),
+        storage.path(),
+        &[("client.ts", &imports), ("target.ts", "")],
+    );
+    app.set_matrix_cache_file(storage.path().join("matrix.json"))
+        .unwrap();
+    let route = router(app);
+    let fetch = |path: &str| {
+        route.clone().oneshot(
+            Request::get(format!("/api/dependency-matrix{path}snapshot={snapshot}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let background = json_response(fetch("/project?").await.unwrap()).await;
+    assert_eq!(background["coverage"]["typescript"]["scanned"], 2);
+    let opened = json_response(fetch("?resume=true&source_only=true&").await.unwrap()).await;
+    assert_eq!(opened["saved_scan"], true);
+    assert_eq!(opened["cells"][0]["count"], 155);
+    let uri = evidence_endpoint(&snapshot, &opened, 0);
+    let detail = json_response(
+        route
+            .oneshot(
+                Request::get(format!("{uri}&offset=154"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(detail["items"][0]["line"], 155);
+}
+
+#[tokio::test]
+async fn project_cache_rejects_a_change_in_source_backing() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("client.ts"),
+        "import './target.ts';\n".repeat(150),
+    )
+    .unwrap();
+    std::fs::write(root.path().join("target.ts"), "export const x = 1;").unwrap();
+    std::fs::write(root.path().join("big.py"), " ".repeat(300_000)).unwrap();
+    let start = |spooled: bool| {
+        let mut directory = Directory::open(root.path()).unwrap();
+        if spooled {
+            let spool = vizzi::source_spool::SourceSpool::new(cache.path(), 1024 * 1024).unwrap();
+            directory = directory.with_spool(Arc::new(spool)).unwrap();
+        }
+        let engine = Engine::new(directory, Cache::new(cache.path().into()), 1).unwrap();
+        let app = Arc::new(Application::new("matrix".into()).unwrap());
+        app.publish(
+            app.request(),
+            engine.refresh(None, &|| false).unwrap().unwrap(),
+        );
+        app.set_matrix_cache_file(cache.path().join("matrix.json"))
+            .unwrap();
+        let id = app.snapshot().unwrap().id().as_str().to_owned();
+        (router(app), id)
+    };
+    let (backed, snapshot) = start(true);
+    let request = |path: &str| {
+        Request::get(format!("/api/dependency-matrix{path}snapshot={snapshot}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let warmed = json_response(backed.oneshot(request("/project?")).await.unwrap()).await;
+    assert_eq!(warmed["coverage"]["typescript"]["skipped"], 2);
+    let (resident, current) = start(false);
+    assert_eq!(current, snapshot);
+    let initial = json_response(
+        resident
+            .clone()
+            .oneshot(request("?source_only=true&resume=true&"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(initial.get("saved_scan").is_none());
+    assert_eq!(initial["cells"][0]["count"], 128);
+    let full = json_response(resident.oneshot(request("/project?")).await.unwrap()).await;
+    assert_eq!(full["coverage"]["typescript"]["scanned"], 2);
+    let (backed, current) = start(true);
+    assert_eq!(current, snapshot);
+    let grid = json_response(
+        backed
+            .oneshot(request("?source_only=true&resume=true&"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(grid["coverage"]["typescript"]["skipped"], 2);
+    assert!(grid["cells"].as_array().unwrap().is_empty());
+    assert!(
+        grid["coverage"]["python"]
+            .get("largest_skipped_code_kib")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn project_cache_promotes_a_warmed_page_only_after_the_reader_opens_it() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..65).map(|i| format!("dir{i:02}/client.ts")).collect();
+    let files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), "export const a = 1;"))
+        .collect();
+    let (app, snapshot) = matrix_application(root.path(), storage.path(), &files);
+    app.set_matrix_cache_limits(toml::from_str("[disk]\npages=2").unwrap())
+        .unwrap();
+    app.set_matrix_cache_file(storage.path().join("matrix.json"))
+        .unwrap();
+    let route = router(app);
+    let fetch = |path: &str, offset| {
+        route.clone().oneshot(
+            Request::get(format!(
+                "/api/dependency-matrix{path}snapshot={snapshot}&offset={offset}"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+    };
+    let open = "?source_only=true&resume=true&";
+    for offset in [0, 32] {
+        let background = json_response(fetch("/project?", offset).await.unwrap()).await;
+        assert_eq!(background["offset"], offset);
+    }
+    assert_eq!(
+        json_response(fetch(open, 32).await.unwrap()).await["saved_scan"],
+        true
+    );
+    let _ = json_response(fetch("/project?", 0).await.unwrap()).await;
+    let result = fetch("?stream=true&", 64)
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let last = std::str::from_utf8(&result)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(last).unwrap()["matrix"]["offset"],
+        64
+    );
+    assert_eq!(
+        json_response(fetch(open, 32).await.unwrap()).await["saved_scan"],
+        true
+    );
+    assert!(
+        json_response(fetch(open, 0).await.unwrap())
+            .await
+            .get("saved_scan")
+            .is_none()
+    );
 }

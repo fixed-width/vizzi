@@ -102,23 +102,32 @@ another local revision there for an individual comparison. Omit `base` to use
 
 ## Dependency matrix limits
 
-The optional `[limits.dependency-matrix]` table accepts nonnegative integers.
-Omitted keys use their defaults. The limits apply to all languages, including
-analysis from Vizzi-managed servers and editor-shared providers.
+The optional `[limits.dependency-matrix]` table applies to all supported
+languages and to both managed and editor-shared providers. Omitted keys use
+their defaults.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `semantic-positions-per-file` | 256 | Maximum number of source positions selected for language-server lookups in each file. Zero selects no positions and leaves source-based evidence available. |
-| `external-columns` | 64 | Maximum number of external dependency columns shown per page. Zero hides those columns and keeps their omitted reference counts in Coverage. |
+| `scan` | `"project"` | Start with the visible page and scan the remaining root pages in turn. `"page"` restricts analysis to the requested page with fixed follow-up limits. |
+| `max-file-kib` | 256 | Maximum size of an individual code file in KiB, from 1 through 32768. Cargo manifests have a separate 128 KiB limit. |
+| `semantic-positions-per-file` | All available in project mode, 256 in page mode | Nonnegative integer. Zero selects no positions and leaves source evidence available. An explicit value overrides either default. |
+| `external-columns` | 64 | Maximum external dependency columns per page. Zero hides them and keeps their omitted reference counts in Coverage. |
 
-Changing either setting makes saved matrix pages produced with different limits
-ineligible for reuse. Coverage reports when either limit omits evidence.
+Each grid shows up to 32 repository entries per page. The initial source
+grid admits up to 1,024 files, 8 MiB and 128 written references per file.
+Project mode continues in batches of up to 256 files and 512 KiB, processing
+a larger admitted file on its own. The follow-up covers all eligible files
+and supported written references. Page mode instead expands to 4,096 files
+and 32 MiB per pass with 128 written references per file. Source and
+language-server passes have independent allowances.
 
-The initial grid scans up to 1,024 files and 8 MiB. When more source is
-eligible, the [follow-up scan](../how-to/inspect-dependencies.md) can cover up
-to 4,096 files and 32 MiB on the same page. Source and language-server
-passes have independent budgets. Both skip code files over 256 KiB. The
-grid still shows up to 32 repository entries per page.
+A page can limit searchable evidence and coverage locations while continuing
+to count matches and coverage gaps. Coverage reports the number of
+locations retained when it cannot show them all. The size suggestion covers
+UTF-8 code files available in memory. Disk-backed files and unsupported
+encodings remain unavailable at any size. Changing scan settings
+invalidates incompatible saved pages. [Provider and extraction limits](languages.md)
+still apply. See [adjust dependency scanning](../how-to/configure-vizzi.md#adjust-dependency-scanning).
 
 ### Dependency matrix cache capacity
 

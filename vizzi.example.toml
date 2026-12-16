@@ -64,8 +64,13 @@ root = "."
 # base = "refs/remotes/upstream/main"
 
 [limits.dependency-matrix]
-# Source positions selected for language-server lookups in each file. Use 0
-# for source-only evidence. Larger values can take longer to resolve.
+# Start with the visible page and continue across the project (default).
+# Use "page" to keep work on the current page with fixed scan limits.
+# scan = "project"
+# Code file size in KiB (1–32768). Larger files can use more memory.
+# max-file-kib = 256
+# Omit for all available positions in project mode or 256 in page mode.
+# Set to 0 for source-only evidence. More lookups can take longer.
 # semantic-positions-per-file = 256
 # External dependency columns per page. Use 0 to hide those columns.
 # external-columns = 64

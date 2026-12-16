@@ -96,12 +96,27 @@ impl<'a> SourceReferences<'a> {
     }
 }
 
+/// How interactive dependency analysis continues after the initial grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanMode {
+    /// Visit all eligible files in bounded batches, including other root pages.
+    #[default]
+    Project,
+    /// Use only the requested page and the fixed follow-up budget.
+    Page,
+}
+
 /// Coverage and display limits for a workspace's Dependency matrix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct MatrixLimits {
-    /// Maximum number of source positions selected for provider lookup in each file.
-    pub semantic_positions_per_file: usize,
+    /// Scope and scheduling policy for interactive scans.
+    pub scan: ScanMode,
+    /// Maximum code-file size in KiB. Manifest limits are independent.
+    pub max_file_kib: usize,
+    /// Explicit per-file position limit. An omitted limit follows the scan mode.
+    pub semantic_positions_per_file: Option<usize>,
     /// Maximum number of external dependency columns displayed on each page.
     pub external_columns: usize,
 }
@@ -109,9 +124,20 @@ pub struct MatrixLimits {
 impl Default for MatrixLimits {
     fn default() -> Self {
         Self {
-            semantic_positions_per_file: DEFAULT_SEMANTIC_POSITIONS,
+            scan: ScanMode::Project,
+            max_file_kib: MAX_FILE_BYTES / 1024,
+            semantic_positions_per_file: None,
             external_columns: 64,
         }
+    }
+}
+
+impl MatrixLimits {
+    fn positions(self) -> usize {
+        self.semantic_positions_per_file.unwrap_or(match self.scan {
+            ScanMode::Project => usize::MAX,
+            ScanMode::Page => DEFAULT_SEMANTIC_POSITIONS,
+        })
     }
 }
 
@@ -256,6 +282,9 @@ pub struct Cell<'a> {
     pub column: usize,
     /// Occurrences admitted into this cell.
     pub count: usize,
+    /// Number of searchable locations when the page could only retain a prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indexed: Option<usize>,
     /// Count of each observed relationship kind.
     pub kinds: BTreeMap<Kind, usize>,
     /// Whether this directed edge belongs to a cycle across displayed axes.
@@ -295,6 +324,9 @@ pub struct Coverage {
     pub outside: usize,
     /// Files above the matrix's source size limit.
     pub file_size_limited: usize,
+    /// Smallest KiB setting that admits all oversized code files seen here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub largest_skipped_code_kib: Option<usize>,
     /// Files excluded by the syntax scan budget.
     pub syntax_scan_limited: usize,
     /// Files excluded by the semantic scan budget.
@@ -318,6 +350,9 @@ pub struct Coverage {
 /// Bounded matrix projection for an immutable observation.
 #[derive(Debug, Serialize)]
 pub struct Matrix<'a> {
+    /// Some locations could not be indexed. Counts still cover every scanned batch.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub details_limited: bool,
     /// Exact observation used to project this result.
     pub snapshot: &'a SnapshotId,
     /// Path-ordered axes on the selected page.
@@ -394,9 +429,11 @@ pub enum DeferredReason {
 pub trait SemanticResolver {
     /// Whether a provider includes this document in its analysis scope.
     fn supports(&self, document: &Document) -> bool;
-    /// Reports the number of selected positions before any provider lookups run.
+    /// Starts a batch within a multi-batch projection.
+    fn begin_batch(&mut self, _processed: usize, _total: usize) {}
+    /// Reports the number of selected positions in the current batch.
     fn positions_selected(&mut self, _count: usize) {}
-    /// Prepares reuse for the entire selection before processing any cache misses.
+    /// Prepares reuse for the current selection before processing its cache misses.
     fn prepare(&mut self, _positions: &mut dyn Iterator<Item = (&Document, usize)>) {}
     /// Resolves a position in the current source capture.
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget;
@@ -455,19 +492,17 @@ impl MatrixProjector {
 
     /// Restores compatible scans before projecting pages on a newly opened workspace.
     pub fn restore_scans(&self, scans: MatrixScans) {
-        self.scans
-            .restore(scans, self.limits.semantic_positions_per_file);
+        self.scans.restore(scans, self.limits.positions());
     }
 
     /// Exports the scans admitted to the current projector, including restored scans.
     pub fn retained_scans(&self) -> Option<MatrixScans> {
-        self.scans.retained(self.limits.semantic_positions_per_file)
+        self.scans.retained(self.limits.positions())
     }
 
     /// Exports the bounded scan cache if it has changed since the last checkpoint.
     pub fn take_scan_checkpoint(&self) -> Option<MatrixScans> {
-        self.scans
-            .checkpoint(self.limits.semantic_positions_per_file)
+        self.scans.checkpoint(self.limits.positions())
     }
 
     /// Projects a page from an immutable observation.
@@ -502,7 +537,7 @@ impl MatrixProjector {
         )
     }
 
-    /// Completes a streaming scan with more source capacity and the same axes and per-file limits.
+    /// Completes an interactive page, preserving the original axes across batches.
     pub fn project_expanded_cancellable<'a>(
         &self,
         snapshot: &'a Snapshot,
@@ -597,57 +632,162 @@ fn project_page<'a>(
         .enumerate()
         .map(|(index, axis)| (axis.label, index))
         .collect();
-    let mut cells = BTreeMap::<(usize, usize), Cell>::new();
-    let mut external_columns: Vec<ExternalColumn> = Vec::new();
-    let column_of = |target: &str| {
-        let label = immediate_label(target.strip_prefix(&prefix)?);
-        positions.get(label).copied()
-    };
-    let mut coverage = BTreeMap::<&str, Coverage>::new();
     let limits = projector.limits;
     let (mut semantics, prepare, multiplier) = match projection {
         Projection::Initial(resolver) => (resolver, None, 1),
         Projection::Prepare(supports) => (None, Some(supports), 1),
         Projection::Expanded(resolver) => (resolver, None, 4),
     };
-    let budget = (MAX_PARSED_FILES * multiplier, MAX_SOURCE_BYTES * multiplier);
-    let Some(mut scan) = PageScan::new(&groups, &projector.scans, budget, cancelled) else {
-        return Ok(None);
+    let full = multiplier > 1 && limits.scan == ScanMode::Project;
+    let max_file_bytes = limits.max_file_kib.saturating_mul(1024);
+    let reference_limit = if full { usize::MAX } else { MAX_REFERENCES };
+    let mut output = PageOutput {
+        snapshot,
+        prefix,
+        positions,
+        cells: BTreeMap::new(),
+        external_columns: Vec::new(),
+        coverage: BTreeMap::new(),
+        extra_samples: EXTRA_SAMPLES,
+        evidence: EvidenceBuilder::default(),
+        external_limit: limits.external_columns,
     };
-    if let Some(supports) = prepare
-        && semantic::prepare_page(
-            snapshot,
+    let total_files: usize = groups.iter().map(|group| group.len()).sum();
+    let batches = ScanBatches::new(groups, full);
+    let mut processed = 0;
+    for groups in batches {
+        let batch_files = groups.iter().map(|group| group.len()).sum::<usize>();
+        if batch_files == 0 {
+            return Err(ModelError("Dependency scan made no progress".into()));
+        }
+        if batch_files < total_files
+            && let Some(resolver) = semantics.as_deref_mut()
+        {
+            resolver.begin_batch(processed, total_files);
+        }
+        processed += batch_files;
+        let budget = (MAX_PARSED_FILES * multiplier, MAX_SOURCE_BYTES * multiplier);
+        let Some(mut scan) = PageScan::new(
             &groups,
-            supports,
-            &mut BTreeMap::new(),
-            &mut scan,
-            limits.semantic_positions_per_file,
+            &projector.scans,
+            budget,
+            max_file_bytes,
+            reference_limit,
+            cancelled,
+        ) else {
+            return Ok(None);
+        };
+        // Preparing all positions on a large page before the first grid
+        // would defeat the working-set bound of the interactive scan.
+        if let Some(supports) = prepare
+            && (limits.scan == ScanMode::Page || fits_batch(&groups))
+            && semantic::prepare_page(
+                snapshot,
+                &groups,
+                supports,
+                &mut BTreeMap::new(),
+                &mut scan,
+                limits.positions(),
+                cancelled,
+            )
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let semantic_answers = match semantics.as_deref_mut() {
+            Some(resolver) => {
+                let Some(answers) = semantic::resolve_page(
+                    snapshot,
+                    &groups,
+                    resolver,
+                    &mut output.coverage,
+                    &mut scan,
+                    limits.positions(),
+                    cancelled,
+                ) else {
+                    return Ok(None);
+                };
+                answers
+            }
+            None => BTreeMap::new(),
+        };
+        if collect_batch(
+            &mut output,
+            groups,
+            scan,
+            semantic_answers,
+            semantics.as_deref(),
             cancelled,
         )
         .is_none()
-    {
-        return Ok(None);
-    }
-    let mut semantic_answers = match semantics.as_deref_mut() {
-        Some(resolver) => {
-            let Some(answers) = semantic::resolve_page(
-                snapshot,
-                &groups,
-                resolver,
-                &mut coverage,
-                &mut scan,
-                limits.semantic_positions_per_file,
-                cancelled,
-            ) else {
-                return Ok(None);
-            };
-            answers
+        {
+            return Ok(None);
         }
-        None => BTreeMap::new(),
-    };
+    }
+    let PageOutput {
+        cells,
+        coverage,
+        evidence,
+        external_columns,
+        ..
+    } = output;
+    let mut cells: Vec<_> = cells.into_values().collect();
+    let order = dependencies_first(axes.len(), &mut cells);
+    let external_columns = sort_external_columns(axes.len(), external_columns, &mut cells);
+    let details_limited = evidence.limited;
+    let (evidence_index, coverage_index) = evidence.finish(
+        cells
+            .iter_mut()
+            .map(|cell| std::mem::take(&mut cell.occurrences))
+            .collect(),
+    );
+    Ok((!cancelled()).then_some(Matrix {
+        details_limited,
+        snapshot: snapshot.id(),
+        axes,
+        external_columns,
+        order,
+        cells,
+        coverage,
+        total,
+        offset,
+        page_size: PAGE_SIZE,
+        evidence_index,
+        coverage_index,
+    }))
+}
+
+struct PageOutput<'a> {
+    snapshot: &'a Snapshot,
+    prefix: String,
+    positions: BTreeMap<&'a str, usize>,
+    cells: BTreeMap<(usize, usize), Cell<'a>>,
+    external_columns: Vec<ExternalColumn>,
+    coverage: BTreeMap<&'a str, Coverage>,
+    extra_samples: usize,
+    evidence: EvidenceBuilder,
+    external_limit: usize,
+}
+
+// Fold complete batches into one page before ordering columns or finding
+// cycles. Source resolution can cross a batch boundary in either direction.
+fn collect_batch<'a>(
+    output: &mut PageOutput<'a>,
+    groups: Vec<&'a [Arc<Document>]>,
+    mut scan: PageScan<'a, '_>,
+    mut semantic_answers: semantic::PageAnswers<'a>,
+    semantics: Option<&dyn SemanticResolver>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<()> {
+    let snapshot = output.snapshot;
     let mut source_references = SourceReferences::new(snapshot);
-    let mut extra_samples = EXTRA_SAMPLES;
-    let mut evidence = EvidenceBuilder::default();
+    let reference_limit = scan.reference_limit;
+    let column_of = |target: &str| {
+        let label = immediate_label(target.strip_prefix(&output.prefix)?);
+        output.positions.get(label).copied()
+    };
+    let evidence = &mut output.evidence;
+    let mut checkpoints = crate::syntax::Checkpoints::new(cancelled);
     for (row, group) in groups.into_iter().enumerate() {
         let first_document = group.first().map_or(0, |first| {
             snapshot
@@ -656,10 +796,10 @@ fn project_page<'a>(
         });
         for (index, doc) in group.iter().enumerate() {
             if cancelled() {
-                return Ok(None);
+                return None;
             }
             let document_index = first_document + index;
-            let coverage = coverage.entry(language(doc)).or_default();
+            let coverage = output.coverage.entry(language(doc)).or_default();
             let assigned = doc.classification().assigned_language();
             let manifest = cargo::is_manifest(doc);
             let lexical = assigned.and_then(Rules::for_language);
@@ -688,9 +828,17 @@ fn project_page<'a>(
             let size_limit = if manifest {
                 cargo::MAX_BYTES
             } else {
-                MAX_FILE_BYTES
+                scan.max_file_bytes
             };
             if doc.bytes() > size_limit {
+                if !manifest
+                    && doc.encoding() == crate::model::SourceEncoding::Utf8
+                    && doc.captured().resident_bytes().is_some()
+                {
+                    coverage.largest_skipped_code_kib = coverage
+                        .largest_skipped_code_kib
+                        .max(Some(doc.bytes().div_ceil(1024)));
+                }
                 coverage.file_size_limited += 1;
                 coverage.skipped += 1;
                 evidence.file_issue(document_index, CoverageReason::FileSize);
@@ -752,10 +900,11 @@ fn project_page<'a>(
                     coverage.outside += 1;
                     return;
                 };
-                let cell = cells.entry((row, column)).or_insert_with(|| Cell {
+                let cell = output.cells.entry((row, column)).or_insert_with(|| Cell {
                     row,
                     column,
                     count: 0,
+                    indexed: None,
                     kinds: BTreeMap::new(),
                     cycle: false,
                     evidence: vec![],
@@ -763,6 +912,14 @@ fn project_page<'a>(
                 });
                 cell.count += 1;
                 *cell.kinds.entry(kind).or_default() += 1;
+                // Each displayed cell keeps its first sample even when the
+                // shared detail allowance was spent by earlier rows.
+                if !evidence.admit_occurrence(&target, semantic_context.as_deref())
+                    && cell.count > 1
+                {
+                    cell.indexed = Some(cell.occurrences.len());
+                    return;
+                }
                 cell.occurrences.push(evidence.occurrence(
                     document_index,
                     span.clone(),
@@ -772,9 +929,9 @@ fn project_page<'a>(
                     semantic_context.as_deref(),
                 ));
                 if cell.evidence.is_empty()
-                    || (extra_samples > 0 && cell.evidence.len() < CELL_SAMPLES)
+                    || (output.extra_samples > 0 && cell.evidence.len() < CELL_SAMPLES)
                 {
-                    extra_samples -= usize::from(!cell.evidence.is_empty());
+                    output.extra_samples -= usize::from(!cell.evidence.is_empty());
                     cell.evidence.push(Evidence {
                         source: doc.path(),
                         target,
@@ -787,12 +944,15 @@ fn project_page<'a>(
                     });
                 }
             };
-            if declared.len() > MAX_REFERENCES {
+            if declared.len() > reference_limit {
                 coverage.syntax_reference_limited += 1;
                 partial = true;
                 evidence.file_issue(document_index, CoverageReason::SyntaxReferenceLimit);
             }
-            for path in declared.iter().take(MAX_REFERENCES) {
+            for path in declared.iter().take(reference_limit) {
+                if checkpoints.poll() {
+                    return None;
+                }
                 scanned = true;
                 let Some(target) = path.target else {
                     coverage.unmatched += 1;
@@ -807,7 +967,7 @@ fn project_page<'a>(
                 };
                 if let Some(written) = text.get(path.span.clone()) {
                     admit(
-                        &mut evidence,
+                        evidence,
                         coverage,
                         column_of(target),
                         Cow::Borrowed(target),
@@ -827,6 +987,9 @@ fn project_page<'a>(
                     evidence.file_issue(document_index, CoverageReason::SemanticPositionLimit);
                 }
                 for span in prepared.oversized {
+                    if checkpoints.poll() {
+                        return None;
+                    }
                     evidence.reference_issue(
                         document_index,
                         CoverageReason::SemanticSpanLimit,
@@ -836,6 +999,9 @@ fn project_page<'a>(
                     );
                 }
                 for (site, target) in prepared.sites {
+                    if checkpoints.poll() {
+                        return None;
+                    }
                     let Some(written) = text.get(site.span.clone()) else {
                         partial = true;
                         semantic_partial = true;
@@ -848,7 +1014,7 @@ fn project_page<'a>(
                                 if target.path() != doc.path() {
                                     verified.insert((site.span.start, site.span.end));
                                     admit(
-                                        &mut evidence,
+                                        evidence,
                                         coverage,
                                         column_of(target.path()),
                                         Cow::Borrowed(target.path()),
@@ -866,15 +1032,15 @@ fn project_page<'a>(
                         SemanticTarget::NamedExternal { target, context } => {
                             verified.insert((site.span.start, site.span.end));
                             let column = match external_slot(
-                                &mut external_columns,
+                                &mut output.external_columns,
                                 target.column,
-                                limits.external_columns,
+                                output.external_limit,
                             ) {
                                 Ok(slot) => {
                                     admit(
-                                        &mut evidence,
+                                        evidence,
                                         coverage,
-                                        Some(axes.len() + slot),
+                                        Some(output.positions.len() + slot),
                                         Cow::Owned(target.path),
                                         site.kind,
                                         site.span,
@@ -945,6 +1111,9 @@ fn project_page<'a>(
                 if let Some(written) = scan.lexical(doc, text) {
                     scanned = true;
                     for reference in &written.items {
+                        if checkpoints.poll() {
+                            return None;
+                        }
                         if verified.contains(&(reference.span.start, reference.span.end)) {
                             continue;
                         }
@@ -957,7 +1126,7 @@ fn project_page<'a>(
                                         .insert((reference.span.start, reference.span.end));
                                 }
                                 admit(
-                                    &mut evidence,
+                                    evidence,
                                     coverage,
                                     column,
                                     Cow::Borrowed(target),
@@ -1003,6 +1172,9 @@ fn project_page<'a>(
                 }
             }
             for (reason, span, target) in provider_misses {
+                if checkpoints.poll() {
+                    return None;
+                }
                 let syntax_counted = syntax_fallbacks.contains(&(span.start, span.end));
                 evidence.reference_issue(
                     document_index,
@@ -1021,28 +1193,7 @@ fn project_page<'a>(
             }
         }
     }
-    let mut cells: Vec<_> = cells.into_values().collect();
-    let order = dependencies_first(axes.len(), &mut cells);
-    let external_columns = sort_external_columns(axes.len(), external_columns, &mut cells);
-    let (evidence_index, coverage_index) = evidence.finish(
-        cells
-            .iter_mut()
-            .map(|cell| std::mem::take(&mut cell.occurrences))
-            .collect(),
-    );
-    Ok((!cancelled()).then_some(Matrix {
-        snapshot: snapshot.id(),
-        axes,
-        external_columns,
-        order,
-        cells,
-        coverage,
-        total,
-        offset,
-        page_size: PAGE_SIZE,
-        evidence_index,
-        coverage_index,
-    }))
+    Some(())
 }
 
 fn external_slot(
@@ -1149,6 +1300,64 @@ pub fn analysis_version() -> &'static str {
 /// The displayed offset after rounding to a whole page and clamping to the directory.
 pub fn page_offset(snapshot: &Snapshot, scope: &str, offset: usize) -> Result<usize, ModelError> {
     Ok(page(snapshot, scope, offset)?.offset)
+}
+
+const BATCH_FILES: usize = 256;
+const BATCH_BYTES: usize = 512 * 1024;
+
+fn fits_batch(groups: &[&[Arc<Document>]]) -> bool {
+    groups.iter().map(|row| row.len()).sum::<usize>() <= BATCH_FILES
+        && groups
+            .iter()
+            .flat_map(|row| row.iter())
+            .map(|doc| doc.bytes())
+            .fold(0usize, usize::saturating_add)
+            <= BATCH_BYTES
+}
+
+// Every batch keeps the original row numbers, including empty rows. The
+// snapshot and destination map span the whole page, even for a single batch.
+struct ScanBatches<'a> {
+    remaining: Vec<&'a [Arc<Document>]>,
+    full: bool,
+}
+
+impl<'a> ScanBatches<'a> {
+    fn new(remaining: Vec<&'a [Arc<Document>]>, full: bool) -> Self {
+        Self { remaining, full }
+    }
+}
+
+impl<'a> Iterator for ScanBatches<'a> {
+    type Item = Vec<&'a [Arc<Document>]>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if !self.full {
+            return (!self.remaining.is_empty()).then(|| std::mem::take(&mut self.remaining));
+        }
+        let mut rows = vec![&[][..]; self.remaining.len()];
+        let mut files = 0;
+        let mut bytes = 0usize;
+        for (row, rest) in rows.iter_mut().zip(&mut self.remaining) {
+            let mut take = 0;
+            for doc in rest.iter() {
+                // A file larger than the batch allowance runs alone and
+                // still has to pass the independently configured file limit.
+                let next = bytes.saturating_add(doc.bytes());
+                if files == BATCH_FILES || (files > 0 && next > BATCH_BYTES) {
+                    break;
+                }
+                files += 1;
+                bytes = next;
+                take += 1;
+            }
+            (*row, *rest) = rest.split_at(take);
+            if !rest.is_empty() {
+                break;
+            }
+        }
+        (files > 0).then_some(rows)
+    }
 }
 
 struct Page<'a> {

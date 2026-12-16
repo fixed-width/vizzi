@@ -24,6 +24,11 @@ a { color:var(--link); }
 .matrix-analysis:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; border-bottom:1px solid var(--faint-border); }
 #matrix-analysis-status,#matrix-analysis-counts,#matrix-analysis-time { color:var(--muted); }
 #matrix-analysis-time { font-variant-numeric:tabular-nums; }
+#project-scan { color:var(--muted); font-variant-numeric:tabular-nums; line-height:1.45; }
+#project-scan details[open] { flex-basis:100%; }
+#project-scan summary { cursor:pointer; color:var(--link); }
+#project-scan p { margin:5px 0 0; }
+#project-scan code { color:var(--text); overflow-wrap:anywhere; }
 .matrix-legend,.matrix-pages { padding:9px 12px; }
 .matrix-legend { display:flex; gap:8px 16px; justify-content:space-between; align-items:center; flex-wrap:wrap; color:var(--muted); }
 #show-coverage { border-color:transparent; color:var(--link); }

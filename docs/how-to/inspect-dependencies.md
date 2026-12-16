@@ -39,13 +39,24 @@ includes and declared Cargo path dependencies. Each rule works from captured
 source. Blank cells show zero observed matches. Build settings, dynamically loaded
 code, and language-level name resolution can reveal additional relationships.
 
-When files exceed the first scan budget, Vizzi displays the initial grid and
-continues scanning more source on the same page. Without a language server,
-choose **Stop source scan** to keep that grid and **Scan more source** to
-continue. You can also scan more source from a retained capture after an edit.
-To run language-server analysis on changed code, select **Refresh to latest**.
-If files still exceed the [scan limits](../reference/configuration.md#dependency-matrix-limits),
-open a smaller directory.
+## Check project progress
+
+The first grid stays usable while Vizzi scans more source on that page.
+With no language server, choose **Stop source scan** to keep the grid or
+**Scan more source** to continue. You can scan more source from a retained
+capture after an edit. Choose **Refresh to latest** to use the new source.
+
+By default, Vizzi then scans remaining root pages one at a time. Each root
+directory includes its descendants. Opening another page gives that page
+priority. **Pause project scan** stops background work. Choose **Resume
+project scan** to continue or **Retry project scan** after an interruption.
+Leaving Dependencies cancels active work. Returning can reuse cached results.
+
+The project summary counts each root page once, even if you visit several
+subdirectories. Check the numbers of partial, skipped and unsupported files.
+Processing every page does not establish that every relationship was resolved.
+The grid, cycles and **Coverage details** describe the page in view. Open
+**Scan settings** when offered for [settings based on this project](configure-vizzi.md#adjust-dependency-scanning).
 
 With a [configured language server or editor-shared provider](configure-language-servers.md),
 Vizzi automatically checks supported import, include, type and call positions on the
@@ -56,8 +67,9 @@ Counts and cycles may change as the remaining lookups finish. Select any
 populated cell to inspect the evidence available so far. **Stop language-server
 analysis** keeps the displayed results. Select **Resolve with language servers** to resume. A verified destination takes precedence at the same position. The inspector
 labels language-server evidence, and **Coverage details** reports provider misses,
-unplaced external destinations and deferred lookups. Open a smaller directory when
-files compete for the shared scan or lookup budget. Per-file limits still apply.
+unplaced external destinations and deferred lookups. In page mode, open a
+smaller directory when files compete for the scan budget. Per-file
+safeguards still apply.
 Use **Refresh to latest** after a saved edit to analyze the new capture.
 
 Verified external packages and libraries appear as columns on the right. Click a

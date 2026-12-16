@@ -16,6 +16,7 @@ pub struct EvidenceIndex {
 /// Locations of coverage gaps, independent of the counted evidence.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CoverageIndex {
+    totals: BTreeMap<CoverageReason, usize>,
     targets: Vec<String>,
     groups: BTreeMap<CoverageReason, Vec<CoverageRecord<usize>>>,
 }
@@ -149,14 +150,19 @@ pub struct Occurrence(
 );
 
 impl CoverageIndex {
-    /// Lists coverage reasons and their number of affected locations.
+    /// Lists all gaps by reason, including locations beyond the detail allowance.
     pub fn coverage_groups(&self) -> impl Iterator<Item = (CoverageReason, usize)> + '_ {
+        self.totals.iter().map(|(&reason, &count)| (reason, count))
+    }
+
+    /// Lists only the records available to the inspector and its backing store.
+    pub fn retained_groups(&self) -> impl Iterator<Item = (CoverageReason, usize)> + '_ {
         self.groups
             .iter()
             .map(|(&reason, items)| (reason, items.len()))
     }
 
-    /// Returns the number of captured locations for a coverage reason.
+    /// Returns the number of retained locations for a coverage reason.
     pub fn coverage_len(&self, reason: CoverageReason) -> usize {
         self.groups.get(&reason).map_or(0, Vec::len)
     }
@@ -198,7 +204,8 @@ impl CoverageIndex {
 
     /// Estimates resident storage for admission to the native coverage cache.
     pub fn retained_bytes(&self) -> usize {
-        string_table_bytes(&self.targets, self.targets.capacity())
+        self.totals.len() * size_of::<(CoverageReason, usize)>()
+            + string_table_bytes(&self.targets, self.targets.capacity())
             + self
                 .groups
                 .values()
@@ -303,9 +310,12 @@ impl EvidenceIndex {
 
 #[derive(Default)]
 pub(super) struct EvidenceBuilder {
+    weight: usize,
+    pub(super) limited: bool,
     values: StringTable,
     targets: StringTable,
     coverage: BTreeMap<CoverageReason, Vec<CoverageRecord<usize>>>,
+    totals: BTreeMap<CoverageReason, usize>,
 }
 
 #[derive(Default)]
@@ -330,8 +340,29 @@ impl StringTable {
     }
 }
 
+// Charge strings before interning. This bounds detailed records while allowing
+// cell counts and coverage totals to continue through every input batch.
+const DETAIL_BYTES: usize = 64 * 1024 * 1024;
+
 impl EvidenceBuilder {
+    fn admit(&mut self, bytes: usize) -> bool {
+        if self.limited || bytes > DETAIL_BYTES - self.weight {
+            self.limited = true;
+            return false;
+        }
+        self.weight += bytes;
+        true
+    }
+
+    pub(super) fn admit_occurrence(&mut self, target: &str, context: Option<&str>) -> bool {
+        self.admit(size_of::<Occurrence>() + target.len() + context.map_or(0, str::len))
+    }
+
     pub(super) fn file_issue(&mut self, document: usize, reason: CoverageReason) {
+        *self.totals.entry(reason).or_default() += 1;
+        if !self.admit(size_of::<CoverageRecord<usize>>()) {
+            return;
+        }
         self.coverage
             .entry(reason)
             .or_default()
@@ -351,6 +382,10 @@ impl EvidenceBuilder {
         target: Option<&str>,
         syntax_counted: bool,
     ) {
+        *self.totals.entry(reason).or_default() += 1;
+        if !self.admit(size_of::<CoverageRecord<usize>>() + target.map_or(0, str::len)) {
+            return;
+        }
         let target = target.map(|text| self.targets.intern(text));
         self.coverage
             .entry(reason)
@@ -393,6 +428,7 @@ impl EvidenceBuilder {
                 cells,
             },
             CoverageIndex {
+                totals: self.totals,
                 targets: self.targets.finish(),
                 groups: self.coverage,
             },

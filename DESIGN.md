@@ -100,7 +100,10 @@ Local dependency source uses independent, bounded captures admitted by language 
 Discovery stays language-specific; repository snapshots and watchers retain their scope.
 See [dependency source](docs/visual/DEPENDENCIES_TECH.md).
 The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured paths at
-directory boundaries and projects typed written references. Language rules define which
+directory boundaries and projects typed written references. Opening Dependencies
+prioritizes the visible page and starts a [project scan](docs/visual/DEPENDENCY_MATRIX_PRODUCT.md#project-scan)
+over the selected capture by default. Batch size, inspection storage and
+presentation limits are separate from the scope of analysis. Language rules define which
 relationships the snapshot supports. Counts and cycles remain tied to that coverage.
 The [Architecture view](docs/how-to/inspect-services.md) presents a service map using
 [architecture discovery providers](docs/development/architecture-discovery.md).

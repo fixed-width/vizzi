@@ -148,6 +148,16 @@ impl Rules {
         text: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<WrittenReferences> {
+        self.scan_with_limit(tree, text, MAX_REFERENCES, cancelled)
+    }
+
+    pub(super) fn scan_with_limit(
+        self,
+        tree: &Tree,
+        text: &str,
+        limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<WrittenReferences> {
         let mut checkpoints = Checkpoints::new(cancelled);
         let mut cursor = tree.walk();
         let mut references = Vec::new();
@@ -156,7 +166,7 @@ impl Rules {
                 return None;
             }
             if let Some(reference) = self.reference(cursor.node(), text) {
-                if references.len() == MAX_REFERENCES {
+                if references.len() == limit {
                     break true;
                 }
                 references.push(reference);
@@ -200,7 +210,7 @@ impl WrittenReferences {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Reference {
     pub(super) kind: Kind,
     pub(super) span: Range<usize>,
@@ -208,7 +218,7 @@ pub(super) struct Reference {
     target: Option<Target>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 enum Target {
     Quoted,
     Decoded(Box<str>),

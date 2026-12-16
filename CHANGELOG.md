@@ -83,9 +83,12 @@ remains in Git and the project documentation.
   live under `[limits]`. CLI flags are unchanged. See the
   [flag and key mapping](docs/reference/configuration.md#cli-and-toml-correspondence).
 
-- **Dependencies** scans more source on large pages and shows an inspectable
-  preview during long language-server scans. Default limits rise to 256
-  positions per file and 64 external columns. Explicit settings still apply.
+- **Dependencies** now scans the visible page first and continues across the
+  project by default. Pause background work, see coverage totals and check
+  **Scan settings** for the size needed to include larger files. Use
+  [page mode](docs/how-to/configure-vizzi.md#adjust-dependency-scanning)
+  for lighter analysis. Explicit position limits still apply. The grid shows
+  up to 64 external columns by default.
 - **Explore** keeps up to 131,072 call sites in the repository index.
   **Architecture** component maps admit up to 1,024 groups and 131,072
   relationship occurrences. Group controls load when you open a group.
