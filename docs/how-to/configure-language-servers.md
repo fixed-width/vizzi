@@ -85,7 +85,7 @@ vizzi --root /path/to/project --jdtls jdtls \
 
 Each source root is relative to the selected workspace. Omit the flags for
 sources whose package paths start at the workspace root. The equivalent TOML
-keys under `[language-servers]` are `jdtls` and `java-source-root`, an array of paths.
+keys under `[language-servers.jdtls]` are `executable` and `source-roots`, an array of paths.
 The managed profile resolves definitions and references across these roots using
 captured source and the JDK. Java files outside the roots remain browsable and
 use written-name candidates. In source-root mode, JDT LS starts on the first
@@ -107,7 +107,7 @@ vizzi --jdtls jdtls --java-source-root src/main/java \
 ```
 
 Repeat `--java-library` for several JARs. Flag paths are relative to the workspace
-root. The TOML key `java-library` is an array under `[language-servers]` with paths
+root. The TOML key `libraries` is an array under `[language-servers.jdtls]` with paths
 relative to the config file. Use paths without glob characters. Vizzi opens
 the matching source entry, including when the archive has a source-root prefix.
 The dependency bubble can reopen from the same archive after a restart. With
@@ -136,11 +136,11 @@ VS Code** to return to the verified source line in the launching window.
 Install csharp-ls outside Vizzi. The 0.29 release requires the .NET 11 SDK.
 [csharp-ls installation](https://www.nuget.org/packages/csharp-ls/0.29.0)
 
-In the project's `vizzi.toml`, add the server under `[language-servers]`.
+In the project's `vizzi.toml`, add the server under `[language-servers.csharp-ls]`.
 
 ```toml
-[language-servers]
-csharp-ls = "csharp-ls"
+[language-servers.csharp-ls]
+executable = "csharp-ls"
 ```
 
 On your first C# definition or reference lookup, choose **Allow project loading**
@@ -154,8 +154,8 @@ execute project code with your account's permissions. For scripted launches on
 trusted projects, `--csharp-ls csharp-ls` grants permission for that launch.
 
 Vizzi prefers a sole solution at the workspace root, then a sole solution anywhere
-in the capture. If there are multiple choices, set `csharp-solution = "src/App.slnx"`
-in `[language-servers]`.
+in the capture. If there are multiple choices, set `solution = "src/App.slnx"`
+in `[language-servers.csharp-ls]`.
 Without a solution, csharp-ls discovers captured `.csproj` files. The mirror includes
 local `.props`, `.targets` and `.proj` files, `global.json`, NuGet configuration and
 lockfiles. A project import can use a captured relative path or start with
@@ -228,8 +228,8 @@ Install [gopls](https://go.dev/gopls/) and make the Go toolchain available on
 `PATH` when launching Vizzi. Enable the server in your trusted configuration.
 
 ```toml
-[language-servers]
-gopls = "gopls"
+[language-servers.gopls]
+executable = "gopls"
 ```
 
 For one launch, use `vizzi --root /path/to/project --gopls gopls`. Choose a source

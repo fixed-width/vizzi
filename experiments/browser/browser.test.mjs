@@ -1335,7 +1335,7 @@ test("Java package cues group calls and track captured module descriptors withou
 test("C# project loading asks on demand and remembers workspace permission", { skip: process.platform === "win32" }, async () => {
   const fixture = await workspace({
     files: {
-      "vizzi.toml": '[language-servers]\ncsharp-ls = "csharp-ls"\n',
+      "vizzi.toml": '[language-servers]\ncsharp-ls.executable = "csharp-ls"\n',
       "App.csproj": '<Project Sdk="Microsoft.NET.Sdk" />',
       "Caller.cs": "class Caller { static int Run() => Service.Value(); }",
       "Service.cs": "class Service { public static int Value() => 42; }",

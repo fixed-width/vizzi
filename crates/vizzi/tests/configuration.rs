@@ -116,7 +116,7 @@ fn discovered_config_is_applied_as_a_unit_after_trust() {
     let file = root.join("vizzi.toml");
     fs::write(
         &file,
-        "root = '.'\n[language-servers]\nrust-analyzer = './analyzer'\n",
+        "workspace.root = '.'\n[language-servers]\nrust-analyzer.executable = './analyzer'\n",
     )
     .unwrap();
     git(&root, &["init"]);
@@ -172,7 +172,7 @@ fn unavailable_trust_storage_still_allows_exploration_with_defaults() {
     let settings = temp.path().join("settings");
     fs::create_dir(&root).unwrap();
     fs::write(&settings, "unusable config directory").unwrap();
-    fs::write(root.join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(root.join("vizzi.toml"), "limits.workers = 0\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
         .current_dir(&root)
         .env("HOME", &settings)
@@ -195,7 +195,7 @@ fn trust_is_shared_by_registered_worktrees_and_scoped_to_a_local_repository() {
     let other = temp.path().join("other");
     fs::create_dir(&root).unwrap();
     git(&root, &["init"]);
-    fs::write(root.join("vizzi.toml"), "workers = 2\n").unwrap();
+    fs::write(root.join("vizzi.toml"), "limits.workers = 2\n").unwrap();
     git(&root, &["add", "vizzi.toml"]);
     git(&root, &["commit", "-m", "Fixture"]);
     git(&root, &["worktree", "add", "--detach", "../linked"]);
@@ -243,12 +243,12 @@ fn editor_trust_applies_only_to_the_selected_workspace_folder() {
     let cache = temp.path().join("cache");
     fs::create_dir_all(&folder).unwrap();
     git(&root, &["init"]);
-    fs::write(root.join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(root.join("vizzi.toml"), "limits.workers = 0\n").unwrap();
     fs::write(folder.join("source.py"), "def src(): pass\n").unwrap();
     let status = capture(&folder, &cache, &["--trusted-workspace", "."]);
     assert_eq!(status["measurements"]["files"], 1);
 
-    fs::write(folder.join("vizzi.toml"), "exclude-source = ['.']\n").unwrap();
+    fs::write(folder.join("vizzi.toml"), "source.exclude = ['.']\n").unwrap();
     let status = capture(&folder, &cache, &["--trusted-workspace", "."]);
     assert_eq!(status["measurements"]["files"], 0);
 
@@ -275,7 +275,7 @@ fn discovers_the_nearest_config_up_to_the_checkout_root() {
     let trusted = root.to_str().unwrap();
 
     for directory in [&root, &package, &cwd] {
-        fs::write(directory.join("vizzi.toml"), "root = '.'\n").unwrap();
+        fs::write(directory.join("vizzi.toml"), "workspace.root = '.'\n").unwrap();
         let status = capture(&cwd, &cache, &["--trusted-workspace", trusted]);
         assert_eq!(
             status["name"],
@@ -318,7 +318,7 @@ fn discovery_does_not_inherit_settings_across_a_worktree_boundary() {
     git(&parent, &["commit", "--allow-empty", "-m", "Fixture"]);
     git(&parent, &["worktree", "add", "--detach", "worktree"]);
     fs::create_dir_all(&cwd).unwrap();
-    fs::write(parent.join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(parent.join("vizzi.toml"), "limits.workers = 0\n").unwrap();
     fs::write(
         worktree.join(".git"),
         "gitdir: ../.git/worktrees/worktree\r\n",
@@ -332,7 +332,7 @@ fn discovery_does_not_inherit_settings_across_a_worktree_boundary() {
         status["name"],
         cwd.canonicalize().unwrap().to_str().unwrap()
     );
-    fs::write(worktree.join("vizzi.toml"), "root = '.'\n").unwrap();
+    fs::write(worktree.join("vizzi.toml"), "workspace.root = '.'\n").unwrap();
     let status = capture(&cwd, &cache, &trusted);
     assert_eq!(
         status["name"],
@@ -347,8 +347,8 @@ fn stale_gitfiles_do_not_enable_parent_config_discovery() {
     let worktree = temp.path().join("broken");
     let cwd = worktree.join("src");
     fs::create_dir_all(&cwd).unwrap();
-    fs::write(worktree.join("vizzi.toml"), "workers = 0\n").unwrap();
-    fs::write(temp.path().join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(worktree.join("vizzi.toml"), "limits.workers = 0\n").unwrap();
+    fs::write(temp.path().join("vizzi.toml"), "limits.workers = 0\n").unwrap();
     fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
     let metadata = temp.path().join("metadata");
     fs::create_dir_all(metadata.join("objects")).unwrap();
@@ -383,7 +383,7 @@ fn outside_git_discovery_checks_only_the_current_directory() {
     let cache = temp.path().join("cache");
     fs::create_dir(&cwd).unwrap();
     fs::create_dir(temp.path().join(".git")).unwrap();
-    fs::write(temp.path().join("vizzi.toml"), "workers = 0\n").unwrap();
+    fs::write(temp.path().join("vizzi.toml"), "limits.workers = 0\n").unwrap();
     fs::write(cwd.join("source.py"), "def src(): pass\n").unwrap();
     assert_eq!(capture(&cwd, &cache, &[])["measurements"]["files"], 1);
     fs::remove_dir(temp.path().join(".git")).unwrap();
@@ -392,7 +392,7 @@ fn outside_git_discovery_checks_only_the_current_directory() {
 
     fs::write(
         cwd.join("vizzi.toml"),
-        "exclude-source = ['source.py', 'vizzi.toml']\n",
+        "source.exclude = ['source.py', 'vizzi.toml']\n",
     )
     .unwrap();
     assert_eq!(
@@ -411,7 +411,7 @@ fn config_paths_and_cli_overrides_control_capture() {
     fs::write(root.join("skip.py"), "def skip(): pass\n").unwrap();
     fs::write(
         settings.join("vizzi.toml"),
-        "root = 'project'\ncache = '../cache'\nworkers = 0\nexclude-source = ['skip.py']\n",
+        "workspace.root = 'project'\nstorage.cache = '../cache'\nlimits.workers = 0\nsource.exclude = ['skip.py']\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
@@ -447,7 +447,11 @@ fn configured_paths_can_start_in_the_home_directory() {
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.py"), "def main(): pass\n").unwrap();
     let config = temp.path().join("vizzi.toml");
-    fs::write(&config, "root = '~/project'\ncache = '~/cache'\n").unwrap();
+    fs::write(
+        &config,
+        "workspace.root = '~/project'\nstorage.cache = '~/cache'\n",
+    )
+    .unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
         .current_dir(temp.path())
@@ -473,7 +477,7 @@ fn configured_paths_can_start_in_the_home_directory() {
 fn config_tilde_requires_an_absolute_home_directory() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("vizzi.toml");
-    fs::write(&config, "cache = '~/cache'\n").unwrap();
+    fs::write(&config, "storage.cache = '~/cache'\n").unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
         .current_dir(temp.path())
@@ -516,7 +520,7 @@ fn managed_java_configuration_loads_without_launching_the_server() {
     fs::write(root.join("Example.java"), "class Example {}\n").unwrap();
     fs::write(
         &config,
-        "[language-servers]\njdtls = './missing-jdtls'\njava-source-root = ['.']\njava-library = ['lib/config.jar']\n",
+        "[language-servers]\njdtls.executable = './missing-jdtls'\njdtls.source-roots = ['.']\njdtls.libraries = ['lib/config.jar']\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
@@ -556,7 +560,7 @@ fn explicit_matrix_limits_are_valid_launch_settings() {
     fs::write(source.join("app.ts"), "export const value = 1;").unwrap();
     fs::write(
         &config,
-        "root = 'source'\n[limits.dependency-matrix]\nsemantic-positions-per-file = 64\nexternal-columns = 0\n",
+        "workspace.root = 'source'\n[limits.dependency-matrix]\nsemantic-positions-per-file = 64\nexternal-columns = 0\n",
     )
     .unwrap();
     let status = capture(
@@ -576,26 +580,38 @@ fn invalid_configurations_fail_before_creating_analysis_storage() {
     fs::create_dir(&root).unwrap();
     for invalid in [
         "unknown = 1",
-        "workers = 'one'",
-        "workers = 0",
-        "workers = 33",
-        "port = 65536",
+        "workers = 1",
+        "root = '.'",
+        "investigation-file = 'old.json'",
+        "[storage]\ninvestigation-file = 'old.json'",
+        "[language-servers]\npyright = 'tool'",
+        "[language-servers.pyright]\nunknown = 'tool'",
+        "[server]\nworkers = 1",
+        "limits.workers = 'one'",
+        "limits.workers = 0",
+        "limits.workers = 33",
+        "server.port = 65536",
+        "server = [8080]",
+        "language-servers.rust-analyzer = ['tool']",
+        "language-servers.pyright = ['tool', 'python']",
+        "limits = []",
+        "limits.dependency-matrix.cache.disk = [32, 24, 24]",
         "once = true",
         "stdio = true",
-        "syntax-language = ['.=rust']",
+        "source.syntax-language = ['.=rust']",
         "[limits]\nunknown = 1",
         "[limits.dependency-matrix]\nexternal-column = 16",
         "[limits.dependency-matrix]\nexternal-columns = -1",
         "[limits.dependency-matrix]\nsemantic-positions-per-file = '24'",
         "[language-servers]\nunknown = 'tool'",
-        "[language-servers]\npython-path = 'python'",
-        "[language-servers]\ncompile-commands = 'commands.json'",
-        "[language-servers]\njava-source-root = ['src']",
-        "[language-servers]\njava-library = ['helper.jar']",
-        "[language-servers]\njdtls = 'jdtls'\njava-source-root = ['../outside']",
-        "[language-servers]\njdtls = 'jdtls'\nvscode-connection = 'bridge.json'",
-        "[language-servers]\nvscode-connection = 'bridge.json'\nrust-analyzer = 'rust-analyzer'",
-        "root = [",
+        "[language-servers]\npyright.python-path = 'python'",
+        "[language-servers]\nclangd.compile-commands = 'commands.json'",
+        "[language-servers]\njdtls.source-roots = ['src']",
+        "[language-servers]\njdtls.libraries = ['helper.jar']",
+        "[language-servers]\njdtls.executable = 'jdtls'\njdtls.source-roots = ['../outside']",
+        "[language-servers]\njdtls.executable = 'jdtls'\nvscode.connection = 'bridge.json'",
+        "[language-servers]\nvscode.connection = 'bridge.json'\nrust-analyzer.executable = 'rust-analyzer'",
+        "workspace.root = [",
     ] {
         fs::write(&config, invalid).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
@@ -653,7 +669,7 @@ fn file_and_cli_source_selection_rules_are_combined() {
     let config = temp.path().join("vizzi.toml");
     fs::write(
         &config,
-        "root = 'project'\ncache = 'cache'\nexclude-source = ['file-skip.py']\n",
+        "workspace.root = 'project'\nstorage.cache = 'cache'\nsource.exclude = ['file-skip.py']\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
@@ -681,7 +697,7 @@ fn explicit_editor_config_skips_discovery_and_connects_lazily() {
     let config = temp.path().join("vizzi.toml");
     fs::write(
         &config,
-        "root = 'project'\ncache = 'cache'\nexclude-source = ['vizzi.toml']\n[language-servers]\nvscode-connection = 'missing.json'",
+        "workspace.root = 'project'\nstorage.cache = 'cache'\nsource.exclude = ['vizzi.toml']\n[language-servers]\nvscode.connection = 'missing.json'",
     )
     .unwrap();
     let cache = temp.path().join("cache");
@@ -707,7 +723,7 @@ fn cli_editor_connection_overrides_the_files_provider_settings() {
     fs::write(root.join("source.py"), "def src(): pass\n").unwrap();
     fs::write(
         root.join("vizzi.toml"),
-        "editor-code = './editor'\nexclude-source = ['vizzi.toml']\n[language-servers]\npyright = './pyright'\npython-path = './python'\n",
+        "editor.code = './editor'\nsource.exclude = ['vizzi.toml']\n[language-servers]\npyright.executable = './pyright'\npyright.python-path = './python'\n",
     )
     .unwrap();
     for selection in [["--trusted-workspace", "."], ["--config", "vizzi.toml"]] {
@@ -757,7 +773,7 @@ fn discovered_language_servers_require_a_trusted_selection() {
     fs::create_dir(&root).unwrap();
     fs::write(
         root.join("vizzi.toml"),
-        "[language-servers]\ntypescript-server = './tools/tsc'\n",
+        "[language-servers]\ntypescript.executable = './tools/tsc'\n",
     )
     .unwrap();
 
@@ -822,7 +838,7 @@ fn discovered_editor_executable_requires_a_trusted_selection() {
     fs::write(root.join("source.py"), "def item(): pass\n").unwrap();
     fs::write(
         root.join("vizzi.toml"),
-        "root = '.'\neditor-code = './editor'\n",
+        "workspace.root = '.'\neditor.code = './editor'\n",
     )
     .unwrap();
     let editor = root.join("editor");

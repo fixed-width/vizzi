@@ -46,7 +46,7 @@ selection uses the platform library and has not yet been qualified on those syst
 ## Dependency matrix cache
 
 The native host saves written references, selected semantic positions, and completed
-matrix pages to `dependency-matrix.json` in the workspace cache. Set `matrix-cache-file`
+matrix pages to `dependency-matrix.json` in the workspace cache. Set `storage.matrix-cache-file`
 in TOML or pass `--matrix-cache-file FILE` to place the file outside the source root.
 The file can be removed while Vizzi is stopped. Vizzi recomputes missing or
 unreadable results the next time it opens the matrix.

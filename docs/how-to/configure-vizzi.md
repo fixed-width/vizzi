@@ -6,24 +6,24 @@ your project directory and uncomment the settings you want. For a minimal Python
 setup, save the following as `vizzi.toml`.
 
 ```toml
-root = "."
-workers = 1
-port = 7474
-exclude-source = [".venv", "vendor"]
+workspace.root = "."
+limits.workers = 1
+server.port = 7474
+source.exclude = [".venv", "vendor"]
 
-[language-servers]
-pyright = "pyright-langserver"
+[language-servers.pyright]
+executable = "pyright-langserver"
 python-path = "./.venv/bin/python"
 ```
 
 Run `vizzi` from that directory or a subdirectory in the same Git checkout. When
 Vizzi finds the file, choose to trust the project. Future launches apply the entire
-file automatically. The example's `root = "."` makes the file's directory the source
+file automatically. The example's `workspace.root = "."` makes the file's directory the source
 root even when you launch from a subdirectory.
 
 Paths in the file are relative to its directory. Source scopes such as `.venv` are
-relative to `root`; bare executable names use PATH. Omit `cache` to use the usual
-platform cache. Explicit `cache` and `state-file` paths must be outside the source root.
+relative to `workspace.root`; bare executable names use PATH. Omit `storage.cache` to use the usual
+platform cache. Explicit `storage.cache` and `storage.state-file` paths must be outside the source root.
 
 Select a settings file for one launch with `--config FILE`.
 Override individual settings for one run with their normal command-line options.
@@ -64,11 +64,11 @@ To run the native executable independently, use **Vizzi: Share Language Provider
 then copy the settings shown in the **Vizzi** Output channel into your TOML file:
 
 ```toml
-root = "/path/to/my-project"
-workers = 1
+workspace.root = "/path/to/my-project"
+limits.workers = 1
 
-[language-servers]
-vscode-connection = "/path/from/the/vizzi/output/channel.json"
+[language-servers.vscode]
+connection = "/path/from/the/vizzi/output/channel.json"
 ```
 
 Remove managed-server options such as `pyright` or `rust-analyzer` from that file.

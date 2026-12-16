@@ -11,6 +11,7 @@ use vizzi::{cache::Cache, engine::Engine, host::Host, source::Directory};
 use vizzi_core::analysis::Languages;
 use vizzi_core::dependency_matrix::MatrixLimits;
 
+mod config_table;
 mod configuration;
 
 #[tokio::main(worker_threads = 2)]
@@ -40,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         source_spool_mib,
         state_file,
         matrix_cache_file,
-        limits,
+        matrix,
         compare,
         editor_code,
         editor_connection,
@@ -132,7 +133,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Host::prepare(engine)?
     });
     let application = host.application();
-    let matrix = limits.dependency_matrix;
     application.set_matrix_cache_limits(matrix.cache)?;
     application.set_matrix_limits(MatrixLimits {
         semantic_positions_per_file: matrix.semantic_positions_per_file,

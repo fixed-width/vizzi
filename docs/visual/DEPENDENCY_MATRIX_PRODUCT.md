@@ -116,7 +116,7 @@ spot cycles in those observations and find the source behind an unexpected conne
     analysis as usual. Use **Refresh** to check changes to external inputs that the
     language server manages outside Vizzi's capture.
 19. The default file is `dependency-matrix.json` in the workspace cache. Use
-    `--matrix-cache-file FILE` or `matrix-cache-file` in TOML to select a path outside
+    `--matrix-cache-file FILE` or `storage.matrix-cache-file` in TOML to select a path outside
     the source root.
 
 ## Cache capacity

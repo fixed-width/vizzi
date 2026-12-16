@@ -17,7 +17,7 @@ exports.run=async()=>{
     const base=await repo.getCommit('HEAD~1'),target=await repo.getCommit('HEAD');
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root,'a.py')));
     storage=await fs.mkdtemp(path.join(os.tmpdir(),'vizzi-comparison-'));
-    await fs.writeFile(path.join(root.fsPath,'vizzi.toml'),`port = 0\ncache = ${JSON.stringify(path.join(storage,'cache'))}\n`);
+    await fs.writeFile(path.join(root.fsPath,'vizzi.toml'),`server.port = 0\nstorage.cache = ${JSON.stringify(path.join(storage,'cache'))}\n`);
     await vscode.workspace.getConfiguration('vizzi').update('executablePath',
       process.env.VIZZI_TEST_EXTENSION_PATH?undefined:process.env.VIZZI_TEST_BINARY,vscode.ConfigurationTarget.Global);
     const session=await vscode.commands.executeCommand('vizzi.compareWorkingChanges',{rootUri:root});

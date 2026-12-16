@@ -21,7 +21,7 @@ test('real HTTP and finite stdio transports resolve the same saved source and ca
   }));});
   async function start(name,stdio) {
     const config=path.join(directory,name+'.toml');
-    await fs.writeFile(config,`root = ${JSON.stringify(root)}\ncache = ${JSON.stringify(path.join(directory,name+'-cache'))}\nworkers = 1\nport = 0\n`);
+    await fs.writeFile(config,`workspace.root = ${JSON.stringify(root)}\nstorage.cache = ${JSON.stringify(path.join(directory,name+'-cache'))}\nlimits.workers = 1\nserver.port = 0\n`);
     const child=spawn(binary,['--config',config,...(stdio?['--stdio']:[])],{stdio:['pipe','pipe','pipe']});children.push(child);
     let diagnostics='';child.stderr.on('data',data=>{diagnostics=(diagnostics+data).slice(-8192);});
     child.on('error',()=>{});

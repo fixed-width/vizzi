@@ -73,7 +73,7 @@ fn a_relative_launcher_under_a_non_utf8_config_directory_allows_startup() {
     symlink("/bin/sh", directory.join("bin/tsgo")).unwrap();
     fs::write(
         directory.join("vizzi.toml"),
-        "[language-servers]\ntypescript-server = './bin/tsgo'\n",
+        "[language-servers]\ntypescript.executable = './bin/tsgo'\n",
     )
     .unwrap();
     fixture.status(
@@ -178,7 +178,7 @@ fn a_matrix_request_writes_the_configured_cache_file() {
     fs::create_dir(config.parent().unwrap()).unwrap();
     fs::write(
         &config,
-        "root = '../source'\ncache = '../index'\nmatrix-cache-file = 'matrix.json'\n",
+        "workspace.root = '../source'\nstorage.cache = '../index'\nstorage.matrix-cache-file = 'matrix.json'\n",
     )
     .unwrap();
     let run = |extra: &[&str]| {
@@ -222,7 +222,11 @@ fn a_matrix_request_writes_the_configured_cache_file() {
     run(&["--matrix-cache-file", "other.json"]);
     assert_eq!(fs::read_to_string(other_path).unwrap(), "{}");
 
-    fs::write(&config, "root = '../source'\ncache = '../index'\n").unwrap();
+    fs::write(
+        &config,
+        "workspace.root = '../source'\nstorage.cache = '../index'\n",
+    )
+    .unwrap();
     run(&[]);
     assert!(base.join("index/dependency-matrix.json").is_file());
 }

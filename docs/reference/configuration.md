@@ -30,7 +30,7 @@ applies to a single launch. Config selection status goes to stderr.
 Built-in defaults apply first, then the file, then explicit command-line options.
 Scalar options on the CLI replace file values. Repeated CLI source-selection options
 append to their file arrays; normal scope specificity and conflict checks apply.
-Every selected file applies its `[language-servers]` and `editor-code` settings.
+Every selected file applies its `[language-servers]` and `editor.code` settings.
 Editor-supplied connections and native launch flags can override those settings.
 
 In TOML file and executable paths, use `~` for your home directory or `~/path` for a
@@ -38,35 +38,50 @@ path inside it. Config loading fails if Vizzi cannot determine an absolute home 
 for such a path. Shell commands and environment-variable references are literal text.
 
 Relative file paths resolve from the configuration file's directory, including a relative
-`root`. An omitted root uses the process's current directory. Bare executable names use
+`workspace.root`. An omitted root uses the process's current directory. Bare executable names use
 PATH. Workspace-relative settings such as source scopes, Java source roots, and C# solution
 paths use the selected root. Relative CLI paths use the process's current directory.
 Shells that support tilde expansion can expand unquoted arguments such as
 `vizzi --config ~/settings/vizzi.toml` before launching Vizzi.
 
-## Top-level keys
+## CLI and TOML correspondence
 
-| Key | TOML type | Corresponding option/default |
-| --- | --- | --- |
-| `root` | String path | `--root`; current directory |
-| `cache` | String path | `--cache`; platform workspace cache |
-| `matrix-cache-file` | String path | `--matrix-cache-file`; `dependency-matrix.json` in the workspace cache |
-| `state-file` | String path | `--state-file`; session memory |
-| `workers` | Integer, 1–32 | `--workers`; 4 |
-| `port` | Integer, 0–65535 | `--port`; 7474 |
-| `editor-code` | String executable | `--editor-code`; `code` |
-| `syntax-cache-mib` | Nonnegative integer | `--syntax-cache-mib`; 0 |
-| `analysis-input-mib` | Nonnegative integer | `--analysis-input-mib`; 0 |
-| `source-spool-mib` | Nonnegative integer | `--source-spool-mib`; 0 |
-| `c-family-root` | Array of strings | Repeated `--c-family-root`. An omitted or empty list selects the whole workspace. |
-| `exclude-source` | Array of strings | Repeated `--exclude-source`; empty |
-| `syntax-language` | Array of `"SCOPE=c"`/`"SCOPE=cpp"` strings | Repeated `--syntax-language`; empty |
+Use the full dotted path at the start of the file or put the final key under
+its table. For example, `limits.workers = 4` and `workers = 4` under `[limits]`
+set the same value. Use only one spelling per file. Bare top-level options
+and the old flat provider keys are rejected.
 
-Resource controls retain their [CLI meanings and limits](cli.md#resource-controls).
-`investigation-file` remains an alias for `state-file`. Use one spelling per file.
-`once`, `stdio`, `help`, `config` and `editor-connection` are command-line-only and are rejected as file keys.
+| TOML path | CLI flag | TOML type | Default |
+| --- | --- | --- | --- |
+| `workspace.root` | `--root` | String path | current directory |
+| `source.c-family-roots` | `--c-family-root` | Array of strings | Whole workspace |
+| `source.exclude` | `--exclude-source` | Array of strings | empty |
+| `source.syntax-language` | `--syntax-language` | Array of `"SCOPE=c"`/`"SCOPE=cpp"` strings | empty |
+| `storage.cache` | `--cache` | String path | platform workspace cache |
+| `storage.matrix-cache-file` | `--matrix-cache-file` | String path | `dependency-matrix.json` in the workspace cache |
+| `storage.state-file` | `--state-file` | String path | session memory |
+| `server.port` | `--port` | Integer, 0–65535 | 7474 |
+| `editor.code` | `--editor-code` | String executable | `code` |
+| `limits.workers` | `--workers` | Integer, 1–32 | 4 |
+| `limits.syntax-cache-mib` | `--syntax-cache-mib` | Nonnegative integer | 0 |
+| `limits.analysis-input-mib` | `--analysis-input-mib` | Nonnegative integer | 0 |
+| `limits.source-spool-mib` | `--source-spool-mib` | Nonnegative integer | 0 |
+
+Repeat source flags to append to the corresponding arrays. An empty
+`source.c-family-roots` list includes the whole workspace.
+See [CLI resource controls](cli.md#resource-controls) for budget behavior.
+The CLI alias `--investigation-file` also sets `storage.state-file`.
+
+Only the file can set `compare.base` and the limits under
+`limits.dependency-matrix`, including its cache capacities.
+
+The CLI-only flags are `--config`, `--once`, `--stdio`, `--help` (`-h`) and `--version`.
+The editor integration also uses `--trusted-workspace`, `--default-port` and
+`--editor-connection` only on the command line. A default port applies only
+when `server.port` and `--port` are absent.
+
 `--editor-connection FILE` is supplied automatically by editor plugins and binds return
-navigation to the launching window, overriding `editor-code` without fallback.
+navigation to the launching window, overriding `editor.code` without fallback.
 The config file holds launch settings; [browser preferences and saved state](storage.md)
 have separate storage.
 
@@ -143,24 +158,25 @@ changes that capture.
 
 ## Language-server keys
 
-These keys appear under `[language-servers]` and accept strings unless otherwise noted.
+Each provider has its own table. Values are strings except for the two Java
+arrays. Repeat the Java flags to append entries to those arrays.
 
-| Key | Meaning |
-| --- | --- |
-| `rust-analyzer` | Executable for Vizzi-managed Rust definitions/references |
-| `pyright` | Executable for Vizzi-managed Python definitions/references |
-| `gopls` | Executable for Vizzi-managed Go definitions and references |
-| `ruby-lsp` | Executable for Vizzi-managed Ruby definitions/references |
-| `clangd` | Executable for Vizzi-managed C/C++ definitions/references |
-| `typescript-server` | Installed TypeScript 7 or newer `tsc` executable for Vizzi-managed definitions/references |
-| `jdtls` | Eclipse JDT LS launcher for Vizzi-managed Java definitions/references |
-| `java-source-root` | Array of Java source directories relative to the workspace root. Defaults to `["."]`. Requires `jdtls`. |
-| `java-library` | Array of local binary JAR paths relative to the config file. Requires `jdtls`. |
-| `csharp-ls` | Executable for Vizzi-managed C# definitions/references. The Call workspace asks for permission to run MSBuild. |
-| `csharp-solution` | Optional captured `.sln` or `.slnx` relative to the workspace root. Requires `csharp-ls`. |
-| `python-path` | Python executable/environment; requires `pyright` |
-| `compile-commands` | Compilation database path; requires `clangd` |
-| `vscode-connection` | VS Code plugin connection file; equivalent to `--vscode-connection FILE` |
+| TOML path | CLI flag | Meaning |
+| --- | --- | --- |
+| `language-servers.rust-analyzer.executable` | `--rust-analyzer` | Executable for Vizzi-managed Rust definitions/references |
+| `language-servers.pyright.executable` | `--pyright` | Executable for Vizzi-managed Python definitions/references |
+| `language-servers.pyright.python-path` | `--python-path` | Python executable/environment; requires `pyright` |
+| `language-servers.gopls.executable` | `--gopls` | Executable for Vizzi-managed Go definitions and references |
+| `language-servers.ruby-lsp.executable` | `--ruby-lsp` | Executable for Vizzi-managed Ruby definitions/references |
+| `language-servers.clangd.executable` | `--clangd` | Executable for Vizzi-managed C/C++ definitions/references |
+| `language-servers.clangd.compile-commands` | `--compile-commands` | Compilation database path; requires `clangd` |
+| `language-servers.typescript.executable` | `--typescript-server` | Installed TypeScript 7 or newer `tsc` executable for Vizzi-managed definitions/references |
+| `language-servers.jdtls.executable` | `--jdtls` | Eclipse JDT LS launcher for Vizzi-managed Java definitions/references |
+| `language-servers.jdtls.source-roots` | `--java-source-root` | Array of Java source directories relative to the workspace root. Defaults to `["."]`. Requires `jdtls`. |
+| `language-servers.jdtls.libraries` | `--java-library` | Array of local binary JAR paths relative to the config file. Requires `jdtls`. |
+| `language-servers.csharp-ls.executable` | `--csharp-ls` | Executable for Vizzi-managed C# definitions/references. The file setting prompts for MSBuild permission on demand. Passing the executable on the CLI opts in for that launch. |
+| `language-servers.csharp-ls.solution` | `--csharp-solution` | Optional captured `.sln` or `.slnx` relative to the workspace root. Requires `csharp-ls`. |
+| `language-servers.vscode.connection` | `--vscode-connection` | VS Code plugin connection file |
 
 All providers default to disabled. Multiple managed servers can coexist. A CLI
 `--vscode-connection` replaces the file's entire provider configuration, so the same

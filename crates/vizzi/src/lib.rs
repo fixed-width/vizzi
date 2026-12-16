@@ -6,6 +6,7 @@ pub mod application;
 pub mod cache;
 pub mod changes;
 pub mod companion;
+mod config_table;
 mod ecmascript_dependencies;
 pub mod editor;
 mod editor_bridge;
