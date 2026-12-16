@@ -1672,3 +1672,48 @@ fn expanded_scans_report_residual_omissions_at_both_limits() {
         assert_eq!(coverage.file_size_limited, 0);
     }
 }
+
+#[test]
+fn expansion_keeps_small_files_after_an_oversized_run_for_both_scans() {
+    // The initial pass has 64 bytes left for the import. A fresh pass would spend
+    // its last 128 bytes on padding before reaching that same import.
+    let full = " ".repeat(MAX_FILE_BYTES);
+    let almost = " ".repeat(MAX_FILE_BYTES - 64);
+    let padding = " ".repeat(128);
+    let paths: Vec<_> = (0..128).map(|n| format!("src/{n:03}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), "typescript", full.as_str()))
+        .collect();
+    files[0].2 = &almost;
+    files[32].2 = &almost;
+    files.extend([
+        ("src/128.ts", "typescript", padding.as_str()),
+        ("src/late.ts", "typescript", "import '../target.ts';"),
+        ("target.ts", "typescript", ""),
+    ]);
+    let source = snapshot(&files);
+    let projector = MatrixProjector::default();
+    for expanded in [false, true] {
+        for semantic in [false, true] {
+            let mut provider = RepositoryTarget("target.ts");
+            let resolver = semantic.then_some(&mut provider as &mut dyn SemanticResolver);
+            let matrix = if expanded {
+                projector
+                    .project_expanded_cancellable(&source, ".", 0, resolver, &|| false)
+                    .unwrap()
+                    .unwrap()
+            } else {
+                projector.project(&source, ".", 0, resolver).unwrap()
+            };
+            let kind = if semantic {
+                Kind::ResolvedImport
+            } else {
+                Kind::EcmaImport
+            };
+            assert_eq!(matrix.cells.len(), 1);
+            assert_eq!(matrix.cells[0].kinds[&kind], 1);
+            assert_eq!(matrix.cells[0].evidence[0].source, "src/late.ts");
+        }
+    }
+}

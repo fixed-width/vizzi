@@ -307,6 +307,17 @@ pub(super) struct PageScan<'a, 'cache> {
     cancelled: &'cache dyn Fn() -> bool,
 }
 
+fn lexical_candidate(doc: &Document) -> Option<LexicalFile<'_>> {
+    if cargo::is_manifest(doc) {
+        return (doc.bytes() <= cargo::MAX_BYTES).then_some(LexicalFile::Manifest(None));
+    }
+    let rules = Rules::for_language(doc.classification().assigned_language()?)?;
+    (doc.bytes() <= MAX_FILE_BYTES).then(|| LexicalFile::Source {
+        key: (rules, doc.content().clone()),
+        written: None,
+    })
+}
+
 impl<'a, 'cache> PageScan<'a, 'cache> {
     pub(super) fn new(
         groups: &[&'a [Arc<Document>]],
@@ -315,38 +326,26 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         cancelled: &'cache dyn Fn() -> bool,
     ) -> Option<Self> {
         let semantic_budget = budget;
+        let documents = || groups.iter().flat_map(|&row| row).map(Arc::as_ref);
+        let reserved = super::reserve_initial(
+            &mut budget,
+            documents().filter(|doc| lexical_candidate(doc).is_some()),
+            cancelled,
+        )?;
         let mut admitted = BTreeMap::new();
-        for doc in groups.iter().flat_map(|&row| row) {
+        for doc in documents() {
             if cancelled() {
                 return None;
             }
-            let file = if cargo::is_manifest(doc) {
-                if doc.bytes() > cargo::MAX_BYTES {
-                    continue;
-                }
-                LexicalFile::Manifest(None)
-            } else {
-                let Some(rules) = doc
-                    .classification()
-                    .assigned_language()
-                    .and_then(Rules::for_language)
-                else {
-                    continue;
-                };
-                if doc.bytes() > MAX_FILE_BYTES {
-                    continue;
-                }
-                LexicalFile::Source {
-                    key: (rules, doc.content().clone()),
-                    written: None,
-                }
+            let Some(file) = lexical_candidate(doc) else {
+                continue;
             };
             #[cfg(test)]
             cache
                 .admission_text_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(text) = doc.resident_source()
-                && admit_source(&mut budget, text.len())
+                && (reserved.contains(doc.path()) || admit_source(&mut budget, text.len()))
             {
                 admitted.insert(doc.path(), file);
             }

@@ -67,18 +67,24 @@ other files, so eviction during a scan does not invalidate hits on that page.
 The browser automatically starts the semantic stream for a
 current capture when a provider is available. When the initial grid reports
 `source_pending`, the browser also starts the stream for source-only pages.
-This flag identifies files skipped by the shared lexical budget. The expanded
-projection replaces the initial grid and reports any remaining omissions.
+This flag identifies files skipped by the shared lexical budget. Each expanded
+pass reserves the files admitted under its initial budget before assigning the
+remaining files and bytes. The expanded grid reports any remaining omissions.
+On a retained capture the browser requests a source-only stream. Provider
+lookups still require the current capture.
 
 For live selections with more than 4,096 positions beyond the in-memory answer
 candidates, the stream sends a `preview` grid after the first 2,048 positions.
 The same snapshot, configuration and provider checks guard both publications.
-The preview marks outstanding lookups deferred and supplies its own inspector
-keys. The final pass consumes the checked prefix in order, checking the
+The preview counts outstanding lookups as deferred under `preview_pending`.
+These locations are independent of the non-streamed page request limit.
+The final pass consumes the checked prefix in order, checking the
 document version and byte position at each step. Provider sessions, answers and
 counts span both passes. Only a completed scan can create a saved page.
 Saved replays bypass the preview. The browser keeps the last validated grid on
-cancellation and allows another scan. The stream ends with a matrix or error.
+cancellation and allows another scan. When the reader stops a refresh, the tab
+retains the live lookup requirement with the preview so resuming it cannot
+replay an older saved scan. The stream ends with a matrix or error.
 Dropping a stream cancels its remaining work. Managed definition answers already
 verified during that scan can be reused for overlapping pages on the same capture.
 The workspace defaults to 64 MiB of retained answers, keyed by document version and byte position.
@@ -91,7 +97,12 @@ location for rebuilding. Current evidence links to Source browser, and a restore
 preview uses the original pinned source-window route.
 The host indexes all counted evidence as captured document positions and byte spans.
 It defaults to 24 evidence indexes within 32 MiB and checkpoints them with completed
-semantic pages. The evidence endpoint is pinned to the projection and snapshot. It
+semantic pages. Before admission, large indexes release spare cell capacity. If
+the records still exceed the budget, an indexed temporary file stores them in
+128-record blocks. The string table, block offsets and filter allowance stay
+in memory. The cache charges the larger of this memory cost or one eighth
+of the file size, so retained evidence files total at most 256 MiB by default.
+The evidence endpoint is pinned to the projection and snapshot. It
 returns up to eight results per read using the Source browser matcher across the whole
 selected cell. The browser requests more results near the bottom of the list and retries
 busy reads. The host admits one evidence worker at a time and limits the filter text to

@@ -183,6 +183,10 @@ function report(error) {
   failure.hidden = false;
 }
 
+function sourceExpansion(data) {
+  return data?.source_pending && (!data.semantic_available || latest?.snapshot !== data.snapshot);
+}
+
 function controls() {
   const data = shown?.data;
   if (latest?.snapshot) {
@@ -192,10 +196,10 @@ function controls() {
     refresh.disabled = !startupState?.action || startupState.busy;
     refresh.textContent = startupState?.action ?? 'Start indexing';
   }
-  const sourceOnly = data?.source_pending && !data.semantic_available;
+  const sourceOnly = sourceExpansion(data);
   analysis.hidden = !data?.semantic_available && !sourceOnly;
   resolve.hidden = !enriching && !data?.preview && Boolean(data?.lookup_counts) && !Object.keys(data.semantic_errors ?? {}).length;
-  resolve.disabled = !enriching && (Boolean(request) || latest?.snapshot !== data?.snapshot);
+  resolve.disabled = !enriching && (Boolean(request) || (!sourceOnly && latest?.snapshot !== data?.snapshot));
   resolve.textContent = sourceOnly ? (enriching ? 'Stop source scan' : 'Scan more source')
     : (enriching ? 'Stop language-server analysis' : 'Resolve with language servers');
   up.disabled = !shown || shown.scope === '.';
@@ -320,7 +324,7 @@ function showAnalysisProgress(update) {
     : update.language === 'go' ? 'gopls'
     : ['javascript', 'typescript', 'tsx'].includes(update.language) ? 'TypeScript language server'
     : language + ' language server';
-  const label = shown.data.source_pending && !shown.data.semantic_available ? 'Scanning more source' : {
+  const label = sourceExpansion(shown.data) ? 'Scanning more source' : {
     queued: 'Waiting for a language-server scan slot',
     scanning: 'Scanning source for lookup positions',
     starting: 'Starting ' + provider,
@@ -372,15 +376,16 @@ function selectionFor(data) {
     scroll: [region.scrollLeft, region.scrollTop] };
 }
 
-function maybeEnrich(refresh = false) {
+function maybeEnrich() {
   const { data, scope, blocked } = shown;
   const pending = data.source_pending || data.preview || (!data.lookup_counts && data.semantic_available);
-  if (!blocked && pending && latest?.snapshot === data.snapshot) {
-    void load(data.snapshot, scope, data.offset, { enrich: true, refresh });
+  if (!blocked && pending && (data.source_pending || latest?.snapshot === data.snapshot)) {
+    void load(data.snapshot, scope, data.offset, { enrich: true });
   }
 }
 
 async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, bypassTabCache = false, reading } = {}) {
+  if (enrich && shown.forceLive) refresh = true;
   const key = pageKey(snapshot, scope, offset);
   if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
       key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
@@ -419,12 +424,12 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
   try {
     const params = new URLSearchParams({ snapshot, scope, offset });
     if (enrich) params.set('stream', 'true');
-    else params.set('source_only', 'true');
+    if (!enrich || sourceExpansion(shown.data)) params.set('source_only', 'true');
     if (!refresh) params.set('resume', 'true');
     if (refresh) params.set('refresh', 'true');
     const data = enrich ? await streamedMatrix(params, controller, preview => {
       if (request !== controller || stream !== requestedStream || latest?.snapshot !== snapshot) return;
-      const matrix = { scope, data: { ...preview, preview: true }, stream: requestedStream };
+      const matrix = { scope, data: { ...preview, preview: true }, stream: requestedStream, forceLive: refresh };
       const view = selectionFor(matrix.data);
       remember(matrix, view);
       showMatrix(matrix, view);
@@ -432,7 +437,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
     }) : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
     if (request !== controller || controller.signal.aborted || stream !== requestedStream) return;
     const view = enrich ? selectionFor(data) : reading;
-    const matrix = { scope, data, stream: requestedStream };
+    const matrix = { scope, data, stream: requestedStream, forceLive: refresh && !enrich };
     remember(matrix, view);
     showMatrix(matrix, view);
     loaded = true;
@@ -460,7 +465,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
       enriching = false;
       region.setAttribute('aria-busy', 'false');
       controls();
-      if (loaded && !enrich) maybeEnrich(refresh);
+      if (loaded && !enrich) maybeEnrich();
     }
   }
 }

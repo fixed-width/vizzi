@@ -16,11 +16,11 @@ mod go;
 mod references;
 mod scan;
 mod semantic;
+use evidence::EvidenceBuilder;
 pub use evidence::{
     CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex, IndexPool,
-    PageIndexes,
+    Occurrence, PageIndexes,
 };
-use evidence::{EvidenceBuilder, Occurrence};
 use references::{MAX_REFERENCES, Rules, TargetMatch};
 pub use scan::{MatrixScans, ScanCacheLimits};
 use scan::{PageScan, ScanCache};
@@ -380,6 +380,8 @@ pub enum DeferredReason {
     LanguageRequests,
     /// The request limit for the page was reached.
     PageRequests,
+    /// Selected for the ongoing scan, after the displayed preview.
+    PreviewPending,
     /// The lookup time allowance for the source language was reached.
     LanguageTime,
     /// An earlier lookup failed for the source language.
@@ -923,6 +925,7 @@ fn project_page<'a>(
                                     coverage.page_lookup_limited += 1;
                                     CoverageReason::PageLookupLimit
                                 }
+                                DeferredReason::PreviewPending => CoverageReason::PreviewPending,
                                 DeferredReason::LanguageTime => {
                                     coverage.lookup_time_limited += 1;
                                     CoverageReason::LookupTimeLimit
@@ -1084,6 +1087,35 @@ fn sort_external_columns(
     }
     cells.sort_unstable_by_key(|cell| (cell.row, cell.column));
     indexed.into_iter().map(|(_, column)| column).collect()
+}
+
+// Replay the initial pass in its own order before larger files can spend its
+// remaining bytes. Only the paths chosen in that pass need to be remembered.
+fn reserve_initial<'a>(
+    budget: &mut (usize, usize),
+    candidates: impl Iterator<Item = &'a Document>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<BTreeSet<&'a str>> {
+    let mut reserved = BTreeSet::new();
+    let mut initial = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    if budget.0 > initial.0 {
+        for doc in candidates {
+            if cancelled() {
+                return None;
+            }
+            if initial.0 == 0 {
+                break;
+            }
+            if let Some(text) = doc.resident_source()
+                && admit_source(&mut initial, text.len())
+            {
+                reserved.insert(doc.path());
+            }
+        }
+        budget.0 -= MAX_PARSED_FILES - initial.0;
+        budget.1 -= MAX_SOURCE_BYTES - initial.1;
+    }
+    Some(reserved)
 }
 
 fn admit_source((files, bytes): &mut (usize, usize), size: usize) -> bool {

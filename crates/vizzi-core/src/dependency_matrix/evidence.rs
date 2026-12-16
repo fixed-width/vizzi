@@ -64,6 +64,8 @@ pub enum CoverageReason {
     LanguageLookupLimit,
     /// The page's lookup allowance deferred the lookup.
     PageLookupLimit,
+    /// The preview was published before this lookup ran.
+    PreviewPending,
     /// The time allowance deferred the lookup.
     LookupTimeLimit,
     /// An earlier provider error prevented the lookup.
@@ -96,6 +98,7 @@ impl CoverageReason {
             Self::ProviderUnavailable => "Language-server lookup unavailable",
             Self::LanguageLookupLimit => "Lookup cap per language reached",
             Self::PageLookupLimit => "Lookup cap per page reached",
+            Self::PreviewPending => "Lookups pending after preview",
             Self::LookupTimeLimit => "Lookup time allowance reached",
             Self::ProviderFailure => "Lookup deferred after provider error",
             Self::Interrupted => "Lookup interrupted",
@@ -134,8 +137,9 @@ pub struct CoverageRecord<T> {
     syntax_counted: bool,
 }
 
+/// Opaque record tied to the text table of its original evidence index.
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct Occurrence(
+pub struct Occurrence(
     usize,        // Document position in the pinned snapshot.
     Range<usize>, // Written source span.
     bool,         // Whether the reference has a written spelling.
@@ -243,8 +247,28 @@ impl EvidenceIndex {
         cell: usize,
         index: usize,
     ) -> Option<Evidence<'a>> {
-        let Occurrence(document, span, spelled, kind, target, context) =
-            self.cells.get(cell)?.get(index)?;
+        self.resolve(snapshot, self.cells.get(cell)?.get(index)?)
+    }
+
+    /// Release spare cell capacity before deciding whether the records need paging.
+    pub fn compact(&mut self) {
+        for cell in &mut self.cells {
+            cell.shrink_to_fit();
+        }
+    }
+
+    /// Moves ordered records out for paged storage, keeping their shared text table.
+    pub fn take_cells(&mut self) -> Vec<Vec<Occurrence>> {
+        std::mem::take(&mut self.cells)
+    }
+
+    /// Resolves a paged record using the same index and captured observation.
+    pub fn resolve<'a>(
+        &'a self,
+        snapshot: &'a Snapshot,
+        record: &Occurrence,
+    ) -> Option<Evidence<'a>> {
+        let Occurrence(document, span, spelled, kind, target, context) = record;
         let document = snapshot.documents().get(*document)?;
         let written = if *spelled {
             document.resident_source()?.get(span.clone())?

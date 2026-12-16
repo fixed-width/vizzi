@@ -170,7 +170,6 @@ pub(super) async fn evidence(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let count = evidence
-            .index
             .cell_len(query.cell)
             .ok_or((StatusCode::NOT_FOUND, "Unknown source evidence cell".into()))?;
         let matching = if query.filter.is_empty() {
@@ -190,9 +189,10 @@ pub(super) async fn evidence(
             None => (index < count).then_some(index),
         });
         let mut items = Vec::with_capacity(end - offset);
+        let mut reader = evidence.reader(&snapshot, query.cell);
         for rank in offset..end {
             let index = matching.as_ref().map_or(rank, |indexes| indexes[rank]);
-            let Some(item) = evidence.index.get(&snapshot, query.cell, index) else {
+            let Some(item) = reader.get(index).map_err(evidence_read_error)? else {
                 return Err((
                     StatusCode::CONFLICT,
                     "Source evidence no longer matches this capture.".into(),
@@ -218,6 +218,13 @@ pub(super) async fn evidence(
             "Could not read source evidence".into(),
         )
     })?
+}
+
+fn evidence_read_error(_: std::io::Error) -> ApiError {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Could not read stored evidence.".into(),
+    )
 }
 
 fn match_evidence(
@@ -247,11 +254,12 @@ fn match_evidence(
         )
     })?;
     let mut indexes = Vec::new();
+    let mut reader = evidence.reader(snapshot, query.cell);
     for index in 0..count {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
         }
-        let Some(item) = evidence.index.get(snapshot, query.cell, index) else {
+        let Some(item) = reader.get(index).map_err(evidence_read_error)? else {
             return Err((
                 StatusCode::CONFLICT,
                 "Source evidence no longer matches this capture.".into(),
@@ -434,7 +442,11 @@ async fn matrix_bytes(
     } else {
         false
     };
-    let prepare = if semantic_available && query.source_only && is_current(&app, &snapshot) {
+    let prepare = if semantic_available
+        && query.source_only
+        && !query.stream
+        && is_current(&app, &snapshot)
+    {
         provider.clone()
     } else {
         None
@@ -553,7 +565,7 @@ async fn matrix_bytes(
                     &|doc| provider.repository_provider(doc).is_some(),
                     &is_cancelled,
                 )
-            } else if query.stream && !query.source_only {
+            } else if query.stream {
                 projector.project_expanded_cancellable(
                     &snapshot,
                     &scope,
@@ -587,7 +599,7 @@ async fn matrix_bytes(
                 &matrix,
                 resolver.as_ref(),
                 semantic_available,
-                query.source_only,
+                query.source_only && !query.stream,
             )?;
             let save = query.stream && !interim && complete;
             if is_cancelled() {
@@ -1171,7 +1183,7 @@ impl SemanticResolver for MatrixResolver<'_> {
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget {
         match &mut self.pass {
             LookupPass::Preview(prefix) if prefix.len() >= PREVIEW_POSITIONS => {
-                return SemanticTarget::Deferred(DeferredReason::PageRequests);
+                return SemanticTarget::Deferred(DeferredReason::PreviewPending);
             }
             LookupPass::Complete(prefix) => {
                 if let Some((version, position, target)) = prefix.pop_front() {

@@ -544,6 +544,7 @@ async function checkSourceExpansion(chrome) {
   const input = await workspace({ files: {
     ...Object.fromEntries(Array.from({ length: 1024 }, (_, i) => ['a/' + i + '.py', ''])),
     'late/last.js': "import '../target.js';",
+    'start/first.py': 'pass',
     'target.js': '',
   } });
   let host, page;
@@ -559,7 +560,11 @@ async function checkSourceExpansion(chrome) {
       }
       return route.continue();
     });
-    await page.goto(host.url + '/dependencies');
+    await page.goto(host.url + '/dependencies?scope=start');
+    await page.getByText('start · 1–1 of 1 items', { exact: true }).waitFor();
+    await writeFile(join(input.root, 'late', 'last.js'), '');
+    await page.getByRole('button', { name: 'Refresh to latest' }).waitFor();
+    await page.getByRole('button', { name: 'Up', exact: true }).click();
     await page.getByRole('button', { name: 'Stop source scan' }).click();
     await page.getByText('Incomplete coverage', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Scan more source' }).click();

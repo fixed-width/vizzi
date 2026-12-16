@@ -399,6 +399,7 @@ try {
     files: {
       'tsconfig.json': '{}',
       'lib/service.ts': 'export function handle() {}',
+      'new/service.ts': 'export function handle() {}',
       ...Object.fromEntries(Array.from({ length: 17 }, (_, i) => [
         'app/' + String(i).padStart(2, '0') + '.ts',
         (i === 8 ? 'holdPreview();\n' : '') + 'handle();\n'.repeat(256),
@@ -411,6 +412,8 @@ try {
   await large.goto(host.url + '/dependencies');
   const partial = large.getByRole('button', { name: 'app → lib, 2048 references' });
   await partial.click();
+  await large.getByText(/Lookups pending after preview \(2,304\)/).first().waitFor();
+  assert.equal(await large.getByText(/Lookup cap per page reached/).count(), 0);
   await large.getByRole('button', { name: 'Stop language-server analysis' }).click();
   await large.getByText(/Preview · 2,048 of 4,352/).waitFor();
   await writeFile(join(tools, 'release-preview'), '');
@@ -418,6 +421,26 @@ try {
   const complete = large.getByRole('button', { name: 'app → lib, 4351 references' });
   await complete.waitFor();
   assert.equal(await complete.getAttribute('aria-pressed'), 'true');
+  // Change the provider's answer without changing the capture or launch configuration.
+  await rm(join(tools, 'release-preview'));
+  await writeFile(join(tools, 'retarget'), '');
+  await large.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await large.getByRole('button', { name: 'app → new, 2048 references' }).waitFor();
+  await large.getByRole('button', { name: 'Stop language-server analysis' }).click();
+  await large.getByText(/Preview · 2,048 of 4,352/).waitFor();
+  await large.reload();
+  await large.getByText(/Preview · 2,048 of 4,352/).waitFor();
+  await writeFile(join(tools, 'release-preview'), '');
+  const continuation = large.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/dependency-matrix' && url.searchParams.has('stream');
+  });
+  await large.getByRole('button', { name: 'Resolve with language servers' }).click();
+  const params = new URL((await continuation).url()).searchParams;
+  assert.equal(params.get('refresh'), 'true');
+  assert.equal(params.has('resume'), false);
+  await large.getByRole('button', { name: 'app → new, 4351 references' }).waitFor();
+  assert.equal(await complete.count(), 0);
   await large.close();
 
   console.log('Semantic matrix: mixed evidence, external packages, configured limits, cancellation, saved scans and cross-capture invalidation');

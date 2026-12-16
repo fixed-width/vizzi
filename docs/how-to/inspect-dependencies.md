@@ -42,7 +42,9 @@ code, and language-level name resolution can reveal additional relationships.
 When files exceed the first scan budget, Vizzi displays the initial grid and
 continues scanning more source on the same page. Without a language server,
 choose **Stop source scan** to keep that grid and **Scan more source** to
-continue. If files still exceed the [scan limits](../reference/configuration.md#dependency-matrix-limits),
+continue. You can also scan more source from a retained capture after an edit.
+To run language-server analysis on changed code, select **Refresh to latest**.
+If files still exceed the [scan limits](../reference/configuration.md#dependency-matrix-limits),
 open a smaller directory.
 
 With a [configured language server or editor-shared provider](configure-language-servers.md),

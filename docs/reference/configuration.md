@@ -124,7 +124,7 @@ pages = 40
 | `references` | `scans = 4096`, `mib = 4` | Written-reference scans and their reference data. |
 | `positions` | `files = 4096`, `positions = 1048576` | Files with prepared language-server positions, including recorded oversized spans. |
 | `answers` | `mib = 64` | Verified language-server answers for the current capture. |
-| `evidence` | `pages = 24`, `mib = 32` | In-memory indexes for counted source evidence. |
+| `evidence` | `pages = 24`, `mib = 32` | Indexes for counted source evidence. Oversized indexes can use temporary storage. |
 | `coverage` | `pages = 24`, `mib = 32` | Coverage indexes. Oversized indexes can use temporary storage. |
 | `tab` | `pages = 24`, `code-units = 2097152` | Pages retained in the browser tab, measured in UTF-16 code units of serialized data. Browser storage quotas also apply. |
 
@@ -132,7 +132,10 @@ All keys accept nonnegative integers. Zero disables the corresponding cache.
 For `disk`, zero `file-mib` disables disk persistence. Zero `pages` or `pages-mib`
 disables completed-page storage while allowing source scans to be saved. An inspector
 can report an expired index if its cache is disabled or the index exceeds its budget.
-A coverage spill failure leaves the grid and coverage counts available.
+If an evidence index needs more space, Vizzi can keep its records in temporary
+files. The retained files share an allowance of eight times the evidence memory
+budget (256 MiB by default). This is separate from the persistent disk cache.
+The grid and counts remain available if temporary storage fails.
 A checkpoint file larger than `file-mib` is skipped on launch. Cache capacity changes
 preserve the analysis identity for entries that still fit the new limits. Reusing a
 completed page still requires the same source capture. Editing a captured `vizzi.toml`
