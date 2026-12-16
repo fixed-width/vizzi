@@ -1,6 +1,6 @@
 use super::{
-    Coverage, CoverageReason, Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES,
-    SemanticResolver, SemanticTarget, admit_source, language, references::Rules, scan::PageScan,
+    Coverage, CoverageReason, Kind, MAX_FILE_BYTES, SemanticResolver, SemanticTarget, admit_source,
+    language, references::Rules, scan::PageScan,
 };
 use crate::{
     model::{ContentId, Document, Snapshot},
@@ -582,20 +582,26 @@ pub(super) fn prepare_page<'a>(
                 && matches!(doc.path().rsplit('/').next(), Some("lib.rs" | "main.rs"));
             (!crate_entry, doc.path())
         });
-        files_by_row.push(files.into_iter());
+        files_by_row.push(files);
     }
 
     let mut rows: Vec<_> = groups.iter().map(|_| (Vec::new(), Vec::new())).collect();
     let mut answers = BTreeMap::new();
-    let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    let mut budget = scan.semantic_budget;
     let mut cargo_dependencies = BTreeMap::new();
     let mut admitted = Vec::new();
     let empty = (BTreeSet::new(), ContentId::derive(&[]));
-    for (row, doc, rules, text) in round_robin(files_by_row) {
+    let candidates = || round_robin(files_by_row.iter().map(|row| row.iter().copied()).collect());
+    let reserved = super::reserve_initial(
+        &mut budget,
+        candidates().map(|(_, doc, _, _)| doc),
+        cancelled,
+    )?;
+    for (row, doc, rules, text) in candidates() {
         if cancelled() {
             return None;
         }
-        if !admit_source(&mut budget, text.len()) {
+        if !reserved.contains(doc.path()) && !admit_source(&mut budget, text.len()) {
             coverage
                 .entry(language(doc))
                 .or_default()

@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const FILES: usize = 4096;
-const ITEMS: usize = 65536;
+const DECLARATIONS: usize = 65_536;
+const CALL_SITES: usize = 131_072;
 const AREAS: usize = 8192;
 const PAGE: usize = 24;
 const SITES: usize = 8;
@@ -470,13 +471,13 @@ impl Structure {
             index.coverage.partial_files += usize::from(analysis.coverage == Coverage::Partial);
             let mut mapping = BTreeMap::new();
             let fact_limit = if file_scope {
-                ITEMS
+                DECLARATIONS
             } else {
                 analysis.facts.len()
             };
             index.coverage.omitted_symbols += analysis.facts.len().saturating_sub(fact_limit);
             for (ordinal, fact) in analysis.facts.iter().take(fact_limit).enumerate() {
-                if index.symbols.len() == ITEMS
+                if index.symbols.len() == DECLARATIONS
                     || fact.name.is_empty()
                     || fact.name.len() > NAME_BYTES
                     || fact.kind.len() > 128
@@ -567,14 +568,10 @@ impl Structure {
                 .uses
                 .entry(call_language(&language).into())
                 .or_default();
-            index.coverage.omitted_calls += calls.omitted;
-            let call_limit = if file_scope { ITEMS } else { calls.sites.len() };
-            index.coverage.omitted_calls += calls.sites.len().saturating_sub(call_limit);
-            for call in calls.sites.iter().take(call_limit) {
-                if index.sites.len() == ITEMS {
-                    index.coverage.omitted_calls += 1;
-                    continue;
-                }
+            let available = CALL_SITES - index.sites.len();
+            index.coverage.omitted_calls +=
+                calls.omitted + calls.sites.len().saturating_sub(available);
+            for call in calls.sites.iter().take(available) {
                 let owner = call.owner.and_then(|n| mapping.get(&n)).cloned();
                 let n = index.sites.len();
                 index

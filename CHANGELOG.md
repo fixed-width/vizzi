@@ -78,6 +78,13 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- **Dependencies** scans more source on large pages and shows an inspectable
+  preview during long language-server scans. Default limits rise to 256
+  positions per file and 64 external columns. Explicit settings still apply.
+- **Explore** keeps up to 131,072 call sites in the repository index.
+  **Architecture** component maps admit up to 1,024 groups and 131,072
+  relationship occurrences. Group controls load when you open a group.
+
 - **Architecture** and **Find in Architecture** appear when discovery
   connects distinct participants. For standalone applications use Browse,
   Dependencies and Explore. Entry files are available through a service’s

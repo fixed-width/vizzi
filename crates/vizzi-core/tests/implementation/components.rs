@@ -358,12 +358,12 @@ fn changing_grouping_or_capture_invalidates_the_cached_graph() {
 
 #[test]
 fn large_scopes_are_explicit_and_declaration_selections_exclude_file_calls() {
-    let source = (0..513)
+    let source = (0..1025)
         .map(|i| format!("def act{i}(): pass\n"))
         .collect::<String>();
     let snapshot = capture(&[("actions.py", &source)]);
     let catalog = Catalog::default();
-    assert_eq!(all(&snapshot)["groups"][0]["declarations"], 513);
+    assert_eq!(all(&snapshot)["groups"][0]["declarations"], 1025);
     assert!(
         read(
             &catalog,
@@ -667,3 +667,41 @@ fn ruby_path_matching_does_not_promote_a_declaration_to_a_whole_file() {
 
 #[path = "responsibilities.rs"]
 mod responsibilities;
+
+#[test]
+fn dense_components_keep_late_calls_and_page_their_evidence() {
+    let rust = format!("fn run() {{ {} }}", "work();".repeat(4096));
+    let python = "task()\n".repeat(4096);
+    let snapshot = capture(&[
+        ("a.rs", &rust),
+        ("b.rs", &rust),
+        ("c.py", &python),
+        ("d.py", &python),
+        ("last.py", "def task(): pass\ntask()\n"),
+    ]);
+    let map = all(&snapshot);
+    let total = map["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| edge["count"].as_u64().unwrap())
+        .sum::<u64>();
+    assert_eq!(total, 16_385);
+    assert_eq!(map["coverage"]["boundaries_limited"], 0);
+    let index = map["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|edge| edge["count"] == 4096)
+        .unwrap();
+    let page = read(
+        &Catalog::default(),
+        &snapshot,
+        json!({
+            "roots":[{"folder":"."}], "detail":{"kind":"occurrences","index":index}, "offset":4064
+        }),
+    )
+    .unwrap();
+    assert_eq!(page["items"].as_array().unwrap().len(), 32);
+    assert_eq!(page["matching"], 4096);
+}

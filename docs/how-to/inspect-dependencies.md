@@ -39,11 +39,21 @@ includes and declared Cargo path dependencies. Each rule works from captured
 source. Blank cells show zero observed matches. Build settings, dynamically loaded
 code, and language-level name resolution can reveal additional relationships.
 
+When files exceed the first scan budget, Vizzi displays the initial grid and
+continues scanning more source on the same page. Without a language server,
+choose **Stop source scan** to keep that grid and **Scan more source** to
+continue. You can also scan more source from a retained capture after an edit.
+To run language-server analysis on changed code, select **Refresh to latest**.
+If files still exceed the [scan limits](../reference/configuration.md#dependency-matrix-limits),
+open a smaller directory.
+
 With a [configured language server or editor-shared provider](configure-language-servers.md),
 Vizzi automatically checks supported import, include, type and call positions on the
 displayed page. Returning to a recent directory or page restores its saved matrix. The source-backed grid stays available while the status
 shows which provider is working and what percentage of the selected positions it has
-checked. Vizzi attempts the selected positions for the whole page. **Stop language-server
+checked. Large scans can show a preview of the first checked positions.
+Counts and cycles may change as the remaining lookups finish. Select any
+populated cell to inspect the evidence available so far. **Stop language-server
 analysis** keeps the displayed results. Select **Resolve with language servers** to resume. A verified destination takes precedence at the same position. The inspector
 labels language-server evidence, and **Coverage details** reports provider misses,
 unplaced external destinations and deferred lookups. Open a smaller directory when

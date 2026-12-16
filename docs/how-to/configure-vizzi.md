@@ -43,8 +43,8 @@ reached, add these settings to `vizzi.toml` and relaunch Vizzi.
 
 ```toml
 [limits.dependency-matrix]
-semantic-positions-per-file = 64
-external-columns = 32
+semantic-positions-per-file = 512
+external-columns = 128
 ```
 
 Adjust either value independently. Checking more source positions can take longer.

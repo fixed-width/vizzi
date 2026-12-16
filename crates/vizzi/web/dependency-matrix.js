@@ -183,6 +183,10 @@ function report(error) {
   failure.hidden = false;
 }
 
+function sourceExpansion(data) {
+  return data?.source_pending && (!data.semantic_available || latest?.snapshot !== data.snapshot);
+}
+
 function controls() {
   const data = shown?.data;
   if (latest?.snapshot) {
@@ -192,10 +196,12 @@ function controls() {
     refresh.disabled = !startupState?.action || startupState.busy;
     refresh.textContent = startupState?.action ?? 'Start indexing';
   }
-  analysis.hidden = !data?.semantic_available;
-  resolve.hidden = !enriching && Boolean(data?.lookup_counts) && !Object.keys(data.semantic_errors ?? {}).length;
-  resolve.disabled = !enriching && (Boolean(request) || latest?.snapshot !== data?.snapshot);
-  resolve.textContent = enriching ? 'Stop language-server analysis' : 'Resolve with language servers';
+  const sourceOnly = sourceExpansion(data);
+  analysis.hidden = !data?.semantic_available && !sourceOnly;
+  resolve.hidden = !enriching && !data?.preview && Boolean(data?.lookup_counts) && !Object.keys(data.semantic_errors ?? {}).length;
+  resolve.disabled = !enriching && (Boolean(request) || (!sourceOnly && latest?.snapshot !== data?.snapshot));
+  resolve.textContent = sourceOnly ? (enriching ? 'Stop source scan' : 'Scan more source')
+    : (enriching ? 'Stop language-server analysis' : 'Resolve with language servers');
   up.disabled = !shown || shown.scope === '.';
   previous.disabled = !data || !data.offset;
   next.disabled = !data || data.offset + data.page_size >= data.total;
@@ -258,7 +264,7 @@ followChanges({
   }),
 });
 
-async function streamedMatrix(params, controller) {
+async function streamedMatrix(params, controller, onPreview) {
   const response = await fetchRead('/api/dependency-matrix?' + params, { signal: controller.signal });
   if (!response.ok) {
     const error = new Error(await response.text());
@@ -272,13 +278,17 @@ async function streamedMatrix(params, controller) {
       const { value, done } = await reader.read();
       if (done) {
         if (matrix) return matrix;
-        throw new Error('The language-server scan ended before returning a matrix.');
+        throw new Error('The scan ended before returning a matrix.');
       }
       pending += value;
       let end;
       while ((end = pending.indexOf('\n')) >= 0) {
         const update = JSON.parse(pending.slice(0, end));
         pending = pending.slice(end + 1);
+        if (update.preview) {
+          if (!controller.signal.aborted) onPreview(update.preview);
+          continue;
+        }
         if (update.matrix) {
           matrix = update.matrix;
           continue;
@@ -314,7 +324,7 @@ function showAnalysisProgress(update) {
     : update.language === 'go' ? 'gopls'
     : ['javascript', 'typescript', 'tsx'].includes(update.language) ? 'TypeScript language server'
     : language + ' language server';
-  const label = {
+  const label = sourceExpansion(shown.data) ? 'Scanning more source' : {
     queued: 'Waiting for a language-server scan slot',
     scanning: 'Scanning source for lookup positions',
     starting: 'Starting ' + provider,
@@ -336,10 +346,10 @@ function showAnalysisSummary(data) {
   analysisCounts.textContent = '';
   const counts = data.lookup_counts;
   if (!counts) {
-    analysisStatus.textContent = 'Source evidence ready';
+    analysisStatus.textContent = data.source_pending ? 'Initial source scan ready' : 'Source evidence ready';
     return;
   }
-  const prefix = data.saved_scan ? 'Saved scan · ' : '';
+  const prefix = data.preview ? 'Preview · ' : data.saved_scan ? 'Saved scan · ' : '';
   if (counts.selected === 0) {
     const limited = Object.values(data.coverage).some(counts => counts.semantic_position_limited > 0);
     analysisStatus.textContent = prefix + (limited
@@ -366,14 +376,16 @@ function selectionFor(data) {
     scroll: [region.scrollLeft, region.scrollTop] };
 }
 
-function maybeEnrich(refresh = false) {
+function maybeEnrich() {
   const { data, scope, blocked } = shown;
-  if (!blocked && !data.lookup_counts && data.semantic_available && latest?.snapshot === data.snapshot) {
-    void load(data.snapshot, scope, data.offset, { enrich: true, refresh });
+  const pending = data.source_pending || data.preview || (!data.lookup_counts && data.semantic_available);
+  if (!blocked && pending && (data.source_pending || latest?.snapshot === data.snapshot)) {
+    void load(data.snapshot, scope, data.offset, { enrich: true });
   }
 }
 
 async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, bypassTabCache = false, reading } = {}) {
+  if (enrich && shown.forceLive) refresh = true;
   const key = pageKey(snapshot, scope, offset);
   if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
       key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
@@ -412,14 +424,20 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
   try {
     const params = new URLSearchParams({ snapshot, scope, offset });
     if (enrich) params.set('stream', 'true');
-    else params.set('source_only', 'true');
+    if (!enrich || sourceExpansion(shown.data)) params.set('source_only', 'true');
     if (!refresh) params.set('resume', 'true');
     if (refresh) params.set('refresh', 'true');
-    const data = enrich ? await streamedMatrix(params, controller)
-      : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
-    if (request !== controller || stream !== requestedStream) return;
+    const data = enrich ? await streamedMatrix(params, controller, preview => {
+      if (request !== controller || stream !== requestedStream || latest?.snapshot !== snapshot) return;
+      const matrix = { scope, data: { ...preview, preview: true }, stream: requestedStream, forceLive: refresh };
+      const view = selectionFor(matrix.data);
+      remember(matrix, view);
+      showMatrix(matrix, view);
+      controls();
+    }) : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
+    if (request !== controller || controller.signal.aborted || stream !== requestedStream) return;
     const view = enrich ? selectionFor(data) : reading;
-    const matrix = { scope, data, stream: requestedStream };
+    const matrix = { scope, data, stream: requestedStream, forceLive: refresh && !enrich };
     remember(matrix, view);
     showMatrix(matrix, view);
     loaded = true;
@@ -447,7 +465,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
       enriching = false;
       region.setAttribute('aria-busy', 'false');
       controls();
-      if (loaded && !enrich) maybeEnrich(refresh);
+      if (loaded && !enrich) maybeEnrich();
     }
   }
 }

@@ -19,7 +19,7 @@ use std::{
 };
 use tree_sitter::{Node, Tree};
 
-const LIMIT: usize = 16384;
+const LIMIT: usize = super::build::SITES;
 const ALTERNATIVES: usize = 8;
 
 #[derive(Clone)]

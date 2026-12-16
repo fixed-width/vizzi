@@ -107,7 +107,7 @@ struct AnswerLimits {
 impl Default for AnswerLimits {
     fn default() -> Self {
         Self {
-            mib: CacheBytes(8 * MIB),
+            mib: CacheBytes(64 * MIB),
         }
     }
 }

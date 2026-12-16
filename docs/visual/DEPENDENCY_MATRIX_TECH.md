@@ -35,7 +35,7 @@ those scans even if its misses evict them. Each projection applies the file size
 before reading resident text and matches written references using the selected
 observation and source path. A second bounded cache reuses selected semantic positions by
 document version and the captured set of local Cargo dependency names that influences
-priority. It defaults to 4,096 files and 98,304 positions, with eviction in insertion order. Cargo declarations
+priority. It defaults to 4,096 files and 1,048,576 positions, with eviction in insertion order. Cargo declarations
 come from normal, development, build and target-specific dependency sections, including
 legacy underscore spellings. Paths without a captured target count as unmatched. Cargo
 manifest parsing uses the lexical page allowance and a 128 KiB file limit. Malformed
@@ -48,10 +48,11 @@ unresolved provider positions. Each rule preserves evidence without changing mat
 grouping or source navigation. Java import names and C# generic names can still
 be queried when parser recovery leaves their anchors intact. The file remains partial.
 
-A page has at most 32 repository axes and defaults to 16 additional external columns. Lexical
-and semantic parsing each admit up to 1,024
-source files and 8 MiB per query, with a 256 KiB limit per code file. It considers at
-most 128 recognized references per file. The grid includes at most 12 source samples
+A page has at most 32 repository axes and defaults to 64 additional external columns. The initial
+source grid and non-streamed queries admit up to 1,024 files and 8 MiB for
+each of lexical and semantic parsing. A stream can admit up to 4,096 files and
+32 MiB for each pass on the same page. Both stages limit code files to 256 KiB
+and lexical references to 128 per file. The grid includes at most 12 source samples
 per cell, with a first sample guaranteed for each populated cell and a shared allowance
 of 1,024 additional samples. Coverage
 reports parsing recovery, truncation, unavailable source, ambiguous targets and
@@ -64,11 +65,29 @@ requests the source projection first and prepares semantic positions during the
 same parse for eligible files. Each pass holds its cached positions before parsing
 other files, so eviction during a scan does not invalidate hits on that page.
 The browser automatically starts the semantic stream for a
-current capture when a provider is available. Managed providers report startup and
-definition progress, then the stream ends with a validated matrix or error.
+current capture when a provider is available. When the initial grid reports
+`source_pending`, the browser also starts the stream for source-only pages.
+This flag identifies files skipped by the shared lexical budget. Each expanded
+pass reserves the files admitted under its initial budget before assigning the
+remaining files and bytes. The expanded grid reports any remaining omissions.
+On a retained capture the browser requests a source-only stream. Provider
+lookups still require the current capture.
+
+For live selections with more than 4,096 positions beyond the in-memory answer
+candidates, the stream sends a `preview` grid after the first 2,048 positions.
+The same snapshot, configuration and provider checks guard both publications.
+The preview counts outstanding lookups as deferred under `preview_pending`.
+These locations are independent of the non-streamed page request limit.
+The final pass consumes the checked prefix in order, checking the
+document version and byte position at each step. Provider sessions, answers and
+counts span both passes. Only a completed scan can create a saved page.
+Saved replays bypass the preview. The browser keeps the last validated grid on
+cancellation and allows another scan. When the reader stops a refresh, the tab
+retains the live lookup requirement with the preview so resuming it cannot
+replay an older saved scan. The stream ends with a matrix or error.
 Dropping a stream cancels its remaining work. Managed definition answers already
 verified during that scan can be reused for overlapping pages on the same capture.
-The workspace defaults to 8 MiB of retained answers, keyed by document version and byte position.
+The workspace defaults to 64 MiB of retained answers, keyed by document version and byte position.
 Reuse checks the managed provider's configuration and session context before and
 after the projection. Refresh deliberately starts a fresh semantic scan.
 By default the browser retains up to 24 page projections and their own reading positions per
@@ -78,7 +97,12 @@ location for rebuilding. Current evidence links to Source browser, and a restore
 preview uses the original pinned source-window route.
 The host indexes all counted evidence as captured document positions and byte spans.
 It defaults to 24 evidence indexes within 32 MiB and checkpoints them with completed
-semantic pages. The evidence endpoint is pinned to the projection and snapshot. It
+semantic pages. Before admission, large indexes release spare cell capacity. If
+the records still exceed the budget, an indexed temporary file stores them in
+128-record blocks. The string table, block offsets and filter allowance stay
+in memory. The cache charges the larger of this memory cost or one eighth
+of the file size, so retained evidence files total at most 256 MiB by default.
+The evidence endpoint is pinned to the projection and snapshot. It
 returns up to eight results per read using the Source browser matcher across the whole
 selected cell. The browser requests more results near the bottom of the list and retries
 busy reads. The host admits one evidence worker at a time and limits the filter text to
@@ -176,6 +200,25 @@ checkpoint prioritizes completed pages and uses the available space for whole
 files of position answers. Manifest paths round-trip in their native encoding.
 
 ## Validation
+
+### Larger default scans
+
+A release check on the Vizzi working tree used a fresh cache, the local source
+exclusions and the built-in 256-position and 64-column limits. Rust-analyzer
+1.100.1 and TypeScript 7.0.2 checked 2,048 positions for the preview and 74,388
+in total. The root grid showed 43 external origins. The position limit affected
+155 files. Reopening the results under `crates` reused all 70,039 positions
+selected there. In `crates/vizzi-core/src/dependency_matrix`, the grid showed
+both directions of the cycle between `scan.rs` and `semantic.rs`. The previous
+24-position limit missed both directions on a comparable capture.
+
+With default source selection and no providers on a local PyTorch checkout
+at `1f4d2d5`, the two root pages reported 6,658 files omitted by the initial
+lexical scan budget and 3,142 by the expanded budget. Counted references rose
+from 1,149 to 2,756. These observations measure coverage on specific inputs.
+Neither run establishes complete dependency discovery.
+
+### Cache and provider checks
 
 Restart fixtures verify that a mixed-language scan reopens without provider requests,
 source and configuration changes trigger new analysis, and explicit refresh runs
@@ -285,7 +328,7 @@ statement, including aliased Python imports. Rust imports of declared path
 dependencies with captured manifests get an early turn. Cargo metadata informs
 ordering, and the provider verifies the destination.
 
-A query defaults to at most 24 semantic positions per file. The interactive stream attempts
+A query defaults to at most 256 semantic positions per file. The interactive stream attempts
 all selected positions, subject to cancellation, captured context checks and each
 provider's request timeout. The stream issues requests in selection order, one at a
 time. A provider error leaves the remaining positions in that language deferred.
@@ -421,7 +464,7 @@ for workspace reuse checks. An edit rebuilds resolution before the next lookup.
 Newly reached manifests do not change the active context during a matrix query.
 The matrix rechecks them again before publishing.
 
-By default, the projector appends up to 16 verified external origins after the repository columns
+By default, the projector appends up to 64 verified external origins after the repository columns
 and sorts them by label, version, language and identity. Separate installations
 retain distinct identities even when labels and versions match. The repository
 ordering and cycle detector use only repository edges. Targets without a verified

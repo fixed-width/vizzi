@@ -244,6 +244,11 @@ Only configured, captured source participates in a query. Results can omit gener
 unindexed, external or unsupported code. No callers/references, or an empty outline,
 does not establish that code is unused or absent from a running program.
 
+Explore's repository index admits up to 4,096 documents, 65,536 declarations
+and 131,072 call sites. Individual files can supply up to 4,096 extracted
+calls each. If repository coverage is limited, [search a specific file](../how-to/follow-a-call-trail.md#open-a-function)
+to use its own projection.
+
 Large-repository interaction and cross-browser support are still being qualified. The
 current user documentation is checked on Linux with Chromium, not a performance or
 platform guarantee for every repository.

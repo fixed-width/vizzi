@@ -1,6 +1,7 @@
 //! Bounded retention for evidence behind displayed matrix projections.
 
 use crate::matrix_settings::InspectorLimits;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
@@ -11,16 +12,71 @@ use std::{
 };
 use vizzi_core::{
     dependency_matrix::{
-        CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex,
+        CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, Evidence, EvidenceIndex,
+        Occurrence,
     },
     model::{ContentId, Snapshot, SnapshotId},
 };
 
-const COVERAGE_BLOCK_SIZE: usize = 128;
+const BLOCK_SIZE: usize = 128;
+const EVIDENCE_DISK_RATIO: usize = 8;
 
 pub(crate) struct StoredEvidence {
-    pub(crate) index: EvidenceIndex,
+    index: EvidenceIndex,
+    spill: Option<BlockFile<usize>>,
     pub(crate) matching: Mutex<Option<Matching>>,
+}
+
+impl StoredEvidence {
+    pub(crate) fn cell_len(&self, cell: usize) -> Option<usize> {
+        match &self.spill {
+            Some(file) => file.groups.get(&cell).map(|group| group.count),
+            None => self.index.cell_len(cell),
+        }
+    }
+
+    pub(crate) fn reader<'a>(&'a self, snapshot: &'a Snapshot, cell: usize) -> EvidenceReader<'a> {
+        EvidenceReader {
+            evidence: self,
+            snapshot,
+            cell,
+            start: 0,
+            block: Vec::new(),
+        }
+    }
+}
+
+/// Sequential filtering and sparse result pages share a one-block read buffer.
+pub(crate) struct EvidenceReader<'a> {
+    evidence: &'a StoredEvidence,
+    snapshot: &'a Snapshot,
+    cell: usize,
+    start: usize,
+    block: Vec<Occurrence>,
+}
+
+impl<'a> EvidenceReader<'a> {
+    pub(crate) fn get(&mut self, index: usize) -> io::Result<Option<Evidence<'a>>> {
+        let Some(file) = &self.evidence.spill else {
+            return Ok(self.evidence.index.get(self.snapshot, self.cell, index));
+        };
+        if index < self.start || index - self.start >= self.block.len() {
+            let Some(count) = self
+                .evidence
+                .cell_len(self.cell)
+                .filter(|&count| index < count)
+            else {
+                return Ok(None);
+            };
+            self.start = index / BLOCK_SIZE * BLOCK_SIZE;
+            self.block =
+                file.records(self.cell, self.start..(self.start + BLOCK_SIZE).min(count))?;
+        }
+        Ok(self
+            .block
+            .get(index - self.start)
+            .and_then(|record| self.evidence.index.resolve(self.snapshot, record)))
+    }
 }
 
 pub(crate) struct Matching {
@@ -61,16 +117,50 @@ impl MatrixEvidence {
         }
     }
 
-    pub(crate) fn retain(&self, key: ContentId, snapshot: SnapshotId, index: EvidenceIndex) {
-        if self.evidence.get(key.as_str(), &snapshot).is_some() {
+    pub(crate) fn retain(&self, key: ContentId, snapshot: SnapshotId, mut index: EvidenceIndex) {
+        if self.evidence.page_limit == 0
+            || self.evidence.byte_limit == 0
+            || self.evidence.get(key.as_str(), &snapshot).is_some()
+        {
             return;
         }
-        let bytes = index.retained_bytes();
+        let mut bytes = index.retained_bytes();
+        if bytes > self.evidence.byte_limit {
+            index.compact();
+            bytes = index.retained_bytes();
+        }
+        let mut spill = None;
+        if bytes > self.evidence.byte_limit {
+            let cells = index.take_cells();
+            // The cached filter can hold every matching index in one cell.
+            bytes = index.retained_bytes()
+                + cells.iter().map(Vec::len).max().unwrap_or(0) * size_of::<usize>();
+            if bytes > self.evidence.byte_limit {
+                return;
+            }
+            let Ok(file) = self.inspector_tempfile().and_then(|file| {
+                BlockFile::write(
+                    file,
+                    self.evidence.byte_limit.saturating_mul(EVIDENCE_DISK_RATIO) as u64,
+                    cells
+                        .into_iter()
+                        .enumerate()
+                        .map(|(cell, items)| (cell, items.len(), items.into_iter())),
+                )
+            }) else {
+                return;
+            };
+            // Charging the larger cost bounds both resident bytes and total retained disk usage.
+            bytes = (bytes + file.retained_bytes())
+                .max((file.length as usize).div_ceil(EVIDENCE_DISK_RATIO));
+            spill = Some(file);
+        }
         self.evidence.retain(
             key,
             snapshot,
             StoredEvidence {
                 index,
+                spill,
                 matching: Mutex::default(),
             },
             bytes,
@@ -97,17 +187,22 @@ impl MatrixEvidence {
         if bytes <= self.coverage.byte_limit {
             self.coverage
                 .retain(key, snapshot, StoredCoverage::Memory(index), bytes);
-        } else if let Ok(file) = self
-            .coverage_tempfile()
-            .and_then(|file| CoverageFile::write(file, &index))
-        {
+        } else if let Ok(file) = self.inspector_tempfile().and_then(|file| {
+            BlockFile::write(
+                file,
+                u64::MAX,
+                index
+                    .coverage_groups()
+                    .map(|(reason, count)| (reason, count, index.records(reason, 0, count))),
+            )
+        }) {
             let bytes = file.retained_bytes();
             self.coverage
                 .retain(key, snapshot, StoredCoverage::File(file), bytes);
         }
     }
 
-    fn coverage_tempfile(&self) -> io::Result<File> {
+    fn inspector_tempfile(&self) -> io::Result<File> {
         #[cfg(test)]
         if let Some(path) = self.spill_directory.get() {
             return tempfile::tempfile_in(path);
@@ -173,7 +268,7 @@ impl<T> RecentPages<T> {
 
 pub(crate) enum StoredCoverage {
     Memory(CoverageIndex),
-    File(CoverageFile),
+    File(BlockFile<CoverageReason>),
 }
 
 impl StoredCoverage {
@@ -196,7 +291,7 @@ impl StoredCoverage {
                 .map(|record| record.location(snapshot))
                 .collect::<Option<_>>(),
             Self::File(file) => file
-                .records(reason, range)?
+                .records::<CoverageRecord<Cow<'static, str>>>(reason, range)?
                 .into_iter()
                 .map(|record| record.location(snapshot))
                 .collect(),
@@ -206,37 +301,45 @@ impl StoredCoverage {
     }
 }
 
-pub(crate) struct CoverageFile {
+pub(crate) struct BlockFile<K> {
     file: Mutex<File>,
-    groups: BTreeMap<CoverageReason, CoverageBlocks>,
+    length: u64,
+    groups: BTreeMap<K, Blocks>,
 }
 
-struct CoverageBlocks {
+struct Blocks {
     count: usize,
     offsets: Vec<u64>,
 }
 
-impl CoverageFile {
-    fn write(file: File, index: &CoverageIndex) -> io::Result<Self> {
+impl<K: Ord> BlockFile<K> {
+    fn write<T: Serialize, I: Iterator<Item = T>>(
+        file: File,
+        limit: u64,
+        entries: impl Iterator<Item = (K, usize, I)>,
+    ) -> io::Result<Self> {
         let mut writer = BufWriter::new(file);
         let mut groups = BTreeMap::new();
         let mut position = 0;
         let mut bytes = Vec::new();
-        for (reason, count) in index.coverage_groups() {
-            let mut records = index.records(reason, 0, count);
+        for (key, count, mut records) in entries {
             let mut offsets = vec![position];
-            for _ in 0..count.div_ceil(COVERAGE_BLOCK_SIZE) {
-                let block: Vec<_> = records.by_ref().take(COVERAGE_BLOCK_SIZE).collect();
+            for _ in 0..count.div_ceil(BLOCK_SIZE) {
+                let block: Vec<_> = records.by_ref().take(BLOCK_SIZE).collect();
                 bytes.clear();
                 serde_json::to_writer(&mut bytes, &block)?;
-                writer.write_all(&bytes)?;
                 position += bytes.len() as u64;
+                if position > limit {
+                    return Err(io::Error::other("Inspector file exceeds storage allowance"));
+                }
+                writer.write_all(&bytes)?;
                 offsets.push(position);
             }
-            groups.insert(reason, CoverageBlocks { count, offsets });
+            groups.insert(key, Blocks { count, offsets });
         }
         Ok(Self {
             file: Mutex::new(writer.into_inner()?),
+            length: position,
             groups,
         })
     }
@@ -244,38 +347,33 @@ impl CoverageFile {
     fn retained_bytes(&self) -> usize {
         self.groups
             .values()
-            .map(|group| {
-                size_of::<(CoverageReason, CoverageBlocks)>()
-                    + group.offsets.capacity() * size_of::<u64>()
-            })
+            .map(|group| size_of::<(K, Blocks)>() + group.offsets.capacity() * size_of::<u64>())
             .sum()
     }
 
-    fn records(
-        &self,
-        reason: CoverageReason,
-        range: Range<usize>,
-    ) -> io::Result<Vec<CoverageRecord<Cow<'static, str>>>> {
+    fn records<T: DeserializeOwned>(&self, key: K, range: Range<usize>) -> io::Result<Vec<T>> {
         if range.is_empty() {
             return Ok(Vec::new());
         }
         let group = self
             .groups
-            .get(&reason)
+            .get(&key)
             .filter(|group| range.end <= group.count)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid coverage range"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Invalid inspector range")
+            })?;
         let mut file = self
             .file
             .lock()
-            .map_err(|_| io::Error::other("Coverage file unavailable"))?;
+            .map_err(|_| io::Error::other("Inspector file unavailable"))?;
         let mut result = Vec::with_capacity(range.len());
-        for block in range.start / COVERAGE_BLOCK_SIZE..range.end.div_ceil(COVERAGE_BLOCK_SIZE) {
+        for block in range.start / BLOCK_SIZE..range.end.div_ceil(BLOCK_SIZE) {
             let offset = group.offsets[block];
             let length = group.offsets[block + 1] - offset;
             file.seek(SeekFrom::Start(offset))?;
-            let records: Vec<_> =
+            let records: Vec<T> =
                 serde_json::from_reader(BufReader::new((&mut *file).take(length)))?;
-            let first = block * COVERAGE_BLOCK_SIZE;
+            let first = block * BLOCK_SIZE;
             result.extend(
                 records
                     .into_iter()
@@ -344,6 +442,9 @@ mod tests {
             (Some(21), Some("'./missing-b.ts'"))
         );
         let counted = recent.get(evidence_key.as_str(), snapshot.id()).unwrap();
-        assert_eq!(counted.index.get(&snapshot, 0, 0).unwrap().target, "a.ts");
+        assert_eq!(
+            counted.reader(&snapshot, 0).get(0).unwrap().unwrap().target,
+            "a.ts"
+        );
     }
 }

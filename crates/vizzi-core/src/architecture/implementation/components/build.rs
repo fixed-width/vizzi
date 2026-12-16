@@ -8,9 +8,9 @@ use crate::{
 use std::collections::BTreeMap;
 
 const FILES: usize = 1024;
-pub(super) const GROUPS: usize = 512;
+pub(super) const GROUPS: usize = 1024;
 const MEMBERS: usize = 16384;
-const SITES: usize = 16384;
+pub(super) const SITES: usize = 131_072;
 const EDGES: usize = 4096;
 pub(super) const LIMIT: &str =
     "Selection exceeds the component map limit. Choose fewer folders, files or declarations.";

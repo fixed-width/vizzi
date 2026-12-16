@@ -61,13 +61,16 @@ async function answer(request) {
   const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
   const span = text.split(/\r\n|\n|\r/)[params.position.line].slice(params.position.character);
   let result = [];
-  if (span.startsWith('SlowService') && existsSync(join(gates, 'enable'))) {
+  if (span.startsWith('holdPreview')) {
+    while (!existsSync(join(gates, 'release-preview'))) await pause(10);
+  } else if (span.startsWith('SlowService') && existsSync(join(gates, 'enable'))) {
     writeFileSync(join(gates, 'started'), '');
     while (!existsSync(join(gates, 'release'))) await pause(10);
   } else if (language === 'typescript' && /^(widget|widgetCall)\b/.test(span)) {
     result = [target('node_modules/widget/index.d.ts', 16)];
   } else if (language === 'typescript' && /^(@lib\/service|handle)\b/.test(span)) {
-    result = [target('lib/service.ts', 16)];
+    const file = existsSync(join(gates, 'retarget')) ? 'new/service.ts' : 'lib/service.ts';
+    result = [target(file, 16)];
   } else if (/^(Service|work|Work)\b/.test(span)) {
     const file = java ? 'lib/Service.java' : 'lib/Service.cs';
     const declaration = readFileSync(join(root, file), 'utf8').indexOf('Service');

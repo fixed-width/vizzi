@@ -32,6 +32,9 @@ use vizzi_core::{
     structure::CallLookup,
 };
 
+// The route admits one evidence reader per process and returns 429 on contention.
+static INSPECTOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct ChangingClangd;
 
 impl Provider for ChangingClangd {
@@ -146,6 +149,7 @@ impl Provider for NoDefinitions {
 
 #[tokio::test]
 async fn coverage_enrichment_preserves_paged_evidence_identity() {
+    let _inspector = INSPECTOR.lock().await;
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let imports = "import './target.ts';\n".repeat(19);
@@ -246,6 +250,7 @@ async fn coverage_pages_locate_unmatched_references_and_skipped_files() {
 
 #[tokio::test]
 async fn evidence_pages_cover_counted_occurrences_and_search_across_the_cell() {
+    let _inspector = INSPECTOR.lock().await;
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let imports = "import '../lib/ApiConfig.ts';\n".repeat(19);
@@ -679,6 +684,7 @@ async fn prepared_enrichment_rechecks_project_context_before_publication() {
 
 #[tokio::test]
 async fn completed_pages_reopen_without_repeating_live_lookups() {
+    let _inspector = INSPECTOR.lock().await;
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let provider = Arc::new(AllDefinitions::default());
@@ -829,6 +835,7 @@ async fn completed_pages_reopen_without_repeating_live_lookups() {
 
 #[tokio::test]
 async fn saved_root_lookups_supply_an_unvisited_mixed_language_directory_and_share_records() {
+    let _inspector = INSPECTOR.lock().await;
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let checkpoint = cache.path().join("matrix.json");
@@ -961,6 +968,7 @@ async fn a_page_uses_live_lookups_when_saved_answers_disagree_on_the_provider_co
 
 #[tokio::test]
 async fn disabled_matrix_caches_keep_mixed_language_results_available() {
+    let _inspector = INSPECTOR.lock().await;
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let path = cache.path().join("matrix.json");
@@ -1239,4 +1247,264 @@ async fn interrupted_enrichment_keeps_completed_answers_for_the_next_directory()
     assert_eq!(matrix["matrix"]["lookup_counts"]["checked"], 3);
     assert_eq!(matrix["matrix"]["lookup_counts"]["reused"], 2);
     assert_eq!(provider.requests.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test]
+async fn dense_stream_publishes_a_checked_preview_then_completes_each_lookup_once() {
+    let _inspector = INSPECTOR.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let calls = "value();\n".repeat(256);
+    let rust = format!("fn run() {{ {calls} }}");
+    let paths: Vec<_> = (0..16).map(|i| format!("src/{i}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), calls.as_str()))
+        .collect();
+    files.extend([
+        ("lib/lib.rs", rust.as_str()),
+        ("target.ts", "export function value() {}"),
+    ]);
+    let provider = Arc::new(AllDefinitions::default());
+    let (route, snapshot) = matrix_router(root.path(), cache.path(), &files, provider.clone());
+    let uri = format!("/api/dependency-matrix?snapshot={snapshot}&stream=true");
+    let body = route
+        .clone()
+        .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let events: Vec<serde_json::Value> = std::str::from_utf8(&body)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let preview = events
+        .iter()
+        .find_map(|event| event.get("preview"))
+        .expect("intermediate grid");
+    let result = &events.last().unwrap()["matrix"];
+    assert_eq!(preview["snapshot"], snapshot);
+    assert_eq!(preview["lookup_counts"]["checked"], 2048);
+    assert_eq!(preview["lookup_counts"]["selected"], 4352);
+    assert_eq!(preview["coverage"]["typescript"]["deferred"], 2304);
+    assert_eq!(preview["coverage"]["typescript"]["page_lookup_limited"], 0);
+    let pending = preview["coverage_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["reason"] == "preview_pending")
+        .unwrap();
+    assert_eq!(pending["count"], 2304);
+    assert!(
+        result["coverage_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["reason"] != "preview_pending")
+    );
+    assert_eq!(preview["cells"].as_array().unwrap().len(), 2);
+    assert_eq!(result["lookup_counts"]["checked"], 4352);
+    assert_eq!(result["coverage"]["typescript"]["deferred"], 0);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 4352);
+    for matrix in [preview, result] {
+        let uri = evidence_endpoint(&snapshot, matrix, 1);
+        let page = route
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn stream_expands_source_beyond_initial_file_budget_with_or_without_providers() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..1024).map(|i| format!("a/{i}.ts")).collect();
+    let mut files: Vec<_> = paths.iter().map(|path| (path.as_str(), "")).collect();
+    files.extend([("z/last.ts", "import '../target.ts';"), ("target.ts", "")]);
+    let (app, snapshot) = matrix_application(root.path(), cache.path(), &files);
+    let route = router(app);
+    let request = |mode| {
+        Request::get(format!(
+            "/api/dependency-matrix?snapshot={snapshot}&{mode}=true"
+        ))
+        .body(Body::empty())
+        .unwrap()
+    };
+    let grid = json_response(route.clone().oneshot(request("source_only")).await.unwrap()).await;
+    assert_eq!(grid["source_pending"], true);
+    assert_eq!(grid["coverage"]["typescript"]["syntax_scan_limited"], 2);
+    let provider = Arc::new(AllDefinitions::default());
+    let configured = route
+        .clone()
+        .layer(Extension(provider.clone() as Arc<dyn Provider>));
+    for (route, mode) in [
+        (route, "stream"),
+        (configured.clone(), "source_only=true&stream"),
+        (configured, "stream"),
+    ] {
+        let body = route
+            .oneshot(request(mode))
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+        let result: serde_json::Value = serde_json::from_str(end).unwrap();
+        let matrix = &result["matrix"];
+        assert_ne!(matrix["source_pending"], true);
+        if mode.starts_with("source_only") {
+            assert!(matrix.get("lookup_counts").is_none());
+            assert_eq!(provider.requests.load(Ordering::Relaxed), 0);
+        }
+        assert_eq!(matrix["coverage"]["typescript"]["syntax_scan_limited"], 0);
+        assert_eq!(matrix["coverage"]["typescript"]["semantic_scan_limited"], 0);
+        assert_eq!(matrix["cells"][0]["count"], 1);
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn default_answer_cache_reuses_a_dense_directory_without_another_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let calls = "value();\n".repeat(256);
+    let paths: Vec<_> = (0..96).map(|i| format!("src/child/{i}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), calls.as_str()))
+        .collect();
+    files.push(("target.ts", "export function value() {}"));
+    let provider = Arc::new(AllDefinitions::default());
+    let (route, snapshot) = matrix_router(root.path(), cache.path(), &files, provider.clone());
+    for scope in [".", "src"] {
+        let uri = format!("/api/dependency-matrix?snapshot={snapshot}&scope={scope}&stream=true");
+        let body = route
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let stream = std::str::from_utf8(&body).unwrap();
+        let last: serde_json::Value = serde_json::from_str(stream.lines().last().unwrap()).unwrap();
+        assert_eq!(last["matrix"]["lookup_counts"]["checked"], 24_576);
+        if scope == "src" {
+            assert_eq!(last["matrix"]["lookup_counts"]["reused"], 24_576);
+            assert!(!stream.contains("\"preview\":"));
+        }
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 24_576);
+}
+
+#[tokio::test]
+async fn expanded_dense_evidence_keeps_the_last_occurrence_and_filter_available() {
+    let _inspector = INSPECTOR.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let imports = "import '../target.ts';\n".repeat(128);
+    let paths: Vec<_> = (0..2050).map(|i| format!("src/{i:04}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), imports.as_str()))
+        .collect();
+    files.push(("target.ts", ""));
+    let (app, snapshot) = matrix_application(root.path(), cache.path(), &files);
+    let route = router(app);
+    let uri = format!("/api/dependency-matrix?snapshot={snapshot}&stream=true");
+    let body = route
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+    let event: serde_json::Value = serde_json::from_str(end).unwrap();
+    let grid = &event["matrix"];
+    assert_eq!(grid["cells"][0]["count"], 262_400);
+    let evidence = evidence_endpoint(&snapshot, grid, 0);
+    for (query, total) in [
+        ("offset=262399", 262_400),
+        ("filter=2049&regex=true&offset=127", 128),
+    ] {
+        let request = Request::get(format!("{evidence}&{query}"))
+            .body(Body::empty())
+            .unwrap();
+        let page = json_response(route.clone().oneshot(request).await.unwrap()).await;
+        assert_eq!(page["total"], total);
+        assert_eq!(page["items"][0]["index"], 262_399);
+        assert_eq!(page["items"][0]["line"], 128);
+        assert_eq!(page["items"][0]["source"], "src/2049.ts");
+    }
+}
+
+#[tokio::test]
+async fn evidence_over_the_memory_budget_pages_across_blocks_and_preserves_provider_context() {
+    let _inspector = INSPECTOR.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let calls = "value();\n".repeat(256);
+    let rust = format!("fn run() {{ {calls} }}");
+    let paths: Vec<_> = (0..72).map(|i| format!("src/{i:02}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), calls.as_str()))
+        .collect();
+    files.extend([
+        ("lib/file.rs", rust.as_str()),
+        ("target.ts", "export function value() {}"),
+    ]);
+    let (app, snapshot) = matrix_application(root.path(), cache.path(), &files);
+    app.set_matrix_cache_limits(toml::from_str("[evidence]\nmib=1").unwrap())
+        .unwrap();
+    let route = router(app).layer(Extension(
+        Arc::new(AllDefinitions::default()) as Arc<dyn Provider>
+    ));
+    let uri = format!("/api/dependency-matrix?snapshot={snapshot}&stream=true");
+    let body = route
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+    let event: serde_json::Value = serde_json::from_str(end).unwrap();
+    let grid = &event["matrix"];
+    for (cell, filter, source) in [(0, "file.rs", "lib/file.rs"), (1, "71.ts", "src/71.ts")] {
+        let evidence = evidence_endpoint(&snapshot, grid, cell);
+        let anchor = if cell == 0 { 128 } else { 71 * 256 + 128 };
+        let request = Request::get(format!(
+            "{evidence}&filter={filter}&regex=true&offset=125&anchor={anchor}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+        let page = json_response(route.clone().oneshot(request).await.unwrap()).await;
+        assert_eq!(page["total"], 256);
+        assert_eq!(page["anchor"], 128);
+        assert_eq!(page["items"][0]["source"], source);
+        assert_eq!(page["items"][3]["line"], 129);
+        assert_eq!(page["items"][3]["target"], "target.ts");
+        assert_eq!(page["items"][3]["semantic_context"], "0");
+    }
 }

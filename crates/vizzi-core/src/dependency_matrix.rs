@@ -16,17 +16,17 @@ mod go;
 mod references;
 mod scan;
 mod semantic;
+use evidence::EvidenceBuilder;
 pub use evidence::{
     CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex, IndexPool,
-    PageIndexes,
+    Occurrence, PageIndexes,
 };
-use evidence::{EvidenceBuilder, Occurrence};
 use references::{MAX_REFERENCES, Rules, TargetMatch};
 pub use scan::{MatrixScans, ScanCacheLimits};
 use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
-const DEFAULT_SEMANTIC_POSITIONS: usize = 24;
+const DEFAULT_SEMANTIC_POSITIONS: usize = 256;
 const MAX_PARSED_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -110,7 +110,7 @@ impl Default for MatrixLimits {
     fn default() -> Self {
         Self {
             semantic_positions_per_file: DEFAULT_SEMANTIC_POSITIONS,
-            external_columns: 16,
+            external_columns: 64,
         }
     }
 }
@@ -345,6 +345,7 @@ pub struct Matrix<'a> {
 }
 
 /// Outcome of resolving one captured semantic position.
+#[derive(Clone)]
 pub enum SemanticTarget {
     /// Exactly one captured file.
     Captured {
@@ -373,11 +374,14 @@ pub enum SemanticTarget {
 }
 
 /// Why a selected semantic lookup did not run.
+#[derive(Clone, Copy)]
 pub enum DeferredReason {
     /// The request limit for the source language was reached.
     LanguageRequests,
     /// The request limit for the page was reached.
     PageRequests,
+    /// Selected for the ongoing scan, after the displayed preview.
+    PreviewPending,
     /// The lookup time allowance for the source language was reached.
     LanguageTime,
     /// An earlier lookup failed for the source language.
@@ -415,6 +419,12 @@ pub fn project_with_semantics<'a>(
     semantics: Option<&mut dyn SemanticResolver>,
 ) -> Result<Matrix<'a>, ModelError> {
     MatrixProjector::default().project(snapshot, scope, offset, semantics)
+}
+
+enum Projection<'a> {
+    Prepare(&'a dyn Fn(&Document) -> bool),
+    Initial(Option<&'a mut dyn SemanticResolver>),
+    Expanded(Option<&'a mut dyn SemanticResolver>),
 }
 
 /// Projects dependency matrix pages with bounded reuse of written references.
@@ -483,7 +493,31 @@ impl MatrixProjector {
         semantics: Option<&mut dyn SemanticResolver>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
-        self.project_with(snapshot, scope, offset, semantics, None, cancelled)
+        self.project_with(
+            snapshot,
+            scope,
+            offset,
+            Projection::Initial(semantics),
+            cancelled,
+        )
+    }
+
+    /// Completes a streaming scan with more source capacity and the same axes and per-file limits.
+    pub fn project_expanded_cancellable<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        scope: &str,
+        offset: usize,
+        semantics: Option<&mut dyn SemanticResolver>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Matrix<'a>>, ModelError> {
+        self.project_with(
+            snapshot,
+            scope,
+            offset,
+            Projection::Expanded(semantics),
+            cancelled,
+        )
     }
 
     /// Projects source evidence and prepares positions for a subsequent enrichment.
@@ -495,7 +529,13 @@ impl MatrixProjector {
         supports: &dyn Fn(&Document) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
-        self.project_with(snapshot, scope, offset, None, Some(supports), cancelled)
+        self.project_with(
+            snapshot,
+            scope,
+            offset,
+            Projection::Prepare(supports),
+            cancelled,
+        )
     }
 
     fn project_with<'a>(
@@ -503,8 +543,7 @@ impl MatrixProjector {
         snapshot: &'a Snapshot,
         scope: &str,
         offset: usize,
-        semantics: Option<&mut dyn SemanticResolver>,
-        prepare: Option<&dyn Fn(&Document) -> bool>,
+        projection: Projection<'_>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
         let stopped = std::cell::Cell::new(false);
@@ -513,7 +552,7 @@ impl MatrixProjector {
             stopped.set(stop);
             stop
         };
-        project_page(self, snapshot, scope, offset, semantics, prepare, &check)
+        project_page(self, snapshot, scope, offset, projection, &check)
     }
 }
 
@@ -522,8 +561,7 @@ fn project_page<'a>(
     snapshot: &'a Snapshot,
     scope: &str,
     offset: usize,
-    mut semantics: Option<&mut dyn SemanticResolver>,
-    prepare: Option<&dyn Fn(&Document) -> bool>,
+    projection: Projection<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Matrix<'a>>, ModelError> {
     if cancelled() {
@@ -567,7 +605,13 @@ fn project_page<'a>(
     };
     let mut coverage = BTreeMap::<&str, Coverage>::new();
     let limits = projector.limits;
-    let Some(mut scan) = PageScan::new(&groups, &projector.scans, cancelled) else {
+    let (mut semantics, prepare, multiplier) = match projection {
+        Projection::Initial(resolver) => (resolver, None, 1),
+        Projection::Prepare(supports) => (None, Some(supports), 1),
+        Projection::Expanded(resolver) => (resolver, None, 4),
+    };
+    let budget = (MAX_PARSED_FILES * multiplier, MAX_SOURCE_BYTES * multiplier);
+    let Some(mut scan) = PageScan::new(&groups, &projector.scans, budget, cancelled) else {
         return Ok(None);
     };
     if let Some(supports) = prepare
@@ -881,6 +925,7 @@ fn project_page<'a>(
                                     coverage.page_lookup_limited += 1;
                                     CoverageReason::PageLookupLimit
                                 }
+                                DeferredReason::PreviewPending => CoverageReason::PreviewPending,
                                 DeferredReason::LanguageTime => {
                                     coverage.lookup_time_limited += 1;
                                     CoverageReason::LookupTimeLimit
@@ -1042,6 +1087,35 @@ fn sort_external_columns(
     }
     cells.sort_unstable_by_key(|cell| (cell.row, cell.column));
     indexed.into_iter().map(|(_, column)| column).collect()
+}
+
+// Replay the initial pass in its own order before larger files can spend its
+// remaining bytes. Only the paths chosen in that pass need to be remembered.
+fn reserve_initial<'a>(
+    budget: &mut (usize, usize),
+    candidates: impl Iterator<Item = &'a Document>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<BTreeSet<&'a str>> {
+    let mut reserved = BTreeSet::new();
+    let mut initial = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    if budget.0 > initial.0 {
+        for doc in candidates {
+            if cancelled() {
+                return None;
+            }
+            if initial.0 == 0 {
+                break;
+            }
+            if let Some(text) = doc.resident_source()
+                && admit_source(&mut initial, text.len())
+            {
+                reserved.insert(doc.path());
+            }
+        }
+        budget.0 -= MAX_PARSED_FILES - initial.0;
+        budget.1 -= MAX_SOURCE_BYTES - initial.1;
+    }
+    Some(reserved)
 }
 
 fn admit_source((files, bytes): &mut (usize, usize), size: usize) -> bool {
