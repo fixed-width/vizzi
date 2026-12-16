@@ -3,8 +3,18 @@ use std::{
     io::{self, Cursor, Read},
     sync::Arc,
 };
-use vizzi::source_spool::SourceSpool;
+use vizzi::source_spool::{CaptureError, SourceSpool};
 use vizzi_core::model::CapturedSource;
+struct FailOnce(Option<io::ErrorKind>);
+impl Read for FailOnce {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        match self.0.take() {
+            Some(kind) => Err(kind.into()),
+            None => Ok(0),
+        }
+    }
+}
+
 struct Fragmented {
     inner: Cursor<Vec<u8>>,
     fragment: usize,
@@ -68,13 +78,8 @@ fn cancellation_and_read_failure_leave_committed_pins_and_quota_unchanged() {
     );
     assert_eq!(spool.stats().written_bytes, 8);
     assert_eq!(spool.stats().staging_bytes, 0);
-    struct Broken;
-    impl Read for Broken {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            Err(io::Error::other("fixture"))
-        }
-    }
-    assert!(spool.capture(&mut Broken, None, &|| false).is_err());
+    let mut broken = FailOnce(Some(io::ErrorKind::Other));
+    assert!(spool.capture(&mut broken, None, &|| false).is_err());
     assert_eq!(spool.stats().written_bytes, 8);
     assert_eq!(spool.stats().staging_bytes, 0);
     assert_eq!(first.read_text(100).unwrap().as_deref(), Some("original"));
@@ -127,10 +132,10 @@ fn oversize_staging_is_bounded_and_interrupted_reads_retry() {
     let root = tempfile::tempdir().unwrap();
     let spool = SourceSpool::new(root.path(), 65536).unwrap();
     let mut oversized = Cursor::new(vec![b'x'; 65537]);
-    assert_eq!(
-        spool.capture(&mut oversized, None, &|| false).unwrap_err(),
-        SourceReadError::Capacity
-    );
+    assert!(matches!(
+        spool.capture(&mut oversized, None, &|| false),
+        Err(CaptureError::Storage(SourceReadError::Capacity))
+    ));
     assert_eq!(spool.stats().written_bytes, 0);
     assert_eq!(spool.stats().staging_bytes, 0);
     assert!(spool.stats().peak_staging_bytes <= 65536);
@@ -221,14 +226,12 @@ fn changed_stream_cannot_append_beyond_a_full_committed_quota() {
         .capture(&mut Cursor::new(vec![b'a'; 100]), None, &|| false)
         .unwrap()
         .unwrap();
-    assert_eq!(
-        spool
-            .capture(&mut Cursor::new(vec![b'b'; 100]), Some(&original), &|| {
-                false
-            })
-            .unwrap_err(),
-        SourceReadError::Capacity
-    );
+    assert!(matches!(
+        spool.capture(&mut Cursor::new(vec![b'b'; 100]), Some(&original), &|| {
+            false
+        }),
+        Err(CaptureError::Storage(SourceReadError::Capacity))
+    ));
     assert_eq!(spool.stats().written_bytes, 100);
     assert_eq!(spool.stats().staging_bytes, 0);
     assert_eq!(original.read_all(100).unwrap().bytes(), vec![b'a'; 100]);
@@ -294,7 +297,7 @@ fn matching_bytes_before_eof_do_not_hide_a_read_failure_or_cancellation() {
         fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
             let count = self.data.read(target)?;
             if count == 0 {
-                if self.fail {
+                if std::mem::take(&mut self.fail) {
                     return Err(io::Error::other("EOF fixture"));
                 }
                 self.cancelled.store(true, Ordering::SeqCst);
@@ -325,4 +328,22 @@ fn matching_bytes_before_eof_do_not_hide_a_read_failure_or_cancellation() {
         assert_eq!(spool.stats().staging_bytes, 0);
         assert_eq!(old.read_text(8).unwrap().as_deref(), Some("original"));
     }
+}
+
+#[test]
+fn spooled_input_errors_preserve_their_kind_without_masking_storage_failures() {
+    use vizzi_core::model::SourceReadError;
+    let root = tempfile::tempdir().unwrap();
+    let spool = SourceSpool::new(root.path(), 64).unwrap();
+    for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::InvalidData] {
+        let mut input = Cursor::new(b"partial").chain(FailOnce(Some(kind)));
+        let error = spool.capture(&mut input, None, &|| false).unwrap_err();
+        assert_eq!(io::Error::from(error).kind(), kind);
+        assert_eq!(spool.stats().written_bytes, 0);
+        assert_eq!(spool.stats().staging_bytes, 0);
+    }
+
+    let backing = SourceReadError::Io(io::Error::from(io::ErrorKind::PermissionDenied).to_string());
+    let error = io::Error::from(CaptureError::Storage(backing));
+    assert_eq!(error.kind(), io::ErrorKind::Other);
 }

@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::time::Instant;
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -115,6 +115,26 @@ impl Inner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
+/// The source stream and private backing have distinct failure policies.
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    /// Failed to read the project input.
+    #[error(transparent)]
+    Input(io::Error),
+    /// Failed to stage, verify or commit private source backing.
+    #[error(transparent)]
+    Storage(#[from] SourceReadError),
+}
+
+impl From<CaptureError> for io::Error {
+    fn from(error: CaptureError) -> Self {
+        match error {
+            CaptureError::Input(error) => error,
+            CaptureError::Storage(error) => io::Error::other(error),
+        }
+    }
+}
+
 /// Two private committed files and reusable staging; project paths are never backing.
 #[derive(Debug)]
 pub struct SourceSpool {
@@ -227,7 +247,7 @@ impl SourceSpool {
         input: &mut impl Read,
         previous: Option<&Arc<CapturedSource>>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<Arc<CapturedSource>>, SourceReadError> {
+    ) -> Result<Option<Arc<CapturedSource>>, CaptureError> {
         #[cfg(feature = "qualification")]
         let entered = Instant::now();
         #[cfg(feature = "qualification")]
@@ -267,8 +287,8 @@ impl SourceSpool {
                 self.inner.lock().max_read_request = CAPTURE_CHUNK;
                 let count = match input.read(&mut buffer) {
                     Ok(count) => count,
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(SourceReadError::Io(error.to_string())),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(CaptureError::Input(error)),
                 };
                 if cancelled() {
                     return Ok(None);
@@ -277,7 +297,7 @@ impl SourceSpool {
                     break;
                 }
                 if count > self.inner.capacity - len {
-                    return Err(SourceReadError::Capacity);
+                    return Err(SourceReadError::Capacity.into());
                 }
                 if let Some((_, verifier)) = &mut verification {
                     verifier.update(&buffer[..count]);

@@ -14,7 +14,9 @@ use vizzi_core::{
 };
 
 pub(crate) fn workspace_root(root: &Path) -> io::Result<(PathBuf, WorkspaceId)> {
-    let root = root.canonicalize()?;
+    let root = root
+        .canonicalize()
+        .map_err(|error| path_error(root, error))?;
     if !root.is_dir() {
         return Err(io::Error::other("workspace root is not a directory"));
     }
@@ -61,8 +63,69 @@ pub struct CapturedFile {
     /// Frozen source-selection metadata.
     pub classification: Classification,
 }
+/// Permission failures in the source tree. Keep status notifications bounded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PermissionDenied {
+    /// Number of denied operations, counting a blocked subtree once.
+    pub count: usize,
+    /// First eight affected paths in workspace-relative lexical order.
+    pub paths: BTreeSet<String>,
+}
+
+impl PermissionDenied {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn inspect<T>(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        result: io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if path != root && error.kind() == io::ErrorKind::PermissionDenied => {
+                self.count += 1;
+                let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+                self.paths.insert(relative.to_string_lossy().into_owned());
+                if self.paths.len() > 8 {
+                    self.paths.pop_last();
+                }
+                Ok(None)
+            }
+            Err(error) => Err(path_error(path, error)),
+        }
+    }
+}
+
+fn path_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+fn read_directory(path: &Path) -> io::Result<std::fs::ReadDir> {
+    // Unix can allow listing names while denying lookup of every child.
+    #[cfg(unix)]
+    std::fs::metadata(path.join("."))?;
+    std::fs::read_dir(path)
+}
+
+fn read_json(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() <= limit).then_some(bytes))
+}
+
 /// Captured supported inputs and the directories to observe for changes.
 pub struct Capture {
+    /// Inaccessible source paths skipped during discovery.
+    pub permission_denied: PermissionDenied,
     /// Supported source files in path order.
     pub files: Vec<CapturedFile>,
     /// Traversed directories, excluding root build/VCS dependencies.
@@ -136,7 +199,7 @@ impl Directory {
                 && (self.source_path(relative) || path.extension().is_none())
         })
     }
-    /// Reads supported files without following symlinks; errors preserve the prior snapshot.
+    /// Reads supported files without following symlinks, reporting denied descendants.
     pub fn capture(&self) -> io::Result<Capture> {
         self.capture_full(None, &|| false)?
             .ok_or_else(|| io::Error::other("uncancelled capture was interrupted"))
@@ -164,6 +227,7 @@ impl Directory {
         }
         self.check_root()?;
         let mut capture = Capture {
+            permission_denied: PermissionDenied::default(),
             files: Vec::new(),
             directories: None,
             removed: Vec::new(),
@@ -175,13 +239,23 @@ impl Directory {
             if cancelled() {
                 return Ok(None);
             }
-            for entry in std::fs::read_dir(&directory)? {
+            let denied = &mut capture.permission_denied;
+            let Some(entries) =
+                denied.inspect(&self.root, &directory, read_directory(&directory))?
+            else {
+                continue;
+            };
+            for entry in entries {
                 if cancelled() {
                     return Ok(None);
                 }
-                let entry = entry?;
-                let kind = entry.file_type()?;
+                let Some(entry) = denied.inspect(&self.root, &directory, entry)? else {
+                    break;
+                };
                 let path = entry.path();
+                let Some(kind) = denied.inspect(&self.root, &path, entry.file_type())? else {
+                    continue;
+                };
                 if !kind.is_dir() && !kind.is_file() {
                     continue;
                 }
@@ -206,7 +280,11 @@ impl Directory {
                         ));
                         continue;
                     }
-                    let Some(source) = self.read_source(&key, &path, previous, cancelled)? else {
+                    let read = self.read_source(&key, &path, previous, cancelled);
+                    let Some(result) = denied.inspect(&self.root, &path, read)? else {
+                        continue;
+                    };
+                    let Some(source) = result else {
                         return Ok(None);
                     };
                     capture.files.push(CapturedFile {
@@ -231,17 +309,13 @@ impl Directory {
                 break;
             }
             let limit = remaining.min(BROWSE_JSON_FILE_BYTES);
-            let metadata = std::fs::symlink_metadata(&path)?;
-            if !metadata.is_file() || metadata.len() > limit as u64 {
+            let Some(Some(mut bytes)) =
+                capture
+                    .permission_denied
+                    .inspect(&self.root, &path, read_json(&path, limit))?
+            else {
                 continue;
-            }
-            let mut bytes = Vec::new();
-            std::fs::File::open(path)?
-                .take((limit + 1) as u64)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() > limit {
-                continue;
-            }
+            };
             remaining -= bytes.len();
             admitted += 1;
             bytes.shrink_to_fit();
@@ -275,6 +349,7 @@ impl Directory {
         }
         self.check_root()?;
         let mut capture = Capture {
+            permission_denied: PermissionDenied::default(),
             files: Vec::new(),
             directories: None,
             removed: Vec::new(),
@@ -334,8 +409,15 @@ impl Directory {
             }
         }
         for (path, absolute, classification) in reads {
-            let Some(source) = self.read_source(&path, &absolute, previous, cancelled)? else {
-                return Ok(None);
+            let source = match self.read_source(&path, &absolute, previous, cancelled) {
+                Ok(Some(source)) => source,
+                Ok(None) => return Ok(None),
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    // Release spool space before rereading the hinted files.
+                    drop(capture);
+                    return self.capture_full(previous, cancelled);
+                }
+                Err(error) => return Err(path_error(&absolute, error)),
             };
             capture.files.push(CapturedFile {
                 path,
@@ -362,7 +444,7 @@ impl Directory {
             let mut file = std::fs::File::open(path)?;
             return spool
                 .capture(&mut file, old, cancelled)
-                .map_err(io::Error::other);
+                .map_err(io::Error::from);
         }
         let bytes = std::fs::read(path)?;
         if cancelled() {
@@ -376,7 +458,11 @@ impl Directory {
     }
 
     fn check_root(&self) -> io::Result<()> {
-        if !std::fs::symlink_metadata(&self.root)?.file_type().is_dir() {
+        if !std::fs::symlink_metadata(&self.root)
+            .map_err(|error| path_error(&self.root, error))?
+            .file_type()
+            .is_dir()
+        {
             return Err(io::Error::other("workspace root is no longer a directory"));
         }
         Ok(())
@@ -602,7 +688,13 @@ mod tests {
         let result = directory.capture_paths(&["locked/a.rs".into()].into());
         std::fs::set_permissions(&locked, permissions).unwrap();
         if inaccessible {
-            assert!(result.is_err());
+            let capture = result.unwrap();
+            assert!(capture.directories.is_some());
+            assert!(capture.removed.is_empty());
+            assert_eq!(
+                capture.permission_denied.paths,
+                BTreeSet::from(["locked".into()])
+            );
         }
     }
     #[cfg(unix)]
