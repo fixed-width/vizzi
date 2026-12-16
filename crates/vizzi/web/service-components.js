@@ -171,6 +171,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
       filterList();
     }
     select(id,fromDiagram);
+    fillGroup(row, Number(id));
     row.open = true;
     row.querySelector('summary').scrollIntoView({block:'nearest',inline:'nearest'});
     if (members) {
@@ -190,6 +191,40 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     list.classList.toggle('no-match',empty);
   }
   search.oninput = filterList;
+  function fillGroup(row, index) {
+    if (row.childElementCount > 1) return;
+    const group = groups[index], id = String(index);
+    const basis = element('div','boundary',group.root);
+    const counts = element('div','component-counts');
+    for (const [kind,one,many] of [['entries','entry point','entry points'],['exits','exit','exits'],
+      ['files','file','files'],['declarations','declaration','declarations'],['types','type or interface','types & interfaces']]) {
+      if (!group[kind]) continue;
+      const text = describe(group[kind],one,many);
+      const button = action(text + ' in ' + group.qualified,text,() => {
+        select(id,false);
+        openMembers(index,kind);
+      });
+      button.dataset.list = kind;
+      counts.append(button);
+    }
+    row.append(basis,counts);
+    const related = element('div','component-links');
+    for (const [n,edge] of edges.entries()) {
+      if (!visibleEdge(edge) || (edge.from !== index && edge.to !== index)) continue;
+      const incoming = edge.from !== index;
+      const peer = incoming ? edge.from : edge.to;
+      const name = peer == null ? 'No match' : peer === index ? 'Internal' : groups[peer].qualified;
+      const text = title(edge) + (incoming ? ' ← ' : ' → ') + name;
+      const button = action(text,text,() => {
+        select(id,false);
+        openPair([n]);
+      });
+      button.dataset.kind = edge.kind;
+      related.append(button);
+    }
+    row.append(related.childElementCount ? related : element('small','boundary','No visible relationships'));
+  }
+
   function renderGroups() {
     for (const [index, group] of groups.entries()) {
       const id = String(index);
@@ -199,35 +234,6 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
       const summary = element('summary');
       summary.append(element('strong','',group.label),element('small','',group.explanation));
       row.append(summary);
-      const basis = element('div','boundary',group.root);
-      const counts = element('div','component-counts');
-      for (const [kind,one,many] of [['entries','entry point','entry points'],['exits','exit','exits'],
-        ['files','file','files'],['declarations','declaration','declarations'],['types','type or interface','types & interfaces']]) {
-        if (!group[kind]) continue;
-        const text = describe(group[kind],one,many);
-        const button = action(text + ' in ' + group.qualified,text,() => {
-          select(id,false);
-          openMembers(index,kind);
-        });
-        button.dataset.list = kind;
-        counts.append(button);
-      }
-      row.append(basis,counts);
-      const related = element('div','component-links');
-      for (const [n,edge] of edges.entries()) {
-        if (!visibleEdge(edge) || (edge.from !== index && edge.to !== index)) continue;
-        const incoming = edge.from !== index;
-        const peer = incoming ? edge.from : edge.to;
-        const name = peer == null ? 'No match' : peer === index ? 'Internal' : groups[peer].qualified;
-        const text = title(edge) + (incoming ? ' ← ' : ' → ') + name;
-        const button = action(text,text,() => {
-          select(id,false);
-          openPair([n]);
-        });
-        button.dataset.kind = edge.kind;
-        related.append(button);
-      }
-      row.append(related.childElementCount ? related : element('small','boundary','No visible relationships'));
       summary.onclick = event => {
         if (row.open) return;
         event.preventDefault();
@@ -382,6 +388,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     renderGroups();
     for (const row of list.children) {
       row.open = open.has(row.dataset.id);
+      if (row.open) fillGroup(row, Number(row.dataset.id));
       row.classList.toggle('current',row.dataset.id === active);
     }
     filterList();

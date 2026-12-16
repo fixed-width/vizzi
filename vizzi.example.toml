@@ -66,9 +66,9 @@ root = "."
 [limits.dependency-matrix]
 # Source positions selected for language-server lookups in each file. Use 0
 # for source-only evidence. Larger values can take longer to resolve.
-# semantic-positions-per-file = 24
+# semantic-positions-per-file = 256
 # External dependency columns per page. Use 0 to hide those columns.
-# external-columns = 16
+# external-columns = 64
 
 [limits.dependency-matrix.cache.disk]
 # The checkpoint file has a total budget and completed pages have their own caps.
@@ -83,10 +83,10 @@ root = "."
 [limits.dependency-matrix.cache.positions]
 # Independent of the per-file analysis cap above.
 # files = 4096
-# positions = 98304
+# positions = 1048576
 
 [limits.dependency-matrix.cache.answers]
-# mib = 8
+# mib = 64
 
 [limits.dependency-matrix.cache.evidence]
 # pages = 24

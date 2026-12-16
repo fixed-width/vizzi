@@ -254,8 +254,8 @@ try {
 
   await go('dense');
   await page.getByText('dense · 1–3 of 3 items', { exact: true }).waitFor();
-  await page.getByText('49 of 49 selected positions checked (100%)').waitFor();
-  await coverageNotice.getByText('Language-server position cap per file reached (1)').waitFor();
+  await page.getByText('50 of 50 selected positions checked (100%)').waitFor();
+  assert.equal(await coverageNotice.getByText(/position cap per file reached/i).count(), 0);
   assert.equal(await coverageNotice.getByText(/lookup (cap|time allowance|deferred|interrupted)/i).count(), 0);
   await page.locator('#matrix-no-matches').waitFor();
 
@@ -306,7 +306,7 @@ try {
 
   await host.close();
   const config = join(tools, 'limits.toml');
-  const projectionLimits = '[limits.dependency-matrix]\nsemantic-positions-per-file = 26\nexternal-columns = 0\n';
+  const projectionLimits = '[limits.dependency-matrix]\nsemantic-positions-per-file = 24\nexternal-columns = 0\n';
   const configuredInput = { ...input, sourceArguments: [...input.sourceArguments, '--config', config] };
   await writeFile(config, projectionLimits + '[limits.dependency-matrix.cache.tab]\npages = 1\n');
   host = await startHost(configuredInput, 1);
@@ -315,12 +315,12 @@ try {
   await configured.goto(host.url + '/dependencies?scope=.');
   await configured.getByRole('button', { name: 'app → lib, 5 references', exact: true }).waitFor();
   await configured.getByText('External column cap reached (2)').waitFor();
-  assert.equal(await configured.getByText(/^Saved scan · /).count(), 0);
+  await configured.getByText(/^Saved scan · /).waitFor();
   assert.equal(await configured.getByRole('columnheader', { name: 'widget 1.2.3, external dependency', exact: true }).count(), 0);
   await configured.getByLabel('Directory', { exact: true }).fill('dense');
   await configured.getByRole('button', { name: 'Go', exact: true }).click();
-  await configured.getByText('50 of 50 selected positions checked (100%)').waitFor();
-  assert.equal(await configured.getByText(/language-server position cap per file/i).count(), 0);
+  await configured.getByText(/49 of 49 selected positions checked/).waitFor();
+  await configured.getByText('Language-server position cap per file reached (1)').waitFor();
   const rootRead = configured.waitForResponse(response => {
     const url = new URL(response.url());
     return url.pathname === '/api/dependency-matrix' && url.searchParams.get('scope') === '.' &&
@@ -337,7 +337,7 @@ try {
   const reduced = await chrome.newPage();
   reduced.setDefaultTimeout(10000);
   await reduced.goto(host.url + '/dependencies?scope=dense');
-  await reduced.getByText('Saved scan · 50 of 50 selected positions checked (100%)').waitFor();
+  await reduced.getByText('Saved scan · 49 of 49 selected positions checked (100%)').waitFor();
   const evicted = reduced.waitForResponse(response => {
     const url = new URL(response.url());
     return url.pathname === '/api/dependency-matrix' && url.searchParams.get('scope') === '.' &&
@@ -392,8 +392,37 @@ try {
   assert.deepEqual(incremental.cells, freshAfterTargetEdit.cells);
   assert.deepEqual(incremental.coverage, freshAfterTargetEdit.coverage);
 
+  await host.close();
+  await input.close();
+  input = await workspace({
+    sourceArguments: ['--typescript-server', typescript],
+    files: {
+      'tsconfig.json': '{}',
+      'lib/service.ts': 'export function handle() {}',
+      ...Object.fromEntries(Array.from({ length: 17 }, (_, i) => [
+        'app/' + String(i).padStart(2, '0') + '.ts',
+        (i === 8 ? 'holdPreview();\n' : '') + 'handle();\n'.repeat(256),
+      ])),
+    },
+  });
+  host = await startHost(input, 1);
+  const large = await chrome.newPage();
+  large.setDefaultTimeout(20000);
+  await large.goto(host.url + '/dependencies');
+  const partial = large.getByRole('button', { name: 'app → lib, 2048 references' });
+  await partial.click();
+  await large.getByRole('button', { name: 'Stop language-server analysis' }).click();
+  await large.getByText(/Preview · 2,048 of 4,352/).waitFor();
+  await writeFile(join(tools, 'release-preview'), '');
+  await large.getByRole('button', { name: 'Resolve with language servers' }).click();
+  const complete = large.getByRole('button', { name: 'app → lib, 4351 references' });
+  await complete.waitFor();
+  assert.equal(await complete.getAttribute('aria-pressed'), 'true');
+  await large.close();
+
   console.log('Semantic matrix: mixed evidence, external packages, configured limits, cancellation, saved scans and cross-capture invalidation');
 } finally {
+  await writeFile(join(tools, 'release-preview'), '');
   await writeFile(join(tools, 'release-initialize'), '');
   await writeFile(join(tools, 'release'), '');
   await chrome?.close();

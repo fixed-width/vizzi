@@ -93,11 +93,17 @@ analysis from Vizzi-managed servers and editor-shared providers.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `semantic-positions-per-file` | 24 | Maximum number of source positions selected for language-server lookups in each file. Zero selects no positions and leaves source-based evidence available. |
-| `external-columns` | 16 | Maximum number of external dependency columns shown per page. Zero hides those columns and keeps their omitted reference counts in Coverage. |
+| `semantic-positions-per-file` | 256 | Maximum number of source positions selected for language-server lookups in each file. Zero selects no positions and leaves source-based evidence available. |
+| `external-columns` | 64 | Maximum number of external dependency columns shown per page. Zero hides those columns and keeps their omitted reference counts in Coverage. |
 
 Changing either setting makes saved matrix pages produced with different limits
 ineligible for reuse. Coverage reports when either limit omits evidence.
+
+The initial grid scans up to 1,024 files and 8 MiB. When more source is
+eligible, the [follow-up scan](../how-to/inspect-dependencies.md) can cover up
+to 4,096 files and 32 MiB on the same page. Source and language-server
+passes have independent budgets. Both skip code files over 256 KiB. The
+grid still shows up to 32 repository entries per page.
 
 ### Dependency matrix cache capacity
 
@@ -116,8 +122,8 @@ pages = 40
 | --- | --- | --- |
 | `disk` | `file-mib = 32`, `pages-mib = 24`, `pages = 24` | The full checkpoint file, with a separate budget for completed pages and their shared data. |
 | `references` | `scans = 4096`, `mib = 4` | Written-reference scans and their reference data. |
-| `positions` | `files = 4096`, `positions = 98304` | Files with prepared language-server positions, including recorded oversized spans. |
-| `answers` | `mib = 8` | Verified language-server answers for the current capture. |
+| `positions` | `files = 4096`, `positions = 1048576` | Files with prepared language-server positions, including recorded oversized spans. |
+| `answers` | `mib = 64` | Verified language-server answers for the current capture. |
 | `evidence` | `pages = 24`, `mib = 32` | In-memory indexes for counted source evidence. |
 | `coverage` | `pages = 24`, `mib = 32` | Coverage indexes. Oversized indexes can use temporary storage. |
 | `tab` | `pages = 24`, `code-units = 2097152` | Pages retained in the browser tab, measured in UTF-16 code units of serialized data. Browser storage quotas also apply. |

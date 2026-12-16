@@ -432,8 +432,8 @@ fn declaration_and_call_allowances_are_finite_and_expose_omissions() {
     assert_eq!(page.matching, 65536);
     assert_eq!(page.coverage.omitted_symbols, 1);
     let body = format!("fn run() {{ {} }}", "hit();".repeat(4096));
-    let files = (0..17)
-        .map(|n| (format!("units/{n}.rs"), body.clone()))
+    let files = (0..33)
+        .map(|n| (format!("units/{n:02}.rs"), body.clone()))
         .collect::<Vec<_>>();
     let refs = files
         .iter()

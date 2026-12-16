@@ -13,7 +13,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, VecDeque, btree_map::Entry},
     convert::Infallible,
     path::PathBuf,
     sync::{
@@ -22,16 +22,17 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 use vizzi_core::{
     dependency_matrix::{
         CoverageLocation, CoverageReason, DeferredReason, Evidence, ExternalColumn, Kind,
         SemanticResolver, SemanticTarget,
     },
-    model::{ContentId, Document, Snapshot},
+    model::{ContentId, Document, DocumentVersion, Snapshot},
     query::SourceMatcher,
 };
 
+const PREVIEW_POSITIONS: usize = 2_048;
 const REQUESTS_PER_LANGUAGE: usize = 48;
 const REQUESTS_PER_PAGE: usize = 96;
 const LOOKUP_TIME: Duration = Duration::from_secs(4);
@@ -301,7 +302,7 @@ pub(super) async fn load(
     if query.stream {
         return Ok(stream_matrix(app, query, provider));
     }
-    let Some(bytes) = matrix_bytes(app, query, provider, None).await? else {
+    let Some(bytes) = matrix_bytes(app, query, provider, None, None).await? else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     Ok((
@@ -357,36 +358,48 @@ fn stream_matrix(
 ) -> Response {
     let (sender, mut receiver) = watch::channel(Progress::Queued);
     receiver.mark_changed();
-    let load = Box::pin(matrix_bytes(app, query, provider, Some(sender.clone())));
-    let stream = futures_util::stream::unfold(Some((load, receiver, sender)), |state| async move {
-        let (mut load, mut receiver, sender) = state?;
-        tokio::select! {
-            biased;
-            Ok(()) = receiver.changed() => {
-                let mut bytes = serde_json::to_vec(&*receiver.borrow_and_update()).ok()?;
-                bytes.push(b'\n');
-                Some((Ok::<_, Infallible>(bytes), Some((load, receiver, sender))))
+    // Progress can coalesce, but the validated intermediate grid must reach the reader.
+    let (preview, grids) = mpsc::channel(1);
+    let load = Box::pin(matrix_bytes(
+        app,
+        query,
+        provider,
+        Some(sender.clone()),
+        Some(preview),
+    ));
+    let stream =
+        futures_util::stream::unfold(Some((load, receiver, sender, grids)), |state| async move {
+            let (mut load, mut receiver, sender, mut grids) = state?;
+            tokio::select! {
+                biased;
+                Some(bytes) = grids.recv() => {
+                    Some((Ok::<_, Infallible>(bytes), Some((load, receiver, sender, grids))))
+                }
+                Ok(()) = receiver.changed() => {
+                    let mut bytes = serde_json::to_vec(&*receiver.borrow_and_update()).ok()?;
+                    bytes.push(b'\n');
+                    Some((Ok::<_, Infallible>(bytes), Some((load, receiver, sender, grids))))
+                }
+                result = &mut load => {
+                    let mut bytes = match result {
+                        Ok(Some(matrix)) => {
+                            let mut bytes = Vec::with_capacity(matrix.len() + 12);
+                            bytes.extend_from_slice(b"{\"matrix\":");
+                            bytes.extend_from_slice(&matrix);
+                            bytes.push(b'}');
+                            bytes
+                        }
+                        Ok(None) => return None,
+                        Err((status, error)) => serde_json::to_vec(&serde_json::json!({
+                            "status": status.as_u16(),
+                            "error": error,
+                        })).ok()?,
+                    };
+                    bytes.push(b'\n');
+                    Some((Ok(bytes), None))
+                }
             }
-            result = &mut load => {
-                let mut bytes = match result {
-                    Ok(Some(matrix)) => {
-                        let mut bytes = Vec::with_capacity(matrix.len() + 12);
-                        bytes.extend_from_slice(b"{\"matrix\":");
-                        bytes.extend_from_slice(&matrix);
-                        bytes.push(b'}');
-                        bytes
-                    }
-                    Ok(None) => return None,
-                    Err((status, error)) => serde_json::to_vec(&serde_json::json!({
-                        "status": status.as_u16(),
-                        "error": error,
-                    })).ok()?,
-                };
-                bytes.push(b'\n');
-                Some((Ok(bytes), None))
-            }
-        }
-    });
+        });
     (
         [
             (header::CONTENT_TYPE, "application/x-ndjson"),
@@ -403,6 +416,7 @@ async fn matrix_bytes(
     query: MatrixQuery,
     provider: Option<Arc<dyn Provider>>,
     progress: Option<ProgressSender>,
+    preview: Option<mpsc::Sender<Vec<u8>>>,
 ) -> Result<Option<Vec<u8>>, ApiError> {
     let scope = query.scope.unwrap_or_else(|| ".".into());
     let snapshot = pinned(&app, &query.snapshot)?;
@@ -524,186 +538,135 @@ async fn matrix_bytes(
             reused: 0,
             selected: 0,
             bounded_lookups: !query.stream,
+            pass: LookupPass::Single,
             last_progress: None,
             progress,
             context_changed: false,
         });
-        let projected = if let Some(provider) = prepare {
-            projector.project_source_cancellable(
-                &snapshot,
-                &scope,
-                offset,
-                &|doc| provider.repository_provider(doc).is_some(),
-                &is_cancelled,
-            )
-        } else {
-            projector.project_cancellable(
-                &snapshot,
-                &scope,
-                offset,
-                resolver
-                    .as_mut()
-                    .map(|resolver| resolver as &mut dyn SemanticResolver),
-                &is_cancelled,
-            )
-        };
-        let Some(matrix) =
-            projected.map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
-        else {
-            if let Some(cache) = cache {
-                cache.checkpoint(projector, snapshot.id(), None, || Ok::<(), ApiError>(()))?;
-            }
-            return Ok(None);
-        };
-        let (detail, lookup_counts) = if let Some(resolver) = &mut resolver {
-            resolver.require_fresh(false)?;
-            let failures: BTreeMap<_, _> = std::mem::take(&mut resolver.lookups)
-                .into_iter()
-                .filter_map(|(language, lookup)| lookup.failure.map(|failure| (language, failure)))
-                .collect();
-            (
-                failures,
-                Some(LookupCounts {
-                    checked: resolver.requests,
-                    selected: resolver.selected,
-                    reused: resolver.reused,
-                }),
-            )
-        } else {
-            (BTreeMap::new(), None)
-        };
-        if is_cancelled() {
-            return Ok(None);
-        }
-        #[derive(serde::Serialize)]
-        struct ResponseData<'a, 'matrix> {
-            #[serde(flatten)]
-            matrix: &'matrix vizzi_core::dependency_matrix::Matrix<'a>,
-            evidence_key: &'matrix ContentId,
-            coverage_key: &'matrix ContentId,
-            coverage_groups: Vec<CoverageGroup>,
-            kind_labels: BTreeMap<Kind, &'static str>,
-            semantic_errors: BTreeMap<String, String>,
-            semantic_available: bool,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            lookup_counts: Option<LookupCounts>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            saved_scan: Option<bool>,
-        }
-        let save = query.stream
-            && detail.is_empty()
-            && lookup_counts
-                .as_ref()
-                .is_some_and(|counts| counts.checked == counts.selected);
-        let offset = matrix.offset;
-        let mut evidence_hash = blake3::Hasher::new();
-        serde_json::to_writer(&mut evidence_hash, &matrix.evidence_index).map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not encode source evidence".into(),
-            )
-        })?;
-        let evidence_key = ContentId::derive(&[
-            snapshot.id().as_str().as_bytes(),
-            evidence_hash.finalize().as_bytes(),
-        ]);
-        let mut coverage_hash = blake3::Hasher::new();
-        serde_json::to_writer(&mut coverage_hash, &matrix.coverage_index).map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not encode coverage details".into(),
-            )
-        })?;
-        let coverage_key = ContentId::derive(&[
-            snapshot.id().as_str().as_bytes(),
-            coverage_hash.finalize().as_bytes(),
-        ]);
-        let kind_labels = matrix
-            .cells
-            .iter()
-            .flat_map(|cell| cell.kinds.keys().map(|&kind| (kind, kind.label())))
-            .collect();
-        let bytes = serde_json::to_vec(&ResponseData {
-            matrix: &matrix,
-            evidence_key: &evidence_key,
-            coverage_key: &coverage_key,
-            coverage_groups: matrix
-                .coverage_index
-                .coverage_groups()
-                .map(|(reason, count)| CoverageGroup {
-                    reason,
-                    label: reason.label(),
-                    count,
-                })
-                .collect(),
-            kind_labels,
-            semantic_errors: detail,
-            semantic_available,
-            lookup_counts,
-            saved_scan: resolver
-                .as_ref()
-                .filter(|resolver| resolver.replay)
-                .map(|_| true),
-        })
-        .map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not encode the dependency matrix".into(),
-            )
-        })?;
-        if is_cancelled() {
-            return Ok(None);
-        }
-        let observed = resolver
-            .as_mut()
-            .and_then(|resolver| resolver.observed.take());
-        let validate = || {
-            if let Some(resolver) = &resolver {
-                if configuration.as_deref()
-                    != Some(resolver.provider.matrix_configuration().as_str())
-                {
-                    return Err(semantic_conflict());
-                }
-                resolver.require_fresh(true)?;
-            }
-            Ok(())
-        };
-        if let Some(cache) = cache {
-            let page = if save
-                && cache.saves_pages()
-                && let Some(configuration) = &configuration
-            {
-                serde_json::value::RawValue::from_string(
-                    String::from_utf8_lossy(&bytes).into_owned(),
+        loop {
+            let semantics = resolver.as_mut().map(|r| r as &mut dyn SemanticResolver);
+            let projected = if let Some(provider) = &prepare {
+                projector.project_source_cancellable(
+                    &snapshot,
+                    &scope,
+                    offset,
+                    &|doc| provider.repository_provider(doc).is_some(),
+                    &is_cancelled,
                 )
-                .ok()
-                .map(|data| SavedPage {
-                    key: PageKey::new(scope, offset, configuration.clone(), projector.limits()),
-                    matrix: data,
-                    evidence: Some(&matrix.evidence_index),
-                    coverage: Some(&matrix.coverage_index),
-                    lookups: observed
-                        .filter(|batch| !batch.is_empty())
-                        .map(|batch| batch.finish(configuration.clone())),
-                })
+            } else if query.stream && !query.source_only {
+                projector.project_expanded_cancellable(
+                    &snapshot,
+                    &scope,
+                    offset,
+                    semantics,
+                    &is_cancelled,
+                )
             } else {
-                None
+                projector.project_cancellable(&snapshot, &scope, offset, semantics, &is_cancelled)
             };
-            cache.checkpoint(projector, snapshot.id(), page, validate)?;
-        } else {
-            validate()?;
+            let Some(matrix) =
+                projected.map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+            else {
+                if let Some(cache) = cache {
+                    cache.checkpoint(projector, snapshot.id(), None, || Ok::<(), ApiError>(()))?;
+                }
+                return Ok(None);
+            };
+            let interim = resolver
+                .as_ref()
+                .is_some_and(|resolver| matches!(resolver.pass, LookupPass::Preview(_)));
+            if is_cancelled() {
+                return Ok(None);
+            }
+            let EncodedMatrix {
+                bytes,
+                evidence_key,
+                coverage_key,
+                complete,
+            } = encode_matrix(
+                &matrix,
+                resolver.as_ref(),
+                semantic_available,
+                query.source_only,
+            )?;
+            let save = query.stream && !interim && complete;
+            if is_cancelled() {
+                return Ok(None);
+            }
+            let observed = resolver
+                .as_mut()
+                .filter(|_| save)
+                .and_then(|resolver| resolver.observed.take());
+            let validate = || {
+                if let Some(resolver) = &resolver {
+                    if configuration.as_deref()
+                        != Some(resolver.provider.matrix_configuration().as_str())
+                    {
+                        return Err(semantic_conflict());
+                    }
+                    resolver.require_fresh(true)?;
+                }
+                Ok(())
+            };
+            if let Some(cache) = cache.filter(|_| !interim) {
+                let page = if save
+                    && cache.saves_pages()
+                    && let Some(configuration) = &configuration
+                {
+                    serde_json::value::RawValue::from_string(
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    )
+                    .ok()
+                    .map(|data| SavedPage {
+                        key: PageKey::new(
+                            scope.clone(),
+                            offset,
+                            configuration.clone(),
+                            projector.limits(),
+                        ),
+                        matrix: data,
+                        evidence: Some(&matrix.evidence_index),
+                        coverage: Some(&matrix.coverage_index),
+                        lookups: observed
+                            .filter(|batch| !batch.is_empty())
+                            .map(|batch| batch.finish(configuration.clone())),
+                    })
+                } else {
+                    None
+                };
+                cache.checkpoint(projector, snapshot.id(), page, validate)?;
+            } else {
+                validate()?;
+            }
+            if is_cancelled() {
+                return Ok(None);
+            }
+            app.matrix_evidence().retain_coverage(
+                coverage_key,
+                snapshot.id().clone(),
+                matrix.coverage_index,
+            );
+            app.matrix_evidence().retain(
+                evidence_key,
+                snapshot.id().clone(),
+                matrix.evidence_index,
+            );
+            if let Some(resolver) = resolver.as_mut()
+                && let LookupPass::Preview(answers) = &mut resolver.pass
+                && let Some(sender) = &preview
+            {
+                resolver.pass = LookupPass::Complete(std::mem::take(answers));
+                let mut event = Vec::with_capacity(bytes.len() + 13);
+                event.extend_from_slice(b"{\"preview\":");
+                event.extend_from_slice(&bytes);
+                event.extend_from_slice(b"}\n");
+                if sender.try_send(event).is_err() {
+                    return Ok(None);
+                }
+                continue;
+            }
+            return Ok(Some(bytes));
         }
-        if is_cancelled() {
-            return Ok(None);
-        }
-        app.matrix_evidence().retain_coverage(
-            coverage_key,
-            snapshot.id().clone(),
-            matrix.coverage_index,
-        );
-        app.matrix_evidence()
-            .retain(evidence_key, snapshot.id().clone(), matrix.evidence_index);
-        Ok(Some(bytes))
     })
     .await
     .map_err(|_| {
@@ -712,6 +675,125 @@ async fn matrix_bytes(
             "Could not prepare the dependency matrix".into(),
         )
     })?
+}
+
+struct EncodedMatrix {
+    bytes: Vec<u8>,
+    evidence_key: ContentId,
+    coverage_key: ContentId,
+    complete: bool,
+}
+
+fn encode_matrix(
+    matrix: &vizzi_core::dependency_matrix::Matrix<'_>,
+    resolver: Option<&MatrixResolver<'_>>,
+    semantic_available: bool,
+    source_only: bool,
+) -> Result<EncodedMatrix, ApiError> {
+    let (detail, lookup_counts) = if let Some(resolver) = resolver {
+        resolver.require_fresh(false)?;
+        let failures: BTreeMap<_, _> = resolver
+            .lookups
+            .iter()
+            .filter_map(|(language, lookup)| {
+                lookup
+                    .failure
+                    .as_ref()
+                    .map(|failure| (language.clone(), failure.clone()))
+            })
+            .collect();
+        (
+            failures,
+            Some(LookupCounts {
+                checked: resolver.requests,
+                selected: resolver.selected,
+                reused: resolver.reused,
+            }),
+        )
+    } else {
+        (BTreeMap::new(), None)
+    };
+    #[derive(serde::Serialize)]
+    struct ResponseData<'a, 'matrix> {
+        #[serde(flatten)]
+        matrix: &'matrix vizzi_core::dependency_matrix::Matrix<'a>,
+        evidence_key: &'matrix ContentId,
+        coverage_key: &'matrix ContentId,
+        coverage_groups: Vec<CoverageGroup>,
+        kind_labels: BTreeMap<Kind, &'static str>,
+        semantic_errors: BTreeMap<String, String>,
+        semantic_available: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        source_pending: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lookup_counts: Option<LookupCounts>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved_scan: Option<bool>,
+    }
+    let complete = detail.is_empty()
+        && lookup_counts
+            .as_ref()
+            .is_some_and(|counts| counts.checked == counts.selected);
+    let mut evidence_hash = blake3::Hasher::new();
+    serde_json::to_writer(&mut evidence_hash, &matrix.evidence_index).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not encode source evidence".into(),
+        )
+    })?;
+    let evidence_key = ContentId::derive(&[
+        matrix.snapshot.as_str().as_bytes(),
+        evidence_hash.finalize().as_bytes(),
+    ]);
+    let mut coverage_hash = blake3::Hasher::new();
+    serde_json::to_writer(&mut coverage_hash, &matrix.coverage_index).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not encode coverage details".into(),
+        )
+    })?;
+    let coverage_key = ContentId::derive(&[
+        matrix.snapshot.as_str().as_bytes(),
+        coverage_hash.finalize().as_bytes(),
+    ]);
+    let kind_labels = matrix
+        .cells
+        .iter()
+        .flat_map(|cell| cell.kinds.keys().map(|&kind| (kind, kind.label())))
+        .collect();
+    let bytes = serde_json::to_vec(&ResponseData {
+        matrix,
+        evidence_key: &evidence_key,
+        coverage_key: &coverage_key,
+        coverage_groups: matrix
+            .coverage_index
+            .coverage_groups()
+            .map(|(reason, count)| CoverageGroup {
+                reason,
+                label: reason.label(),
+                count,
+            })
+            .collect(),
+        kind_labels,
+        semantic_errors: detail,
+        semantic_available,
+        source_pending: source_only && matrix.coverage.values().any(|c| c.syntax_scan_limited > 0),
+        lookup_counts,
+        saved_scan: resolver.filter(|resolver| resolver.replay).map(|_| true),
+    })
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not encode the dependency matrix".into(),
+        )
+    })?;
+
+    Ok(EncodedMatrix {
+        bytes,
+        evidence_key,
+        coverage_key,
+        complete,
+    })
 }
 
 fn pinned(app: &Application, snapshot: &str) -> Result<Arc<Snapshot>, ApiError> {
@@ -760,6 +842,16 @@ struct CachedContext {
     after_lookup: bool,
 }
 
+type CheckedPositions = VecDeque<(DocumentVersion, usize, SemanticTarget)>;
+
+// The second projection uses the same provider sessions and consumes each
+// checked position exactly once, even for providers without a reusable cache.
+enum LookupPass {
+    Single,
+    Preview(CheckedPositions),
+    Complete(CheckedPositions),
+}
+
 struct MatrixResolver<'provider> {
     app: Arc<Application>,
     provider: &'provider dyn Provider,
@@ -779,6 +871,7 @@ struct MatrixResolver<'provider> {
     reused: usize,
     selected: usize,
     bounded_lookups: bool,
+    pass: LookupPass,
     last_progress: Option<Instant>,
     progress: Option<ProgressSender>,
     context_changed: bool,
@@ -1015,7 +1108,7 @@ impl SemanticResolver for MatrixResolver<'_> {
     }
 
     fn prepare(&mut self, positions: &mut dyn Iterator<Item = (&Document, usize)>) {
-        if self.bounded_lookups {
+        if self.bounded_lookups || matches!(self.pass, LookupPass::Complete(_)) {
             return;
         }
         if self.resume
@@ -1044,10 +1137,8 @@ impl SemanticResolver for MatrixResolver<'_> {
             });
             if conflicting {
                 self.saved_lookups = None;
-                return;
-            }
-            self.replay = complete;
-            if self.replay {
+            } else if complete {
+                self.replay = true;
                 self.observed = None;
             } else {
                 self.retained_answers =
@@ -1056,20 +1147,53 @@ impl SemanticResolver for MatrixResolver<'_> {
         } else {
             self.retained_answers = self.app.matrix_answers().retain(positions);
         }
+        if !self.replay
+            && self.selected.saturating_sub(self.retained_answers.len()) > 2 * PREVIEW_POSITIONS
+        {
+            self.pass = LookupPass::Preview(VecDeque::new());
+        }
     }
 
     fn positions_selected(&mut self, count: usize) {
+        if matches!(self.pass, LookupPass::Complete(_)) && count != self.selected {
+            self.context_changed = true;
+        }
         self.selected = count;
         report(
             &self.progress,
             Progress::Resolving {
-                checked: 0,
+                checked: self.requests,
                 selected: count,
             },
         );
     }
 
     fn resolve(&mut self, document: &Document, byte: usize) -> SemanticTarget {
+        match &mut self.pass {
+            LookupPass::Preview(prefix) if prefix.len() >= PREVIEW_POSITIONS => {
+                return SemanticTarget::Deferred(DeferredReason::PageRequests);
+            }
+            LookupPass::Complete(prefix) => {
+                if let Some((version, position, target)) = prefix.pop_front() {
+                    if document.version() != &version || byte != position {
+                        self.context_changed = true;
+                        return SemanticTarget::Deferred(DeferredReason::Interrupted);
+                    }
+                    return target;
+                }
+            }
+            _ => {}
+        }
+        let target = self.lookup(document, byte);
+        if let LookupPass::Preview(prefix) = &mut self.pass {
+            prefix.push_back((document.version().clone(), byte, target.clone()));
+        }
+        target
+    }
+}
+
+impl MatrixResolver<'_> {
+    fn lookup(&mut self, document: &Document, byte: usize) -> SemanticTarget {
         let Some(language) = document.classification().assigned_language() else {
             return SemanticTarget::Unavailable;
         };

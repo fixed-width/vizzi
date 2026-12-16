@@ -708,13 +708,13 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
             SemanticTarget::Deferred(DeferredReason::PageRequests)
         }
     }
-    let text = format!("class Main {{ {} }}", "Type value;\n".repeat(35));
+    let text = format!("class Main {{ {} }}", "Type value;\n".repeat(257));
     let source = snapshot(&[("Main.java", "java", &text)]);
     let mut resolver = Deferred(0);
     let matrix = project_with_semantics(&source, ".", 0, Some(&mut resolver)).unwrap();
-    assert_eq!(resolver.0, 24);
-    assert_eq!(matrix.coverage["java"].deferred, 24);
-    assert_eq!(matrix.coverage["java"].page_lookup_limited, 24);
+    assert_eq!(resolver.0, 256);
+    assert_eq!(matrix.coverage["java"].deferred, 256);
+    assert_eq!(matrix.coverage["java"].page_lookup_limited, 256);
     assert_eq!(matrix.coverage["java"].semantic_position_limited, 1);
     assert_eq!(matrix.coverage["java"].partial, 1);
     assert!(matrix.cells.is_empty());
@@ -727,7 +727,7 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
         .project(&source, ".", 0, Some(&mut resolver))
         .unwrap();
     let checkpoint = projector.take_scan_checkpoint().unwrap();
-    for (limit, checked, capped) in [(35, 35, 0), (1, 1, 1), (0, 0, 1)] {
+    for (limit, checked, capped) in [(257, 257, 0), (1, 1, 1), (0, 0, 1)] {
         let projector = MatrixProjector::new(MatrixLimits {
             semantic_positions_per_file: limit,
             ..MatrixLimits::default()
@@ -1148,7 +1148,7 @@ fn verified_external_targets_appear_only_as_columns() {
 
 #[test]
 fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
-    let text: String = (0..18)
+    let text: String = (0..66)
         .map(|index| format!("import 'package{index}';\n"))
         .collect();
     let source = snapshot(&[("index.ts", "typescript", &text)]);
@@ -1184,7 +1184,11 @@ fn external_columns_have_a_separate_limit_and_keep_distinct_origin_ids() {
             }
         }
     }
-    for (limit, shown, omitted) in [(0, 0, 18), (16, 16, 2), (20, 18, 0)] {
+    for (limit, shown, omitted) in [
+        (0, 0, 66),
+        (MatrixLimits::default().external_columns, 64, 2),
+        (68, 66, 0),
+    ] {
         let projector = MatrixProjector::new(MatrixLimits {
             external_columns: limit,
             ..MatrixLimits::default()
@@ -1286,7 +1290,7 @@ fn semantic_lookup_budget_reaches_imports_in_later_rows() {
 
 #[test]
 fn semantic_sampling_keeps_type_evidence_in_import_heavy_files() {
-    let mut text: String = (0..32)
+    let mut text: String = (0..270)
         .map(|index| format!("use package::Item{index};\n"))
         .collect();
     text.push_str("fn use_type(_: Detail) {}");
@@ -1298,7 +1302,7 @@ fn semantic_sampling_keeps_type_evidence_in_import_heavy_files() {
         Some(&mut RepositoryTarget("target/lib.rs")),
     )
     .unwrap();
-    assert_eq!(matrix.cells[0].count, 24);
+    assert_eq!(matrix.cells[0].count, 256);
     assert_eq!(matrix.cells[0].kinds[&Kind::ResolvedType], 1);
 }
 
@@ -1642,5 +1646,29 @@ fn enrichment_reuses_prepared_positions_when_a_page_exceeds_the_semantic_cache()
             .unwrap();
         assert_eq!(resolver.0, 0);
         assert_eq!(projector.scans.parses.load(Ordering::Relaxed) - parses, 1);
+    }
+}
+
+#[test]
+fn expanded_scans_report_residual_omissions_at_both_limits() {
+    let text = " ".repeat(256 * 1024);
+    for (n, body) in [(4096, ""), (128, text.as_str())] {
+        let paths: Vec<_> = (0..=n).map(|index| format!("src/{index:04}.ts")).collect();
+        let files: Vec<_> = paths
+            .iter()
+            .map(|path| (path.as_str(), "typescript", body))
+            .collect();
+        let source = snapshot(&files);
+        let view = MatrixProjector::default()
+            .project_expanded_cancellable(&source, ".", 0, Some(&mut FixedLookupBudget(0)), &|| {
+                false
+            })
+            .unwrap()
+            .unwrap();
+        let coverage = &view.coverage["typescript"];
+        assert_eq!(coverage.syntax_scan_limited, 1);
+        assert_eq!(coverage.semantic_scan_limited, 1);
+        assert_eq!(coverage.skipped, 1);
+        assert_eq!(coverage.file_size_limited, 0);
     }
 }

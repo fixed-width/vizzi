@@ -44,8 +44,9 @@ outside-area alternatives. Terminal-name matching is a discovery hint, never nam
 Every call site is evidence independent of whether a destination is found.
 
 Use independent deterministic fixture names and domains, not Tract/Sketchlayer vocabulary.
-Initial limits: 4,096 documents, 65,536 declarations and 65,536 call sites per projection;
-8,192 area records; 24 inventory/area rows and eight call/target rows per response. Over-limit metadata produces
+Each projection admits 4,096 documents, 65,536 declarations, 131,072 call sites
+and 8,192 area records. A response includes up to 24 inventory or area rows
+and eight call or target rows. Over-limit metadata produces
 explicit counts rather than a false complete inventory. Metadata allowances are not a
 process-memory cap. Preserve per-language/context/coverage provenance.
 

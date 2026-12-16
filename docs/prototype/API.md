@@ -193,7 +193,7 @@ For these pages, `item.boundary` gives `group` and the zero-based `index`
 within that group's unfiltered entries or exits, plus kind, explanation,
 `targets`, the number of `additional` matches and `peers`. Each target
 includes its own source and role. The maximum is eight targets per site.
-The projection admits up to 16,384 entry and exit records in total.
+The projection admits up to 131,072 entry and exit records in total.
 `coverage.boundaries_limited` counts unavailable scans and a reached record
 limit. Syntax scans share the byte allowances below with import discovery.
 
@@ -234,8 +234,8 @@ The reply has `snapshot` and matching `items` with `group`, `label`, `root`
 and `source`. The browser queries the selected roots and associates each
 result with all roles using that selection in the current configuration.
 
-The map accepts up to 1,024 files, 512 groups, 16,384 declarations,
-4,096 typed edges and 16,384 occurrences. Invalid or oversized selections
+The map accepts up to 1,024 files, 1,024 groups, 16,384 declarations,
+4,096 typed edges and 131,072 occurrences. Invalid or oversized selections
 and unknown indices return **400**. Expired captures return **409**.
 Import scans use resident source up to 256 KiB per file, 8 MiB in total
 and 128 references per file. C# directives inside namespaces and conditional

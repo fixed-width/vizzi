@@ -294,21 +294,23 @@ fn stale_members_and_forged_declaration_file_pairs_cannot_be_applied() {
 
 #[test]
 fn splitting_a_declaration_checks_the_final_group_limit() {
-    let paths = (0..511).map(|i| format!("other/{i}.h")).collect::<Vec<_>>();
+    let paths = (0..1023)
+        .map(|i| format!("other/{i}.h"))
+        .collect::<Vec<_>>();
     let mut files = paths
         .iter()
         .map(|p| (p.as_str(), "// source"))
         .collect::<Vec<_>>();
     files.push(("app.rs", "fn keep(){} fn move_me(){}"));
-    for count in [513, 512] {
+    for count in [1025, 1024] {
         let s = capture(&files);
         let q = query(json!([{"name":"Moved","members":[declaration(&s,"move_me")]}]));
         let result = read(&Catalog::default(), &s, q);
-        if count == 513 {
+        if count == 1025 {
             assert!(result.unwrap_err().contains("limit"));
             files.remove(0);
         } else {
-            assert_eq!(result.unwrap()["groups"].as_array().unwrap().len(), 512);
+            assert_eq!(result.unwrap()["groups"].as_array().unwrap().len(), 1024);
         }
     }
 }

@@ -1,6 +1,5 @@
 use super::{
-    DEFAULT_SEMANTIC_POSITIONS, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES, admit_source,
-    cargo,
+    DEFAULT_SEMANTIC_POSITIONS, MAX_FILE_BYTES, admit_source, cargo,
     references::{Rules, WrittenReferences},
     semantic::FileSites,
 };
@@ -302,6 +301,7 @@ pub(super) struct PageScan<'a, 'cache> {
     admitted: BTreeMap<&'a str, LexicalFile<'a>>,
     retained_sites: BTreeMap<SiteKey, Arc<FileSites>>,
     budget: (usize, usize),
+    pub(super) semantic_budget: (usize, usize),
     parser: Parser,
     cache: &'cache ScanCache,
     cancelled: &'cache dyn Fn() -> bool,
@@ -311,9 +311,10 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
     pub(super) fn new(
         groups: &[&'a [Arc<Document>]],
         cache: &'cache ScanCache,
+        mut budget: (usize, usize),
         cancelled: &'cache dyn Fn() -> bool,
     ) -> Option<Self> {
-        let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+        let semantic_budget = budget;
         let mut admitted = BTreeMap::new();
         for doc in groups.iter().flat_map(|&row| row) {
             if cancelled() {
@@ -362,6 +363,7 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
             admitted,
             retained_sites: BTreeMap::new(),
             budget,
+            semantic_budget,
             parser: Parser::new(),
             cache,
             cancelled,
@@ -510,7 +512,7 @@ mod tests {
             poll == 8
         };
         let cache = ScanCache::default();
-        let mut scan = PageScan::new(&[], &cache, &cancelled).unwrap();
+        let mut scan = PageScan::new(&[], &cache, (0, 0), &cancelled).unwrap();
         let grammar = Rules::TypeScript.grammar();
         let source = "let value = 0;\n".repeat(4096);
         assert!(scan.parse(&grammar, &source).is_none());

@@ -496,6 +496,7 @@ try {
   assert.equal(await historyRange.textContent(), '. · 1–32 of 34 items', 'Back should revisit the original root entry');
   await historyPage.close();
   await checkLargeEvidence(chrome);
+  await checkSourceExpansion(chrome);
   console.log('Dependency matrix: startup, mixed-language cycle, source links, syntax colors, reflow, copying, paging, drill-down, view restoration, Back navigation, storage fallback, refresh, keyboard and mobile layout');
 } finally {
   await chrome?.close();
@@ -532,6 +533,38 @@ async function checkLargeEvidence(chrome) {
     const rows = page.getByRole('list', { name: 'Source evidence results' });
     assert.equal(await rows.getByRole('button').textContent(), 'clients/manifest-11/Cargo.toml:2');
     assert.ok(queries.includes('/manifest-11/'));
+  } finally {
+    await page?.close();
+    await host?.close();
+    await input.close();
+  }
+}
+
+async function checkSourceExpansion(chrome) {
+  const input = await workspace({ files: {
+    ...Object.fromEntries(Array.from({ length: 1024 }, (_, i) => ['a/' + i + '.py', ''])),
+    'late/last.js': "import '../target.js';",
+    'target.js': '',
+  } });
+  let host, page;
+  try {
+    host = await startHost(input, 1);
+    page = await chrome.newPage();
+    page.setDefaultTimeout(10000);
+    let first = true;
+    await page.route('**/api/dependency-matrix?*', route => {
+      if (first && new URL(route.request().url()).searchParams.has('stream')) {
+        first = false;
+        return;
+      }
+      return route.continue();
+    });
+    await page.goto(host.url + '/dependencies');
+    await page.getByRole('button', { name: 'Stop source scan' }).click();
+    await page.getByText('Incomplete coverage', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Scan more source' }).click();
+    await page.getByRole('button', { name: 'late → target.js, 1 reference' }).waitFor();
+    await page.getByText('Incomplete coverage', { exact: true }).waitFor({ state: 'hidden' });
   } finally {
     await page?.close();
     await host?.close();

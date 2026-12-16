@@ -1,6 +1,6 @@
 use super::{
-    Coverage, CoverageReason, Kind, MAX_FILE_BYTES, MAX_PARSED_FILES, MAX_SOURCE_BYTES,
-    SemanticResolver, SemanticTarget, admit_source, language, references::Rules, scan::PageScan,
+    Coverage, CoverageReason, Kind, MAX_FILE_BYTES, SemanticResolver, SemanticTarget, admit_source,
+    language, references::Rules, scan::PageScan,
 };
 use crate::{
     model::{ContentId, Document, Snapshot},
@@ -587,7 +587,7 @@ pub(super) fn prepare_page<'a>(
 
     let mut rows: Vec<_> = groups.iter().map(|_| (Vec::new(), Vec::new())).collect();
     let mut answers = BTreeMap::new();
-    let mut budget = (MAX_PARSED_FILES, MAX_SOURCE_BYTES);
+    let mut budget = scan.semantic_budget;
     let mut cargo_dependencies = BTreeMap::new();
     let mut admitted = Vec::new();
     let empty = (BTreeSet::new(), ContentId::derive(&[]));

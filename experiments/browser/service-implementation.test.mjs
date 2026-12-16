@@ -589,3 +589,21 @@ test('exits keep the peer for fetch with dynamic options but hide the URL in cha
   await click('Open peer store · API');
   await page.getByRole('article',{name:'store',exact:true}).waitFor();
 });
+
+test('large component lists open late groups without mounting all evidence controls', async t => {
+  const code = Array.from({length: 513}, (_, i) => 'def task' + i + '(): pass').join('\n');
+  const {click, dialog, choose} = await roleFixture(t, {'command.py': code});
+  await choose('app');
+  await click('Files');
+  await click('Add command.py');
+  await click('Open implementation');
+  await click('Component map');
+  await click('By declaration');
+  const groups = dialog.locator('#component-groups');
+  await groups.locator('summary').filter({hasText: 'task512'}).waitFor();
+  assert.equal(await groups.locator('button').count(), 0);
+  await dialog.getByRole('searchbox', {name: 'Find component'}).fill('task512');
+  await groups.locator('summary').filter({hasText: 'task512'}).click();
+  await dialog.getByRole('button', {name: 'Explore task512'}).waitFor();
+  assert.equal(await groups.locator('.component-counts').count(), 1);
+});

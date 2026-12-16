@@ -1240,3 +1240,140 @@ async fn interrupted_enrichment_keeps_completed_answers_for_the_next_directory()
     assert_eq!(matrix["matrix"]["lookup_counts"]["reused"], 2);
     assert_eq!(provider.requests.load(Ordering::Relaxed), 3);
 }
+
+#[tokio::test]
+async fn dense_stream_publishes_a_checked_preview_then_completes_each_lookup_once() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let calls = "value();\n".repeat(256);
+    let rust = format!("fn run() {{ {calls} }}");
+    let paths: Vec<_> = (0..16).map(|i| format!("src/{i}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), calls.as_str()))
+        .collect();
+    files.extend([
+        ("lib/lib.rs", rust.as_str()),
+        ("target.ts", "export function value() {}"),
+    ]);
+    let provider = Arc::new(AllDefinitions::default());
+    let (route, snapshot) = matrix_router(root.path(), cache.path(), &files, provider.clone());
+    let uri = format!("/api/dependency-matrix?snapshot={snapshot}&stream=true");
+    let body = route
+        .clone()
+        .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let events: Vec<serde_json::Value> = std::str::from_utf8(&body)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let preview = events
+        .iter()
+        .find_map(|event| event.get("preview"))
+        .expect("intermediate grid");
+    let result = &events.last().unwrap()["matrix"];
+    assert_eq!(preview["snapshot"], snapshot);
+    assert_eq!(preview["lookup_counts"]["checked"], 2048);
+    assert_eq!(preview["lookup_counts"]["selected"], 4352);
+    assert_eq!(preview["coverage"]["typescript"]["deferred"], 2304);
+    assert_eq!(preview["cells"].as_array().unwrap().len(), 2);
+    assert_eq!(result["lookup_counts"]["checked"], 4352);
+    assert_eq!(result["coverage"]["typescript"]["deferred"], 0);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 4352);
+    for matrix in [preview, result] {
+        let uri = evidence_endpoint(&snapshot, matrix, 1);
+        let page = route
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn stream_expands_source_beyond_initial_file_budget_with_or_without_providers() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..1024).map(|i| format!("a/{i}.ts")).collect();
+    let mut files: Vec<_> = paths.iter().map(|path| (path.as_str(), "")).collect();
+    files.extend([("z/last.ts", "import '../target.ts';"), ("target.ts", "")]);
+    let (app, snapshot) = matrix_application(root.path(), cache.path(), &files);
+    let route = router(app);
+    let request = |mode| {
+        Request::get(format!(
+            "/api/dependency-matrix?snapshot={snapshot}&{mode}=true"
+        ))
+        .body(Body::empty())
+        .unwrap()
+    };
+    let grid = json_response(route.clone().oneshot(request("source_only")).await.unwrap()).await;
+    assert_eq!(grid["source_pending"], true);
+    assert_eq!(grid["coverage"]["typescript"]["syntax_scan_limited"], 2);
+    let provider = Arc::new(AllDefinitions::default());
+    for route in [
+        route.clone(),
+        route.layer(Extension(provider.clone() as Arc<dyn Provider>)),
+    ] {
+        let body = route
+            .oneshot(request("stream"))
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let end = std::str::from_utf8(&body).unwrap().lines().last().unwrap();
+        let result: serde_json::Value = serde_json::from_str(end).unwrap();
+        let matrix = &result["matrix"];
+        assert_ne!(matrix["source_pending"], true);
+        assert_eq!(matrix["coverage"]["typescript"]["syntax_scan_limited"], 0);
+        assert_eq!(matrix["coverage"]["typescript"]["semantic_scan_limited"], 0);
+        assert_eq!(matrix["cells"][0]["count"], 1);
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn default_answer_cache_reuses_a_dense_directory_without_another_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let calls = "value();\n".repeat(256);
+    let paths: Vec<_> = (0..96).map(|i| format!("src/child/{i}.ts")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), calls.as_str()))
+        .collect();
+    files.push(("target.ts", "export function value() {}"));
+    let provider = Arc::new(AllDefinitions::default());
+    let (route, snapshot) = matrix_router(root.path(), cache.path(), &files, provider.clone());
+    for scope in [".", "src"] {
+        let uri = format!("/api/dependency-matrix?snapshot={snapshot}&scope={scope}&stream=true");
+        let body = route
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let stream = std::str::from_utf8(&body).unwrap();
+        let last: serde_json::Value = serde_json::from_str(stream.lines().last().unwrap()).unwrap();
+        assert_eq!(last["matrix"]["lookup_counts"]["checked"], 24_576);
+        if scope == "src" {
+            assert_eq!(last["matrix"]["lookup_counts"]["reused"], 24_576);
+            assert!(!stream.contains("\"preview\":"));
+        }
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 24_576);
+}

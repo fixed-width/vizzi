@@ -61,7 +61,9 @@ async function answer(request) {
   const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
   const span = text.split(/\r\n|\n|\r/)[params.position.line].slice(params.position.character);
   let result = [];
-  if (span.startsWith('SlowService') && existsSync(join(gates, 'enable'))) {
+  if (span.startsWith('holdPreview')) {
+    while (!existsSync(join(gates, 'release-preview'))) await pause(10);
+  } else if (span.startsWith('SlowService') && existsSync(join(gates, 'enable'))) {
     writeFileSync(join(gates, 'started'), '');
     while (!existsSync(join(gates, 'release'))) await pause(10);
   } else if (language === 'typescript' && /^(widget|widgetCall)\b/.test(span)) {

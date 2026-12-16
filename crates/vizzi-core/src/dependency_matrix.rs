@@ -26,7 +26,7 @@ pub use scan::{MatrixScans, ScanCacheLimits};
 use scan::{PageScan, ScanCache};
 
 const PAGE_SIZE: usize = 32;
-const DEFAULT_SEMANTIC_POSITIONS: usize = 24;
+const DEFAULT_SEMANTIC_POSITIONS: usize = 256;
 const MAX_PARSED_FILES: usize = 1024;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -110,7 +110,7 @@ impl Default for MatrixLimits {
     fn default() -> Self {
         Self {
             semantic_positions_per_file: DEFAULT_SEMANTIC_POSITIONS,
-            external_columns: 16,
+            external_columns: 64,
         }
     }
 }
@@ -345,6 +345,7 @@ pub struct Matrix<'a> {
 }
 
 /// Outcome of resolving one captured semantic position.
+#[derive(Clone)]
 pub enum SemanticTarget {
     /// Exactly one captured file.
     Captured {
@@ -373,6 +374,7 @@ pub enum SemanticTarget {
 }
 
 /// Why a selected semantic lookup did not run.
+#[derive(Clone, Copy)]
 pub enum DeferredReason {
     /// The request limit for the source language was reached.
     LanguageRequests,
@@ -415,6 +417,12 @@ pub fn project_with_semantics<'a>(
     semantics: Option<&mut dyn SemanticResolver>,
 ) -> Result<Matrix<'a>, ModelError> {
     MatrixProjector::default().project(snapshot, scope, offset, semantics)
+}
+
+enum Projection<'a> {
+    Prepare(&'a dyn Fn(&Document) -> bool),
+    Initial(Option<&'a mut dyn SemanticResolver>),
+    Expanded(Option<&'a mut dyn SemanticResolver>),
 }
 
 /// Projects dependency matrix pages with bounded reuse of written references.
@@ -483,7 +491,31 @@ impl MatrixProjector {
         semantics: Option<&mut dyn SemanticResolver>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
-        self.project_with(snapshot, scope, offset, semantics, None, cancelled)
+        self.project_with(
+            snapshot,
+            scope,
+            offset,
+            Projection::Initial(semantics),
+            cancelled,
+        )
+    }
+
+    /// Completes a streaming scan with more source capacity and the same axes and per-file limits.
+    pub fn project_expanded_cancellable<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        scope: &str,
+        offset: usize,
+        semantics: Option<&mut dyn SemanticResolver>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Matrix<'a>>, ModelError> {
+        self.project_with(
+            snapshot,
+            scope,
+            offset,
+            Projection::Expanded(semantics),
+            cancelled,
+        )
     }
 
     /// Projects source evidence and prepares positions for a subsequent enrichment.
@@ -495,7 +527,13 @@ impl MatrixProjector {
         supports: &dyn Fn(&Document) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
-        self.project_with(snapshot, scope, offset, None, Some(supports), cancelled)
+        self.project_with(
+            snapshot,
+            scope,
+            offset,
+            Projection::Prepare(supports),
+            cancelled,
+        )
     }
 
     fn project_with<'a>(
@@ -503,8 +541,7 @@ impl MatrixProjector {
         snapshot: &'a Snapshot,
         scope: &str,
         offset: usize,
-        semantics: Option<&mut dyn SemanticResolver>,
-        prepare: Option<&dyn Fn(&Document) -> bool>,
+        projection: Projection<'_>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Matrix<'a>>, ModelError> {
         let stopped = std::cell::Cell::new(false);
@@ -513,7 +550,7 @@ impl MatrixProjector {
             stopped.set(stop);
             stop
         };
-        project_page(self, snapshot, scope, offset, semantics, prepare, &check)
+        project_page(self, snapshot, scope, offset, projection, &check)
     }
 }
 
@@ -522,8 +559,7 @@ fn project_page<'a>(
     snapshot: &'a Snapshot,
     scope: &str,
     offset: usize,
-    mut semantics: Option<&mut dyn SemanticResolver>,
-    prepare: Option<&dyn Fn(&Document) -> bool>,
+    projection: Projection<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Matrix<'a>>, ModelError> {
     if cancelled() {
@@ -567,7 +603,13 @@ fn project_page<'a>(
     };
     let mut coverage = BTreeMap::<&str, Coverage>::new();
     let limits = projector.limits;
-    let Some(mut scan) = PageScan::new(&groups, &projector.scans, cancelled) else {
+    let (mut semantics, prepare, multiplier) = match projection {
+        Projection::Initial(resolver) => (resolver, None, 1),
+        Projection::Prepare(supports) => (None, Some(supports), 1),
+        Projection::Expanded(resolver) => (resolver, None, 4),
+    };
+    let budget = (MAX_PARSED_FILES * multiplier, MAX_SOURCE_BYTES * multiplier);
+    let Some(mut scan) = PageScan::new(&groups, &projector.scans, budget, cancelled) else {
         return Ok(None);
     };
     if let Some(supports) = prepare

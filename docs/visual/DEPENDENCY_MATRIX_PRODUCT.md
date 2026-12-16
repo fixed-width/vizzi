@@ -8,6 +8,10 @@ spot cycles in those observations and find the source behind an unexpected conne
    on demand. Language-server analysis starts automatically when this page has an
    available provider. The grid stays usable during analysis. Progress names the
    provider and shows the percentage of selected positions checked.
+   A page that reaches its first source budget expands automatically, including
+   when no provider is configured. The reader can stop and restart this scan.
+   Large live provider scans show a checked preview with its own coverage
+   and inspectable evidence while more lookups run.
    **Stop language-server analysis** keeps the current results and pauses automatic
    analysis for that page. **Resolve with language servers** resumes it. Completed
    pages and their reading positions are retained when the reader changes directories
