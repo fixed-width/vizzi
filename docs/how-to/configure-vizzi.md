@@ -44,26 +44,27 @@ the project while you stay in Dependencies. Use **Pause project scan** to
 suspend background work and **Resume project scan** to continue. While
 paused, you can still scan the page you open.
 
-When the project summary offers **Scan settings**, open it to see how to
-include larger code files or check more language-server positions. For example,
-if the largest skipped code file needs 601 KiB, update the existing table in
-`vizzi.toml` or add it once and relaunch.
+1. Open **Scan settings** next to **Order**. Choose **Whole project** or
+   **Current page**. The latter can reduce background work on a busy machine.
+2. Adjust **Maximum file size (KiB)** or use the suggested value. Review the
+   affected paths and sizes before applying it. Large generated files can use
+   more memory. Existing source exclusions still apply.
+3. Leave **Positions per file** blank for the selected scope's default. Set
+   it to zero for source evidence alone. Increase **External columns** if
+   verified external destinations do not fit.
+4. Select **Apply for this session** to rescan without restarting Vizzi.
+   Compare the coverage counts on the same capture. Choose **Revert** to
+   return to the previous values. These actions leave the file unchanged.
+5. To keep the settings, check the path shown below the controls and
+   select **Save**. This also applies your choices in this tab. If the file
+   is part of the capture, choose **Refresh to latest** when offered.
 
-```toml
-[limits.dependency-matrix]
-max-file-kib = 601
-```
-
-Check **Coverage details** before raising the limit. A large generated file may
-be better left out with `source.exclude`. Parsing larger files can use more
-memory. Remove an existing `semantic-positions-per-file` setting to allow all
-available positions. To see more external dependencies, increase
-`external-columns` independently.
-
-For a slower machine or an expensive provider, set `scan = "page"` in that
-same table. Vizzi then limits work to the page you open and applies the
-[page scan limits](../reference/configuration.md#dependency-matrix-limits).
-Omit `scan` to return to the project default.
+The file preview covers the size threshold. Parsing errors or missing
+providers can still limit analysis. Use **Coverage details** to investigate.
+For an external edit or a file skipped at launch, check the file and
+[configuration selection](../reference/configuration.md#config-trust)
+before relaunching. See [matrix limits](../reference/configuration.md#dependency-matrix-limits)
+for the equivalent TOML settings.
 
 ## Reuse VS Code's language providers
 

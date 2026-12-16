@@ -1,5 +1,5 @@
 use super::{
-    DEFAULT_SEMANTIC_POSITIONS, MAX_REFERENCES, admit_source, cargo,
+    CoverageReason, DEFAULT_SEMANTIC_POSITIONS, MAX_REFERENCES, admit_source, cargo,
     references::{Rules, WrittenReferences},
     semantic::FileSites,
 };
@@ -63,7 +63,7 @@ struct CacheState {
     bytes: usize,
 }
 
-type SiteKey = (DocumentVersion, ContentId);
+type SiteKey = (DocumentVersion, ContentId, usize);
 
 /// A portable checkpoint of the Dependency matrix's bounded source scans.
 #[derive(Clone, Serialize, Deserialize)]
@@ -72,7 +72,7 @@ pub struct MatrixScans {
     #[serde(default)]
     semantic_positions_per_file: usize,
     references: Vec<(Key, Arc<WrittenReferences>)>,
-    sites: Vec<(SiteKey, Arc<FileSites>)>,
+    sites: Vec<((DocumentVersion, ContentId), Arc<FileSites>)>,
 }
 
 impl MatrixScans {
@@ -159,7 +159,7 @@ impl ScanCache {
         {
             for (key, sites) in scans.sites {
                 if sites.sites.len() <= positions_per_file {
-                    cache.insert(key, sites, self.limits);
+                    cache.insert((key.0, key.1, positions_per_file), sites, self.limits);
                 }
             }
         }
@@ -189,7 +189,13 @@ impl ScanCache {
             sites: sites
                 .oldest
                 .iter()
-                .filter_map(|key| Some((key.clone(), sites.files.get(key)?.clone())))
+                .filter(|key| key.2 == positions_per_file)
+                .filter_map(|key| {
+                    Some((
+                        (key.0.clone(), key.1.clone()),
+                        sites.files.get(key)?.clone(),
+                    ))
+                })
                 .collect(),
         })
     }
@@ -305,14 +311,31 @@ impl SiteCache {
     }
 }
 
-type ManifestPaths<'a> = Result<Vec<cargo::DeclaredPath<'a>>, ()>;
+#[derive(Default)]
+pub(super) struct Manifest<'a> {
+    pub(super) input: std::borrow::Cow<'a, str>,
+    pub(super) paths: Vec<cargo::DeclaredPath<'a>>,
+}
+
+impl<'a> Manifest<'a> {
+    fn read(snapshot: &'a Snapshot, doc: &'a Document) -> Result<Self, CoverageReason> {
+        let input = doc
+            .captured()
+            .read_text(cargo::MAX_BYTES)
+            .map_err(|_| CoverageReason::SourceUnavailable)?
+            .ok_or(CoverageReason::UnsupportedEncoding)?;
+        let paths = cargo::paths(snapshot, doc.path(), &input)
+            .map_err(|_| CoverageReason::MalformedManifest)?;
+        Ok(Self { input, paths })
+    }
+}
 
 enum LexicalFile<'a> {
     Source {
         key: Key,
         written: Option<Arc<WrittenReferences>>,
     },
-    Manifest(Option<ManifestPaths<'a>>),
+    Manifest(Option<Result<Manifest<'a>, CoverageReason>>),
 }
 
 pub(super) struct PageScan<'a, 'cache> {
@@ -366,8 +389,8 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
             cache
                 .admission_text_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if let Some(text) = doc.resident_source()
-                && (reserved.contains(doc.path()) || admit_source(&mut budget, text.len()))
+            if doc.encoding() == crate::model::SourceEncoding::Utf8
+                && (reserved.contains(doc.path()) || admit_source(&mut budget, doc.bytes()))
             {
                 admitted.insert(doc.path(), file);
             }
@@ -400,24 +423,40 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
     pub(super) fn admit_manifest_metadata(&mut self, doc: &'a Document) {
         if !self.admits(doc)
             && doc.bytes() <= cargo::MAX_BYTES
-            && let Some(text) = doc.resident_source()
-            && admit_source(&mut self.budget, text.len())
+            && doc.encoding() == crate::model::SourceEncoding::Utf8
+            && admit_source(&mut self.budget, doc.bytes())
         {
             self.admitted
                 .insert(doc.path(), LexicalFile::Manifest(None));
         }
     }
 
-    pub(super) fn cargo_paths(
+    // Admission precedes I/O. Semantic selection and lexical evidence
+    // share the same verified text, parsed paths or read failure.
+    pub(super) fn manifest(
         &mut self,
         snapshot: &'a Snapshot,
-        doc: &Document,
-        text: &str,
-    ) -> Option<&ManifestPaths<'a>> {
-        let LexicalFile::Manifest(paths) = self.admitted.get_mut(doc.path())? else {
+        doc: &'a Document,
+    ) -> Option<Result<&mut Manifest<'a>, CoverageReason>> {
+        let LexicalFile::Manifest(entry) = self.admitted.get_mut(doc.path())? else {
             return None;
         };
-        Some(paths.get_or_insert_with(|| cargo::paths(snapshot, doc.path(), text)))
+        Some(
+            entry
+                .get_or_insert_with(|| Manifest::read(snapshot, doc))
+                .as_mut()
+                .map_err(|reason| *reason),
+        )
+    }
+
+    pub(super) fn failed_manifests(&self) -> impl Iterator<Item = &'a str> {
+        self.admitted.iter().filter_map(|(&path, entry)| {
+            matches!(
+                entry,
+                LexicalFile::Manifest(Some(Err(CoverageReason::SourceUnavailable)))
+            )
+            .then_some(path)
+        })
     }
 
     fn parse(&mut self, grammar: &Language, text: &str) -> Option<Tree> {
@@ -447,10 +486,15 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
     pub(super) fn retain_semantic_sites<'docs>(
         &mut self,
         files: impl Iterator<Item = (&'docs Document, &'docs ContentId)>,
+        positions_per_file: usize,
     ) {
         if let Ok(cache) = self.cache.site_cache.lock() {
             for (doc, dependencies) in files {
-                let key = (doc.version().clone(), dependencies.clone());
+                let key = (
+                    doc.version().clone(),
+                    dependencies.clone(),
+                    positions_per_file,
+                );
                 if let Some(sites) = cache.files.get(&key) {
                     self.retained_sites.insert(key, sites.clone());
                 }
@@ -462,9 +506,14 @@ impl<'a, 'cache> PageScan<'a, 'cache> {
         &mut self,
         doc: &Document,
         dependencies: &ContentId,
+        positions_per_file: usize,
         prepare: impl FnOnce(&mut Self) -> Option<FileSites>,
     ) -> Option<Arc<FileSites>> {
-        let key = (doc.version().clone(), dependencies.clone());
+        let key = (
+            doc.version().clone(),
+            dependencies.clone(),
+            positions_per_file,
+        );
         if let Some(sites) = self.retained_sites.remove(&key) {
             return Some(sites);
         }

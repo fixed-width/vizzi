@@ -954,7 +954,7 @@ fn configured_providers_add_cross_file_evidence_and_replace_matching_lexical_anc
         .coverage_location(&source, CoverageReason::SemanticUnmatched, 0)
         .unwrap();
     assert_eq!((miss.source, miss.line), ("app/entry.js", Some(1)));
-    assert_eq!(miss.written, Some("'./local.js'"));
+    assert_eq!(miss.written.as_deref(), Some("'./local.js'"));
     assert!(miss.syntax_counted);
 }
 
@@ -991,7 +991,7 @@ fn c_tag_uses_query_the_provider_and_tag_declarations_do_not() {
         .cells
         .iter()
         .flat_map(|cell| &cell.evidence)
-        .map(|evidence| (evidence.written, evidence.kind))
+        .map(|evidence| (evidence.written.as_ref(), evidence.kind))
         .collect();
     assert_eq!(
         sites,
@@ -1021,7 +1021,7 @@ fn rust_provider_queries_nested_external_modules_and_grouped_self_imports() {
         .cells
         .iter()
         .flat_map(|cell| &cell.evidence)
-        .map(|evidence| (evidence.written, evidence.kind))
+        .map(|evidence| (evidence.written.as_ref(), evidence.kind))
         .collect();
     assert_eq!(
         sites,
@@ -1077,7 +1077,7 @@ fn assert_recovered_anchor(path: &str, language: &str, text: &str, name: &str, k
         .cells
         .iter()
         .flat_map(|cell| &cell.evidence)
-        .map(|evidence| (evidence.written, evidence.kind))
+        .map(|evidence| (evidence.written.as_ref(), evidence.kind))
         .collect();
     assert_eq!(sites, [(name, kind)]);
     assert_eq!(matrix.coverage[language].partial, 1);
@@ -1512,7 +1512,7 @@ fn changing_cargo_dependency_names_invalidates_semantic_priority_for_unchanged_f
             .iter()
             .flat_map(|cell| &cell.evidence)
             .find(|evidence| evidence.kind == Kind::ResolvedImport)
-            .map(|evidence| evidence.written);
+            .map(|evidence| evidence.written.as_ref());
         assert_eq!(written, Some(expected));
     }
 }
@@ -2051,4 +2051,289 @@ fn unreadable_oversized_files_do_not_raise_project_recommendations() {
         result.coverage["typescript"].largest_skipped_code_kib,
         Some(257)
     );
+}
+
+#[test]
+fn scan_preview_respects_boundaries_and_language_support_in_both_directions() {
+    let small = " ".repeat(1024);
+    let mid = " ".repeat(1025);
+    let upper = " ".repeat(2048);
+    let large = " ".repeat(2049);
+    let source = snapshot(&[
+        ("a.rs", "rust", &small),
+        ("b.rb", "ruby", &mid),
+        ("c.ts", "typescript", &upper),
+        ("d.py", "python", &large),
+        ("App.java", "java", &mid),
+        ("Cargo.toml", "cargo", &mid),
+        ("README.md", "doc", &mid),
+    ]);
+    assert_eq!(size_changes(&source, 1, 2, || true, |_| true).count(), 0);
+    for (from, to) in [(1, 2), (2, 1)] {
+        for semantic in [false, true] {
+            let paths = size_changes(&source, from, to, || false, |_| semantic)
+                .map(Document::path)
+                .collect::<Vec<_>>();
+            let mut expected = vec!["b.rb", "c.ts"];
+            if semantic {
+                expected.insert(0, "App.java");
+            }
+            assert_eq!(paths, expected);
+        }
+    }
+    assert_eq!(size_changes(&source, 2, 2, || false, |_| true).count(), 0);
+}
+
+#[test]
+fn scan_session_limits_reject_impossible_values() {
+    for (max_file_kib, valid) in [(0, false), (1, true), (32768, true), (32769, false)] {
+        let limits = MatrixLimits {
+            max_file_kib,
+            ..Default::default()
+        };
+        assert_eq!(limits.validate().is_ok(), valid);
+    }
+    if usize::BITS == 64 {
+        for limits in [
+            MatrixLimits {
+                semantic_positions_per_file: Some(usize::MAX),
+                ..Default::default()
+            },
+            MatrixLimits {
+                external_columns: usize::MAX,
+                ..Default::default()
+            },
+        ] {
+            assert!(limits.validate().is_err());
+        }
+    }
+}
+
+#[test]
+fn a_failed_spool_read_is_reported_once_across_the_two_passes() {
+    use crate::model::{CapturedSource, SourceReadError, SourceReader};
+    #[derive(Debug)]
+    struct Broken;
+    impl SourceReader for Broken {
+        fn read_at(&self, _offset: usize, _target: &mut [u8]) -> Result<(), SourceReadError> {
+            Err(SourceReadError::ShortRead)
+        }
+    }
+    let workspace = WorkspaceId::derive(&[b"broken"]);
+    let input = CapturedSource::capture(b"import './target.ts';".to_vec(), None)
+        .with_backing(Arc::new(Broken));
+    let doc = Document::capture_source(
+        workspace.clone(),
+        "client.ts".into(),
+        input,
+        vec![],
+        Classification::Assigned {
+            language: "typescript".into(),
+            provenance: Provenance::Extension {
+                extension: "ts".into(),
+            },
+        },
+    )
+    .unwrap();
+    let source = fixture_snapshot(workspace, vec![Arc::new(doc)]).unwrap();
+    let matrix = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(1))).unwrap();
+    assert_eq!(matrix.coverage["typescript"].skipped, 1);
+    assert_eq!(
+        matrix
+            .coverage_index
+            .coverage_len(CoverageReason::SourceUnavailable),
+        1
+    );
+}
+
+#[test]
+fn a_damaged_go_manifest_is_not_reported_as_an_unmatched_import() {
+    use crate::model::{CapturedSource, SourceReadError, SourceReader};
+    #[derive(Debug)]
+    struct Broken;
+    impl SourceReader for Broken {
+        fn read_at(&self, _: usize, _: &mut [u8]) -> Result<(), SourceReadError> {
+            Err(SourceReadError::ShortRead)
+        }
+    }
+    let workspace = WorkspaceId::derive(&[b"go-spool"]);
+    let metadata = CapturedSource::capture(b"module example.org/core".to_vec(), None)
+        .with_backing(Arc::new(Broken));
+    let provenance = Provenance::Extension {
+        extension: "go".into(),
+    };
+    let manifest = Document::capture_source(
+        workspace.clone(),
+        "go.mod".into(),
+        metadata,
+        vec![],
+        Classification::SourceOnly {
+            language: Some(crate::policy::GO_PROJECT_METADATA.into()),
+            reason: SourceOnlyReason::ProjectMetadata,
+            provenance: provenance.clone(),
+        },
+    )
+    .unwrap();
+    let caller = Document::capture(
+        workspace.clone(),
+        "main.go".into(),
+        b"package main\nimport \"example.org/core/lib\"\n",
+        vec![],
+        Classification::Assigned {
+            language: "go".into(),
+            provenance,
+        },
+    )
+    .unwrap();
+    let snapshot = fixture_snapshot(workspace, vec![Arc::new(manifest), Arc::new(caller)]).unwrap();
+    let grid = project(&snapshot, ".", 0).unwrap();
+    assert_eq!(
+        grid.coverage_index
+            .coverage_len(CoverageReason::SourceUnavailable),
+        1
+    );
+    assert_eq!(grid.coverage["go"].unmatched, 0);
+    assert_eq!(grid.coverage["go"].partial, 1);
+}
+
+#[test]
+fn cargo_position_preparation_never_reads_rejected_manifests() {
+    use crate::model::{CapturedSource, SourceReadError, SourceReader};
+    use std::sync::atomic::AtomicUsize;
+    #[derive(Debug)]
+    struct Counter(AtomicUsize);
+    impl SourceReader for Counter {
+        fn read_at(&self, _: usize, target: &mut [u8]) -> Result<(), SourceReadError> {
+            self.0.fetch_add(target.len(), Ordering::Relaxed);
+            target.fill(b' ');
+            Ok(())
+        }
+    }
+    let workspace = WorkspaceId::derive(&[b"manifest-budget"]);
+    let reader = Arc::new(Counter(AtomicUsize::new(0)));
+    let manifest =
+        CapturedSource::capture(vec![b' '; 128 * 1024], None).with_backing(reader.clone());
+    let rust = CapturedSource::capture(b"use local::Item;".to_vec(), None);
+    let mut docs = Vec::new();
+    for index in 0..100 {
+        for (path, language, source) in [
+            ("Cargo.toml", "cargo", &manifest),
+            ("src/lib.rs", "rust", &rust),
+        ] {
+            docs.push(Arc::new(
+                Document::capture_source(
+                    workspace.clone(),
+                    format!("crates/c{index:03}/{path}"),
+                    source.clone(),
+                    vec![],
+                    Classification::Assigned {
+                        language: language.into(),
+                        provenance: Provenance::Extension {
+                            extension: "fixture".into(),
+                        },
+                    },
+                )
+                .unwrap(),
+            ));
+        }
+    }
+    let source = fixture_snapshot(workspace, docs).unwrap();
+    let grid = project_with_semantics(&source, ".", 0, Some(&mut FixedLookupBudget(1))).unwrap();
+    let rejected = grid.coverage["cargo"].syntax_scan_limited;
+    assert!(rejected > 0);
+    assert_eq!(
+        grid.coverage_index
+            .coverage_len(CoverageReason::SourceUnavailable),
+        0,
+        "a budget exclusion is not a backing failure"
+    );
+    let admitted = 100 - rejected;
+    assert_eq!(reader.0.load(Ordering::Relaxed), admitted * 128 * 1024);
+}
+
+#[test]
+fn cargo_position_failure_identifies_the_parent_manifest_without_losing_lexical_evidence() {
+    use crate::model::{CapturedSource, SourceReadError, SourceReader};
+    #[derive(Debug)]
+    struct Missing;
+    impl SourceReader for Missing {
+        fn read_at(&self, _: usize, _: &mut [u8]) -> Result<(), SourceReadError> {
+            Err(SourceReadError::ShortRead)
+        }
+    }
+    let workspace = WorkspaceId::derive(&[b"missing-manifest"]);
+    let mut docs = Vec::new();
+    for (path, text) in [
+        ("A.rs", "fn unrelated() {}"),
+        ("Cargo.toml", "[dependencies]\nlocal={path='dep'}"),
+        (
+            "src/lib.rs",
+            "mod child; use std::fmt::Debug; use local::Wanted;",
+        ),
+        ("src/child.rs", "use local::Item;"),
+    ] {
+        let mut source = CapturedSource::capture(text.as_bytes().to_vec(), None);
+        if path == "Cargo.toml" {
+            source = source.with_backing(Arc::new(Missing));
+        }
+        docs.push(Arc::new(
+            Document::capture_source(
+                workspace.clone(),
+                path.into(),
+                source,
+                vec![],
+                Classification::Assigned {
+                    language: if path == "Cargo.toml" {
+                        "cargo"
+                    } else {
+                        "rust"
+                    }
+                    .into(),
+                    provenance: Provenance::Extension {
+                        extension: "fixture".into(),
+                    },
+                },
+            )
+            .unwrap(),
+        ));
+    }
+    let capture = fixture_snapshot(workspace, docs).unwrap();
+    let mut budget = FixedLookupBudget(1);
+    let matrix = project_with_semantics(&capture, "src", 0, Some(&mut budget)).unwrap();
+    assert_eq!(
+        budget.0, 1,
+        "a failed manifest cannot select an unrelated lookup"
+    );
+    assert_eq!(matrix.cells[0].count, 1);
+    assert_eq!(matrix.cells[0].evidence[0].target, "src/child.rs");
+    assert_eq!(matrix.coverage["rust"].partial, 2);
+    assert_eq!(
+        matrix
+            .coverage_index
+            .coverage_len(CoverageReason::SourceUnavailable),
+        1
+    );
+    let issue = matrix
+        .coverage_index
+        .coverage_location(&capture, CoverageReason::SourceUnavailable, 0)
+        .unwrap();
+    assert_eq!(issue.source, "Cargo.toml");
+}
+
+#[test]
+fn evidence_cursor_switches_source_at_a_document_boundary() {
+    let capture = snapshot(&[
+        (
+            "src/a.ts",
+            "typescript",
+            "import './x.ts';\nimport './y.ts';",
+        ),
+        ("src/b.ts", "typescript", "import './y.ts';"),
+        ("src/x.ts", "typescript", ""),
+        ("src/y.ts", "typescript", ""),
+    ]);
+    let matrix = project(&capture, ".", 0).unwrap();
+    let mut cursor = matrix.evidence_index.cursor(&capture);
+    let spellings = [0, 1, 2, 0].map(|index| cursor.get(0, index).unwrap().written);
+    assert_eq!(spellings, ["'./x.ts'", "'./y.ts'", "'./y.ts'", "'./x.ts'"]);
 }

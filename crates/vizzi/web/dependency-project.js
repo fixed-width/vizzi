@@ -1,16 +1,29 @@
+const fields = { scanned: 'scanned', partial: 'partial', skipped: 'skipped',
+    unsupported: 'unsupported', browse_only: 'browse only' };
+
+// The same counters feed the visible page and the disjoint root pages.
+export function pageCoverage(data) {
+  const totals = { checked: data.lookup_counts?.checked ?? 0, unplaced: 0 };
+  let largest = 0, capped = false;
+  for (const coverage of Object.values(data.coverage)) {
+    for (const key of Object.keys(fields)) totals[key] = (totals[key] ?? 0) + (coverage[key] ?? 0);
+    totals.unplaced += coverage.external_column_limited ?? 0;
+    largest = Math.max(largest, coverage.largest_skipped_code_kib ?? 0);
+    capped ||= coverage.semantic_position_limited > 0;
+  }
+  return { totals, largest, capped };
+}
+
 // Each root page covers a disjoint set of documents, even when the reader
 // opens Dependencies inside a directory. Keep only totals for offscreen pages.
-export function projectScan(panel, transport) {
+export function projectScan(panel, transport, onSummary) {
   const action = panel.querySelector('button');
   const status = panel.querySelector('[role=status]');
-  const advice = panel.querySelector('details');
-  const fileAdvice = advice.querySelector('[data-file-limit]');
-  const positionAdvice = advice.querySelector('[data-position-limit]');
+  const advice = panel.querySelector('#scan-advice');
+  let limits;
   const format = new Intl.NumberFormat().format;
   const completed = new Map();
   let capture, count, size, current, pause, failed = false;
-  const fields = { scanned: 'scanned', partial: 'partial', skipped: 'skipped',
-    unsupported: 'unsupported', browse_only: 'browse only' };
 
   function interrupt(reset = false) {
     current?.abort();
@@ -26,13 +39,7 @@ export function projectScan(panel, transport) {
   function record(data) {
     size = data.page_size;
     count = Math.ceil(data.total / size);
-    const totals = { largest: 0, capped: false };
-    for (const coverage of Object.values(data.coverage)) {
-      for (const field of Object.keys(fields)) totals[field] = (totals[field] ?? 0) + (coverage[field] ?? 0);
-      totals.largest = Math.max(totals.largest, coverage.largest_skipped_code_kib ?? 0);
-      totals.capped ||= coverage.semantic_position_limited > 0;
-    }
-    completed.set(data.offset, totals);
+    completed.set(data.offset, pageCoverage(data));
   }
 
   function render() {
@@ -49,7 +56,7 @@ export function projectScan(panel, transport) {
     const totals = {};
     let largest = 0, capped = false;
     for (const page of completed.values()) {
-      for (const key of Object.keys(fields)) totals[key] = (totals[key] ?? 0) + (page[key] ?? 0);
+      for (const [key, value] of Object.entries(page.totals)) totals[key] = (totals[key] ?? 0) + value;
       largest = Math.max(largest, page.largest);
       capped ||= page.capped;
     }
@@ -58,16 +65,7 @@ export function projectScan(panel, transport) {
     }
     status.textContent = parts.join(' · ');
     advice.hidden = !done || (!largest && !capped);
-    fileAdvice.hidden = !largest;
-    positionAdvice.hidden = !capped;
-    if (!advice.hidden && largest) {
-      const setting = document.createElement('code');
-      setting.textContent = 'max-file-kib = ' + Math.min(largest, 32768);
-      const reason = largest > 32768
-        ? 'The largest skipped file exceeds the 32 MiB safety limit. To include code files up to that limit, set '
-        : 'To include the largest skipped code file, set ';
-      fileAdvice.replaceChildren(reason, setting, '. Parsing large files can use more memory.');
-    }
+    if (done) onSummary({ largest, capped, totals });
   }
 
   async function run() {
@@ -80,6 +78,7 @@ export function projectScan(panel, transport) {
         const offset = page * (size ?? 0);
         if (completed.has(offset)) continue;
         const params = new URLSearchParams({ snapshot: capture, offset });
+        if (limits) params.set('limits', limits);
         const data = await transport('/api/dependency-matrix/project?' + params, { signal: controller.signal });
         if (current !== controller) return;
         if (data.snapshot !== capture || data.offset !== offset || !(data.page_size > 0)) {
@@ -113,7 +112,8 @@ export function projectScan(panel, transport) {
     foregroundStopped(stopped) {
       if (pause !== 'project') pause = stopped ? 'page' : undefined;
     },
-    ready({ scope, data }) {
+    ready({ scope, data }, settings) {
+      limits = settings;
       interrupt(capture !== data.snapshot);
       capture = data.snapshot;
       if (scope === '.' && data.total) record(data);

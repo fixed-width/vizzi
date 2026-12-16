@@ -114,6 +114,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/workspace", get(visual_workspace))
         .route("/explore.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/explore.js")) }))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
+        .route("/api/dependency-matrix/preview", get(dependency_matrix::preview))
         .route("/api/dependency-matrix/project", get(dependency_matrix::project))
         .route("/api/service-map", service_map::routes())
         .route("/api/service-map/code", get(service_map::code))
@@ -155,6 +156,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/dependency-matrix/coverage", get(dependency_matrix::coverage))
         .route("/dependencies", get(matrix_page))
         .route("/dependency-matrix", get(matrix_page))
+        .route("/scan-settings.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/scan-settings.js")) }))
         .route("/dependency-project.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-project.js")) }))
         .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
         .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))
@@ -501,24 +503,30 @@ async fn module_identity() -> Response {
 }
 
 async fn matrix_page(State(app): State<Arc<Application>>) -> Response {
+    let Some(launch) = app.subscribe().next().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     let limits = app.matrix_cache_limits().tab;
     let html = include_str!("../web/dependency-matrix.html")
+        .replace("__MATRIX_STREAM__", &launch.stream)
         .replace(
-            "__MATRIX_PROJECT__",
-            if app.dependency_matrix().limits().scan
-                == vizzi_core::dependency_matrix::ScanMode::Project
-            {
-                "true"
-            } else {
-                "false"
-            },
+            "__MATRIX_LIMITS__",
+            &serde_json::to_string(&app.dependency_matrix().limits())
+                .expect("scan limits are serializable"),
         )
         .replace("__MATRIX_CACHE_PAGES__", &limits.pages.to_string())
         .replace(
             "__MATRIX_CACHE_CODE_UNITS__",
             &limits.code_units.to_string(),
         );
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 fn asset(content_type: &'static str, text: &'static str) -> Response {

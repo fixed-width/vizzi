@@ -25,13 +25,13 @@ paths.
 | Java and C# | — | Written type and call positions as well as supported imports. |
 | Other languages | Files remain visible as axes. | Outgoing analysis is unavailable. |
 
-The query runs on demand over resident capture bytes with the registered Tree-sitter
+The query runs on demand over verified capture bytes with the registered Tree-sitter
 grammars and indexed call anchors. Lexical and semantic preparation share a parse
 when both admit a file. Per source workspace, a bounded in-memory cache reuses written
 lexical references by captured byte identity and grammar across pages and observations.
 By default the cache holds up to 4,096 scans and 4 MiB of reference data and evicts the oldest
 insertions. Each batch holds its cache hits before parsing any misses. Each projection applies the file size cap
-before reading resident text and matches written references using the selected
+before reading captured text and matches written references using the selected
 observation and source path. A second bounded cache reuses selected semantic positions by
 document version and the captured set of local Cargo dependency names that influences
 priority. It defaults to 4,096 files and 1,048,576 positions, with eviction in insertion order. Cargo declarations
@@ -151,8 +151,8 @@ it can evict earlier pages. Loaded source scans are readmitted under the current
 scan limits before they can be written again.
 The lookup uses the capture, directory, normalized page offset, provider
 configuration, matrix analysis build and a fingerprint of which documents
-have resident bytes. Switching source storage can change availability while
-preserving the snapshot ID. Include documents outside the visible page since
+have resident bytes. Keep the existing storage check across launches
+even though both forms now support verified matrix reads. Include documents outside the visible page since
 their manifests can affect resolution. The provider configuration includes
 the active project mode. A page with zero eligible positions is a completed scan.
 A restored page shows the completed scan and its original evidence.
@@ -588,3 +588,39 @@ aliased Python imports. With validation jobs running, the configured `crates`
 query resolved ten `vizzi-search` references to `vizzi-core`. Both names on
 `vizzi-search/src/lib.rs:17` appeared in the evidence. Five targeted mutations
 were caught across sampling and Cargo priority.
+
+## Interactive settings and captured inputs
+
+The tab carries its validated matrix limits on page, stream and project
+requests. Each request keeps its original settings through publication.
+Visible and background results share counters for files, checked positions
+and external references omitted by the column cap. Preview uses the same
+capture and language eligibility as projection. The matrix document
+includes its launch stream. A new stream reloads the document at its
+current URL. Only a matching stream can restore tab state.
+Changing the limits invalidates tab grids and interrupts pending work.
+Saved pages include the full effective policy. Written scans remain reusable
+by grammar and content. Position selection also depends on its per-file cap.
+
+Only the native launch code chooses a configuration path. The HTTP host
+accepts typed matrix fields and a file revision for explicit saves. Stage a
+formatted edit beside the selected file, validate it, acquire an exclusive
+sibling lock, check the original and replace it atomically. The lock
+serializes Vizzi processes. The file's last contents check cannot exclude
+an uncoordinated external write between that check and the rename. A new file uses a no-clobber create.
+
+Budget file admission from captured length and encoding. Read admitted
+inputs through the verified capture reader. Keep sampled spellings independently
+of batch input storage. A sequential evidence cursor retains the current
+document's two verified source blocks across in-memory or spilled records.
+Switching documents replaces the reader.
+
+Admit Cargo manifests before reading them. Share one parsed input per
+batch between import priority and lexical evidence. If a manifest read
+fails, report its captured path once and retain lexical results without
+selecting semantic positions from incomplete metadata. Unreadable source
+or definition targets prevent page reuse. An unsupported encoding is
+stable for the capture and has its own coverage reason.
+
+Test with mixed-language spooled and resident inputs, changed files, cache
+reuse across limits, invalid and concurrent saves, and browser apply/revert.

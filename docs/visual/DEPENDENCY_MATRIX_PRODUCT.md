@@ -182,11 +182,45 @@ separate Figma mock was supplied.
     retry. A reader can choose `scan = "page"` in `[limits.dependency-matrix]`
     to keep the previous page-only limits and avoid automatic project work.
 32. **Scan settings** offers the smallest whole KiB value for the largest
-    skipped code file that has readable text in memory. Files kept only on
-    disk and unsupported encodings do not raise the suggested size. A file
-    beyond 32 MiB receives an explicit warning. Cargo manifests retain a separate limit. A position
-    limit explains how to restore the project default. No file is edited.
+    skipped UTF-8 code file, including captured files kept in session backing
+    storage. Unsupported encodings do not raise the suggested size. A file
+    beyond 32 MiB receives an explicit warning. Cargo manifests retain a
+    separate limit. A position limit explains how to restore the default.
+    Recommendations alone never edit a file.
 33. When the detail allowance fills, scanning continues. The page warns that
     only some locations can be inspected. Affected cells identify how much of
     the evidence is searchable. Coverage lists every reason with its full
     count even if no locations for that reason can be inspected.
+
+## Try scan settings
+
+34. Open **Scan settings** in either scan mode, even when the current project
+    has no omissions. Edit scan scope, code-file size, positions per file and
+    external columns. Use the project recommendation or enter a different
+    value. A blank position limit follows the selected mode. Zero disables
+    position selection.
+35. Before applying, review the count and paths of supported code files
+    crossing the size threshold in the current capture. Size eligibility
+    does not predict parser or provider results. Project exclusions and
+    provider choices stay in effect.
+36. **Apply for this session** rescans the open page and applies the same
+    settings to subsequent work in this tab. Preserve the directory, page
+    and explicit project pause. Show the previous and resulting coverage for
+    the same capture. **Revert** restores the previous settings. Another
+    tab starts with the launch settings. Neither action writes a file.
+    Applying settings to a stopped live refresh still requires live lookup.
+    On server restart the tab reloads its directory with the new launch
+    settings, discarding overrides and the old configuration revision.
+37. **Save** identifies the selected configuration file or offers to create
+    vizzi.toml in the workspace root. Saving preserves comments and unrelated
+    settings. Refuse an unselected existing file, a symlink or a conflicting
+    edit detected before replacement. Concurrent Vizzi saves coordinate
+    through an exclusive lock. Other editors may ignore that lock. Explain
+    the failure and keep session controls usable. Creating a file does not
+    grant trust. The saved choices apply on the next launch.
+38. A captured file in session backing storage supports the same scan,
+    preview, evidence search and coverage inspection as in-memory text.
+    Read failures and unsupported encodings remain visible. A saved edit
+    cannot substitute new source in an older matrix. A failed read of
+    required metadata or a definition target keeps the page eligible for
+    retry. An unsupported encoding alone does not prevent a saved scan.

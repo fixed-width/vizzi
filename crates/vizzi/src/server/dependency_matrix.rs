@@ -1,5 +1,5 @@
 use super::{ApiError, Application};
-use crate::matrix_evidence::{Matching, StoredEvidence};
+use crate::matrix_evidence::{EvidenceReader, Matching, StoredEvidence};
 use crate::{
     definitions::{self, Provider},
     matrix_cache::{CheckpointLookups, LookupBatch, PageKey, RestoredPage, SavedPage},
@@ -25,8 +25,8 @@ use std::{
 use tokio::sync::{Semaphore, mpsc, watch};
 use vizzi_core::{
     dependency_matrix::{
-        CoverageLocation, CoverageReason, DeferredReason, Evidence, ExternalColumn, Kind, ScanMode,
-        SemanticResolver, SemanticTarget,
+        CoverageLocation, CoverageReason, DeferredReason, Evidence, ExternalColumn, Kind,
+        MatrixLimits, ScanMode, SemanticResolver, SemanticTarget,
     },
     model::{ContentId, Document, DocumentVersion, Snapshot},
     query::SourceMatcher,
@@ -38,6 +38,7 @@ const REQUESTS_PER_PAGE: usize = 96;
 const LOOKUP_TIME: Duration = Duration::from_secs(4);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
+static PREVIEW_WORK: Semaphore = Semaphore::const_new(1);
 static LEXICAL_WORK: Semaphore = Semaphore::const_new(1);
 static SEMANTIC_WORK: Semaphore = Semaphore::const_new(1);
 static EVIDENCE_WORK: Semaphore = Semaphore::const_new(1);
@@ -174,10 +175,11 @@ pub(super) async fn evidence(
         let count = evidence
             .cell_len(query.cell)
             .ok_or((StatusCode::NOT_FOUND, "Unknown source evidence cell".into()))?;
+        let mut reader = evidence.reader(&snapshot, query.cell);
         let matching = if query.filter.is_empty() {
             None
         } else {
-            let Some(indexes) = match_evidence(&snapshot, &evidence, &query, count, &cancelled)?
+            let Some(indexes) = match_evidence(&mut reader, &evidence, &query, count, &cancelled)?
             else {
                 return Ok(StatusCode::NO_CONTENT.into_response());
             };
@@ -191,7 +193,6 @@ pub(super) async fn evidence(
             None => (index < count).then_some(index),
         });
         let mut items = Vec::with_capacity(end - offset);
-        let mut reader = evidence.reader(&snapshot, query.cell);
         for rank in offset..end {
             let index = matching.as_ref().map_or(rank, |indexes| indexes[rank]);
             let Some(item) = reader.get(index).map_err(evidence_read_error)? else {
@@ -230,7 +231,7 @@ fn evidence_read_error(_: std::io::Error) -> ApiError {
 }
 
 fn match_evidence(
-    snapshot: &Snapshot,
+    reader: &mut EvidenceReader<'_>,
     evidence: &StoredEvidence,
     query: &EvidenceQuery,
     count: usize,
@@ -256,7 +257,6 @@ fn match_evidence(
         )
     })?;
     let mut indexes = Vec::new();
-    let mut reader = evidence.reader(snapshot, query.cell);
     for index in 0..count {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
@@ -269,7 +269,7 @@ fn match_evidence(
         };
         if matcher.matches_path(item.source)
             || matcher.matches_path(&item.target)
-            || matcher.matches_text(item.written)
+            || matcher.matches_text(&item.written)
             || matcher.matches_text(item.kind.label())
             || matcher.matches_text(&format!("{}:{}", item.source, item.line))
         {
@@ -290,6 +290,7 @@ fn match_evidence(
 
 #[derive(Deserialize)]
 pub(super) struct MatrixQuery {
+    limits: Option<String>,
     snapshot: String,
     scope: Option<String>,
     offset: Option<usize>,
@@ -307,8 +308,95 @@ pub(super) struct MatrixQuery {
 
 #[derive(Deserialize)]
 pub(super) struct ProjectQuery {
+    limits: Option<String>,
     snapshot: String,
     offset: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct PreviewQuery {
+    snapshot: String,
+    from: usize,
+    to: usize,
+    #[serde(default)]
+    offset: usize,
+}
+
+pub(super) async fn preview(
+    State(app): State<Arc<Application>>,
+    Query(query): Query<PreviewQuery>,
+    provider: Option<Extension<Arc<dyn Provider>>>,
+) -> Result<Response, ApiError> {
+    for max_file_kib in [query.from, query.to] {
+        MatrixLimits {
+            max_file_kib,
+            ..Default::default()
+        }
+        .validate()
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.into()))?;
+    }
+    let permit = PREVIEW_WORK.acquire().await.map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Preview unavailable".to_owned(),
+        )
+    })?;
+    let snapshot = pinned(&app, &query.snapshot)?;
+    require_current(&app, &snapshot)?;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _cancel = CancelOnDrop(cancelled.clone());
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut files = Vec::new();
+        let mut count = 0;
+        for doc in vizzi_core::dependency_matrix::size_changes(
+            &snapshot,
+            query.from,
+            query.to,
+            || cancelled.load(Ordering::Acquire),
+            |doc| {
+                provider
+                    .as_ref()
+                    .is_some_and(|p| p.repository_provider(doc).is_some())
+            },
+        ) {
+            if count >= query.offset && files.len() < 32 {
+                files
+                    .push(serde_json::json!({"path":doc.path(), "kib":doc.bytes().div_ceil(1024)}));
+            }
+            count += 1;
+        }
+        require_current(&app, &snapshot)?;
+        Ok((
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({
+                "snapshot":query.snapshot,"count":count,"files":files,"offset":query.offset,
+            })),
+        )
+            .into_response())
+    })
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not preview scan settings".to_owned(),
+        )
+    })?
+}
+
+fn requested_limits(app: &Application, encoded: Option<&str>) -> Result<MatrixLimits, ApiError> {
+    let Some(encoded) = encoded else {
+        return Ok(app.dependency_matrix().limits());
+    };
+    serde_json::from_str::<MatrixLimits>(encoded)
+        .map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Invalid dependency scan settings".to_owned(),
+            )
+        })?
+        .validate()
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_owned()))
 }
 
 /// Warm one root page without allocating a tab grid or evicting the open inspectors.
@@ -317,13 +405,14 @@ pub(super) async fn project(
     Query(query): Query<ProjectQuery>,
     provider: Option<Extension<Arc<dyn Provider>>>,
 ) -> Result<Response, ApiError> {
-    if app.dependency_matrix().limits().scan != ScanMode::Project {
+    if requested_limits(&app, query.limits.as_deref())?.scan != ScanMode::Project {
         return Err((
             StatusCode::BAD_REQUEST,
             "Project scanning is disabled.".into(),
         ));
     }
     let page = MatrixQuery {
+        limits: query.limits,
         snapshot: query.snapshot,
         scope: None,
         offset: query.offset,
@@ -488,6 +577,7 @@ async fn matrix_bytes(
     progress: Option<ProgressSender>,
     preview: Option<mpsc::Sender<Vec<u8>>>,
 ) -> Result<Option<Vec<u8>>, ApiError> {
+    let limits = requested_limits(&app, query.limits.as_deref())?;
     let scope = query.scope.unwrap_or_else(|| ".".into());
     let snapshot = pinned(&app, &query.snapshot)?;
     let offset = vizzi_core::dependency_matrix::page_offset(
@@ -539,7 +629,7 @@ async fn matrix_bytes(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let is_cancelled = || cancelled.load(Ordering::Acquire);
-        let projector = app.dependency_matrix();
+        let projector = &app.dependency_matrix().with_limits(limits);
         let cache = app.matrix_cache();
         let current_configuration = || {
             prepare
@@ -628,6 +718,7 @@ async fn matrix_bytes(
             last_progress: None,
             progress,
             context_changed: false,
+            last_target: None,
         });
         loop {
             let semantics = resolver.as_mut().map(|r| r as &mut dyn SemanticResolver);
@@ -683,6 +774,10 @@ async fn matrix_bytes(
             )?;
             let save = query.stream
                 && !interim
+                && !matrix
+                    .coverage_index
+                    .coverage_groups()
+                    .any(|(reason, _)| reason == CoverageReason::SourceUnavailable)
                 && (complete || (source_page && is_current(&app, &snapshot)));
             if is_cancelled() {
                 return Ok(None);
@@ -975,6 +1070,7 @@ struct MatrixResolver<'provider> {
     last_progress: Option<Instant>,
     progress: Option<ProgressSender>,
     context_changed: bool,
+    last_target: Option<(DocumentVersion, String)>,
 }
 
 #[derive(Default)]
@@ -1095,9 +1191,14 @@ impl MatrixResolver<'_> {
         }
         // A Go import query starts inside the quoted path. gopls returns a
         // location for every compiled file of the imported package.
-        let go_import = document
-            .resident_source()
-            .is_some_and(|text| crate::language_servers::go::import_position(document, text, byte));
+        let go_import = if document.classification().assigned_language() == Some("go") && byte > 0 {
+            let Ok(prefix) = document.captured().reader().read(byte - 1..byte, 1) else {
+                return SemanticTarget::SourceUnavailable;
+            };
+            matches!(prefix.as_ref(), b"\"" | b"`")
+        } else {
+            false
+        };
         self.interpret(answer, go_import)
     }
 
@@ -1111,7 +1212,10 @@ impl MatrixResolver<'_> {
         let result = self.record_answer(backend, document, byte, answer);
         if let Some(observed) = &mut self.observed
             && !self.context_changed
-            && !matches!(result, SemanticTarget::Unavailable)
+            && !matches!(
+                result,
+                SemanticTarget::Unavailable | SemanticTarget::SourceUnavailable
+            )
         {
             observed.record(document.path(), byte, answer.clone());
         }
@@ -1137,12 +1241,30 @@ impl MatrixResolver<'_> {
                 external = true;
                 continue;
             };
-            let line = location.position.line as usize;
-            if line >= doc.captured().line_count()
-                || doc
-                    .resident_source()
-                    .is_some_and(|text| definitions::byte_offset(text, location.position).is_err())
-            {
+            // LSP counts bare CR as a line break too. Validate against the
+            // actual captured text and keep at most one backed target hot.
+            let text = if let Some(text) = doc.resident_source() {
+                text
+            } else {
+                if self
+                    .last_target
+                    .as_ref()
+                    .is_none_or(|(version, _)| version != doc.version())
+                {
+                    self.last_target = None;
+                    let input = match doc
+                        .captured()
+                        .read_text(vizzi_core::model::BULK_SOURCE_LIMIT)
+                    {
+                        Ok(Some(text)) => text,
+                        Ok(None) => return SemanticTarget::Unavailable,
+                        Err(_) => return SemanticTarget::SourceUnavailable,
+                    };
+                    self.last_target = Some((doc.version().clone(), input.into_owned()));
+                }
+                self.last_target.as_ref().expect("target loaded").1.as_str()
+            };
+            if definitions::byte_offset(text, location.position).is_err() {
                 return SemanticTarget::Unavailable;
             }
             if path.is_some_and(|current| {
@@ -1485,7 +1607,13 @@ impl MatrixResolver<'_> {
         };
         let answer = Arc::new(answer);
         let result = self.record_lookup(backend, document, byte, &answer);
-        if retain && !self.context_changed && !matches!(result, SemanticTarget::Unavailable) {
+        if retain
+            && !self.context_changed
+            && !matches!(
+                result,
+                SemanticTarget::Unavailable | SemanticTarget::SourceUnavailable
+            )
+        {
             self.app
                 .matrix_answers()
                 .insert(&self.snapshot, document, byte, answer);

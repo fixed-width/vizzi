@@ -12,8 +12,8 @@ use std::{
 };
 use vizzi_core::{
     dependency_matrix::{
-        CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, Evidence, EvidenceIndex,
-        Occurrence,
+        CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, Evidence, EvidenceCursor,
+        EvidenceIndex, Occurrence,
     },
     model::{ContentId, Snapshot, SnapshotId},
 };
@@ -37,8 +37,8 @@ impl StoredEvidence {
 
     pub(crate) fn reader<'a>(&'a self, snapshot: &'a Snapshot, cell: usize) -> EvidenceReader<'a> {
         EvidenceReader {
-            evidence: self,
-            snapshot,
+            cursor: self.index.cursor(snapshot),
+            spill: self.spill.as_ref(),
             cell,
             start: 0,
             block: Vec::new(),
@@ -48,8 +48,8 @@ impl StoredEvidence {
 
 /// Sequential filtering and sparse result pages share a one-block read buffer.
 pub(crate) struct EvidenceReader<'a> {
-    evidence: &'a StoredEvidence,
-    snapshot: &'a Snapshot,
+    cursor: EvidenceCursor<'a>,
+    spill: Option<&'a BlockFile<usize>>,
     cell: usize,
     start: usize,
     block: Vec<Occurrence>,
@@ -57,13 +57,14 @@ pub(crate) struct EvidenceReader<'a> {
 
 impl<'a> EvidenceReader<'a> {
     pub(crate) fn get(&mut self, index: usize) -> io::Result<Option<Evidence<'a>>> {
-        let Some(file) = &self.evidence.spill else {
-            return Ok(self.evidence.index.get(self.snapshot, self.cell, index));
+        let Some(file) = self.spill else {
+            return Ok(self.cursor.get(self.cell, index));
         };
         if index < self.start || index - self.start >= self.block.len() {
-            let Some(count) = self
-                .evidence
-                .cell_len(self.cell)
+            let Some(count) = file
+                .groups
+                .get(&self.cell)
+                .map(|group| group.count)
                 .filter(|&count| index < count)
             else {
                 return Ok(None);
@@ -75,7 +76,7 @@ impl<'a> EvidenceReader<'a> {
         Ok(self
             .block
             .get(index - self.start)
-            .and_then(|record| self.evidence.index.resolve(self.snapshot, record)))
+            .and_then(|record| self.cursor.resolve(record)))
     }
 }
 
@@ -438,7 +439,7 @@ mod tests {
         assert_eq!(items.len(), 16);
         assert_eq!((items[0].source, items[0].line), ("b.ts", Some(6)));
         assert_eq!(
-            (items[15].line, items[15].written),
+            (items[15].line, items[15].written.as_deref()),
             (Some(21), Some("'./missing-b.ts'"))
         );
         let counted = recent.get(evidence_key.as_str(), snapshot.id()).unwrap();

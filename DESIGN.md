@@ -103,7 +103,10 @@ The [dependency matrix](docs/visual/DEPENDENCY_MATRIX_TECH.md) groups captured p
 directory boundaries and projects typed written references. Opening Dependencies
 prioritizes the visible page and starts a [project scan](docs/visual/DEPENDENCY_MATRIX_PRODUCT.md#project-scan)
 over the selected capture by default. Batch size, inspection storage and
-presentation limits are separate from the scope of analysis. Language rules define which
+presentation limits are separate from the scope of analysis.
+[Interactive scan settings](docs/visual/DEPENDENCY_MATRIX_PRODUCT.md#try-scan-settings)
+belong to a single tab. The launch host owns explicit configuration saves.
+Matrix analysis reads verified captures in memory or session backing storage. Language rules define which
 relationships the snapshot supports. Counts and cycles remain tied to that coverage.
 The [Architecture view](docs/how-to/inspect-services.md) presents a service map using
 [architecture discovery providers](docs/development/architecture-discovery.md).

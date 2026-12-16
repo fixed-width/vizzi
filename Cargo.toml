@@ -53,6 +53,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 getrandom = { version = "0.4.3", features = ["std"] }
 toml = { version = "1.2.1", default-features = false, features = ["std", "parse", "serde"] }
 toml_parser = "1.1.6"
+toml_edit = "0.25.21"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 jsonc-parser = { version = "0.34.0", features = ["serde", "cst", "serde_json"] }
 roxmltree = "0.21.2"

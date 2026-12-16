@@ -42,7 +42,8 @@ try {
   await page.getByText(/3 of 3 root pages processed.*66 scanned.*1 skipped/).waitFor();
   assert.deepEqual(requests, [0, 0, 0, 32]);
   await page.getByText('Scan settings', { exact: true }).click();
-  await page.getByText('max-file-kib = 257', { exact: true }).waitFor();
+  await buttonForSize().waitFor();
+  function buttonForSize() { return page.getByRole('button', { name: 'Use 257 KiB' }); }
   assert.equal(await late.getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Previous', exact: true }).click();
   await page.getByText('. · 33–64 of 65 items', { exact: true }).waitFor();
@@ -51,7 +52,7 @@ try {
   await page.getByRole('button', { name: 'Refresh to latest' }).click();
   await page.getByText(/3 of 3 root pages processed.*67 scanned/).waitFor();
   assert.deepEqual(requests.slice(4), [0, 64]);
-  assert.equal(await page.getByText('Scan settings', { exact: true }).isVisible(), false);
+  assert.equal(await buttonForSize().isVisible(), false);
   await page.close();
 
   const scoped = await chrome.newPage();

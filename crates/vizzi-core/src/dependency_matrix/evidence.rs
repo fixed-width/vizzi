@@ -1,5 +1,8 @@
 use super::{Evidence, Kind};
-use crate::model::{DocumentVersion, FileId, Snapshot};
+use crate::{
+    captured_source::SourceSession,
+    model::{DocumentVersion, FileId, Snapshot},
+};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, ops::Range};
 
@@ -29,7 +32,9 @@ pub enum CoverageReason {
     Unsupported,
     /// The file exceeds the matrix source size allowance.
     FileSize,
-    /// Captured text was unavailable to the scanner.
+    /// Immutable source bytes have no supported text encoding.
+    UnsupportedEncoding,
+    /// Captured text could not be read or verified.
     SourceUnavailable,
     /// A Cargo manifest could not be read as TOML.
     MalformedManifest,
@@ -81,6 +86,7 @@ impl CoverageReason {
         match self {
             Self::Unsupported => "Files outside matrix analysis support",
             Self::FileSize => "File size cap reached",
+            Self::UnsupportedEncoding => "Unsupported source encoding",
             Self::SourceUnavailable => "Source unavailable for scanning",
             Self::MalformedManifest => "Cargo manifest could not be parsed",
             Self::SyntaxScanLimit => "Page syntax scan budget reached",
@@ -121,7 +127,7 @@ pub struct CoverageLocation<'a> {
     pub line: Option<usize>,
     /// Written spelling, when available in the captured source.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub written: Option<&'a str>,
+    pub written: Option<Cow<'a, str>>,
     /// Identified destination, when the gap is in placement rather than resolution.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<Cow<'a, str>>,
@@ -217,14 +223,24 @@ impl CoverageIndex {
     }
 }
 
+fn spelling<'a>(reader: &mut SourceSession<'a>, span: Range<usize>) -> Option<Cow<'a, str>> {
+    use crate::captured_source::BULK_SOURCE_LIMIT;
+    let bytes = reader.read(span, BULK_SOURCE_LIMIT).ok()?;
+    match bytes {
+        Cow::Borrowed(bytes) => std::str::from_utf8(bytes).ok().map(Cow::Borrowed),
+        Cow::Owned(bytes) => String::from_utf8(bytes).ok().map(Cow::Owned),
+    }
+}
+
 impl<'a> CoverageRecord<Cow<'a, str>> {
     /// Resolves a stored location against the original captured observation.
     pub fn location(self, snapshot: &'a Snapshot) -> Option<CoverageLocation<'a>> {
         let document = snapshot.documents().get(self.document)?;
         let span = self.span.as_ref();
-        let written = span
-            .filter(|span| !span.is_empty() && span.len() <= 512)
-            .and_then(|span| document.resident_source()?.get(span.clone()));
+        let written = match span.filter(|span| !span.is_empty() && span.len() <= 512) {
+            Some(span) => Some(spelling(&mut document.captured().reader(), span.clone())?),
+            None => None,
+        };
         Some(CoverageLocation {
             source: document.path(),
             file: document.id(),
@@ -275,25 +291,16 @@ impl EvidenceIndex {
         snapshot: &'a Snapshot,
         record: &Occurrence,
     ) -> Option<Evidence<'a>> {
-        let Occurrence(document, span, spelled, kind, target, context) = record;
-        let document = snapshot.documents().get(*document)?;
-        let written = if *spelled {
-            document.resident_source()?.get(span.clone())?
-        } else {
-            ""
-        };
-        Some(Evidence {
-            source: document.path(),
-            target: Cow::Borrowed(self.texts.get(*target)?),
-            file: document.id(),
-            version: document.version(),
-            line: document.lines(span).start,
-            kind: *kind,
-            written,
-            semantic_context: context
-                .and_then(|index| self.texts.get(index))
-                .map(|text| Cow::Borrowed(text.as_str())),
-        })
+        self.cursor(snapshot).resolve(record)
+    }
+
+    /// Reuse verified source blocks for sequential filtering and inspection.
+    pub fn cursor<'a>(&'a self, snapshot: &'a Snapshot) -> EvidenceCursor<'a> {
+        EvidenceCursor {
+            index: self,
+            snapshot,
+            active: None,
+        }
     }
 
     /// Estimates resident storage for admission to the native page cache.
@@ -305,6 +312,51 @@ impl EvidenceIndex {
                 .iter()
                 .map(|cell| cell.capacity() * (size_of::<Occurrence>() + size_of::<usize>()))
                 .sum::<usize>()
+    }
+}
+
+/// One document's bounded source reader, shared across consecutive occurrences.
+pub struct EvidenceCursor<'a> {
+    index: &'a EvidenceIndex,
+    snapshot: &'a Snapshot,
+    active: Option<(usize, SourceSession<'a>)>,
+}
+
+impl<'a> EvidenceCursor<'a> {
+    /// Read a stored occurrence from an in-memory cell.
+    pub fn get(&mut self, cell: usize, index: usize) -> Option<Evidence<'a>> {
+        self.resolve(self.index.cells.get(cell)?.get(index)?)
+    }
+
+    /// Read a record paged out of the same evidence index.
+    pub fn resolve(&mut self, record: &Occurrence) -> Option<Evidence<'a>> {
+        let Occurrence(document, span, spelled, kind, target, context) = record;
+        let number = *document;
+        let document = self.snapshot.documents().get(number)?;
+        let written = if *spelled {
+            if self
+                .active
+                .as_ref()
+                .is_none_or(|(index, _)| *index != number)
+            {
+                self.active = Some((number, document.captured().reader()));
+            }
+            spelling(&mut self.active.as_mut()?.1, span.clone())?
+        } else {
+            Cow::Borrowed("")
+        };
+        Some(Evidence {
+            source: document.path(),
+            target: Cow::Borrowed(self.index.texts.get(*target)?),
+            file: document.id(),
+            version: document.version(),
+            line: document.lines(span).start,
+            kind: *kind,
+            written,
+            semantic_context: context
+                .and_then(|index| self.index.texts.get(index))
+                .map(|text| Cow::Borrowed(text.as_str())),
+        })
     }
 }
 

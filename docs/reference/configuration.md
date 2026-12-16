@@ -124,10 +124,32 @@ language-server passes have independent allowances.
 A page can limit searchable evidence and coverage locations while continuing
 to count matches and coverage gaps. Coverage reports the number of
 locations retained when it cannot show them all. The size suggestion covers
-UTF-8 code files available in memory. Disk-backed files and unsupported
+captured UTF-8 code, including files in the session spool. Unsupported
 encodings remain unavailable at any size. Changing scan settings
 invalidates incompatible saved pages. [Provider and extraction limits](languages.md)
 still apply. See [adjust dependency scanning](../how-to/configure-vizzi.md#adjust-dependency-scanning).
+
+### Session overrides
+
+**Scan settings** controls these four keys in one Dependencies tab. The
+tab can restore its choices on reload while connected to the same server
+session and using the same browser session storage. Other tabs keep their
+own settings. **Revert** returns to the previous values in this tab.
+Restarting the host reloads the open directory with the new launch settings,
+even when the server address stays the same.
+
+**Save** writes only the scan settings to the configuration selected at
+launch. If none was selected, Vizzi can create `vizzi.toml` at the workspace
+root when the file is absent. It refuses a conflicting edit, a symbolic link
+or an unselected existing file. Saving does not change trust, activate other
+tools or modify other tabs. The saved settings apply on a later launch that
+selects the file.
+
+Vizzi checks the original contents before replacing a file and coordinates
+saves across local Vizzi processes. Avoid simultaneous edits from another
+program during a save. External editors can write between the final check
+and replacement. If a crash leaves a sibling `.vizzi-save.lock` file,
+check that no Vizzi process is saving before removing that lock.
 
 ### Dependency matrix cache capacity
 
