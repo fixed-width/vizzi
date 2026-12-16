@@ -78,6 +78,11 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- **Breaking change to `vizzi.toml`**. Move launch settings into named sections
+  and give each language server its own table. Shared resource controls now
+  live under `[limits]`. CLI flags are unchanged. See the
+  [flag and key mapping](docs/reference/configuration.md#cli-and-toml-correspondence).
+
 - **Dependencies** scans more source on large pages and shows an inspectable
   preview during long language-server scans. Default limits rise to 256
   positions per file and 64 external columns. Explicit settings still apply.

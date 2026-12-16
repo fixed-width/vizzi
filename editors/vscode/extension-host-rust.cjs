@@ -28,7 +28,7 @@ async function verify() {
   try {
     await vscode.workspace.getConfiguration('vizzi').update('executablePath',
       process.env.VIZZI_TEST_EXTENSION_PATH?undefined:process.env.VIZZI_TEST_BINARY,vscode.ConfigurationTarget.Global);
-    await fs.writeFile(path.join(root.fsPath,'vizzi.toml'),`root = "."\nport = 0\ncache = ${JSON.stringify(path.join(temporary,'cache'))}\n`);
+    await fs.writeFile(path.join(root.fsPath,'vizzi.toml'),`workspace.root = "."\nserver.port = 0\nstorage.cache = ${JSON.stringify(path.join(temporary,'cache'))}\n`);
     let workspace;
     if (process.env.VIZZI_TEST_EDITOR_CALL==='command') {
       const editor=await vscode.window.showTextDocument(document);

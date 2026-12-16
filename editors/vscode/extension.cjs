@@ -203,7 +203,7 @@ function activate(context) {
       }) => {
         output.appendLine('For automatic setup, run Vizzi: Open Workspace. No connection settings are needed.');
         output.appendLine('Optional settings for an external Vizzi launch:');
-        output.appendLine(`root = ${JSON.stringify(project.root)}\n\n[language-servers]\nvscode-connection = ${JSON.stringify(project.connectionFile)}`);
+        output.appendLine(`workspace.root = ${JSON.stringify(project.root)}\n\n[language-servers]\nvscode.connection = ${JSON.stringify(project.connectionFile)}`);
         output.appendLine('This connection path is stable for this project. Sharing again refreshes its session credentials.');
         return project;
       }

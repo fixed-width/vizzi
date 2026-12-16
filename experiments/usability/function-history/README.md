@@ -72,10 +72,10 @@ participant's normal editor configuration. Do not invoke project builds during s
 Save `participant/source/vizzi.toml` with:
 
 ```toml
-root = "."
-workers = 1
-port = 0
-cache = "../../editor-cache"
+workspace.root = "."
+limits.workers = 1
+server.port = 0
+storage.cache = "../../editor-cache"
 ```
 
 Record this added launch file separately from the pinned project bytes. From the Vizzi

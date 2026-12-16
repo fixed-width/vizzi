@@ -17,8 +17,13 @@ const GIT_PATH_BYTES: u64 = 1024 * 1024;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub(super) struct Limits {
-    pub dependency_matrix: DependencyMatrixLimits,
+struct Limits {
+    workers: Option<usize>,
+    syntax_cache_mib: usize,
+    analysis_input_mib: usize,
+    source_spool_mib: usize,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    dependency_matrix: DependencyMatrixLimits,
 }
 
 #[derive(Default, Deserialize)]
@@ -32,6 +37,7 @@ pub(super) struct Compare {
 pub(super) struct DependencyMatrixLimits {
     pub semantic_positions_per_file: usize,
     pub external_columns: usize,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     pub cache: MatrixCacheLimits,
 }
 
@@ -46,56 +52,192 @@ impl Default for DependencyMatrixLimits {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct FileConfig {
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    workspace: Workspace,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    storage: Storage,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    source: Source,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    server: Server,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    editor: Editor,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    compare: Compare,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    limits: Limits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    language_servers: Providers,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Workspace {
+    root: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Storage {
+    cache: Option<PathBuf>,
+    matrix_cache_file: Option<PathBuf>,
+    state_file: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Source {
+    c_family_roots: Vec<String>,
+    exclude: Vec<String>,
+    syntax_language: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Server {
+    port: Option<u16>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Editor {
+    code: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Providers {
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    rust_analyzer: Tool,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    ruby_lsp: Tool,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    gopls: Tool,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    typescript: Tool,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    pyright: Pyright,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    clangd: Clangd,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    csharp_ls: CsharpLs,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    jdtls: Jdtls,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
+    vscode: VsCode,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Tool {
+    executable: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Pyright {
+    executable: Option<PathBuf>,
+    python_path: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Clangd {
+    executable: Option<PathBuf>,
+    compile_commands: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct CsharpLs {
+    executable: Option<PathBuf>,
+    solution: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Jdtls {
+    executable: Option<PathBuf>,
+    source_roots: Vec<String>,
+    libraries: Vec<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct VsCode {
+    connection: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(from = "FileConfig")]
 pub(super) struct Options {
     pub root: Option<PathBuf>,
     pub cache: Option<PathBuf>,
     pub matrix_cache_file: Option<PathBuf>,
-    pub limits: Limits,
+    pub matrix: DependencyMatrixLimits,
     pub compare: Compare,
     pub workers: usize,
     pub port: Option<u16>,
     pub syntax_cache_mib: usize,
     pub analysis_input_mib: usize,
     pub source_spool_mib: usize,
-    #[serde(alias = "investigation-file")]
     pub state_file: Option<PathBuf>,
     pub editor_code: PathBuf,
-    #[serde(skip)]
     pub editor_connection: Option<PathBuf>,
     pub language_servers: Configuration,
-    #[serde(skip)]
     pub csharp_cli_opt_in: bool,
     c_family_root: Vec<String>,
     exclude_source: Vec<String>,
     syntax_language: Vec<String>,
-    #[serde(skip)]
     pub stdio: bool,
-    #[serde(skip)]
     pub once: bool,
 }
 impl Default for Options {
     fn default() -> Self {
+        FileConfig::default().into()
+    }
+}
+
+impl From<FileConfig> for Options {
+    fn from(file: FileConfig) -> Self {
+        let providers = file.language_servers;
         Self {
-            root: None,
-            cache: None,
-            matrix_cache_file: None,
-            limits: Limits::default(),
-            compare: Compare::default(),
-            workers: 4,
-            port: None,
-            syntax_cache_mib: 0,
-            analysis_input_mib: 0,
-            source_spool_mib: 0,
-            state_file: None,
-            editor_code: "code".into(),
+            root: file.workspace.root,
+            cache: file.storage.cache,
+            matrix_cache_file: file.storage.matrix_cache_file,
+            state_file: file.storage.state_file,
+            matrix: file.limits.dependency_matrix,
+            compare: file.compare,
+            workers: file.limits.workers.unwrap_or(4),
+            port: file.server.port,
+            syntax_cache_mib: file.limits.syntax_cache_mib,
+            analysis_input_mib: file.limits.analysis_input_mib,
+            source_spool_mib: file.limits.source_spool_mib,
+            editor_code: file.editor.code.unwrap_or_else(|| "code".into()),
             editor_connection: None,
-            language_servers: Configuration::default(),
+            language_servers: Configuration {
+                rust_analyzer: providers.rust_analyzer.executable,
+                ruby_lsp: providers.ruby_lsp.executable,
+                gopls: providers.gopls.executable,
+                typescript_server: providers.typescript.executable,
+                pyright: providers.pyright.executable,
+                python_path: providers.pyright.python_path,
+                clangd: providers.clangd.executable,
+                compilation_database: providers.clangd.compile_commands,
+                csharp_ls: providers.csharp_ls.executable,
+                csharp_solution: providers.csharp_ls.solution,
+                jdtls: providers.jdtls.executable,
+                java_source_roots: providers.jdtls.source_roots,
+                java_libraries: providers.jdtls.libraries,
+                vscode_connection: providers.vscode.connection,
+            },
             csharp_cli_opt_in: false,
-            c_family_root: vec![],
-            exclude_source: vec![],
-            syntax_language: vec![],
+            c_family_root: file.source.c_family_roots,
+            exclude_source: file.source.exclude,
+            syntax_language: file.source.syntax_language,
             stdio: false,
             once: false,
         }
@@ -648,7 +790,7 @@ mod tests {
         let directory = temp.path().join("project");
         fs::create_dir(&directory).unwrap();
         let file = directory.join("vizzi.toml");
-        fs::write(&file, "workers = 1\n").unwrap();
+        fs::write(&file, "limits.workers = 1\n").unwrap();
 
         let permissions = fs::metadata(&directory).unwrap().permissions();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o600)).unwrap();
@@ -726,7 +868,7 @@ mod tests {
         let config = temp.path().join("vizzi.toml");
         std::fs::write(
             &config,
-            "[language-servers]\ncsharp-ls = './tools/csharp-ls'\ncsharp-solution = 'App.slnx'",
+            "[language-servers]\ncsharp-ls.executable = './tools/csharp-ls'\ncsharp-ls.solution = 'App.slnx'",
         )
         .unwrap();
         let options = load_args(&["--config", config.to_str().unwrap()]);
@@ -784,6 +926,22 @@ mod tests {
     }
 
     #[test]
+    fn documented_sections_require_named_settings() {
+        let example = include_str!("../../../vizzi.example.toml");
+        toml::from_str::<Options>(example).unwrap();
+        for line in example.lines() {
+            let Some(section) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+                continue;
+            };
+            let input = format!("{section} = []");
+            let Err(error) = toml::from_str::<Options>(&input) else {
+                panic!("accepted {input}");
+            };
+            assert!(error.message().contains("a TOML table"), "{input}: {error}");
+        }
+    }
+
+    #[test]
     fn matrix_cache_settings_accept_independent_limits_and_reject_invalid_values() {
         for (settings, valid) in [
             ("[limits.dependency-matrix.cache.disk]\npages = 1", true),
@@ -820,27 +978,27 @@ mod tests {
         std::fs::write(
             &file,
             r#"
-root = 'project'
-cache = '../cache'
-state-file = '../state.json'
-editor-code = './bin/code'
-workers = 2
-port = 8000
-syntax-cache-mib = 8
-analysis-input-mib = 16
-source-spool-mib = 32
-c-family-root = ['src']
-exclude-source = ['vendor']
-syntax-language = ['src=cpp']
+workspace.root = 'project'
+storage.cache = '../cache'
+storage.state-file = '../state.json'
+editor.code = './bin/code'
+limits.workers = 2
+server.port = 8000
+limits.syntax-cache-mib = 8
+limits.analysis-input-mib = 16
+limits.source-spool-mib = 32
+source.c-family-roots = ['src']
+source.exclude = ['vendor']
+source.syntax-language = ['src=cpp']
 [language-servers]
-rust-analyzer = 'rust-analyzer'
-pyright = './bin/pyright'
-ruby-lsp = '/absolute/ruby-lsp'
-gopls = './bin/gopls'
-python-path = './env/python'
-clangd = 'clangd'
-compile-commands = 'build/compile_commands.json'
-typescript-server = './bin/tsc'
+rust-analyzer.executable = 'rust-analyzer'
+pyright.executable = './bin/pyright'
+ruby-lsp.executable = '/absolute/ruby-lsp'
+gopls.executable = './bin/gopls'
+pyright.python-path = './env/python'
+clangd.executable = 'clangd'
+clangd.compile-commands = 'build/compile_commands.json'
+typescript.executable = './bin/tsc'
 "#,
         )
         .unwrap();
@@ -920,15 +1078,15 @@ typescript-server = './bin/tsc'
         fs::write(
             &file,
             r#"
-root = '~'
-cache = '~someone/cache'
-state-file = 'local/~/state.json'
-editor-code = '~/bin/code/'
+workspace.root = '~'
+storage.cache = '~someone/cache'
+storage.state-file = 'local/~/state.json'
+editor.code = '~/bin/code/'
 [language-servers]
-rust-analyzer = '~/bin/rust-analyzer'
-pyright = '~/bin/pyright'
-jdtls = 'jdtls'
-java-library = ['~/lib/example.jar']
+rust-analyzer.executable = '~/bin/rust-analyzer'
+pyright.executable = '~/bin/pyright'
+jdtls.executable = 'jdtls'
+jdtls.libraries = ['~/lib/example.jar']
 "#,
         )
         .unwrap();
@@ -963,13 +1121,13 @@ java-library = ['~/lib/example.jar']
         std::fs::write(
             &file,
             r#"
-root = 'file-root'
-state-file = 'file-state.json'
-workers = 2
-port = 8000
-syntax-cache-mib = 10
-analysis-input-mib = 10
-source-spool-mib = 10
+workspace.root = 'file-root'
+storage.state-file = 'file-state.json'
+limits.workers = 2
+server.port = 8000
+limits.syntax-cache-mib = 10
+limits.analysis-input-mib = 10
+limits.source-spool-mib = 10
 "#,
         )
         .unwrap();
@@ -1056,10 +1214,10 @@ source-spool-mib = 10
     }
 
     #[test]
-    fn investigation_file_remains_an_alias_for_the_state_file() {
+    fn investigation_file_cli_alias_overrides_storage_state_file() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("vizzi.toml");
-        std::fs::write(&file, "investigation-file = '../legacy-state.json'\n").unwrap();
+        std::fs::write(&file, "storage.state-file = '../legacy-state.json'\n").unwrap();
         let options = load_args(&["--config", file.to_str().unwrap()]);
         let base = std::path::absolute(temp.path()).unwrap();
         assert_eq!(options.state_file, Some(base.join("../legacy-state.json")));
@@ -1078,7 +1236,7 @@ source-spool-mib = 10
         let file = temp.path().join("vizzi.toml");
         std::fs::write(
             &file,
-            "[language-servers]\nvscode-connection = 'connection.json'",
+            "[language-servers]\nvscode.connection = 'connection.json'",
         )
         .unwrap();
         let options = load_args(&["--config", file.to_str().unwrap()]);

@@ -13,6 +13,10 @@ assets are embedded in the executable. There is no separate frontend server.
 `vizzi --help` (or `vizzi -h`) prints grouped option descriptions, defaults, constraints
 and launch examples without starting the server or creating cache data.
 
+See the [CLI and TOML correspondence](configuration.md#cli-and-toml-correspondence)
+and [language-server keys](configuration.md#language-server-keys) for the exact
+configuration path of each option and the settings available only in files.
+
 ## Launch and integration
 
 | Option | Default | Meaning |
@@ -34,6 +38,8 @@ and launch examples without starting the server or creating cache data.
 | `--python-path INTERPRETER` | Server default | Python interpreter/environment; requires `--pyright`. |
 | `--clangd EXECUTABLE` | Disabled | C/C++ language server. Requires existing compilation context. |
 | `--typescript-server EXECUTABLE` | Disabled | Native language server from the installed TypeScript 7 or newer `tsc` executable. |
+| `--csharp-ls EXECUTABLE` | Disabled | C# provider. Explicitly opts in to loading projects with MSBuild for this launch. |
+| `--csharp-solution PATH` | Automatic selection | Captured `.sln` or `.slnx` relative to the root. Requires `--csharp-ls`. |
 | `--jdtls EXECUTABLE` | Disabled | Eclipse JDT LS launcher for Java definitions and references over captured source. |
 | `--java-source-root SCOPE` | `.` | Repeatable source directory relative to `--root`. Requires `--jdtls`. |
 | `--java-library JAR` | None | Repeatable local binary JAR for JDT LS. Paths must omit glob characters. A sibling `-sources.jar` supplies attached source when available. |

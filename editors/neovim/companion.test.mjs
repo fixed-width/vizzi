@@ -129,7 +129,7 @@ async function workspace(t, files) {
 test('Neovim prompts once and loads all settings from a trusted discovered config', {timeout: 15000}, async t => {
   const fixture = await workspace(t, {
     'main.rs': 'pub fn entry() {}\n',
-    'vizzi.toml': 'exclude-source = ["vizzi.toml"]\n[language-servers]\nrust-analyzer = "./fixture-analyzer"\n',
+    'vizzi.toml': 'source.exclude = ["vizzi.toml"]\n[language-servers]\nrust-analyzer.executable = "./fixture-analyzer"\n',
   });
   const first = await fixture.launch('first');
   await first.evaluate('(function() vim.g.vizzi_test_trust_choice = 1; return true end)()');
@@ -173,7 +173,7 @@ test('Neovim opens a native workspace and returns to its owning split', {timeout
   const fixture = await workspace(t, {[file]: '\ufeff// café\r\npub fn entry() {}\r\n'});
   const {directory, root, cleanups} = fixture;
   const target = join(root, file);
-  await writeFile(join(root, 'vizzi.toml'), 'root = "unused"\nport = 1\nexclude-source = ["vizzi.toml"]\n');
+  await writeFile(join(root, 'vizzi.toml'), 'workspace.root = "unused"\nserver.port = 1\nsource.exclude = ["vizzi.toml"]\n');
   const first = await fixture.launch('first');
   const second = await fixture.launch('second');
   const originWindow = await first.evaluate('vim.api.nvim_get_current_win()');
@@ -188,7 +188,7 @@ test('Neovim opens a native workspace and returns to its owning split', {timeout
   await first.command('VizziOpen');
   assert.equal(await first.url(2), url);
   const config = join(directory, 'vizzi.toml');
-  await writeFile(config, 'root = "unused"\nport = 0\nworkers = 1\n');
+  await writeFile(config, 'workspace.root = "unused"\nserver.port = 0\nlimits.workers = 1\n');
   await second.evaluate('(function() vim.g.vizzi_config = ' + JSON.stringify(config) + '; return true end)()');
   await second.command('VizziOpen');
   const otherUrl = await second.url();

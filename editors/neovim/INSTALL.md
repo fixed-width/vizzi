@@ -43,5 +43,5 @@ The directory selected by `:VizziOpen` takes precedence over the TOML root. When
 `vim.g.vizzi_config` is unset, Vizzi discovers project settings from that directory.
 The plugin requests an available port when the discovered config omits a port or
 Vizzi uses defaults. When the setting names a file, use
-`port = 0` to allow concurrent Neovim sessions or set a fixed port for one session
+`server.port = 0` to allow concurrent Neovim sessions or set a fixed port for one session
 at a time. Saved browser layouts are scoped to the address, including the port.

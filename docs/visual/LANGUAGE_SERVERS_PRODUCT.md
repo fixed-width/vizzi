@@ -80,7 +80,7 @@ local Gradle installation. A configured Gradle JVM may differ from the JDT LS JV
    The **Workspace** menu can reopen the decision. Browsing and automatic analysis use
    captured source until project loading is allowed. `--csharp-ls` remains an explicit
    opt-in for the current launch.
-2. Select a captured `.sln` or `.slnx` with `csharp-solution`. Without a selector,
+2. Select a captured `.sln` or `.slnx` with `language-servers.csharp-ls.solution`. Without a selector,
    the only solution at the root takes precedence. Otherwise a sole captured solution
    is used. With multiple remaining choices the lookup asks for a selector. Without
    any solution, the server discovers captured `.csproj` files.

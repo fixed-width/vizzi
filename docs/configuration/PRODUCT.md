@@ -17,8 +17,10 @@ providers so Vizzi does not need a second language-server process.
    checkout root. Outside Git or with invalid checkout metadata, only the current
    directory is checked. With no matching file, Vizzi uses its defaults. Files are
    read once at startup. Changes require a restart.
-2. File keys use the existing long option names, without `--`. Language-server options
-   occupy `[language-servers]`. Diagnostic modes remain command-line-only. Unknown keys,
+2. Group TOML keys by responsibility. Put shared budgets under `[limits]`, feature
+   budgets under `[limits.<feature>]` and provider options under
+   `[language-servers.<provider>]`. Keep CLI names independent and maintain the
+   [flag mapping](../reference/configuration.md#cli-and-toml-correspondence). Diagnostic modes remain command-line-only. Unknown keys,
    wrong types, unreadable/oversized files and invalid effective settings fail startup
    with actionable errors before analysis or server processes start.
 3. Explicit command-line values override file values. Repeating a source-selection
@@ -32,7 +34,7 @@ providers so Vizzi does not need a second language-server process.
    CLI paths use the current directory.
 5. Help remains available without reading the configuration or creating storage.
 6. Selecting a file applies all its settings, including `[language-servers]` and
-   `editor-code`. Trust controls selection of an automatically discovered file.
+   `editor.code`. Trust controls selection of an automatically discovered file.
    The `--vscode-connection` flag replaces the file's provider settings. Combining
    editor and managed modes in the effective configuration is an error. No connection
    attempt or server process is needed for `--once` capture.

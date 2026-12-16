@@ -115,7 +115,7 @@ test('cancelling a multi-folder choice leaves a visible explanation',async t=>{
 test('open workspace launches once, uses project-local settings and stops its owned process',async t=>{
   const f = await fixture(t);
   const config = path.join(f.root,'vizzi.toml');
-  await fs.writeFile(config,'root = "."\n');
+  await fs.writeFile(config,'workspace.root = "."\n');
   const open = f.commands.get('vizzi.openWorkspace');
   await open();
   await open();
@@ -209,7 +209,7 @@ test('automatic launches supply the current connection across restarts without a
   const f = await fixture(t);
   const open = f.commands.get('vizzi.openWorkspace');
   await open();
-  assert.doesNotMatch(f.lines.join('\n'),/Add these settings|vscode-connection\s*=/);
+  assert.doesNotMatch(f.lines.join('\n'),/Add these settings|vscode\.connection\s*=/);
   assert.equal(f.launches[0].connectionFile,f.connections[0].connectionFile);
   assert.ok(f.launches[0].connectionFile);
   await f.commands.get('vizzi.stopWorkspace')();
@@ -217,7 +217,7 @@ test('automatic launches supply the current connection across restarts without a
   assert.equal(f.launches.length,2);
   assert.equal(f.launches[1].connectionFile,f.connections[1].connectionFile);
   assert.equal(f.launches[1].connectionFile,f.launches[0].connectionFile);
-  assert.doesNotMatch(f.lines.join('\n'),/Add these settings|vscode-connection\s*=/);
+  assert.doesNotMatch(f.lines.join('\n'),/Add these settings|vscode\.connection\s*=/);
   await assert.rejects(fs.access(path.join(f.root,'vizzi.toml')),{code:'ENOENT'});
 });
 
@@ -227,7 +227,7 @@ test('advanced provider sharing points users to automatic setup and labels optio
   const text = f.lines.join('\n');
   assert.match(text,/For automatic setup, run Vizzi: Open Workspace/);
   assert.match(text,/Optional settings for an external Vizzi launch/);
-  assert.match(text,/vscode-connection\s*=/);
+  assert.match(text,/vscode\.connection\s*=/);
   assert.doesNotMatch(text,/Add these settings/);
 });
 

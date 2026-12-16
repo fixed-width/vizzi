@@ -22,12 +22,19 @@ impl TryFrom<usize> for CacheBytes {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct MatrixCacheLimits {
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     pub(crate) disk: DiskLimits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     references: ReferenceLimits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     positions: PositionLimits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     answers: AnswerLimits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     pub(crate) evidence: InspectorLimits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     pub(crate) coverage: InspectorLimits,
+    #[serde(deserialize_with = "crate::config_table::deserialize")]
     pub(crate) tab: TabLimits,
 }
 

@@ -4,7 +4,7 @@ Install the bundled extension, open your project, and choose **Vizzi: Open Works
 The extension starts Vizzi and opens the Source browser in a new editor tab, using VS
 Code's existing definition and reference providers. The extension creates or refreshes
 its connection and passes it directly to Vizzi on every launch; you never need to copy
-a `vscode-connection` path into project settings.
+a `language-servers.vscode.connection` path into project settings.
 
 ## Install the bundled preview
 
@@ -129,12 +129,12 @@ For source scopes, exclusions or a different port, save `vizzi.toml` **inside yo
 project directory**. For example:
 
 ```toml
-root = "."
-port = 7474
-exclude-source = [".venv", "vendor"]
+workspace.root = "."
+server.port = 7474
+source.exclude = [".venv", "vendor"]
 ```
 
-C/C++ source is included by default. Use `c-family-root` to restrict C/C++ capture
+C/C++ source is included by default. Use `source.c-family-roots` to restrict C/C++ capture
 or [assign syntax to ambiguous headers](https://github.com/fixed-width/vizzi/blob/main/docs/how-to/browse-source.md#show-cc-source).
 
 **Open Workspace** reads the discovered file in the trusted workspace and supplies the selected project root.
@@ -159,7 +159,7 @@ VS Code notifications.
   a trusted local folder; remote and virtual workspaces are unsupported.
 - **The executable is missing:** reinstall the bundled VSIX matching your platform.
   Extension developers can override it through **Vizzi: Executable Path** in Settings.
-- **Address already in use:** set `port = 7475` in your project's `vizzi.toml` and reopen
+- **Address already in use:** set `server.port = 7475` in your project's `vizzi.toml` and reopen
   the workspace. Keep a stable port when returning to saved browser tasks.
 - **The browser does not open:** use the workspace address printed in Vizzi Output.
 - **A function is missing:** check the selected project, any capture limits, and syntax

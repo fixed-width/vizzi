@@ -25,19 +25,19 @@ async function verify() {
   const storage = await fs.mkdtemp(path.join(os.tmpdir(),'vizzi-extension-native-'));
   let child;
   try {
-    const automaticConfig = `root = "."
-cache = ${JSON.stringify(path.join(storage,'browser-cache'))}
-port = 0
-editor-code = "./standalone-editor"
+    const automaticConfig = `workspace.root = "."
+storage.cache = ${JSON.stringify(path.join(storage,'browser-cache'))}
+server.port = 0
+editor.code = "./standalone-editor"
 
 [language-servers]
-pyright = "./standalone-pyright"
+pyright.executable = "./standalone-pyright"
 `;
     await fs.writeFile(path.join(root.fsPath,'vizzi.toml'),automaticConfig);
     const connection = await vscode.commands.executeCommand('vizzi.shareLanguageProviders');
     assert.ok(connection?.connectionFile,'sharing command did not publish a connection');
     const config = path.join(storage,'vizzi.toml');
-    await fs.writeFile(config,`root = ${JSON.stringify(connection.root)}\ncache = ${JSON.stringify(path.join(storage,'cache'))}\nworkers = 1\n[language-servers]\nvscode-connection = ${JSON.stringify(connection.connectionFile)}\n`);
+    await fs.writeFile(config,`workspace.root = ${JSON.stringify(connection.root)}\nstorage.cache = ${JSON.stringify(path.join(storage,'cache'))}\nlimits.workers = 1\n[language-servers]\nvscode.connection = ${JSON.stringify(connection.connectionFile)}\n`);
     child = spawn(process.env.VIZZI_TEST_BINARY,['--config',config,'--stdio'],{stdio:['pipe','pipe','pipe']});
     let error = '';
     child.stderr.on('data',data=>{error+=data;});
