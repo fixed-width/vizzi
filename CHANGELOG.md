@@ -85,6 +85,10 @@ remains in Git and the project documentation.
 
 ### Fixed
 
+- Indexing skips files and subdirectories with denied access. Browse lists
+  skipped paths and keeps readable source available. If the project root
+  itself is inaccessible, the error includes its path.
+
 - **Find code** follows nested router prefixes and checks the outer
   application's listener. It skips HTTP clients that resemble handlers
   and addresses changed by compound assignments.

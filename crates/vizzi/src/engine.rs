@@ -3,7 +3,7 @@
 use crate::{
     admission::{Admission, Priority},
     cache::Cache,
-    source::{CaptureScope, Directory, MAX_PATH_HINTS},
+    source::{CaptureScope, Directory, MAX_PATH_HINTS, PermissionDenied},
     syntax_cache::SyntaxCache,
 };
 use serde::Serialize;
@@ -37,6 +37,9 @@ pub enum EngineError {
 /// Measurements of an entire capture and analysis attempt.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Measurements {
+    /// Inaccessible inputs omitted from the published workspace.
+    #[serde(skip_serializing_if = "PermissionDenied::is_empty")]
+    pub permission_denied: PermissionDenied,
     /// Indexed files whose analysis is deferred by resource admission.
     pub deferred: usize,
     /// Total indexed source files in the candidate snapshot.
@@ -214,6 +217,7 @@ impl Engine {
             return Ok(None);
         };
         let mut measurements = Measurements {
+            permission_denied: capture.permission_denied,
             read_files: capture.files.len(),
             reconciled: capture.directories.is_some(),
             bytes: capture.files.iter().map(|file| file.source.len()).sum(),

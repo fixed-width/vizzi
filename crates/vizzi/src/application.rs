@@ -227,7 +227,19 @@ impl Application {
         let mut inner = self.inner();
         let outcome = inner.publication.publish(ticket, refresh.snapshot);
         if outcome != Outcome::Stale {
-            inner.measurements = Some(refresh.measurements);
+            let mut measurements = refresh.measurements;
+            // A path-only update cannot establish that previously denied paths are readable.
+            if !measurements.reconciled
+                && let Some(baseline) = recovery
+                    .as_ref()
+                    .map(|(verified, _)| verified)
+                    .or(inner.measurements.as_ref())
+            {
+                measurements
+                    .permission_denied
+                    .clone_from(&baseline.permission_denied);
+            }
+            inner.measurements = Some(measurements);
             inner.error = None;
             if let Some((verification, overlay)) = recovery {
                 inner.recovery.running = false;

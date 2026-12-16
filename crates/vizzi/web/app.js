@@ -1,7 +1,7 @@
 import {installAppHeader} from '/app-header.js';
 import {findArchitecture,installArchitectureReturn} from '/architecture-links.js';
 import {headingPlacement} from "/map-headings.js";
-import {workspaceLabel} from "/view-status.js";
+import {workspaceLabel,permissionWarning} from "/view-status.js";
 import {createMapModel} from "/map-scene.js";
 import {createRepositoryTree} from "/directory-controls.js";
 import {createMessage,textRow} from "/messages.js";
@@ -107,8 +107,8 @@ let updates, viewFilter = "",mapModel,scene,mapWorkspace;
 let viewTypes = "", selectedTypes = new Set();
 let browseMap, searchOrigin, viewSearchDirectory = null;
 let viewSearchRegex = false, viewSearchCase = false;
-const dismissible=new Set(["navigation-notice","error","map-notice"]);
-const messages=Object.fromEntries([["status","workspace status"],["navigation-notice","navigation notice"],["coverage","source status"],["diagnostics","source diagnostics"],["error","workspace error"],["map-notice","map notice"]].map(([id,label])=>[id,dismissible.has(id)?createMessage(element(id),{label:`Dismiss ${label}`}):textRow(element(id))]));
+const dismissible=new Set(["permission-notice","navigation-notice","error","map-notice"]);
+const messages=Object.fromEntries([["status","workspace status"],["permission-notice","permission warning"],["navigation-notice","navigation notice"],["coverage","source status"],["diagnostics","source diagnostics"],["error","workspace error"],["map-notice","map notice"]].map(([id,label])=>[id,dismissible.has(id)?createMessage(element(id),{label:`Dismiss ${label}`}):textRow(element(id))]));
 let palette=mapPalette(canvas);
 const repository=createRepositoryTree({
   section:element("repository"),tree:element("repository-tree"),onShowOnMap:focusMapDirectory,
@@ -518,7 +518,9 @@ const controller = createController({
     startup.receive(status,info.stream);
     element("workspace").textContent = status.name;
     if(status.snapshot!==null)messages.status.show(workspaceLabel(status));
-    element("status").title = status.observation;
+    const warning=permissionWarning(status);
+    messages["permission-notice"].show(warning);
+    element("status").title = [warning,status.observation].filter(Boolean).join("\n");
     element("explore-workspace").setAttribute("aria-busy",String(status.pending));
     if (status.error && !(status.snapshot===null && status.pending)) showError(new Error(status.error));
     else messages.error.show(null);

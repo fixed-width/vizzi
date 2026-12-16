@@ -65,6 +65,14 @@ are rejected. Language assignments must overlap a selected C/C++ scope. More spe
 assignments win, and conflicting assignments at the same scope fail startup. The
 [language reference](languages.md) describes the resulting coverage.
 
+If access to a file or subdirectory is denied, Vizzi skips it and continues
+indexing readable source. Browse shows **Partial index** and lists up to eight
+affected paths. The same count and examples appear in
+`measurements.permission_denied` in `--once` output and workspace status.
+After access is restored, the next full scan clears the warning. Use
+`--exclude-source` for directories you intend to leave out. An inaccessible
+workspace root still prevents indexing.
+
 ## Resource controls
 
 All three controls below default to `0`, which disables that optional mechanism. They
