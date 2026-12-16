@@ -135,6 +135,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let application = host.application();
     application.set_matrix_cache_limits(matrix.cache)?;
     application.set_matrix_limits(MatrixLimits {
+        scan: matrix.scan,
+        max_file_kib: matrix.max_file_kib,
         semantic_positions_per_file: matrix.semantic_positions_per_file,
         external_columns: matrix.external_columns,
     })?;

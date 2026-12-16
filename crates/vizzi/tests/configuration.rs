@@ -560,7 +560,7 @@ fn explicit_matrix_limits_are_valid_launch_settings() {
     fs::write(source.join("app.ts"), "export const value = 1;").unwrap();
     fs::write(
         &config,
-        "workspace.root = 'source'\n[limits.dependency-matrix]\nsemantic-positions-per-file = 64\nexternal-columns = 0\n",
+        "workspace.root = 'source'\n[limits.dependency-matrix]\nscan = 'page'\nsemantic-positions-per-file = 64\nexternal-columns = 0\n",
     )
     .unwrap();
     let status = capture(
@@ -600,6 +600,9 @@ fn invalid_configurations_fail_before_creating_analysis_storage() {
         "stdio = true",
         "source.syntax-language = ['.=rust']",
         "[limits]\nunknown = 1",
+        "[limits.dependency-matrix]\nscan = 'unknown'",
+        "[limits.dependency-matrix]\nmax-file-kib = 0",
+        "[limits.dependency-matrix]\nmax-file-kib = 32769",
         "[limits.dependency-matrix]\nexternal-column = 16",
         "[limits.dependency-matrix]\nexternal-columns = -1",
         "[limits.dependency-matrix]\nsemantic-positions-per-file = '24'",

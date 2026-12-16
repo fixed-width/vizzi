@@ -10,7 +10,7 @@ spot cycles in those observations and find the source behind an unexpected conne
    provider and shows the percentage of selected positions checked.
    A page that reaches its first source budget expands automatically, including
    when no provider is configured. The reader can stop and restart this scan.
-   Large live provider scans show a checked preview with its own coverage
+   A dense first batch can show a checked preview with its own coverage
    and inspectable evidence while more lookups run.
    **Stop language-server analysis** keeps the current results and pauses automatic
    analysis for that page. **Resolve with language servers** resumes it. Completed
@@ -152,3 +152,41 @@ spot cycles in those observations and find the source behind an unexpected conne
     The new grid and its source evidence use the latest capture. Changed projects,
     external and unresolved destinations, clangd, and editor-shared sessions use
     live lookups on a new capture. The analysis summary counts reused positions.
+
+## Project scan
+
+The reader can open Dependencies on an unfamiliar project without sizing its
+analysis budgets. This uses the existing progress and coverage controls. No
+separate Figma mock was supplied.
+
+27. Opening Dependencies starts with the displayed page. By default Vizzi
+    continues through the remaining root pages, including when the reader
+    starts in a subdirectory. Each root entry includes its descendants. Browse
+    and Compare alone never start this work.
+28. The initial grid remains usable. Large pages continue in batches across all
+    eligible files and written references. Configured providers check all
+    supported positions unless an explicit per-file limit applies, including
+    zero. Existing source rules, file-size safeguards and provider permissions
+    still apply. A page shows its own matches and out-of-view count.
+29. The project status distinguishes pages processed from files scanned,
+    partial, skipped or unsupported. A finished pass can have gaps. The reader
+    can inspect individual pages for reasons. Progress never promises that
+    every dependency has been resolved.
+30. Opening another page gives it priority. A reader can pause and resume
+    background work without losing the current grid. Stopping the displayed
+    scan prevents it from being restarted in the background. Resuming that
+    page preserves a separate pause chosen for the project. Leaving
+    Dependencies cancels outstanding work. Reopening can reuse valid caches.
+    Changed source requires refreshing before new background work begins.
+31. A failed background request leaves the visible page usable and offers a
+    retry. A reader can choose `scan = "page"` in `[limits.dependency-matrix]`
+    to keep the previous page-only limits and avoid automatic project work.
+32. **Scan settings** offers the smallest whole KiB value for the largest
+    skipped code file that has readable text in memory. Files kept only on
+    disk and unsupported encodings do not raise the suggested size. A file
+    beyond 32 MiB receives an explicit warning. Cargo manifests retain a separate limit. A position
+    limit explains how to restore the project default. No file is edited.
+33. When the detail allowance fills, scanning continues. The page warns that
+    only some locations can be inspected. Affected cells identify how much of
+    the evidence is searchable. Coverage lists every reason with its full
+    count even if no locations for that reason can be inspected.

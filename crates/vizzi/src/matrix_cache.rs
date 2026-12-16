@@ -15,7 +15,7 @@ use vizzi_core::{
         CoverageIndex, EvidenceIndex, IndexPool, MatrixLimits, MatrixProjector, MatrixScans,
         PageIndexes,
     },
-    model::{ContentId, SnapshotId},
+    model::{ContentId, Snapshot, SnapshotId},
 };
 
 mod lookups;
@@ -30,6 +30,8 @@ pub(crate) struct PageKey {
     scope: String,
     offset: usize,
     configuration: String,
+    #[serde(default)]
+    availability: Option<ContentId>,
     #[serde(default)]
     analysis: String,
     #[serde(default)]
@@ -47,9 +49,22 @@ impl PageKey {
             scope,
             offset,
             configuration,
+            availability: None,
             analysis: page_analysis_version().to_owned(),
             limits,
         }
+    }
+
+    // Storage can change across launches without affecting content identity.
+    // Include all documents since a page can consult manifests outside its scope.
+    pub(crate) fn with_sources(mut self, snapshot: &Snapshot) -> Self {
+        let resident: Vec<_> = snapshot
+            .documents()
+            .iter()
+            .map(|doc| u8::from(doc.captured().resident_bytes().is_some()))
+            .collect();
+        self.availability = Some(ContentId::derive(&[&resident]));
+        self
     }
 }
 
@@ -67,6 +82,7 @@ fn page_analysis_version() -> &'static str {
 }
 
 pub(crate) struct SavedPage<'a> {
+    pub(crate) background: bool,
     pub(crate) key: PageKey,
     pub(crate) matrix: Box<RawValue>,
     pub(crate) evidence: Option<&'a EvidenceIndex>,
@@ -126,11 +142,17 @@ impl Pages {
             }));
         }
         let indexes = Arc::make_mut(&mut self.pool).archive(page.evidence, page.coverage);
-        self.entries.push_back(Arc::new(ArchivedPage {
+        let entry = Arc::new(ArchivedPage {
             key: page.key,
             matrix: Arc::from(page.matrix),
             indexes,
-        }));
+        });
+        // Evict speculative pages before a page the reader opened.
+        if page.background {
+            self.entries.push_front(entry);
+        } else {
+            self.entries.push_back(entry);
+        }
     }
 
     fn compact(&mut self) {
@@ -303,6 +325,30 @@ impl MatrixCache {
             evidence,
             coverage,
         })
+    }
+
+    /// Record a verified foreground hit before the next disk eviction.
+    pub(crate) fn promote(&self, snapshot: &SnapshotId, key: &PageKey) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let Some(pages) = state
+            .data
+            .pages
+            .as_mut()
+            .filter(|pages| &pages.snapshot == snapshot)
+        else {
+            return;
+        };
+        if pages.entries.back().is_some_and(|page| &page.key == key) {
+            return;
+        }
+        if let Some(position) = pages.entries.iter().position(|page| &page.key == key)
+            && let Some(page) = pages.entries.remove(position)
+        {
+            pages.entries.push_back(page);
+            state.dirty = true;
+        }
     }
 
     pub(crate) fn lookups(&self, configuration: &str) -> Option<CheckpointLookups> {
@@ -533,12 +579,37 @@ mod tests {
 
     fn page(scope: &str, matrix: Box<RawValue>) -> SavedPage<'static> {
         SavedPage {
+            background: false,
             key: PageKey::new(scope.into(), 0, "provider".into(), MatrixLimits::default()),
             matrix,
             evidence: None,
             coverage: None,
             lookups: None,
         }
+    }
+
+    #[test]
+    fn background_pages_cannot_displace_the_visible_page() {
+        let storage = tempfile::tempdir().unwrap();
+        let cache = MatrixCache::new(
+            storage.path().join("matrix.json"),
+            DiskLimits {
+                pages: 1,
+                ..Default::default()
+            },
+        );
+        let snapshot = SnapshotId::derive(&[b"project"]);
+        let projector = MatrixProjector::default();
+        let visible = page("src", RawValue::from_string("{}".into()).unwrap());
+        let key = visible.key.clone();
+        let mut hidden = page(".", RawValue::from_string("{}".into()).unwrap());
+        hidden.background = true;
+        for entry in [visible, hidden] {
+            cache
+                .checkpoint(&projector, &snapshot, Some(entry), || Ok::<_, ()>(()))
+                .unwrap();
+        }
+        assert!(cache.restored_page(&snapshot, &key).is_some());
     }
 
     #[test]
@@ -647,6 +718,7 @@ mod tests {
                     &projector,
                     &snapshot,
                     Some(SavedPage {
+                        background: false,
                         key: key(scope),
                         matrix: padded_matrix(5),
                         evidence: None,
@@ -749,6 +821,7 @@ mod tests {
                 &projector,
                 &snapshot,
                 Some(SavedPage {
+                    background: false,
                     key: old,
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
                     evidence: None,
@@ -781,6 +854,7 @@ mod tests {
                 &projector,
                 &snapshot,
                 Some(SavedPage {
+                    background: false,
                     key: key(limits),
                     matrix: RawValue::from_string(r#"{"cells":[]}"#.into()).unwrap(),
                     evidence: None,
@@ -795,11 +869,15 @@ mod tests {
         assert!(reopened.restored_page(&snapshot, &key(limits)).is_some());
         for changed in [
             MatrixLimits {
+                scan: vizzi_core::dependency_matrix::ScanMode::Page,
+                ..limits
+            },
+            MatrixLimits {
                 external_columns: 32,
                 ..limits
             },
             MatrixLimits {
-                semantic_positions_per_file: 64,
+                semantic_positions_per_file: Some(64),
                 ..limits
             },
         ] {

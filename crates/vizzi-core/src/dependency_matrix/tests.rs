@@ -711,7 +711,9 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
     let text = format!("class Main {{ {} }}", "Type value;\n".repeat(257));
     let source = snapshot(&[("Main.java", "java", &text)]);
     let mut resolver = Deferred(0);
-    let matrix = project_with_semantics(&source, ".", 0, Some(&mut resolver)).unwrap();
+    let matrix = page_projector()
+        .project(&source, ".", 0, Some(&mut resolver))
+        .unwrap();
     assert_eq!(resolver.0, 256);
     assert_eq!(matrix.coverage["java"].deferred, 256);
     assert_eq!(matrix.coverage["java"].page_lookup_limited, 256);
@@ -720,7 +722,7 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
     assert!(matrix.cells.is_empty());
 
     let projector = MatrixProjector::new(MatrixLimits {
-        semantic_positions_per_file: 1,
+        semantic_positions_per_file: Some(1),
         ..MatrixLimits::default()
     });
     projector
@@ -729,7 +731,7 @@ fn dependency_matrix_bounds_semantic_queries_per_file() {
     let checkpoint = projector.take_scan_checkpoint().unwrap();
     for (limit, checked, capped) in [(257, 257, 0), (1, 1, 1), (0, 0, 1)] {
         let projector = MatrixProjector::new(MatrixLimits {
-            semantic_positions_per_file: limit,
+            semantic_positions_per_file: Some(limit),
             ..MatrixLimits::default()
         });
         projector.restore_scans(checkpoint.clone());
@@ -1295,13 +1297,14 @@ fn semantic_sampling_keeps_type_evidence_in_import_heavy_files() {
         .collect();
     text.push_str("fn use_type(_: Detail) {}");
     let source = snapshot(&[("app/lib.rs", "rust", &text), ("target/lib.rs", "rust", "")]);
-    let matrix = project_with_semantics(
-        &source,
-        ".",
-        0,
-        Some(&mut RepositoryTarget("target/lib.rs")),
-    )
-    .unwrap();
+    let matrix = page_projector()
+        .project(
+            &source,
+            ".",
+            0,
+            Some(&mut RepositoryTarget("target/lib.rs")),
+        )
+        .unwrap();
     assert_eq!(matrix.cells[0].count, 256);
     assert_eq!(matrix.cells[0].kinds[&Kind::ResolvedType], 1);
 }
@@ -1649,8 +1652,15 @@ fn enrichment_reuses_prepared_positions_when_a_page_exceeds_the_semantic_cache()
     }
 }
 
+fn page_projector() -> MatrixProjector {
+    MatrixProjector::new(MatrixLimits {
+        scan: ScanMode::Page,
+        ..Default::default()
+    })
+}
+
 #[test]
-fn expanded_scans_report_residual_omissions_at_both_limits() {
+fn page_only_scans_report_residual_omissions_at_both_limits() {
     let text = " ".repeat(256 * 1024);
     for (n, body) in [(4096, ""), (128, text.as_str())] {
         let paths: Vec<_> = (0..=n).map(|index| format!("src/{index:04}.ts")).collect();
@@ -1659,7 +1669,7 @@ fn expanded_scans_report_residual_omissions_at_both_limits() {
             .map(|path| (path.as_str(), "typescript", body))
             .collect();
         let source = snapshot(&files);
-        let view = MatrixProjector::default()
+        let view = page_projector()
             .project_expanded_cancellable(&source, ".", 0, Some(&mut FixedLookupBudget(0)), &|| {
                 false
             })
@@ -1670,6 +1680,18 @@ fn expanded_scans_report_residual_omissions_at_both_limits() {
         assert_eq!(coverage.semantic_scan_limited, 1);
         assert_eq!(coverage.skipped, 1);
         assert_eq!(coverage.file_size_limited, 0);
+
+        let full = MatrixProjector::default()
+            .project_expanded_cancellable(&source, ".", 0, Some(&mut FixedLookupBudget(0)), &|| {
+                false
+            })
+            .unwrap()
+            .unwrap();
+        let coverage = &full.coverage["typescript"];
+        assert_eq!(coverage.syntax_scan_limited, 0);
+        assert_eq!(coverage.semantic_scan_limited, 0);
+        assert_eq!(coverage.skipped, 0);
+        assert_eq!(coverage.scanned + coverage.partial, n + 1);
     }
 }
 
@@ -1716,4 +1738,317 @@ fn expansion_keeps_small_files_after_an_oversized_run_for_both_scans() {
             assert_eq!(matrix.cells[0].evidence[0].source, "src/late.ts");
         }
     }
+}
+
+#[test]
+fn project_scan_reaches_late_files_and_dense_references_across_rows() {
+    let paths: Vec<_> = (0..4097).map(|i| format!("a/{i:04}.ts")).collect();
+    let imports = "import '../z/target.ts';\n".repeat(301);
+    let includes = "#include \"../z/target.h\"\n".repeat(173);
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), "typescript", ""))
+        .collect();
+    files[0].2 = &imports;
+    files[4096].2 = &imports;
+    files.extend([
+        ("b/client.c", "c", includes.as_str()),
+        ("z/target.h", "c", ""),
+        ("z/target.ts", "typescript", ""),
+    ]);
+    let source = snapshot(&files);
+    let projector = MatrixProjector::default();
+    let initial = projector.project(&source, ".", 0, None).unwrap();
+    assert!(initial.coverage["typescript"].syntax_scan_limited > 0);
+    let full = projector
+        .project_expanded_cancellable(&source, ".", 0, None, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(full.coverage["typescript"].scanned, 4098);
+    assert_eq!(full.coverage["c"].scanned, 2);
+    assert_eq!(full.cells.len(), 2);
+    assert_eq!(full.cells[0].count, 602);
+    assert_eq!(full.cells[1].count, 173);
+    assert_eq!(
+        full.evidence_index.get(&source, 0, 601).unwrap().source,
+        "a/4096.ts"
+    );
+    assert_eq!(full.evidence_index.get(&source, 1, 172).unwrap().line, 173);
+}
+
+#[test]
+fn project_scan_checks_late_positions_and_obeys_explicit_limits() {
+    let types = format!("class Caller {{ {} }}", "Thing member;\n".repeat(300));
+    let source = snapshot(&[
+        ("app/Caller.java", "java", &types),
+        ("lib/Thing.java", "java", ""),
+    ]);
+    for (limits, expected) in [
+        (MatrixLimits::default(), 300),
+        (
+            serde_json::from_str(r#"{"semantic-positions-per-file":13}"#).unwrap(),
+            13,
+        ),
+        (
+            serde_json::from_str(r#"{"semantic-positions-per-file":0}"#).unwrap(),
+            0,
+        ),
+    ] {
+        let mut resolver = RepositoryTarget("lib/Thing.java");
+        let matrix = MatrixProjector::new(limits)
+            .project_expanded_cancellable(&source, ".", 0, Some(&mut resolver), &|| false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            matrix.cells.iter().map(|cell| cell.count).sum::<usize>(),
+            expected
+        );
+        assert_eq!(
+            matrix.coverage["java"].semantic_position_limited,
+            usize::from(expected < 300)
+        );
+    }
+}
+
+#[test]
+fn project_scan_progress_respects_file_and_byte_boundaries_and_cancellation() {
+    #[derive(Default)]
+    struct Progress {
+        starts: Vec<(usize, usize)>,
+        stop: std::rc::Rc<Cell<bool>>,
+        interrupt: bool,
+    }
+    impl SemanticResolver for Progress {
+        fn begin_batch(&mut self, processed: usize, total: usize) {
+            self.starts.push((processed, total));
+            if self.interrupt && processed > 0 {
+                self.stop.set(true);
+            }
+        }
+        fn supports(&self, _: &Document) -> bool {
+            true
+        }
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            SemanticTarget::Unmatched
+        }
+    }
+    let large = " ".repeat(256 * 1024);
+    let paths: Vec<_> = (0..256).map(|i| format!("a/{i}.py")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (path.as_str(), "python", ""))
+        .collect();
+    files.extend([
+        ("b/a.ts", "typescript", large.as_str()),
+        ("b/b.ts", "typescript", large.as_str()),
+        ("b/c.ts", "typescript", " "),
+        ("c/a.ts", "typescript", ""),
+    ]);
+    let source = snapshot(&files);
+    let projector = MatrixProjector::default();
+    for interrupt in [true, false] {
+        let mut progress = Progress {
+            interrupt,
+            ..Default::default()
+        };
+        let stop = progress.stop.clone();
+        let result = projector
+            .project_expanded_cancellable(&source, ".", 0, Some(&mut progress), &|| stop.get())
+            .unwrap();
+        assert_eq!(result.is_none(), interrupt);
+        if !interrupt {
+            assert_eq!(progress.starts, [(0, 260), (256, 260), (258, 260)]);
+            assert_eq!(result.unwrap().coverage["typescript"].skipped, 0);
+        }
+    }
+}
+
+#[test]
+fn project_scan_keeps_counts_after_the_inspector_budget_is_full() {
+    struct Verbose;
+    impl SemanticResolver for Verbose {
+        fn supports(&self, doc: &Document) -> bool {
+            doc.path() == "client.ts"
+        }
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            SemanticTarget::Captured {
+                path: "target.ts".into(),
+                // Each location weighs exactly 16 KiB before interning.
+                context: "x".repeat(16 * 1024 - size_of::<Occurrence>() - "target.ts".len()),
+            }
+        }
+    }
+    let text = "import './target.ts';\n".repeat(4352);
+    let large = " ".repeat(MAX_FILE_BYTES + 1);
+    let source = snapshot(&[
+        ("client.ts", "typescript", &text),
+        ("target.ts", "typescript", ""),
+        (
+            "z.js",
+            "javascript",
+            "import './missing'; import './other';",
+        ),
+        ("z.rs", "rust", &large),
+    ]);
+    let matrix = MatrixProjector::default()
+        .project_expanded_cancellable(&source, ".", 0, Some(&mut Verbose), &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(matrix.cells[0].count, 4352);
+    let retained = matrix.evidence_index.cell_len(0).unwrap();
+    assert_eq!(retained, 4096);
+    let encoded = serde_json::to_value(&matrix).unwrap();
+    assert_eq!(encoded["details_limited"], true);
+    assert_eq!(encoded["cells"][0]["indexed"], retained);
+    let reasons: BTreeMap<_, _> = matrix.coverage_index.coverage_groups().collect();
+    assert_eq!(reasons.get(&CoverageReason::FileSize), Some(&1));
+    assert_eq!(reasons.get(&CoverageReason::Unmatched), Some(&2));
+    assert_eq!(matrix.coverage_index.retained_groups().count(), 0);
+    assert_eq!(
+        matrix.coverage_index.coverage_len(CoverageReason::FileSize),
+        0
+    );
+    let mut pool = IndexPool::default();
+    let saved = pool.archive(None, Some(&matrix.coverage_index));
+    assert_eq!(
+        pool.coverage(&saved)
+            .unwrap()
+            .coverage_groups()
+            .collect::<BTreeMap<_, _>>(),
+        reasons
+    );
+}
+
+#[test]
+fn project_scan_reports_the_smallest_kib_setting_for_large_code_files() {
+    let javascript = format!("import './target.js';{}", " ".repeat(256 * 1024));
+    let c = format!("#include \"target.c\"\n{}", " ".repeat(600 * 1024));
+    let manifest = " ".repeat(700 * 1024);
+    let source = snapshot(&[
+        ("Cargo.toml", "cargo", &manifest),
+        ("app.js", "javascript", &javascript),
+        ("main.c", "c", &c),
+        ("target.c", "c", ""),
+        ("target.js", "javascript", ""),
+    ]);
+    let scan = |limits| {
+        MatrixProjector::new(limits)
+            .project_expanded_cancellable(&source, ".", 0, None, &|| false)
+            .unwrap()
+            .unwrap()
+    };
+    let initial = scan(MatrixLimits::default());
+    assert_eq!(
+        initial.coverage_index.retained_groups().collect::<Vec<_>>(),
+        [(CoverageReason::FileSize, 3)]
+    );
+    let coverage = serde_json::to_value(initial.coverage).unwrap();
+    assert_eq!(coverage["c"]["largest_skipped_code_kib"], 601);
+    assert_eq!(coverage["javascript"]["largest_skipped_code_kib"], 257);
+    assert!(coverage["cargo"].get("largest_skipped_code_kib").is_none());
+    let tuned = scan(serde_json::from_str(r#"{"max-file-kib":601}"#).unwrap());
+    assert_eq!(tuned.cells.len(), 2);
+    assert_eq!(tuned.coverage["javascript"].scanned, 2);
+    assert_eq!(tuned.coverage["c"].scanned, 2);
+    assert_eq!(tuned.coverage["cargo"].file_size_limited, 1);
+    let mut resolver = FixedLookupBudget(2);
+    let limits = serde_json::from_str(r#"{"max-file-kib":601}"#).unwrap();
+    let enriched = MatrixProjector::new(limits)
+        .project_expanded_cancellable(&source, ".", 0, Some(&mut resolver), &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolver.0, 0);
+    assert_eq!(enriched.coverage["c"].semantic_scan_limited, 0);
+}
+
+#[test]
+fn dense_project_scan_parses_each_file_once_and_preserves_the_initial_grid_limit() {
+    let text = "import './client.ts';\n".repeat(300);
+    let source = snapshot(&[("client.ts", "typescript", &text)]);
+    for semantic in [false, true] {
+        let projector = MatrixProjector::default();
+        let mut resolver = FixedLookupBudget(0);
+        let full = projector
+            .project_expanded_cancellable(
+                &source,
+                ".",
+                0,
+                semantic.then_some(&mut resolver as &mut dyn SemanticResolver),
+                &|| false,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(full.cells[0].count, 300);
+        assert_eq!(projector.scans.parses.load(Ordering::Relaxed), 1);
+        let initial = projector.project(&source, ".", 0, None).unwrap();
+        assert_eq!(initial.cells[0].count, 128);
+        assert_eq!(initial.coverage["typescript"].syntax_reference_limited, 1);
+        assert_eq!(projector.scans.parses.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
+fn cancellation_interrupts_aggregation_after_a_dense_files_last_lookup() {
+    struct Lookups<'a>(&'a Cell<usize>);
+    impl SemanticResolver for Lookups<'_> {
+        fn supports(&self, _: &Document) -> bool {
+            true
+        }
+        fn resolve(&mut self, _: &Document, _: usize) -> SemanticTarget {
+            self.0.set(self.0.get() + 1);
+            SemanticTarget::Unmatched
+        }
+    }
+    let text = format!("class Caller {{ {} }}", "Target value;\n".repeat(4096));
+    let source = snapshot(&[("Caller.java", "java", &text)]);
+    let resolved = Cell::new(0);
+    let after_lookups = Cell::new(0);
+    let result = MatrixProjector::default()
+        .project_expanded_cancellable(&source, ".", 0, Some(&mut Lookups(&resolved)), &|| {
+            if resolved.get() == 4096 {
+                after_lookups.set(after_lookups.get() + 1);
+            }
+            after_lookups.get() >= 8
+        })
+        .unwrap();
+    assert_eq!(resolved.get(), 4096);
+    assert!(
+        result.is_none(),
+        "the matrix finished without polling during aggregation"
+    );
+}
+
+#[test]
+fn unreadable_oversized_files_do_not_raise_project_recommendations() {
+    let workspace = WorkspaceId::derive(&[b"mixed-encoding"]);
+    let doc = |name: &str, bytes: &[u8]| {
+        Arc::new(
+            Document::capture(
+                workspace.clone(),
+                name.into(),
+                bytes,
+                vec![],
+                Classification::Assigned {
+                    language: "typescript".into(),
+                    provenance: Provenance::Extension {
+                        extension: "ts".into(),
+                    },
+                },
+            )
+            .unwrap(),
+        )
+    };
+    let source = fixture_snapshot(
+        workspace.clone(),
+        vec![
+            doc("binary.ts", &vec![0xff; 350_000]),
+            doc("code.ts", &vec![b' '; 256 * 1024 + 1]),
+        ],
+    )
+    .unwrap();
+    let result = project(&source, ".", 0).unwrap();
+    assert_eq!(
+        result.coverage["typescript"].largest_skipped_code_kib,
+        Some(257)
+    );
 }

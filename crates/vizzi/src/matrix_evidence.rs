@@ -192,7 +192,7 @@ impl MatrixEvidence {
                 file,
                 u64::MAX,
                 index
-                    .coverage_groups()
+                    .retained_groups()
                     .map(|(reason, count)| (reason, count, index.records(reason, 0, count))),
             )
         }) {

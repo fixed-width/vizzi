@@ -1,6 +1,6 @@
 use super::{
-    Coverage, CoverageReason, Kind, MAX_FILE_BYTES, SemanticResolver, SemanticTarget, admit_source,
-    language, references::Rules, scan::PageScan,
+    Coverage, CoverageReason, Kind, SemanticResolver, SemanticTarget, admit_source, language,
+    references::Rules, scan::PageScan,
 };
 use crate::{
     model::{ContentId, Document, Snapshot},
@@ -546,7 +546,7 @@ pub(super) struct FileAnswers {
 }
 
 type Positions<'a> = Vec<(&'a Document, Site)>;
-type PageAnswers<'a> = BTreeMap<&'a str, Result<FileAnswers, CoverageReason>>;
+pub(super) type PageAnswers<'a> = BTreeMap<&'a str, Result<FileAnswers, CoverageReason>>;
 
 pub(super) struct PreparedPage<'a> {
     rows: Vec<(Positions<'a>, Positions<'a>)>,
@@ -570,7 +570,7 @@ pub(super) fn prepare_page<'a>(
                 return None;
             }
             if let Some(rules) = LanguageRules::for_document(doc)
-                && doc.bytes() <= MAX_FILE_BYTES
+                && doc.bytes() <= scan.max_file_bytes
                 && let Some(text) = doc.resident_source()
                 && supports(doc)
             {

@@ -36,19 +36,34 @@ CLI source-selection rules append to file rules. Changes to the file take effect
 the next launch.
 See the [configuration reference](../reference/configuration.md) for all accepted keys.
 
-## Increase Dependency matrix coverage
+## Adjust dependency scanning
 
-If Coverage reports that the language-server position or external column cap was
-reached, add these settings to `vizzi.toml` and relaunch Vizzi.
+Open **Dependencies** to scan eligible source throughout the project. No setup
+is required. Vizzi starts with the page you open. It then processes the rest of
+the project while you stay in Dependencies. Use **Pause project scan** to
+suspend background work and **Resume project scan** to continue. While
+paused, you can still scan the page you open.
+
+When the project summary offers **Scan settings**, open it to see how to
+include larger code files or check more language-server positions. For example,
+if the largest skipped code file needs 601 KiB, update the existing table in
+`vizzi.toml` or add it once and relaunch.
 
 ```toml
 [limits.dependency-matrix]
-semantic-positions-per-file = 512
-external-columns = 128
+max-file-kib = 601
 ```
 
-Adjust either value independently. Checking more source positions can take longer.
-Allowing more external columns makes the matrix wider.
+Check **Coverage details** before raising the limit. A large generated file may
+be better left out with `source.exclude`. Parsing larger files can use more
+memory. Remove an existing `semantic-positions-per-file` setting to allow all
+available positions. To see more external dependencies, increase
+`external-columns` independently.
+
+For a slower machine or an expensive provider, set `scan = "page"` in that
+same table. Vizzi then limits work to the page you open and applies the
+[page scan limits](../reference/configuration.md#dependency-matrix-limits).
+Omit `scan` to return to the project default.
 
 ## Reuse VS Code's language providers
 

@@ -30,8 +30,7 @@ grammars and indexed call anchors. Lexical and semantic preparation share a pars
 when both admit a file. Per source workspace, a bounded in-memory cache reuses written
 lexical references by captured byte identity and grammar across pages and observations.
 By default the cache holds up to 4,096 scans and 4 MiB of reference data and evicts the oldest
-insertions. A page holds its cached scans before parsing any misses, so it can use
-those scans even if its misses evict them. Each projection applies the file size cap
+insertions. Each batch holds its cache hits before parsing any misses. Each projection applies the file size cap
 before reading resident text and matches written references using the selected
 observation and source path. A second bounded cache reuses selected semantic positions by
 document version and the captured set of local Cargo dependency names that influences
@@ -50,9 +49,10 @@ be queried when parser recovery leaves their anchors intact. The file remains pa
 
 A page has at most 32 repository axes and defaults to 64 additional external columns. The initial
 source grid and non-streamed queries admit up to 1,024 files and 8 MiB for
-each of lexical and semantic parsing. A stream can admit up to 4,096 files and
-32 MiB for each pass on the same page. Both stages limit code files to 256 KiB
-and lexical references to 128 per file. The grid includes at most 12 source samples
+each of lexical and semantic parsing. Page mode streams admit 4,096 files and
+32 MiB per pass. The first pass and page mode stop at 128 lexical references
+per file. Project streams continue past those limits in batches. Code files
+default to 256 KiB each. The grid includes at most 12 source samples
 per cell, with a first sample guaranteed for each populated cell and a shared allowance
 of 1,024 additional samples. Coverage
 reports parsing recovery, truncation, unavailable source, ambiguous targets and
@@ -61,20 +61,20 @@ Per-file position truncation counts affected files. Semantic syntax anchors over
 512 bytes are counted separately as size exclusions and leave the file partial.
 Deferred lookups count selected positions left unqueried. The HTTP route
 queues lexical-only and semantic work separately outside publication locks. The browser
-requests the source projection first and prepares semantic positions during the
-same parse for eligible files. Each pass holds its cached positions before parsing
-other files, so eviction during a scan does not invalidate hits on that page.
+requests the source projection first. It also prepares semantic positions
+during the same parse on pages that fit one ordinary batch and in page mode.
+Each batch holds its cached positions before parsing other files.
 The browser automatically starts the semantic stream for a
 current capture when a provider is available. When the initial grid reports
 `source_pending`, the browser also starts the stream for source-only pages.
-This flag identifies files skipped by the shared lexical budget. Each expanded
-pass reserves the files admitted under its initial budget before assigning the
+This flag identifies files skipped by the shared lexical budget or a
+project scan with more references to extract. A page-only expansion reserves the files admitted under its initial budget before assigning the
 remaining files and bytes. The expanded grid reports any remaining omissions.
 On a retained capture the browser requests a source-only stream. Provider
 lookups still require the current capture.
 
-For live selections with more than 4,096 positions beyond the in-memory answer
-candidates, the stream sends a `preview` grid after the first 2,048 positions.
+When the first nonempty live batch selects more than 4,096 positions
+beyond the in-memory answer candidates, the stream sends a `preview` grid after the first 2,048 positions.
 The same snapshot, configuration and provider checks guard both publications.
 The preview counts outstanding lookups as deferred under `preview_pending`.
 These locations are independent of the non-streamed page request limit.
@@ -110,7 +110,10 @@ busy reads. The host admits one evidence worker at a time and limits the filter 
 evidence scroll offset after laying out a restored preview.
 Coverage locations and counted occurrences share a capture and use independent keys.
 Coverage-only enrichment preserves the identity of counted occurrences so the browser
-can restore a paged preview. The grid carries counts by reason. The inspector loads
+can restore a paged preview. Coverage counts each reason before admitting a
+location. The grid and checkpoint keep full totals. An optional `indexed`
+count identifies a partial or empty list of retained locations. Paging and
+temporary storage use the retained lengths. The inspector loads
 one page on demand from the recorded document indexes and source spans. Files rejected
 or truncated before a complete scan carry file-level reasons. Coverage defaults to 24 indexes
 and a separate 32 MiB memory budget. Oversized indexes use temporary files with indexed
@@ -147,7 +150,10 @@ recent references and positions. A page must fit in a checkpoint on its own befo
 it can evict earlier pages. Loaded source scans are readmitted under the current
 scan limits before they can be written again.
 The lookup uses the capture, directory, normalized page offset, provider
-configuration, and matrix analysis build. The provider configuration includes
+configuration, matrix analysis build and a fingerprint of which documents
+have resident bytes. Switching source storage can change availability while
+preserving the snapshot ID. Include documents outside the visible page since
+their manifests can affect resolution. The provider configuration includes
 the active project mode. A page with zero eligible positions is a completed scan.
 A restored page shows the completed scan and its original evidence.
 It makes no requests to language servers. Source inspection still uses the exact
@@ -199,9 +205,92 @@ budget during collection. Lookups continue when that budget is full. The disk
 checkpoint prioritizes completed pages and uses the available space for whole
 files of position answers. Manifest paths round-trip in their native encoding.
 
+## Project scan
+
+The [project scan contract](DEPENDENCY_MATRIX_PRODUCT.md#project-scan)
+extends the [page projection](https://github.com/fixed-width/vizzi/blob/0da18a7b7854807c01896649eff72bf6a143f29c/crates/vizzi-core/src/dependency_matrix.rs#L568-L646)
+and the [native stream](https://github.com/fixed-width/vizzi/blob/0da18a7b7854807c01896649eff72bf6a143f29c/crates/vizzi/src/server/dependency_matrix.rs#L422-L690).
+
+- Keep the first response bounded. Split a project stream into ordered slices
+  of the original rows with fixed file and input byte allowances. Reduce the
+  results into one set of cells, external columns and coverage counts. Release
+  each batch of answers before preparing another. Preserve the provider
+  session, cancellation and capture checks across the entire page. Poll
+  cancellation during aggregation of manifest paths, semantic results, written
+  references and coverage gaps. Extract full references from the first available
+  tree in a project batch. Retain at most the first 128 in the shared scan cache.
+  A truncated cache entry can serve the initial grid only.
+- Root pages partition captured documents. After foreground work the tab
+  requests one remaining root page at a time. Use the same projector, native
+  work permits and caches. Background results contribute summaries without
+  replacing the visible inspector indexes. Discard obsolete responses on
+  navigation, refresh, pause or capture change.
+- Keep the scan policy and explicit limits in saved page identity. Reuse
+  compatible source scans and provider answers within configured budgets.
+  The disk cache evicts background pages first. A verified foreground
+  hit moves the page to the most recently viewed position. A background
+  cache hit leaves the eviction order unchanged. Source-only pages use a
+  distinct cache key and can reopen with their evidence. Complete
+  replay across scopes requires a single verified selection. Multi-batch
+  streams check cached answers against live provider context.
+- Each project batch holds up to 256 files and 512 KiB of source. One
+  larger admitted file runs alone. Derive the file-size suggestion from
+  skipped code files across all root pages, rounding up to KiB. The native
+  configuration accepts 1–32768 KiB. These limits bound input work. Process memory also includes the index,
+  caches, inspector records and parser allocations.
+- Charge a shared 64 MiB per-page allowance for inspector records and
+  destination and context strings before interning. Keep a first occurrence
+  for each populated cell. Beyond the allowance the index stores a prefix
+  and the page reports limited details. Totals and cycles continue to use all
+  batches. Tab, inspector and checkpoint retention remain independent.
+
+### Verification
+
+Exercise large mixed-language trees beyond both old page allowances, dense
+files and explicit limits in core and route tests (28, 31). Verify initial
+priority, root pagination, interruption, retry, capture changes and page-only
+operation in Chromium (27, 29–31). Check KiB rounding and the searchable
+prefix independently of counts (32–33). Measure release workloads separately.
+
 ## Validation
 
-### Larger default scans
+### Project coverage on PyTorch
+
+A local Linux release run on PyTorch at `1f4d2d5` opened Dependencies in
+Chromium with one worker, default source selection and no language servers.
+Both root pages finished without file-count, page-byte or written-reference
+truncation. **Scan settings** suggested `max-file-kib = 3202`. A second
+launch used that setting in a temporary config and reused the workspace
+cache. The same 2,884 unsupported and 586 browse-only files appear in both
+summaries.
+
+| Code file limit | Scanned | Partial | Skipped | Peak native RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 256 KiB | 6,941 | 761 | 64 | 893.7 MiB |
+| 3,202 KiB | 7,000 | 766 | 0 | 934.5 MiB |
+
+Peak RSS comes from the host process's Linux `VmHWM`. These single runs
+cover capture, indexing and matrix work together. They exclude Chromium
+and provider processes. Cache warmth and other activity differed. These
+observations establish neither a memory ceiling nor complete resolution.
+
+The native route tests exercise mixed Rust and TypeScript requests over
+multiple batches, explicit settings and reopening a background page with its
+last source occurrence. Chromium fixtures cover pause, retry, navigation
+during a background request, refresh, the project size suggestion and
+page-only operation. The provider fixture exercises Java, C# and TypeScript.
+
+Focused serial cargo-mutants runs used passing unmodified baselines.
+The first batching run caught 22 mutations and timed out on three
+non-advancing iterators. The projector now rejects an empty batch.
+A second run caught all 23 batching and position mutations and 12 of 16
+detail-budget mutations. Testing the exact 64 MiB boundary caught all four
+survivors on rerun, along with one previously caught mutation. The second
+run also selected 27 unrelated field deletions outside the dependency matrix.
+All survived the project-only test filter and are excluded from the matrix
+results. No builds failed. The checks cover selected core behavior only.
+
+### Earlier page-only defaults
 
 A release check on the Vizzi working tree used a fresh cache, the local source
 exclusions and the built-in 256-position and 64-column limits. Rust-analyzer
@@ -328,7 +417,8 @@ statement, including aliased Python imports. Rust imports of declared path
 dependencies with captured manifests get an early turn. Cargo metadata informs
 ordering, and the provider verifies the destination.
 
-A query defaults to at most 256 semantic positions per file. The interactive stream attempts
+Page mode defaults to 256 semantic positions per file. Project mode selects
+every available position unless configured otherwise. The interactive stream attempts
 all selected positions, subject to cancellation, captured context checks and each
 provider's request timeout. The stream issues requests in selection order, one at a
 time. A provider error leaves the remaining positions in that language deferred.

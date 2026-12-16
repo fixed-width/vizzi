@@ -114,6 +114,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/workspace", get(visual_workspace))
         .route("/explore.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/explore.js")) }))
         .route("/api/dependency-matrix", get(dependency_matrix::load))
+        .route("/api/dependency-matrix/project", get(dependency_matrix::project))
         .route("/api/service-map", service_map::routes())
         .route("/api/service-map/code", get(service_map::code))
         .route("/api/architecture/relationships", axum::routing::post(service_map::relationships)
@@ -154,6 +155,7 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/api/dependency-matrix/coverage", get(dependency_matrix::coverage))
         .route("/dependencies", get(matrix_page))
         .route("/dependency-matrix", get(matrix_page))
+        .route("/dependency-project.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-project.js")) }))
         .route("/dependency-matrix.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/dependency-matrix.js")) }))
         .route("/dependency-matrix.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/dependency-matrix.css")) }))
         .route("/visual.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/visual.css")) }))
@@ -501,6 +503,16 @@ async fn module_identity() -> Response {
 async fn matrix_page(State(app): State<Arc<Application>>) -> Response {
     let limits = app.matrix_cache_limits().tab;
     let html = include_str!("../web/dependency-matrix.html")
+        .replace(
+            "__MATRIX_PROJECT__",
+            if app.dependency_matrix().limits().scan
+                == vizzi_core::dependency_matrix::ScanMode::Project
+            {
+                "true"
+            } else {
+                "false"
+            },
+        )
         .replace("__MATRIX_CACHE_PAGES__", &limits.pages.to_string())
         .replace(
             "__MATRIX_CACHE_CODE_UNITS__",
