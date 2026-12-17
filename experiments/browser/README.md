@@ -41,6 +41,13 @@ literal source text, map resizing when the file list opens, and live-stream reco
 after restarting a host with connected clients. The client makes no status-polling
 requests. Temporary source/cache directories are
 removed after each run.
+
+To check project setup with a real Python provider, install Pyright on PATH
+and run `node experiments/browser/project-setup.test.mjs --with-pyright`.
+It generates a launch file in a temporary project and follows a method call
+in Explore with two possible namesakes. The default suite uses a fixture
+launcher and verifies that discovery leaves the index idle.
+
 The standalone outline tests use real Chromium without the native host; an integration
 fixture also checks 50,000 declarations through the actual HTTP/source-selection path.
 

@@ -7,7 +7,7 @@ async function mountEditorFrame(tab, height) {
  const fixture=host.url+'/editor-fixture';
  await tab.route(fixture,route=>route.fulfill({contentType:'text/html',body:
   `<iframe title="Vizzi" width="1250" height="${height}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>`}));
- const views=new Set(['/', '/present', '/browse', '/architecture', '/dependencies', '/explore']);
+ const views=new Set(['/', '/present', '/browse', '/architecture', '/dependencies', '/explore', '/setup', '/compare']);
  await tab.route(url=>url.origin===host.url && views.has(url.pathname),async route=>{
   const response=await route.fetch();
   const headers=response.headers();
@@ -105,7 +105,13 @@ async function verifyMapAndMatrixDelivery(call, snapshot) {
   await frame.getByRole('link',{name:'Open util.py in Browse',exact:true}).click();
   await frame.locator('#file-title').getByText('util.py',{exact:true}).waitFor();
 
-  for(const open of [openMatrix,openArchitecture]){
+  const openSetup=async()=>{
+   await frame.getByLabel('Settings',{exact:true}).click();
+   await frame.getByRole('link',{name:'Project setup'}).click();
+   await tab.waitForFunction(()=>window.editorMode==='setup',null,{timeout:3000});
+   await frame.getByRole('heading',{name:'Project setup',exact:true}).waitFor();
+  };
+  for(const open of [openMatrix,openArchitecture,openSetup]){
    await open();
    assert.deepEqual(await deliver(fileAction),{state:'applied'});
    await title.waitFor();
@@ -113,6 +119,11 @@ async function verifyMapAndMatrixDelivery(call, snapshot) {
    assert.deepEqual(await deliver({kind:'call',snapshot,call}),{state:'applied'});
    await frame.locator('[data-name="first_leaf"] .code-line').first().waitFor();
   }
+  await openSetup();
+  assert.deepEqual(await deliver({kind:'reveal'}),{state:'applied'});
+  assert.equal(await tab.evaluate(()=>window.editorMode),'setup');
+  assert.deepEqual(await deliver({kind:'review'}),{state:'applied'});
+  assert.equal(await frame.getByRole('link',{name:'Compare',exact:true}).getAttribute('aria-current'),'page');
 
   const legacy=await chrome.newPage();
   try {

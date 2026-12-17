@@ -227,6 +227,9 @@ pub fn router(application: Arc<Application>) -> Router {
         .route("/map-headings.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/map-headings.js")) }))
         .route("/view-status.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/view-status.js")) }))
         .route("/messages.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/messages.js")) }))
+        .route("/setup", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/project-setup.html")) }))
+        .route("/project-setup.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/project-setup.js")) }))
+        .route("/project-setup.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/project-setup.css")) }))
         .route("/app-header.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/app-header.js")) }))
         .route("/app-header.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../web/app-header.css")) }))
         .route("/appearance.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/appearance.js")) }))
@@ -615,6 +618,7 @@ mod tests {
             "/architecture",
             "/dependencies/services",
             "/dependencies",
+            "/setup",
             "/compare",
             "/investigate",
         ] {
@@ -652,6 +656,7 @@ mod tests {
             ("/explore", "id=\"workspace-canvas\""),
             ("/architecture", "data-app-view=\"architecture\""),
             ("/dependencies", "id=\"matrix-scroll\""),
+            ("/setup", "data-app-view=\"setup\""),
             ("/compare", "id=\"review-workspace\""),
             ("/investigate", "id=\"saved-workspace\""),
             ("/workspace", "id=\"workspace-canvas\""),

@@ -40,3 +40,5 @@
 .architecture-locations > div { display:grid; gap:5px; margin-bottom:12px }
 .architecture-locations button { overflow-wrap:anywhere; white-space:normal; text-align:left; font:inherit; padding:7px 10px;
   background:var(--background); color:var(--link); border-radius:5px; border:1px solid var(--border); cursor:pointer }
+#workspace-settings a { color:var(--link); text-decoration:none; padding:6px 0 0; border-top:1px solid var(--faint-border); }
+#workspace-settings a:hover { text-decoration:underline; }

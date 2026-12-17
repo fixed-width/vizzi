@@ -27,7 +27,7 @@ mod ruby;
 mod typescript;
 
 /// Explicit native tool configuration; no executable is accepted from browser requests.
-#[derive(Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Configuration {
     /// VS Code plugin connection file; mutually exclusive with managed servers.
@@ -63,6 +63,31 @@ pub struct Configuration {
     pub compilation_database: Option<PathBuf>,
 }
 impl Configuration {
+    /// Resolve the interpreter just as Pyright will see it, preserving PATH names.
+    pub fn python_interpreter(&self, root: &Path) -> Option<PathBuf> {
+        self.python_path
+            .as_deref()
+            .map(|path| python::interpreter_path(root, path))
+    }
+
+    /// Resolve the explicit compilation database against the original project.
+    pub fn compilation_database_path(&self, root: &Path) -> Option<PathBuf> {
+        self.compilation_database
+            .as_deref()
+            .map(|path| inputs::absolute(root, path))
+    }
+
+    /// Check JDT LS library names and file metadata without opening archives.
+    pub fn unavailable_java_libraries<'a>(
+        &'a self,
+        root: &'a Path,
+    ) -> impl Iterator<Item = &'a Path> {
+        self.java_libraries
+            .iter()
+            .map(PathBuf::as_path)
+            .filter(|path| !java::library_available(root, path))
+    }
+
     /// Validates language-server ownership and dependent project options.
     pub fn validate(&self) -> Result<(), String> {
         if self.vscode_connection.is_some()

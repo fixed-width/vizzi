@@ -7,11 +7,19 @@ For users looking up persisted native launch settings. See the
 `--config FILE` selects one TOML file for the current launch. Without it, Vizzi finds the nearest
 `vizzi.toml` from the current directory through the Git checkout root, including linked
 worktrees and submodules. Outside Git or with invalid checkout metadata, it checks
-only the current directory. Discovery uses the working directory even when `--root`
-points elsewhere.
-The file is read once at startup and is limited to 1 MiB. Unknown keys, duplicate keys,
+only the current directory. Ordinary launches use the working directory even
+when `--root` points elsewhere. `vizzi init --root DIR` starts discovery at
+`DIR` so setup inspects that project's configuration.
+The file is applied once at startup and is limited to 1 MiB. Unknown keys, duplicate keys,
 incorrect types and invalid effective settings are errors. Help and version requests skip
 config loading. A second `--config` is an error.
+
+Project setup writes to the selected file or creates a missing `vizzi.toml`
+in the source root with `workspace.root = "."`. It adds only selected
+exclusions and server launchers. It refuses to replace an unselected file,
+write through a symlink, overwrite a concurrent edit or save against a
+different configured root. Scan settings and project setup share the same
+file revision. Rescan after another save and relaunch to load saved settings.
 
 ## Config trust
 
@@ -23,7 +31,8 @@ decision belongs to the directory containing `vizzi.toml`.
 Run `vizzi trust` to grant trust or `vizzi untrust` to clear the saved choice from the
 project directory. Noninteractive launches, `--once`, and `--stdio` use the saved
 choice and default to skipping an undecided config. An explicitly selected file
-applies to a single launch. Config selection status goes to stderr.
+applies to a single launch. Even in a terminal, `vizzi init` skips undecided
+configs without recording a decision. Config selection status goes to stderr.
 
 ## Precedence and paths
 

@@ -6,6 +6,7 @@ For users looking up launch and analysis options. Build instructions are in
 
 ```text
 vizzi [--root DIR] [--cache DIR] [options]
+vizzi init [--root DIR] [--config FILE] [--exclude PATH] [--enable ID] [--json] [--write]
 ```
 
 The HTTP server binds to `127.0.0.1`. It prints the address it actually uses. Browser
@@ -16,6 +17,30 @@ and launch examples without starting the server or creating cache data.
 See the [CLI and TOML correspondence](configuration.md#cli-and-toml-correspondence)
 and [language-server keys](configuration.md#language-server-keys) for the exact
 configuration path of each option and the settings available only in files.
+
+## Project setup
+
+`vizzi init` inspects the project without starting the host, indexing source
+or launching language servers. With a terminal on both input and output it
+prompts for choices and confirmation. With redirected input or output it
+prints a preview. Either `--json` or `--write` disables prompts.
+
+| Option | Meaning |
+| --- | --- |
+| `--exclude PATH` | Append one exact suggested folder to `source.exclude`. Repeatable. |
+| `--enable ID` | Select a detected launcher for an unconfigured provider. Repeatable. |
+| `--json` | Print launch diagnostics, inventory, providers, proposed additions, destination, any save restriction and save status as JSON. |
+| `--write` | Save the selected additions without prompting. Combine with `--json` to also report the result. |
+
+Provider IDs are `pyright`, `rust-analyzer`, `typescript`, `clangd`, `gopls`,
+`ruby-lsp`, `jdtls` and `csharp-ls`. Setup checks for launcher files on PATH.
+It leaves relative and project-local matches for manual review.
+
+The inventory shows up to eight top-level folders and 128 exclusion suggestions
+ordered by source bytes. Nested matches count once under the outermost suggestion.
+Documentation, metadata and other browsing candidates are counted separately
+before any capture limits. The source size warning uses the launch matrix file
+limit. See [project setup](../how-to/configure-vizzi.md#set-up-a-project).
 
 ## Launch and integration
 

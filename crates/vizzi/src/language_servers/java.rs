@@ -306,6 +306,31 @@ fn is_build_input(doc: &Document) -> bool {
     } if language == JAVA_PROJECT_METADATA)
 }
 
+fn library_names(binary: &Path) -> Result<(&str, &str), String> {
+    let library = binary.to_str().ok_or("Java library path is not UTF-8")?;
+    if library.contains(['*', '?', '[', ']', '{', '}'])
+        || (!cfg!(windows) && library.contains('\\'))
+    {
+        return Err(format!(
+            "Java library path contains glob characters: {library}"
+        ));
+    }
+    let stem = binary
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or("Java library needs a UTF-8 file name")?;
+    if binary.extension().and_then(|ext| ext.to_str()) != Some("jar") {
+        return Err("--java-library expects a local JAR file".into());
+    }
+    Ok((library, stem))
+}
+
+pub(super) fn library_available(root: &Path, path: &Path) -> bool {
+    let binary = super::inputs::absolute(root, path);
+    library_names(&binary).is_ok()
+        && fs::metadata(binary).is_ok_and(|file| file.is_file() && file.len() <= ARCHIVE_BYTES)
+}
+
 fn project_libraries(
     root: &Path,
     paths: &[PathBuf],
@@ -315,21 +340,7 @@ fn project_libraries(
     let mut sources = serde_json::Map::new();
     for path in paths {
         let binary = super::inputs::absolute(root, path);
-        let library = binary.to_str().ok_or("Java library path is not UTF-8")?;
-        if library.contains(['*', '?', '[', ']', '{', '}'])
-            || (!cfg!(windows) && library.contains('\\'))
-        {
-            return Err(format!(
-                "Java library path contains glob characters: {library}"
-            ));
-        }
-        let stem = binary
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .ok_or("Java library needs a UTF-8 file name")?;
-        if binary.extension().and_then(|ext| ext.to_str()) != Some("jar") {
-            return Err("--java-library expects a local JAR file".into());
-        }
+        let (library, stem) = library_names(&binary)?;
         if binaries.insert(binary.clone()) {
             fingerprint_library(&binary, captured)?;
             let attachment = binary.with_file_name(format!("{stem}-sources.jar"));

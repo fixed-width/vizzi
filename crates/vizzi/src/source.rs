@@ -217,29 +217,52 @@ impl Directory {
             CaptureScope::Paths(paths) => self.capture_hints(paths, previous, cancelled),
         }
     }
-    fn capture_full(
+    /// Visit policy-selected candidates by metadata, without opening source,
+    /// loading analyzers, or admitting JSON to the bounded browse capture.
+    pub fn visit_sizes(
         &self,
-        previous: Option<&Snapshot>,
         cancelled: &dyn Fn() -> bool,
-    ) -> io::Result<Option<Capture>> {
+        mut visit: impl FnMut(&str, &Classification, u64),
+    ) -> io::Result<Option<PermissionDenied>> {
+        let mut denied = PermissionDenied::default();
+        let complete = self.walk(
+            &mut denied,
+            cancelled,
+            |_| {},
+            |key, path, kind, denied| {
+                if let Some(meta) =
+                    denied.inspect(&self.root, &path, std::fs::symlink_metadata(&path))?
+                    && meta.is_file()
+                {
+                    visit(&key, &kind, meta.len());
+                }
+                Ok(true)
+            },
+        )?;
+        Ok(complete.then_some(denied))
+    }
+
+    fn walk(
+        &self,
+        denied: &mut PermissionDenied,
+        cancelled: &dyn Fn() -> bool,
+        mut directory_done: impl FnMut(PathBuf),
+        mut visit: impl FnMut(
+            String,
+            PathBuf,
+            Classification,
+            &mut PermissionDenied,
+        ) -> io::Result<bool>,
+    ) -> io::Result<bool> {
         if cancelled() {
-            return Ok(None);
+            return Ok(false);
         }
         self.check_root()?;
-        let mut capture = Capture {
-            permission_denied: PermissionDenied::default(),
-            files: Vec::new(),
-            directories: None,
-            removed: Vec::new(),
-        };
-        let mut directories = Vec::new();
         let mut pending = vec![self.root.clone()];
-        let mut browse_json = Vec::new();
         while let Some(directory) = pending.pop() {
             if cancelled() {
-                return Ok(None);
+                return Ok(false);
             }
-            let denied = &mut capture.permission_denied;
             let Some(entries) =
                 denied.inspect(&self.root, &directory, read_directory(&directory))?
             else {
@@ -247,7 +270,7 @@ impl Directory {
             };
             for entry in entries {
                 if cancelled() {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 let Some(entry) = denied.inspect(&self.root, &directory, entry)? else {
                     break;
@@ -270,31 +293,55 @@ impl Directory {
                     .policy()
                     .classify(&key)
                     .map_err(io::Error::other)?
+                    && !visit(key, path, classification, denied)?
                 {
-                    if classification.is_browse_only_json() {
-                        browse_json.push((
-                            relative.components().count(),
-                            key,
-                            path,
-                            classification,
-                        ));
-                        continue;
-                    }
-                    let read = self.read_source(&key, &path, previous, cancelled);
-                    let Some(result) = denied.inspect(&self.root, &path, read)? else {
-                        continue;
-                    };
-                    let Some(source) = result else {
-                        return Ok(None);
-                    };
-                    capture.files.push(CapturedFile {
-                        path: key,
-                        source,
-                        classification,
-                    });
+                    return Ok(false);
                 }
             }
-            directories.push(directory);
+            directory_done(directory);
+        }
+        Ok(!cancelled())
+    }
+
+    fn capture_full(
+        &self,
+        previous: Option<&Snapshot>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Option<Capture>> {
+        let mut capture = Capture {
+            permission_denied: PermissionDenied::default(),
+            files: Vec::new(),
+            directories: None,
+            removed: Vec::new(),
+        };
+        let mut directories = Vec::new();
+        let mut browse_json = Vec::new();
+        let complete = self.walk(
+            &mut capture.permission_denied,
+            cancelled,
+            |path| directories.push(path),
+            |key, path, classification, denied| {
+                if classification.is_browse_only_json() {
+                    browse_json.push((key.split('/').count(), key, path, classification));
+                    return Ok(true);
+                }
+                let read = self.read_source(&key, &path, previous, cancelled);
+                let Some(result) = denied.inspect(&self.root, &path, read)? else {
+                    return Ok(true);
+                };
+                let Some(source) = result else {
+                    return Ok(false);
+                };
+                capture.files.push(CapturedFile {
+                    path: key,
+                    source,
+                    classification,
+                });
+                Ok(true)
+            },
+        )?;
+        if !complete {
+            return Ok(None);
         }
         browse_json.sort_unstable_by(|(depth, key, _, _), (other_depth, other_key, _, _)| {
             depth.cmp(other_depth).then_with(|| key.cmp(other_key))

@@ -1,5 +1,7 @@
 //! Native launch settings and command-line overrides.
+pub(super) mod file;
 pub(super) mod scan;
+pub(super) mod setup;
 use serde::Deserialize;
 #[cfg(unix)]
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -201,6 +203,10 @@ struct VsCode {
 #[derive(Deserialize)]
 #[serde(from = "FileConfig")]
 pub(super) struct Options {
+    configured_root: Option<PathBuf>,
+    provider_overrides: ProviderOverrides,
+    pub skipped_file: Option<(PathBuf, String)>,
+    pub init: Option<setup::Init>,
     pub selected_file: Option<(PathBuf, blake3::Hash)>,
     pub root: Option<PathBuf>,
     pub cache: Option<PathBuf>,
@@ -233,6 +239,10 @@ impl From<FileConfig> for Options {
     fn from(file: FileConfig) -> Self {
         let providers = file.language_servers;
         Self {
+            configured_root: None,
+            provider_overrides: ProviderOverrides::default(),
+            skipped_file: None,
+            init: None,
             selected_file: None,
             root: file.workspace.root,
             cache: file.storage.cache,
@@ -398,7 +408,10 @@ impl Discovery {
 fn discover_config() -> Result<Discovery, String> {
     let cwd =
         std::env::current_dir().map_err(|e| format!("Cannot determine current directory: {e}"))?;
-    let cwd = fs::canonicalize(&cwd).map_err(|e| format!("Cannot resolve {cwd:?}: {e}"))?;
+    discover_at(&cwd)
+}
+fn discover_at(cwd: &Path) -> Result<Discovery, String> {
+    let cwd = fs::canonicalize(cwd).map_err(|e| format!("Cannot resolve {cwd:?}: {e}"))?;
     let checkout = checkout(&cwd);
     let root = checkout
         .as_ref()
@@ -492,6 +505,7 @@ impl Options {
             resolve_executable(base, value)?;
         }
         resolve_executable(base, &mut options.editor_code)?;
+        options.configured_root = options.root.clone();
         Ok(options)
     }
 
@@ -595,17 +609,23 @@ fn select_config(
     explicit: Option<PathBuf>,
     trusted_folder: Option<PathBuf>,
     interactive: bool,
+    init_root: Option<&Path>,
 ) -> Result<Options, String> {
+    let discover = || init_root.map_or_else(discover_config, discover_at);
+    let skipped = |file: &Path, why: &str| Options {
+        skipped_file: Some((file.to_owned(), why.to_string())),
+        ..Default::default()
+    };
     let file = if let Some(file) = explicit {
         std::path::absolute(file).map_err(|error| error.to_string())?
     } else {
-        let discovery = discover_config()?;
+        let discovery = discover()?;
         let Some(file) = discovery.file.as_ref() else {
             return Ok(Options::default());
         };
         let Some(resolved) = discovery.local_file() else {
             eprintln!("Vizzi: skipped config {file:?}. It must resolve within the project.");
-            return Ok(Options::default());
+            return Ok(skipped(file, "Outside the project"));
         };
         let editor_trusted = trusted_folder
             .map(fs::canonicalize)
@@ -617,14 +637,14 @@ fn select_config(
                 Ok(saved) => saved,
                 Err(error) => {
                     eprintln!("Vizzi: skipped config {file:?} ({error}).");
-                    return Ok(Options::default());
+                    return Ok(skipped(file, "Trust information unavailable"));
                 }
             };
             if decision == Decision::Undecided
                 && interactive
                 && let Some(choice) = prompt_for_trust(file, &discovery.root)?
             {
-                let current = discover_config()?;
+                let current = discover()?;
                 if current.file.as_ref() != Some(file)
                     || current.local_file().as_ref() != Some(&resolved)
                     || current.scope()?.key != scope.key
@@ -642,7 +662,7 @@ fn select_config(
                     _ => "project has not been trusted",
                 };
                 eprintln!("Vizzi: skipped config {file:?} ({reason}).");
-                return Ok(Options::default());
+                return Ok(skipped(file, reason));
             }
         }
         file.clone()
@@ -651,6 +671,39 @@ fn select_config(
         .map_err(|e| format!("Cannot load config {}: {e}", file.display()))?;
     eprintln!("Vizzi: loaded config {file:?}");
     Ok(options)
+}
+
+// Replay the same provider flags when validating a proposed configuration.
+// Editor sharing replaces the whole file selection before other flags apply.
+#[derive(Clone, Default)]
+struct ProviderOverrides(Vec<(String, String)>);
+
+impl ProviderOverrides {
+    fn apply(&self, servers: &mut Configuration) {
+        if self.0.iter().any(|(key, _)| key == "--vscode-connection") {
+            *servers = Configuration::default();
+        }
+        for (argument, value) in &self.0 {
+            let value = value.as_str();
+            match argument.as_str() {
+                "--rust-analyzer" => servers.rust_analyzer = Some(value.into()),
+                "--pyright" => servers.pyright = Some(value.into()),
+                "--ruby-lsp" => servers.ruby_lsp = Some(value.into()),
+                "--gopls" => servers.gopls = Some(value.into()),
+                "--clangd" => servers.clangd = Some(value.into()),
+                "--typescript-server" => servers.typescript_server = Some(value.into()),
+                "--csharp-ls" => servers.csharp_ls = Some(value.into()),
+                "--csharp-solution" => servers.csharp_solution = Some(value.into()),
+                "--jdtls" => servers.jdtls = Some(value.into()),
+                "--java-source-root" => servers.java_source_roots.push(value.into()),
+                "--java-library" => servers.java_libraries.push(value.into()),
+                "--python-path" => servers.python_path = Some(value.into()),
+                "--compile-commands" => servers.compilation_database = Some(value.into()),
+                "--vscode-connection" => servers.vscode_connection = Some(value.into()),
+                _ => unreachable!("validated provider option"),
+            }
+        }
+    }
 }
 
 pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation, String> {
@@ -667,10 +720,25 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
         return trust_command(command, arguments);
     }
     let mut arguments = arguments.into_iter();
+    let mut init = if arguments
+        .as_slice()
+        .first()
+        .is_some_and(|arg| arg == "init")
+    {
+        arguments.next();
+        Some(setup::Init::default())
+    } else {
+        None
+    };
     let mut overrides = Vec::new();
     let mut config = None;
     let mut trusted_folder = None;
     while let Some(argument) = arguments.next() {
+        if let Some(command) = &mut init
+            && command.parse(&argument, &mut arguments)?
+        {
+            continue;
+        }
         if argument == "--version" {
             return Ok(Invocation::Version);
         }
@@ -728,17 +796,24 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             _ => overrides.push((argument, value)),
         }
     }
-    let editor_providers = overrides
-        .iter()
-        .any(|(argument, _)| argument == "--vscode-connection");
     let diagnostic = overrides
         .iter()
         .any(|(argument, _)| matches!(argument.as_str(), "--once" | "--stdio"));
-    let interactive = !diagnostic && io::stdin().is_terminal() && io::stderr().is_terminal();
-    let mut options = select_config(config, trusted_folder, interactive)?;
-    if editor_providers {
-        options.language_servers = Configuration::default();
+    if diagnostic && init.is_some() {
+        return Err("init cannot be combined with --once or --stdio".into());
     }
+    let prompt_trust =
+        !diagnostic && init.is_none() && io::stdin().is_terminal() && io::stderr().is_terminal();
+    let init_root = init.as_ref().and_then(|_| {
+        overrides
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "--root")
+            .map(|(_, value)| Path::new(value))
+    });
+    let mut options = select_config(config, trusted_folder, prompt_trust, init_root)?;
+    options.init = init;
+
     for (argument, value) in overrides {
         let invalid = |e| format!("Invalid {argument}: {e}");
         match argument.as_str() {
@@ -758,37 +833,20 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--state-file" | "--investigation-file" => options.state_file = Some(value.into()),
             "--editor-code" => options.editor_code = value.into(),
             "--editor-connection" => options.editor_connection = Some(value.into()),
-            "--rust-analyzer" => options.language_servers.rust_analyzer = Some(value.into()),
-            "--pyright" => options.language_servers.pyright = Some(value.into()),
-            "--ruby-lsp" => options.language_servers.ruby_lsp = Some(value.into()),
-            "--gopls" => options.language_servers.gopls = Some(value.into()),
-            "--clangd" => options.language_servers.clangd = Some(value.into()),
-            "--typescript-server" => {
-                options.language_servers.typescript_server = Some(value.into())
-            }
-            "--csharp-ls" => {
-                options.language_servers.csharp_ls = Some(value.into());
-                options.csharp_cli_opt_in = true;
-            }
-            "--csharp-solution" => options.language_servers.csharp_solution = Some(value),
-            "--jdtls" => options.language_servers.jdtls = Some(value.into()),
-            "--java-source-root" => options.language_servers.java_source_roots.push(value),
-            "--java-library" => options.language_servers.java_libraries.push(value.into()),
-            "--python-path" => options.language_servers.python_path = Some(value.into()),
-            "--compile-commands" => {
-                options.language_servers.compilation_database = Some(value.into())
-            }
-            "--vscode-connection" => {
-                options.language_servers.vscode_connection = Some(value.into())
-            }
             "--c-family-root" => options.c_family_root.push(value),
             "--exclude-source" => options.exclude_source.push(value),
             "--syntax-language" => options.syntax_language.push(value),
             "--once" => options.once = true,
             "--stdio" => options.stdio = true,
-            _ => unreachable!("validated command-line option"),
+            _ => {
+                options.csharp_cli_opt_in |= argument == "--csharp-ls";
+                options.provider_overrides.0.push((argument, value));
+            }
         }
     }
+    options
+        .provider_overrides
+        .apply(&mut options.language_servers);
     if options.once && options.stdio {
         return Err("choose either --once or --stdio".into());
     }

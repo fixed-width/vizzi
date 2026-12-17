@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Vizzi · Project setup</title>
+  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app-header.css">
+  <link rel="stylesheet" href="/project-setup.css">
+</head>
+<body>
+<header data-app-view="setup">
+  <div data-header-controls>
+    <button type="button" id="rescan">Rescan project</button>
+    <span data-header-status role="status" id="activity"></span>
+  </div>
+</header>
+<main>
+  <h1>Project setup</h1>
+  <p id="root"></p>
+  <p id="problem" role="alert"></p>
+  <div id="layout" hidden>
+    <div>
+      <section aria-labelledby="source-title">
+        <h2 id="source-title">Source inventory</h2>
+        <div id="counts"></div>
+        <table aria-label="Source by language">
+          <thead><tr><th>Language</th><th>Files</th><th>Size</th></tr></thead>
+          <tbody id="languages"></tbody>
+        </table>
+        <p class="hint" id="coverage"></p>
+        <details><summary>Largest top-level folders</summary><div id="largest"></div></details>
+      </section>
+      <section aria-labelledby="scope-title">
+        <h2 id="scope-title">Suggested exclusions</h2>
+        <p class="hint">Check a folder to leave it out of future captures. Suggestions use folder names and may include code you want to keep.</p>
+        <div id="folders"></div>
+        <p class="hint" id="omitted"></p>
+      </section>
+      <section aria-labelledby="providers-title">
+        <h2 id="providers-title">Language servers</h2>
+        <p class="hint">Choose providers for definitions and references. Setup checks launcher files without running them. Versions and compatibility are unverified.</p>
+        <div id="providers"></div>
+      </section>
+    </div>
+    <aside aria-label="Configuration preview">
+      <h2>Configuration preview</h2>
+      <div id="remaining" role="status"></div>
+      <p class="hint">Proposed additions only. Existing exclusions, settings and comments are kept.</p>
+      <pre id="proposed" tabindex="0" aria-label="Proposed TOML"></pre>
+      <p id="destination"></p>
+      <p id="notice" role="status"></p>
+      <div class="actions">
+        <button type="button" id="save" disabled>Save configuration</button>
+        <button type="button" id="reset">Reset choices</button>
+      </div>
+      <p class="hint">Relaunch to apply saved changes. Saving never grants trust or starts a server.</p>
+      <details open>
+        <summary>Current launch</summary>
+        <p id="selection"></p>
+        <dl id="effective"></dl>
+      </details>
+    </aside>
+  </div>
+</main>
+<script type="module" src="/project-setup.js"></script>
+</body>
+</html>

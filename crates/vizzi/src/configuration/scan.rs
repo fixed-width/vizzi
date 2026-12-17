@@ -1,5 +1,8 @@
 //! Explicit, revision-checked matrix edits to the launch file.
-use super::{FILE_BYTES, Options};
+use super::{
+    FILE_BYTES, Options,
+    file::{CONFLICT, Endpoint, Error, Target},
+};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
@@ -8,12 +11,7 @@ use axum::{
     routing::get,
 };
 use serde::Deserialize;
-use std::{
-    fs,
-    io::{Read, Write},
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 use vizzi_core::dependency_matrix::{MatrixLimits, ScanMode};
 
@@ -136,115 +134,6 @@ fn set(table: &mut dyn TableLike, key: &str, mut value: Value) {
     }
 }
 
-type Error = (StatusCode, String);
-const CONFLICT: &str = "The configuration changed or is unavailable. Relaunch Vizzi to pick up changes. Your session settings are still available.";
-
-struct Target {
-    path: PathBuf,
-    expected: Option<blake3::Hash>,
-    revision: String,
-}
-
-fn revision() -> Result<String, getrandom::Error> {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes)?;
-    Ok(blake3::Hash::from_bytes(bytes).to_hex().to_string())
-}
-
-impl Target {
-    fn read(&self) -> Result<(String, Option<fs::Permissions>), Error> {
-        let conflict = || (StatusCode::CONFLICT, CONFLICT.into());
-        let parent = self.path.parent().ok_or_else(conflict)?;
-        if fs::canonicalize(parent).ok().as_deref() != Some(parent) {
-            return Err(conflict());
-        }
-        let metadata = match fs::symlink_metadata(&self.path) {
-            Ok(metadata) if metadata.is_file() && self.expected.is_some() => metadata,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound && self.expected.is_none() =>
-            {
-                return Ok((String::new(), None));
-            }
-            _ => return Err(conflict()),
-        };
-        let mut text = String::new();
-        fs::File::open(&self.path)
-            .and_then(|file| file.take(FILE_BYTES + 1).read_to_string(&mut text))
-            .map_err(|_| conflict())?;
-        if Some(blake3::hash(text.as_bytes())) != self.expected || metadata.permissions().readonly()
-        {
-            return Err(conflict());
-        }
-        Ok((text, Some(metadata.permissions())))
-    }
-
-    fn save(&mut self, input: Save) -> Result<(), Error> {
-        if self.revision != input.revision {
-            return Err((StatusCode::CONFLICT, CONFLICT.into()));
-        }
-        let (before, permissions) = self.read()?;
-        let text =
-            edited(&before, input.limits).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
-        let new_revision = revision().map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Cannot create a revision".into(),
-            )
-        })?;
-        let failure = |_: std::io::Error| {
-            (
-                StatusCode::CONFLICT,
-                "Could not write the configuration. Check file and directory permissions."
-                    .to_owned(),
-            )
-        };
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| (StatusCode::CONFLICT, CONFLICT.to_owned()))?;
-        let mut file = tempfile::NamedTempFile::new_in(parent).map_err(failure)?;
-        file.write_all(text.as_bytes()).map_err(failure)?;
-        if let Some(permissions) = permissions {
-            file.as_file()
-                .set_permissions(permissions)
-                .map_err(failure)?;
-        }
-        file.as_file().sync_all().map_err(failure)?;
-        // Every Vizzi process must own the same adjacent name before
-        // checking the revision and publishing its staged replacement.
-        let _guard = write_guard(&self.path)?;
-        self.read()?;
-        if self.expected.is_some() {
-            file.persist(&self.path)
-        } else {
-            file.persist_noclobber(&self.path)
-        }
-        .map_err(|error| failure(error.error))?;
-        self.expected = Some(blake3::hash(text.as_bytes()));
-        self.revision = new_revision;
-        Ok(())
-    }
-}
-
-fn write_guard(path: &std::path::Path) -> Result<tempfile::NamedTempFile, Error> {
-    let mut name = path
-        .file_name()
-        .ok_or_else(|| (StatusCode::CONFLICT, CONFLICT.to_owned()))?
-        .to_owned();
-    name.push(".vizzi-save.lock");
-    tempfile::Builder::new()
-        .prefix(&name)
-        .rand_bytes(0)
-        .tempfile_in(path.parent().expect("file name has a parent"))
-        .map_err(|_| {
-            (
-                StatusCode::CONFLICT,
-                "Could not lock the configuration for saving. Check for another writer and retry."
-                    .to_owned(),
-            )
-        })
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Save {
@@ -252,54 +141,27 @@ struct Save {
     limits: MatrixLimits,
 }
 
-struct Endpoint {
-    port: u16,
-    target: Mutex<Option<Target>>,
+impl Target {
+    fn save(&mut self, input: Save) -> Result<(), Error> {
+        self.update(&input.revision, |source| edited(source, input.limits))
+    }
 }
 
 impl Endpoint {
-    fn check(&self, headers: &HeaderMap, write: bool) -> Result<(), Error> {
-        let host = headers
-            .get(header::HOST)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        let origin = headers.get(header::ORIGIN);
-        if (host != format!("127.0.0.1:{}", self.port)
-            && host != format!("localhost:{}", self.port))
-            || (write || origin.is_some())
-                && origin.and_then(|value| value.to_str().ok())
-                    != Some(format!("http://{host}").as_str())
-        {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "Open the local Vizzi workspace to save settings.".into(),
-            ));
-        }
-        Ok(())
-    }
-
     fn respond(&self, save: Option<Save>) -> Result<Response, Error> {
-        let mut lock = self
-            .target
-            .lock()
-            .map_err(|_| (StatusCode::CONFLICT, CONFLICT.to_owned()))?;
-        let target = lock.as_mut().ok_or_else(|| {
-            (
-                StatusCode::CONFLICT,
-                "Select a trusted configuration at launch to enable saving.".to_owned(),
-            )
-        })?;
-        if let Some(input) = save {
-            target.save(input)?;
-        } else {
-            target.read()?;
-        }
-        let info = serde_json::json!({
-            "path": target.path.to_string_lossy(),
-            "revision": target.revision,
-            "create": target.expected.is_none(),
-        });
-        Ok(([(header::CACHE_CONTROL, "no-store")], Json(info)).into_response())
+        self.access(|target| {
+            if let Some(input) = save {
+                target.save(input)?;
+            } else {
+                target.read()?;
+            }
+            let info = serde_json::json!({
+                "path": target.path.to_string_lossy(),
+                "revision": target.revision,
+                "create": target.expected.is_none(),
+            });
+            Ok(([(header::CACHE_CONTROL, "no-store")], Json(info)).into_response())
+        })
     }
 }
 
@@ -324,44 +186,18 @@ async fn save(
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, CONFLICT.to_owned()))?
 }
 
-pub(crate) fn router(
-    root: PathBuf,
-    selected: Option<(PathBuf, blake3::Hash)>,
-    port: u16,
-) -> Result<Router, getrandom::Error> {
-    let (path, expected) = match selected {
-        Some((path, hash)) => (path, Some(hash)),
-        None => (root.join("vizzi.toml"), None),
-    };
-    let destination = path.parent().and_then(|parent| {
-        let name = path.file_name()?;
-        Some(fs::canonicalize(parent).ok()?.join(name))
-    });
-    let revision = revision()?;
-    let target = destination.and_then(|path| {
-        let allowed = match fs::symlink_metadata(&path) {
-            Ok(metadata) => expected.is_some() && metadata.is_file(),
-            Err(error) => expected.is_none() && error.kind() == std::io::ErrorKind::NotFound,
-        };
-        allowed.then_some(Target {
-            path,
-            expected,
-            revision,
-        })
-    });
-    let endpoint = Arc::new(Endpoint {
-        port,
-        target: Mutex::new(target),
-    });
-    Ok(Router::new()
+pub(crate) fn router(endpoint: Arc<Endpoint>) -> Router {
+    Router::new()
         .route("/api/dependency-matrix/config", get(config).post(save))
         .layer(DefaultBodyLimit::max(4096))
-        .with_state(endpoint))
+        .with_state(endpoint)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::file::write_guard;
     use super::*;
+    use std::fs;
     #[test]
     fn edit_preserves_dotted_and_inline_settings_and_comments() {
         for original in [
@@ -398,7 +234,7 @@ mod tests {
         use tower::ServiceExt;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("vizzi.toml");
-        let routes = router(root.path().to_owned(), None, 7474).unwrap();
+        let routes = router(Endpoint::new(root.path().to_owned(), None, 7474).unwrap());
         let uri = "/api/dependency-matrix/config";
         let get = || {
             Request::get(uri)
@@ -475,7 +311,7 @@ mod tests {
             routes.oneshot(save(origin, 256)).await.unwrap().status(),
             StatusCode::CONFLICT
         );
-        let other = router(root.path().to_owned(), None, 7474).unwrap();
+        let other = router(Endpoint::new(root.path().to_owned(), None, 7474).unwrap());
         assert_eq!(
             other.oneshot(get()).await.unwrap().status(),
             StatusCode::CONFLICT
