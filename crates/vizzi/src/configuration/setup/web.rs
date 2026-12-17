@@ -134,10 +134,11 @@ async fn save(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let report = setup.selection(&input.id)?;
-        report.save(&setup.file, &input.choices, &setup.project.overrides)?;
+        report.save(&setup.file, &input.choices, &setup.project)?;
         let mut session = setup.session.lock().map_err(|_| unavailable())?;
         session.current = None;
         session.saved.enable.extend(input.choices.enable);
+        session.saved.use_source_spool |= input.choices.use_source_spool;
         session.saved.exclude.extend(input.choices.exclude);
         Ok(response(json!({"saved":true})))
     })

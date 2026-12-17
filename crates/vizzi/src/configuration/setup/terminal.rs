@@ -1,4 +1,10 @@
-use super::{Choices, Endpoint, Project, Report, inventory::Inventory, providers::Status};
+use super::{
+    Choices, Endpoint, Project, Report,
+    inventory::Inventory,
+    providers::Status,
+    resources::{Advice, Spool},
+};
+use crate::configuration::Origin;
 use std::io::{self, IsTerminal, Write};
 
 #[derive(Default)]
@@ -17,6 +23,7 @@ impl Init {
         match argument {
             "--json" => self.json = true,
             "--write" => self.write = true,
+            "--use-source-spool" => self.choices.use_source_spool = true,
             "--exclude" | "--enable" => {
                 let value = args
                     .next()
@@ -45,8 +52,18 @@ impl Init {
             show_inventory(&project, &report.inventory);
             choose(&report, &mut self.choices, interactive)?;
         }
-        let preview = report.preview(&self.choices).map_err(|e| e.1)?;
+        let mut preview = report.preview(&self.choices).map_err(|e| e.1)?;
         if !self.json {
+            show_resources(&project, &preview.resources);
+            if interactive
+                && !self.choices.use_source_spool
+                && preview.resources.spool == Spool::Recommended
+                && report.blocked.is_none()
+                && ask("Keep captured source on disk on the next launch?")?
+            {
+                self.choices.use_source_spool = true;
+                preview = report.preview(&self.choices).map_err(|e| e.1)?;
+            }
             println!(
                 "\nSelected source after exclusions — {}, {} bytes",
                 file_count(preview.files),
@@ -64,7 +81,7 @@ impl Init {
                 println!("\nProposed additions\n{}", preview.toml);
             }
             if !interactive && !self.write {
-                println!("Preview only. Use --exclude PATH or --enable ID and --write to save.");
+                println!("Preview only. Add --write to save the selected settings.");
             }
         }
         let save = self.write
@@ -74,7 +91,7 @@ impl Init {
                 && ask("Save these changes?")?);
         if save {
             report
-                .save(file, &self.choices, &project.overrides)
+                .save(file, &self.choices, &project)
                 .map_err(|e| e.1)?;
             if !self.json {
                 println!("Saved. Relaunch Vizzi to use the configuration.");
@@ -90,6 +107,72 @@ impl Init {
             );
         }
         Ok(())
+    }
+}
+
+fn show_resources(project: &Project, advice: &Advice) {
+    let origin = |value| match value {
+        Origin::Automatic => "automatic",
+        Origin::Config => "configuration file",
+        Origin::CommandLine => "command line",
+    };
+    let mib = |bytes: Option<u64>| {
+        bytes.map_or_else(
+            || "unknown".into(),
+            |v| format!("{} MiB", v / (1024 * 1024)),
+        )
+    };
+    let cpus = advice
+        .machine
+        .cpus
+        .map_or_else(|| "unknown".into(), |v| v.to_string());
+    println!("\nProject resources after exclusions");
+    println!(
+        "Available CPUs {cpus}, workers {} ({})",
+        project.workers,
+        origin(project.workers_origin)
+    );
+    if let Some(workers) = advice.recommended_workers {
+        println!("Suggested workers for the selected source — {workers}");
+    }
+    println!(
+        "Available memory {}, free cache disk {}",
+        mib(advice.available_bytes),
+        mib(advice.machine.disk_bytes)
+    );
+    if let Some(bound) = advice.machine.constraint {
+        println!(
+            "Process group memory threshold {}, remaining {}",
+            mib(Some(bound.limit_bytes)),
+            mib(Some(bound.remaining_bytes))
+        );
+    }
+    let limited = advice.inputs.over_input_limit;
+    if limited > 0 {
+        let verb = if limited == 1 { "exceeds" } else { "exceed" };
+        println!(
+            "{} {verb} the per-file analysis input allowance. Analysis can be deferred.",
+            file_count(limited)
+        );
+    }
+    println!(
+        "{} bytes of source including metadata. {}",
+        advice.inputs.source_bytes,
+        advice.explanation()
+    );
+    if project.spool_origin != Origin::Automatic {
+        println!(
+            "Source spool {} MiB ({})",
+            project.source_spool_mib,
+            origin(project.spool_origin)
+        );
+    } else if let (Some(spool), Some(storage)) = (advice.spool_mib, advice.storage_mib) {
+        println!(
+            "Source spool {spool} MiB, up to {storage} MiB including staging. Pinned versions can fill the spool."
+        );
+        if matches!(advice.spool, Spool::Optional | Spool::Recommended) {
+            println!("Select with --use-source-spool. This does not cap memory.");
+        }
     }
 }
 

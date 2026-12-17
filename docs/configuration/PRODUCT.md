@@ -300,3 +300,17 @@ same call can be requested again without reloading an existing Call workspace.
    and unrelated values. Refuse stale edits and unselected existing files.
    Relaunch to apply saved settings. Repeat setup after project changes to
    see fresh candidates without duplicating saved choices.
+6. With no worker override, use the detected CPU allowance up to four
+   workers. Fall back to four if detection fails. Show the allowance, the
+   worker setting and its origin in setup. A file setting or command-line
+   flag always wins, even when it equals the old default.
+7. Show a point-in-time estimate of available memory and free space on
+   the cache filesystem. Recalculate the proposed disk-backed source
+   capacity after exclusions. Explain the reason for the suggestion, the
+   potential storage cost and any missing measurements. Preserve explicit
+   spool settings, including zero. Never silently enable disk storage or
+   change analysis coverage, provider choices or input admission limits.
+8. In both setup interfaces, offer the calculated disk setting for explicit
+   selection, preview and save when it fits. A rescan refreshes the measurements
+   and distinguishes pending settings from the running workspace. Refuse a
+   stale or infeasible choice without changing the file.

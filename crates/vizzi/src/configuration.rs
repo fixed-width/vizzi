@@ -24,7 +24,7 @@ struct Limits {
     workers: Option<usize>,
     syntax_cache_mib: usize,
     analysis_input_mib: usize,
-    source_spool_mib: usize,
+    source_spool_mib: Option<usize>,
     #[serde(deserialize_with = "crate::config_table::deserialize")]
     dependency_matrix: DependencyMatrixLimits,
 }
@@ -200,6 +200,30 @@ struct VsCode {
     connection: Option<PathBuf>,
 }
 
+const DEFAULT_WORKERS: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Origin {
+    Automatic,
+    Config,
+    CommandLine,
+}
+
+impl Origin {
+    fn from_file(value: Option<usize>) -> Self {
+        if value.is_some() {
+            Self::Config
+        } else {
+            Self::Automatic
+        }
+    }
+}
+
+fn automatic_workers(cpus: Option<usize>) -> usize {
+    cpus.unwrap_or(DEFAULT_WORKERS).min(DEFAULT_WORKERS)
+}
+
 #[derive(Deserialize)]
 #[serde(from = "FileConfig")]
 pub(super) struct Options {
@@ -214,6 +238,8 @@ pub(super) struct Options {
     pub matrix: DependencyMatrixLimits,
     pub compare: Compare,
     pub workers: usize,
+    workers_origin: Origin,
+    spool_origin: Origin,
     pub port: Option<u16>,
     pub syntax_cache_mib: usize,
     pub analysis_input_mib: usize,
@@ -250,11 +276,13 @@ impl From<FileConfig> for Options {
             state_file: file.storage.state_file,
             matrix: file.limits.dependency_matrix,
             compare: file.compare,
-            workers: file.limits.workers.unwrap_or(4),
+            workers: file.limits.workers.unwrap_or(DEFAULT_WORKERS),
+            workers_origin: Origin::from_file(file.limits.workers),
+            spool_origin: Origin::from_file(file.limits.source_spool_mib),
             port: file.server.port,
             syntax_cache_mib: file.limits.syntax_cache_mib,
             analysis_input_mib: file.limits.analysis_input_mib,
-            source_spool_mib: file.limits.source_spool_mib,
+            source_spool_mib: file.limits.source_spool_mib.unwrap_or_default(),
             editor_code: file.editor.code.unwrap_or_else(|| "code".into()),
             editor_connection: None,
             language_servers: Configuration {
@@ -820,7 +848,10 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--root" => options.root = Some(value.into()),
             "--cache" => options.cache = Some(value.into()),
             "--matrix-cache-file" => options.matrix_cache_file = Some(value.into()),
-            "--workers" => options.workers = value.parse().map_err(invalid)?,
+            "--workers" => {
+                options.workers = value.parse().map_err(invalid)?;
+                options.workers_origin = Origin::CommandLine;
+            }
             "--port" => options.port = Some(value.parse().map_err(invalid)?),
             "--default-port" => {
                 options.port.get_or_insert(value.parse().map_err(invalid)?);
@@ -829,7 +860,10 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
             "--analysis-input-mib" => {
                 options.analysis_input_mib = value.parse().map_err(invalid)?
             }
-            "--source-spool-mib" => options.source_spool_mib = value.parse().map_err(invalid)?,
+            "--source-spool-mib" => {
+                options.source_spool_mib = value.parse().map_err(invalid)?;
+                options.spool_origin = Origin::CommandLine;
+            }
             "--state-file" | "--investigation-file" => options.state_file = Some(value.into()),
             "--editor-code" => options.editor_code = value.into(),
             "--editor-connection" => options.editor_connection = Some(value.into()),
@@ -849,6 +883,10 @@ pub(super) fn load(arguments: impl Iterator<Item = String>) -> Result<Invocation
         .apply(&mut options.language_servers);
     if options.once && options.stdio {
         return Err("choose either --once or --stdio".into());
+    }
+    if options.workers_origin == Origin::Automatic {
+        options.workers =
+            automatic_workers(std::thread::available_parallelism().ok().map(usize::from));
     }
     if !(1..=32).contains(&options.workers) {
         return Err("--workers must be between 1 and 32".into());

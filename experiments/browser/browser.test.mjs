@@ -1415,9 +1415,13 @@ test("C# project loading asks on demand and remembers workspace permission", { s
     assert.equal(await (await page.request.get(peer.url + "/api/csharp-project")).json(), "trusted");
     await page.locator("#workspace-actions > summary").click();
     await page.getByRole("button", { name: "C# project loading…", exact: true }).click();
-    await dialog.getByRole("button", { name: "Use basic navigation", exact: true }).click();
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.url() === live.url + "/api/csharp-project" && response.request().method() === "POST"),
+      dialog.getByRole("button", { name: "Use basic navigation", exact: true }).click(),
+    ]);
+    assert.equal(await saved.json(), "defaults");
     await dialog.waitFor({ state: "hidden" });
-    await page.waitForFunction(async () => (await (await fetch("/api/csharp-project")).json()) === "defaults");
+    assert.equal(await status(), "defaults");
     assert.equal(await (await page.request.get(peer.url + "/api/csharp-project")).json(), "defaults");
     const peerSnapshot = (await (await page.request.get(peer.url + "/api/status")).json()).snapshot;
     const peerMatrix = await page.request.get(peer.url + "/api/dependency-matrix?snapshot=" + peerSnapshot);

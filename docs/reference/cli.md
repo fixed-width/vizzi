@@ -6,7 +6,8 @@ For users looking up launch and analysis options. Build instructions are in
 
 ```text
 vizzi [--root DIR] [--cache DIR] [options]
-vizzi init [--root DIR] [--config FILE] [--exclude PATH] [--enable ID] [--json] [--write]
+vizzi init [--root DIR] [--config FILE] [--exclude PATH] [--enable ID]
+           [--use-source-spool] [--json] [--write]
 ```
 
 The HTTP server binds to `127.0.0.1`. It prints the address it actually uses. Browser
@@ -29,12 +30,18 @@ prints a preview. Either `--json` or `--write` disables prompts.
 | --- | --- |
 | `--exclude PATH` | Append one exact suggested folder to `source.exclude`. Repeatable. |
 | `--enable ID` | Select a detected launcher for an unconfigured provider. Repeatable. |
+| `--use-source-spool` | Select the calculated temporary disk capacity after exclusions. Refused when disk space cannot be verified, the inventory is incomplete or the spool setting is explicit. |
 | `--json` | Print launch diagnostics, inventory, providers, proposed additions, destination, any save restriction and save status as JSON. |
 | `--write` | Save the selected additions without prompting. Combine with `--json` to also report the result. |
 
 Provider IDs are `pyright`, `rust-analyzer`, `typescript`, `clangd`, `gopls`,
 `ruby-lsp`, `jdtls` and `csharp-ls`. Setup checks for launcher files on PATH.
 It leaves relative and project-local matches for manual review.
+
+The `preview.resources` object reports CPU availability, estimated memory
+headroom, free cache disk space, the number of files above the analysis
+input allowance and the suggested storage capacity. Missing measurements
+are `null`. See [resource estimates](configuration.md#resource-estimates).
 
 The inventory shows up to eight top-level folders and 128 exclusion suggestions
 ordered by source bytes. Nested matches count once under the outermost suggestion.
@@ -51,7 +58,7 @@ limit. See [project setup](../how-to/configure-vizzi.md#set-up-a-project).
 | `--cache DIR` | Platform user cache, scoped to the source root | Override the cache directory. Must be outside the inspected root, including through symlinks. See [cache locations](storage.md#cache-location). |
 | `--matrix-cache-file FILE` | `dependency-matrix.json` in the workspace cache | Override where Vizzi caches Dependency matrix scans across restarts. The file must be outside the source root. See [matrix cache](storage.md#dependency-matrix-cache). |
 | `--state-file FILE` | Session memory | Persist native application state, including saved locations, notes and reader connections. The file must be outside the source root and the analysis cache. See [storage and persistence](storage.md). |
-| `--workers N` | `4` | Shared analysis worker count, from 1 to 32. User guides use 1. |
+| `--workers N` | Up to 4 available CPUs | Shared analysis worker count, from 1 to 32. Falls back to 4 when detection fails. |
 | `--port N` | `7474` | Local HTTP port. `0` requests an available port; its address can change between runs. |
 | `--editor-connection FILE` | Plugin-managed | Bind return navigation to the exact launching window; overrides the standalone editor without fallback. Command-line only. |
 | `--editor-code EXECUTABLE` | `code` | VS Code launcher path/name. This accepts an executable, not an executable plus shell arguments. |

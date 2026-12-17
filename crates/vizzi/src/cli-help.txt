@@ -1,7 +1,8 @@
 Vizzi - visual codebase inspection.
 
 Usage: vizzi [--root DIR] [--cache DIR] [OPTIONS]
-       vizzi init [--root DIR] [--config FILE] [--exclude PATH] [--enable ID] [--write] [--json]
+       vizzi init [--root DIR] [--config FILE] [--exclude PATH] [--enable ID]
+                  [--use-source-spool] [--write] [--json]
        vizzi trust | vizzi untrust
 
 Project setup:
@@ -13,6 +14,10 @@ Project setup:
   --exclude PATH / --enable ID
       Select a suggested folder to exclude or a provider to enable. Repeatable.
       Example: vizzi init --exclude .venv --enable pyright --write
+  --use-source-spool
+      Select the disk capacity calculated after exclusions. Review available
+      memory, cache space and temporary storage needs with init --json.
+      Existing explicit source-spool-mib settings take precedence.
   --write / --json
       Save the selected changes without prompting / print a JSON preview.
       Noninteractive setup only writes when --write is supplied.
@@ -43,7 +48,8 @@ Paths and server:
   --port N
       HTTP port on 127.0.0.1 [default: 7474]. Use 0 for an available port.
   --workers N
-      Number of analysis workers, from 1 to 32 [default: 4].
+      Number of analysis workers, from 1 to 32. By default Vizzi uses up to
+      four available CPUs, falling back to four if detection fails.
 
 Source selection:
   Rust, Python, Ruby, C/C++, Java, C#, JavaScript, and TypeScript are included by default.

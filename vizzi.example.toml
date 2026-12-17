@@ -48,7 +48,7 @@ root = "."
 # syntax-language = ["src/legacy=c", "include=cpp"]
 
 [limits]
-# Shared analysis workers (1–32). The default is 4.
+# Shared analysis workers (1–32). Omit to use up to four available CPUs.
 # workers = 4
 
 # Independent budgets in MiB. Each defaults to 0, which disables that mechanism.
@@ -56,7 +56,8 @@ root = "."
 # syntax-cache-mib = 64
 # Active analysis input bytes. Files may be deferred when the budget is exhausted.
 # analysis-input-mib = 128
-# Private session backing storage for captured source.
+# Private session backing storage for captured source. Run vizzi init for sizing.
+# An explicit zero keeps disk backing off.
 # source-spool-mib = 256
 
 [compare]

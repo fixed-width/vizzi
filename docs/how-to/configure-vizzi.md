@@ -18,15 +18,19 @@ reviewing the file, select it for this run with `vizzi init --config vizzi.toml`
 2. Select any folders to leave out. A directory called `build` or `vendor`
    can contain code you maintain, so check the paths. In the terminal,
    enter several folder numbers separated by spaces or press Enter to skip.
-3. Choose any [language servers](configure-language-servers.md) you want
+3. Check **Project resources** after choosing exclusions. If memory is tight
+   and the cache disk has room, select **Use disk-backed source**. Review the
+   maximum temporary storage cost. Changing exclusions clears this choice
+   so you can check the new size. See [resource estimates](../reference/configuration.md#resource-estimates).
+4. Choose any [language servers](configure-language-servers.md) you want
    Vizzi to use. Setup looks for launchers without running or installing
    them. If you use VS Code provider sharing, keep managing those tools in
    the editor.
-4. Check the remaining file count, proposed TOML additions and destination.
+5. Check the remaining file count, proposed TOML additions and destination.
    Confirm in the terminal or choose **Save configuration**. Vizzi keeps
    existing settings and comments. Command-line overrides apply to the
    check and stay out of the saved file.
-5. Relaunch Vizzi with the saved file. Saving does not grant trust. If a
+6. Relaunch Vizzi with the saved file. Saving does not grant trust. If a
    project still has gaps, [adjust dependency scanning](#adjust-dependency-scanning).
 
 For example, in a Python project with a `.venv` folder and
@@ -41,6 +45,15 @@ vizzi --config vizzi.toml
 Excluding the environment keeps its source out of the inventory. To tell
 Pyright which environment to use, set `python-path` as shown below.
 Run setup again when the project changes to find new suggestions.
+
+For a terminal preview with temporary disk backing, run
+`vizzi init --use-source-spool --json`. Include the same `--exclude`
+options you intend to save. Replace `--json` with `--write` to save.
+If an explicit spool size is already set, edit it in the launch file
+or change the corresponding launch flag.
+If files changed during setup, rescan before saving. Use `--exclude` for
+suggested folders you want to exclude on future launches. Temporary
+`--exclude-source` rules only apply to this run.
 
 ## Edit the launch file by hand
 

@@ -658,9 +658,13 @@ async fn relationship_search_pins_the_configuration_and_never_echoes_transient_v
     };
     let (status, data) = read(id, scope, "TARGET=http://api:9001/v1\nSECRET=private").await;
     assert_eq!(status, 200);
-    let bytes = std::str::from_utf8(&data).unwrap();
-    assert!(!bytes.contains("private") && !bytes.contains("9001"));
+    assert!(!std::str::from_utf8(&data).unwrap().contains("private"));
     let found: Value = serde_json::from_slice(&data).unwrap();
+    // Opaque capture IDs can contain the port digits. Changing only the
+    // transient port must leave the entire response unchanged.
+    let (status, changed) = read(id, scope, "TARGET=http://api:9002/v1\nSECRET=private").await;
+    assert_eq!(status, 200);
+    assert_eq!(found, serde_json::from_slice::<Value>(&changed).unwrap());
     assert_eq!(found["matches"][0]["from"], "client", "{found}");
     assert_eq!(found["reused"], 0);
     assert_eq!(

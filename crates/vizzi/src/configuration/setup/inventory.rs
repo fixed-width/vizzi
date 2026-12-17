@@ -1,4 +1,5 @@
 //! Source counts from the same discovery policy as a full capture.
+use super::resources::Inputs;
 use serde::Serialize;
 use std::{collections::BTreeMap, io};
 use vizzi::source::{Directory, PermissionDenied};
@@ -23,10 +24,12 @@ pub(super) struct Folder {
     pub reason: &'static str,
     #[serde(flatten)]
     pub size: Size,
+    pub inputs: Inputs,
 }
 
 #[derive(Default, Serialize)]
 pub(super) struct Inventory {
+    pub inputs: Inputs,
     #[serde(flatten)]
     pub size: Size,
     pub languages: BTreeMap<String, Size>,
@@ -75,24 +78,31 @@ fn largest(folders: BTreeMap<String, Folder>) -> Vec<Folder> {
     folders
 }
 
-fn add(folders: &mut BTreeMap<String, Folder>, path: &str, reason: &'static str, bytes: u64) {
-    folders
-        .entry(path.to_owned())
-        .or_insert_with(|| Folder {
-            path: path.into(),
-            reason,
-            size: Size::default(),
-        })
-        .size
-        .include(bytes);
+fn folder<'a>(
+    folders: &'a mut BTreeMap<String, Folder>,
+    path: &str,
+    reason: &'static str,
+) -> &'a mut Folder {
+    folders.entry(path.to_owned()).or_insert_with(|| Folder {
+        path: path.into(),
+        reason,
+        size: Size::default(),
+        inputs: Inputs::default(),
+    })
 }
 
 pub(super) fn inspect(
     directory: &Directory,
     max_kib: usize,
+    admission_mib: usize,
     csharp_solution: Option<&str>,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Inventory> {
+    let file_limit = (admission_mib != 0)
+        .then(|| vizzi::admission::Admission::for_budget(admission_mib * 1024 * 1024))
+        .transpose()
+        .map_err(io::Error::other)?
+        .map(|budget| budget.stats().file_limit_bytes as u64);
     let mut inventory = Inventory {
         compilation: ["compile_commands.json", "compile_flags.txt"]
             .iter()
@@ -106,6 +116,18 @@ pub(super) fn inspect(
     let mut suggested = BTreeMap::new();
     let denied = directory
         .visit_sizes(cancelled, |path, classification, bytes| {
+            let assigned = classification.assigned_language().is_some();
+            let mut candidate = suggestion(path)
+                .map(|(folder_path, reason)| folder(&mut suggested, folder_path, reason));
+            let mut parent = path
+                .split_once('/')
+                .map(|(first, _)| folder(&mut top, first, ""));
+            if !classification.is_browse_only_json() {
+                inventory.inputs.include(bytes, assigned, file_limit);
+                for dir in parent.iter_mut().chain(candidate.iter_mut()) {
+                    dir.inputs.include(bytes, assigned, file_limit);
+                }
+            }
             let name = path.rsplit('/').next().unwrap_or(path);
             inventory.cargo |= name == "Cargo.toml";
             inventory.go_module |= matches!(name, "go.mod" | "go.work");
@@ -137,13 +159,10 @@ pub(super) fn inspect(
                 .entry(language.to_owned())
                 .or_default()
                 .include(bytes);
-            if let Some((first, _)) = path.split_once('/') {
-                add(&mut top, first, "", bytes);
+            for dir in parent.into_iter().chain(candidate) {
+                dir.size.include(bytes);
             }
-            if let Some((folder, reason)) = suggestion(path) {
-                add(&mut suggested, folder, reason, bytes);
-            }
-            if classification.assigned_language().is_some() {
+            if assigned {
                 let kib = bytes.div_ceil(1024);
                 inventory.max_kib = inventory.max_kib.max(kib);
                 inventory.oversized += usize::from(kib > max_kib as u64);
@@ -151,10 +170,26 @@ pub(super) fn inspect(
         })?
         .ok_or_else(|| io::Error::new(io::ErrorKind::Interrupted, "Setup cancelled"))?;
     inventory.denied = denied;
+    top.retain(|_, dir| dir.size.files > 0);
     inventory.largest = largest(top);
     inventory.largest.truncate(8);
+    suggested.retain(|_, dir| dir.size.files > 0);
     inventory.suggestions = largest(suggested);
     inventory.omitted = inventory.suggestions.len().saturating_sub(128);
     inventory.suggestions.truncate(128);
     Ok(inventory)
+}
+
+/// Recheck only the inputs charged to backing, without opening project files.
+pub(super) fn spool_bytes(directory: &Directory) -> io::Result<u64> {
+    let mut total = 0u64;
+    let denied = directory.visit_sizes(&|| false, |_, kind, bytes| {
+        if !kind.is_browse_only_json() {
+            total = total.saturating_add(bytes);
+        }
+    })?;
+    if denied.is_none_or(|denied| denied.count != 0) {
+        return Err(io::Error::other("Source inventory is incomplete"));
+    }
+    Ok(total)
 }

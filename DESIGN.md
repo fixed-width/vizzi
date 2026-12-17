@@ -79,8 +79,10 @@ csharp-ls and the native TypeScript server share captured-source result checks a
 definition/reference interface. Name matching remains an explicit fallback. See [language servers](docs/visual/LANGUAGE_SERVERS_TECH.md). Language-specific
 findings should retain their meaning when presented through shared views.
 Project setup in the terminal and browser shares the native source policy
-and walks file metadata before indexing. It offers exclusions and known
-language server launchers for explicit selection, preview and save.
+and walks file metadata before indexing. It offers exclusions, temporary
+source storage and known language server launchers for explicit selection,
+preview and save. Default indexing concurrency follows the CPU allowance
+up to four workers. Resource estimates leave scan scope unchanged.
 Native launch settings can come from a trusted project TOML file or an explicitly
 selected TOML file. Either selection applies the whole configuration. Semantic
 analysis can use Vizzi-managed captured-source servers or editor-owned providers through a local

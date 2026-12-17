@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { browser, buildHost, startHost, workspace } from './support.mjs';
 
@@ -7,11 +7,11 @@ if (!process.argv.includes('--no-build')) buildHost();
 const input = await workspace({ files: {
   'main.py': 'import helper\nhelper.greet()\n',
   'helper.py': 'def greet(): pass\n',
-  '.venv/lib/site-packages/vendor.py': 'pass\n',
+  '.venv/lib/site-packages/vendor.py': ' '.repeat(800 * 1024),
   'engine.rs': 'fn run() {}',
   'generated/code.rs': 'fn generated() {}',
   'node_modules/demo/app.js': 'unselected',
-} });
+}, sourceArguments:['--analysis-input-mib','1'] });
 const config = join(input.root, 'vizzi.toml');
 const tools = join(input.root, '..');
 const fake = join(tools, process.platform === 'win32' ? 'pyright-langserver.exe' : 'pyright-langserver');
@@ -35,16 +35,47 @@ try {
   assert.equal(await status(), 'not_started');
   const venv = page.getByRole('checkbox',{name:'Exclude .venv',exact:true});
   const provider = page.getByRole('checkbox',{name:'Enable Pyright',exact:true});
+  const spool = page.getByRole('checkbox',{name:'Use disk-backed source',exact:true});
+  const resources = page.getByRole('region',{name:'Project resources'});
+  await resources.getByText(/1 worker.*command line/).waitFor();
+  await resources.getByText(/1 file exceeds/).waitFor();
+  assert.match(await resources.textContent(),/4 MiB including staging/);
+  assert.equal(await spool.isChecked(),false);
+  await page.route('**/api/setup/preview', route =>
+    route.fulfill({ status:503, body:'Temporary preview failure' }), { times:1 });
+  await spool.check();
+  await page.getByText('Temporary preview failure').waitFor();
+  assert.equal(await button('Save configuration').isDisabled(),true);
+  assert.equal(await spool.isEnabled(),true);
+  await spool.uncheck();
+  await page.locator('#proposed').getByText(/workspace/).waitFor();
+  assert.doesNotMatch(await page.locator('#proposed').textContent(),/source-spool-mib/);
+  await spool.check();
+  await page.locator('#proposed').getByText(/source-spool-mib = 2/).waitFor();
+  const added = join(input.root,'new-file.go');
+  await writeFile(added,' '.repeat(3 * 1024 * 1024));
+  await button('Save configuration').click();
+  await page.getByText(/source size changed/i).waitFor();
+  await assert.rejects(readFile(config), {code:'ENOENT'});
+  await unlink(added);
+  await button('Rescan project').click();
+  await spool.check();
+  await page.locator('#proposed').getByText(/source-spool-mib = 2/).waitFor();
   const matrix = host.url + '/api/dependency-matrix/config';
   const initial = await (await fetch(matrix)).json();
   assert.equal(await venv.isChecked(),false);
   assert.equal(await provider.isChecked(),false);
   await venv.check();
+  await resources.getByText(/2 MiB including staging/).waitFor();
+  assert.doesNotMatch(await resources.textContent(), /file exceeds/);
+  assert.equal(await spool.isChecked(),false);
+  await spool.check();
   await provider.check();
   await page.getByText('4 source files', {exact:true}).waitFor();
   const preview = page.locator('#proposed');
   await preview.getByText(/pyright-langserver/).waitFor();
   assert.match(await preview.textContent(),/\.venv/);
+  assert.match(await preview.textContent(),/source-spool-mib = 1/);
   assert.doesNotMatch(await preview.textContent(),/generated/);
   await assert.rejects(readFile(config), {code:'ENOENT'});
   await page.setViewportSize({width:390,height:840});
@@ -54,6 +85,9 @@ try {
   const text = await readFile(config,'utf8');
   assert.match(text,/pyright-langserver/);
   assert.match(text,/\.venv/);
+  assert.match(text,/source-spool-mib = 1/);
+  assert.doesNotMatch(text,/workers|analysis-input-mib/);
+  await assert.rejects(readFile(join(input.root,'ran-tool')),{code:'ENOENT'});
   const saveLimits = revision => fetch(matrix, {
     method:'POST', headers:{Origin:host.url, 'Content-Type':'application/json'},
     body:JSON.stringify({revision,limits:{'max-file-kib':512}}),
@@ -64,6 +98,8 @@ try {
   await page.locator('#counts').getByText('4 source files', {exact:true}).waitFor();
   assert.equal(await venv.count(),0);
   assert.equal(await provider.count(),0);
+  assert.equal(await spool.count(),0);
+  await resources.getByText(/Disk backing is saved/).waitFor();
   assert.equal(await button('Save configuration').isDisabled(),true);
   await page.getByRole('checkbox',{name:'Exclude generated',exact:true}).check();
   await page.getByText('3 source files',{exact:true}).waitFor();
@@ -104,6 +140,7 @@ try {
   await again.getByText('4 source files',{exact:true}).first().waitFor();
   assert.equal(await again.getByRole('checkbox',{name:'Exclude .venv'}).count(),0);
   await again.getByText('Configured',{exact:true}).waitFor();
+  await again.getByRole('region',{name:'Project resources'}).getByText(/1 MiB.*configuration file/).waitFor();
   await again.getByRole('checkbox',{name:'Exclude generated',exact:true}).check();
   await writeFile(config,withLimits+'# changed elsewhere\n');
   await again.getByRole('button',{name:'Save configuration'}).click();
