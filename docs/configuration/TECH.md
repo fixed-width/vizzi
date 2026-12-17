@@ -249,3 +249,27 @@ editor delivery channel so navigation stays available before indexing.
 Exercise mixed-language projects, excluded and
 inaccessible paths, missing tools, shared providers, concurrent file edits,
 repeat setup and the pre-index browser route.
+
+## Resource-aware setup
+
+Resolve the implicit worker count at launch with the standard library's
+parallelism estimate. Keep measurement and recommendation logic native,
+shared by the CLI and HTTP interfaces. Probe memory and the cache filesystem
+only during setup. Match the process's memory controller to its mount on
+Linux v1, v2 and hybrid systems. At each visible level subtract that group's
+usage from its own ceiling, including the v2 throttling threshold. Use the
+smallest remaining allowance. Preserve unknown values.
+Probe the closest existing cache directory ancestor without creating files.
+
+Count the bytes the source spool would receive under the current capture
+policy, including metadata and excluding separately resident browsing JSON.
+Aggregate disjoint folder contributions during discovery. A preview subtracts
+the selected exclusions without another walk. Suggest disk backing when
+these bytes reach a quarter of estimated memory headroom. This is an advisory
+threshold, not an estimate of peak RAM. Allow two source copies rounded up
+to whole MiB for replacement, plus the same allowance for staging. Check
+representability, available space and the configuration revision before
+saving. Recheck the selected byte total with a metadata walk outside the
+configuration lock. If the merged TOML selects a different source policy,
+verify that its inputs fit the same two-copy allowance on the project root.
+A browser can select a proposal but cannot supply a capacity or path.

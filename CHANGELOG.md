@@ -8,6 +8,10 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Project setup now estimates available CPUs, memory and cache disk space.
+  Review a disk-backed source suggestion that updates with your exclusions.
+  With no worker setting, Vizzi uses up to four available CPUs.
+
 - Run `vizzi init` or open **Settings → Project setup** to see source
   counts and sizes, review possible exclusions and choose installed language
   servers. Preview the changes before saving them to your launch file.

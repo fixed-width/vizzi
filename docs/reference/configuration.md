@@ -71,7 +71,7 @@ and the old flat provider keys are rejected.
 | `storage.state-file` | `--state-file` | String path | session memory |
 | `server.port` | `--port` | Integer, 0–65535 | 7474 |
 | `editor.code` | `--editor-code` | String executable | `code` |
-| `limits.workers` | `--workers` | Integer, 1–32 | 4 |
+| `limits.workers` | `--workers` | Integer, 1–32 | Available CPUs up to 4, or 4 if unknown |
 | `limits.syntax-cache-mib` | `--syntax-cache-mib` | Nonnegative integer | 0 |
 | `limits.analysis-input-mib` | `--analysis-input-mib` | Nonnegative integer | 0 |
 | `limits.source-spool-mib` | `--source-spool-mib` | Nonnegative integer | 0 |
@@ -108,6 +108,42 @@ base = "refs/remotes/upstream/main"
 The browser reports an unavailable configured revision beside the field. Enter
 another local revision there for an individual comparison. Omit `base` to use
 [automatic suggestions](../how-to/review-local-changes.md#choose-a-base-revision).
+
+## Resource estimates
+
+At launch, an omitted worker count uses the estimated CPU allowance, up to
+four shared parser workers. An explicit count overrides this choice. Project
+setup also shows how many workers could be useful for the remaining source
+files with an assigned analyzer. A smaller selection never rewrites the
+worker count. Dependencies schedules its own background scans.
+
+Setup samples available memory and disk space at each inventory. On Linux
+it checks the process's visible cgroup v1 or v2 memory limits, including
+ancestor groups and v2 throttling thresholds. The
+estimate uses the smallest available headroom, accounting for current usage
+at each level. Measurements can change and some system limits may be
+unavailable. A source size of at least a quarter of available memory triggers
+a disk recommendation. This rule of thumb cannot predict peak memory for
+parsing, language servers or the browser.
+
+The proposed `limits.source-spool-mib` allows for two copies of the selected
+source rounded up to a whole MiB. It includes captured project metadata and
+documentation. Browsing-only JSON stays in memory. Staging can use another
+spool's worth of space. Setup checks for both on the cache volume without
+creating a directory or reserving disk space. Pinned versions, file growth
+or fragmentation can still exhaust the spool. Analysis caches need additional
+space. An explicit setting, including zero, prevents setup from changing it.
+
+Before saving disk backing, setup rechecks source sizes and free space.
+Rescan if the selected source size changed. A temporary `--exclude-source`
+or `--c-family-root` can hide files that will return on the next launch.
+If those files need a larger spool, setup leaves the file unchanged. Run
+setup without those flags or persist the intended selection in `source.exclude`
+or `source.c-family-roots` first.
+
+The input allowance warning counts assigned files above three quarters of
+`limits.analysis-input-mib` when enabled. Contention can also defer smaller
+files. The warning leaves the input limit unchanged.
 
 ## Dependency matrix limits
 

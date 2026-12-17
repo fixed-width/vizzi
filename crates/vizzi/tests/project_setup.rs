@@ -661,3 +661,269 @@ fn java_reports_unavailable_configured_libraries_relative_to_the_workspace() {
         "{note}"
     );
 }
+
+#[test]
+fn resource_advice_tracks_selected_source_and_keeps_browse_json_resident() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    fs::create_dir(dir.join("vendor")).unwrap();
+    fs::write(dir.join("main.py"), vec![b' '; 524288]).unwrap();
+    fs::write(dir.join("Cargo.toml"), "x").unwrap();
+    fs::write(dir.join("data.json"), vec![b' '; 1_048_576]).unwrap();
+    fs::write(dir.join("vendor/lib.rs"), vec![b' '; 524288]).unwrap();
+    fs::write(dir.join("vendor/README.md"), "hello").unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let path = cache.path().join("not-created/cache");
+    let inspect = |args: &[&str]| {
+        report(
+            dir,
+            &[&["--cache", path.to_str().unwrap()][..], args].concat(),
+        )
+    };
+    let initial = inspect(&[]);
+    assert_eq!(initial["launch"]["workers_origin"], "automatic");
+    assert_eq!(
+        initial["launch"]["workers"],
+        std::thread::available_parallelism().map_or(4, |n| n.get().min(4))
+    );
+    assert_eq!(initial["preview"]["resources"]["source_bytes"], 1_048_582);
+    assert_eq!(initial["preview"]["resources"]["spool_mib"], 3);
+    assert_eq!(initial["preview"]["resources"]["storage_mib"], 6);
+    assert!(
+        !initial["preview"]["toml"]
+            .as_str()
+            .unwrap()
+            .contains("limits")
+    );
+    let reduced = inspect(&["--exclude", "vendor", "--use-source-spool"]);
+    assert_eq!(reduced["preview"]["resources"]["source_bytes"], 524289);
+    assert_eq!(reduced["preview"]["resources"]["spool_mib"], 2);
+    assert_eq!(reduced["preview"]["resources"]["storage_mib"], 4);
+    let toml: toml::Table = toml::from_str(reduced["preview"]["toml"].as_str().unwrap()).unwrap();
+    assert_eq!(toml["limits"]["source-spool-mib"].as_integer(), Some(2));
+    assert!(!dir.join("vizzi.toml").exists());
+    assert!(!path.exists());
+}
+
+#[test]
+fn setup_keeps_explicit_limits_including_zero_and_shows_their_origin() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let file = dir.join("settings.toml");
+    let original = "limits = { workers = 4, source-spool-mib = 0 } # mine\n";
+    fs::write(&file, original).unwrap();
+    fs::write(dir.join("lib.rs"), "fn example() {}").unwrap();
+    let flags = ["--config", "settings.toml"];
+    let configured = report(dir, &flags);
+    assert_eq!(configured["launch"]["workers_origin"], "config");
+    assert_eq!(configured["launch"]["workers"], 4);
+    assert_eq!(configured["launch"]["spool_origin"], "config");
+    assert_eq!(configured["preview"]["resources"]["spool"], "configured");
+    let explicit = report(
+        dir,
+        &[
+            "--config",
+            "settings.toml",
+            "--workers",
+            "6",
+            "--source-spool-mib",
+            "33",
+        ],
+    );
+    assert_eq!(explicit["launch"]["workers_origin"], "command-line");
+    assert_eq!(explicit["launch"]["workers"], 6);
+    assert_eq!(explicit["launch"]["spool_origin"], "command-line");
+    assert_eq!(explicit["launch"]["source_spool_mib"], 33);
+    for args in [flags, ["--source-spool-mib", "0"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+            .current_dir(dir)
+            .arg("init")
+            .args(args)
+            .args(["--use-source-spool", "--write"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("explicit source spool"));
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+    assert!(!dir.join("vizzi.toml").exists());
+}
+
+#[test]
+fn setup_saves_the_previewed_capacity_and_keeps_analysis_limits_and_comments() {
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("source");
+    fs::create_dir_all(dir.join("vendor")).unwrap();
+    fs::write(dir.join("vendor/file.java"), vec![b' '; 768 * 1024 + 1]).unwrap();
+    fs::write(dir.join("main.ts"), vec![b' '; 768 * 1024]).unwrap();
+    fs::write(dir.join("run.rb"), vec![b' '; 768 * 1024 + 1]).unwrap();
+    let file = dir.join("settings.toml");
+    let args = ["--config", "settings.toml"];
+    for settings in [
+        "limits = { workers = 3, analysis-input-mib = 1, } # keep",
+        "limits.workers = 3 # keep\nlimits.analysis-input-mib = 1",
+        "[limits]\nworkers = 3 # keep\nanalysis-input-mib = 1",
+    ] {
+        fs::write(&file, format!("storage.cache = '../cache'\n{settings}\n")).unwrap();
+        let before = report(&dir, &args);
+        assert_eq!(before["preview"]["resources"]["over_input_limit"], 2);
+        let options = [
+            "--config",
+            "settings.toml",
+            "--use-source-spool",
+            "--exclude",
+            "vendor",
+        ];
+        let preview = report(&dir, &options);
+        assert_eq!(preview["preview"]["resources"]["assigned"], 2);
+        assert_eq!(preview["preview"]["resources"]["over_input_limit"], 1);
+        assert_eq!(preview["preview"]["resources"]["spool_mib"], 4);
+        let saved = report(&dir, &[&options[..], &["--write"]].concat());
+        assert_eq!(saved["preview"]["toml"], preview["preview"]["toml"]);
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# keep"));
+        let parsed: toml::Table = toml::from_str(&text).unwrap();
+        assert_eq!(parsed["limits"]["workers"].as_integer(), Some(3));
+        assert_eq!(parsed["limits"]["source-spool-mib"].as_integer(), Some(4));
+        assert_eq!(parsed["limits"]["analysis-input-mib"].as_integer(), Some(1));
+        assert_eq!(parsed["source"]["exclude"][0].as_str(), Some("vendor"));
+        let again = report(&dir, &args);
+        assert_eq!(again["preview"]["resources"]["spool"], "configured");
+        assert_eq!(again["preview"]["toml"], "");
+        assert!(!parent.path().join("cache").exists());
+    }
+}
+
+#[test]
+fn an_unusable_cache_does_not_prevent_setup_or_offer_backing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("file.go"), "package main").unwrap();
+    let data = report(dir.path(), &["--cache", "internal"]);
+    assert_eq!(data["inventory"]["files"], 1);
+    assert_eq!(data["preview"]["resources"]["spool"], "unknown-disk");
+    assert!(data["preview"]["resources"]["disk_bytes"].is_null());
+    assert!(!dir.path().join("internal").exists());
+}
+
+#[test]
+fn suggested_workers_follow_assigned_files_and_never_suggest_zero() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    fs::create_dir(dir.join("generated")).unwrap();
+    fs::write(dir.join("generated/server.cs"), "class Server {}").unwrap();
+    fs::write(dir.join("unassigned.h"), "int run();").unwrap();
+    fs::write(dir.join("README.md"), "Example").unwrap();
+    let data = report(dir, &["--workers", "5"]);
+    let advice = &data["preview"]["resources"];
+    assert_eq!(advice["recommended_workers"], 1);
+    assert_eq!(data["launch"]["workers"], 5);
+    let reduced = report(dir, &["--workers", "5", "--exclude", "generated"]);
+    let advice = &reduced["preview"]["resources"];
+    assert_eq!(advice["assigned"], 0);
+    assert!(advice["recommended_workers"].is_null());
+    assert_eq!(reduced["launch"]["workers"], 5);
+    assert!(
+        !reduced["preview"]["toml"]
+            .as_str()
+            .unwrap()
+            .contains("workers")
+    );
+}
+
+#[test]
+fn spool_save_checks_the_source_policy_that_will_survive_relaunch() {
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("source");
+    fs::create_dir_all(dir.join("vendor")).unwrap();
+    fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
+    fs::write(dir.join("vendor/out.go"), vec![b' '; 4 * 1024 * 1024]).unwrap();
+    fs::write(dir.join("vendor/input.cpp"), vec![b' '; 2 * 1024 * 1024]).unwrap();
+    let file = dir.join("vizzi.toml");
+    for filter in ["--exclude-source", "--c-family-root"] {
+        let existing = if filter == "--c-family-root" {
+            "source.exclude = ['vendor/out.go'] # retained\n"
+        } else {
+            ""
+        };
+        let mut init = Command::new(env!("CARGO_BIN_EXE_vizzi"));
+        init.current_dir(&dir).args([
+            "init",
+            "--cache",
+            "../cache",
+            "--use-source-spool",
+            "--write",
+        ]);
+        if existing.is_empty() {
+            init.args([filter, "vendor"]);
+        } else {
+            fs::write(&file, existing).unwrap();
+            init.args(["--config", "vizzi.toml", filter, "src"]);
+        }
+        let result = init.output().unwrap();
+        assert!(
+            !result.status.success(),
+            "{filter} left a larger source tree on relaunch"
+        );
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("temporary") && error.contains("source.exclude"),
+            "{error}"
+        );
+        if existing.is_empty() {
+            assert!(!file.exists());
+        } else {
+            assert_eq!(fs::read_to_string(&file).unwrap(), existing);
+        }
+    }
+    // Excluding the whole folder in the file makes both policies fit.
+    fs::write(dir.join("vendor/keep.py"), "pass").unwrap();
+    let data = report(
+        &dir,
+        &[
+            "--config",
+            "vizzi.toml",
+            "--cache",
+            "../cache",
+            "--exclude-source",
+            "vendor/input.cpp",
+            "--exclude",
+            "vendor",
+            "--use-source-spool",
+            "--write",
+        ],
+    );
+    assert_eq!(data["saved"], true);
+    let run = Command::new(env!("CARGO_BIN_EXE_vizzi"))
+        .current_dir(&dir)
+        .args(["--config", "vizzi.toml", "--cache", "../cache", "--once"])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn a_temporary_filter_can_save_if_the_same_capacity_still_fits() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("entry.py"), "pass").unwrap();
+    fs::write(root.path().join("extra.rb"), "puts 1").unwrap();
+    let result = report(
+        root.path(),
+        &[
+            "--cache",
+            cache.path().to_str().unwrap(),
+            "--exclude-source",
+            "extra.rb",
+            "--use-source-spool",
+            "--write",
+        ],
+    );
+    assert_eq!(result["saved"], true);
+    let config = fs::read_to_string(root.path().join("vizzi.toml")).unwrap();
+    assert!(!config.contains("extra.rb"));
+    assert_eq!(result["preview"]["resources"]["spool_mib"], 1);
+}

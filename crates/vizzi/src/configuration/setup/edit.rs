@@ -3,6 +3,7 @@
 use super::{Choices, Report, providers::Status};
 use crate::configuration::{Options, ProviderOverrides};
 use toml_edit::{DocumentMut, Item, Table, Value};
+use vizzi_core::policy::PolicyConfig;
 
 fn child<'a>(parent: &'a mut Item, key: &str, implicit: bool) -> Result<&'a mut Item, String> {
     let mut table = Table::new();
@@ -19,9 +20,23 @@ fn child<'a>(parent: &'a mut Item, key: &str, implicit: bool) -> Result<&'a mut 
         .or_insert(new))
 }
 
-fn update(doc: &mut DocumentMut, report: &Report, choices: &Choices) -> Result<(), String> {
+fn update(
+    doc: &mut DocumentMut,
+    report: &Report,
+    choices: &Choices,
+    spool: Option<u64>,
+) -> Result<(), String> {
     if report.create {
         doc["workspace"]["root"] = toml_edit::value(".");
+    }
+    if let Some(mib) = spool {
+        let limits = child(doc.as_item_mut(), "limits", false)?
+            .as_table_like_mut()
+            .ok_or("Expected a limits table")?;
+        if limits.contains_key("source-spool-mib") {
+            return Err("A source spool setting already exists. Relaunch to load it.".into());
+        }
+        limits.insert("source-spool-mib", toml_edit::value(mib as i64));
     }
     if !choices.exclude.is_empty() {
         let source = child(doc.as_item_mut(), "source", false)?;
@@ -64,9 +79,13 @@ fn update(doc: &mut DocumentMut, report: &Report, choices: &Choices) -> Result<(
     Ok(())
 }
 
-pub(super) fn changes(report: &Report, choices: &Choices) -> Result<String, String> {
+pub(super) fn changes(
+    report: &Report,
+    choices: &Choices,
+    spool: Option<u64>,
+) -> Result<String, String> {
     let mut doc = DocumentMut::new();
-    update(&mut doc, report, choices)?;
+    update(&mut doc, report, choices, spool)?;
     Ok(doc.to_string())
 }
 
@@ -74,12 +93,13 @@ pub(super) fn merge(
     text: &str,
     report: &Report,
     choices: &Choices,
+    spool: Option<u64>,
     overrides: &ProviderOverrides,
-) -> Result<String, String> {
+) -> Result<(String, PolicyConfig), String> {
     let mut doc = text
         .parse::<DocumentMut>()
         .map_err(|_| "Cannot parse the current configuration.")?;
-    update(&mut doc, report, choices)?;
+    update(&mut doc, report, choices, spool)?;
     let mut edited = doc.to_string();
     if text.contains("\r\n") {
         edited = edited.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -88,5 +108,5 @@ pub(super) fn merge(
         .map_err(|_| "Could not preserve the configuration structure.")?;
     overrides.apply(&mut options.language_servers);
     options.language_servers.validate()?;
-    Ok(edited)
+    Ok((edited, options.policy()?))
 }

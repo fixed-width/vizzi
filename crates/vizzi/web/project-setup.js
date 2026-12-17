@@ -103,6 +103,43 @@ function providers(items) {
   if (!items.length) get('providers').textContent = 'No matching providers for this selection.';
 }
 
+function resources({ resources: info, resource_note }, launch) {
+  const origin = {automatic:'automatic', config:'configuration file', 'command-line':'command line'};
+  const amount = n => n == null ? 'Unknown' : bytes(n);
+  const workers = n => format(n) + (n === 1 ? ' worker' : ' workers');
+  const details = [
+    ['Available CPUs', info.cpus ?? 'Unknown'],
+    ['Parser workers', workers(launch.workers) + ' (' + origin[launch.workers_origin] + ')'],
+  ];
+  if (info.recommended_workers && info.recommended_workers !== launch.workers) {
+    details.push(['Suggested for selection', workers(info.recommended_workers)]);
+  }
+  if (info.constraint) {
+    const { kind, limit_bytes, remaining_bytes } = info.constraint;
+    details.push([kind === 'high' ? 'Memory throttle' : 'Memory limit',
+      amount(limit_bytes) + ' (' + amount(remaining_bytes) + ' remaining)']);
+  }
+  details.push(['Available memory', amount(info.available_bytes)],
+    ['Free cache disk space', amount(info.disk_bytes)],
+    ['Source including metadata', amount(info.source_bytes)]);
+  if (info.spool === 'configured') {
+    details.push(['Source spool', mib(launch.source_spool_mib) + ' (' + origin[launch.spool_origin] + ')']);
+  }
+  get('resources').replaceChildren(...details.flatMap(([name, value]) => [node('dt', name), node('dd', value)]));
+  const n = info.over_input_limit;
+  get('input-warning').textContent = n ? format(n) + (n === 1 ? ' file exceeds' : ' files exceed') +
+    ' the per-file analysis input allowance. Vizzi can defer analysis even when the source is available.' : '';
+  const selectable = ['optional', 'recommended'].includes(info.spool);
+  get('spool-option').hidden = !selectable;
+  if (!selectable) get('use-spool').checked = false;
+  get('spool-capacity').textContent = selectable ? mib(info.spool_mib) : '';
+  get('spool-note').textContent = resource_note;
+  get('spool-note').classList.toggle('recommendation', info.spool === 'recommended');
+  get('spool-cost').textContent = selectable || info.spool === 'insufficient-disk'
+    ? 'Allow up to ' + mib(info.storage_mib) + ' including staging. The suggested capacity leaves room for a replacement capture. Memory use can still grow.'
+    : '';
+}
+
 function diagnostics(launch) {
   get('root').textContent = launch.root;
   get('selection').textContent = launch.selected ? 'Loaded ' + launch.selected :
@@ -128,11 +165,12 @@ function diagnostics(launch) {
 let current, active, ready, saved;
 const choices = () => {
   const selected = name => [...document.querySelectorAll('input[name="' + name + '"]:checked')].map(input => input.value);
-  return { exclude: selected('exclude'), enable: selected('enable') };
+  return { exclude: selected('exclude'), enable: selected('enable'), use_source_spool: get('use-spool').checked };
 };
 
 function showPreview(preview) {
   const { report } = current;
+  resources(preview, current.launch);
   const removed = report.inventory.files - preview.files;
   get('remaining').replaceChildren(...(removed ?
     [node('strong', fileCount(preview.files)), ' · ' + bytes(preview.bytes) + ' after exclusions']
@@ -153,6 +191,7 @@ async function load() {
   active?.abort();
   const controller = active = new AbortController();
   saved = ready = false;
+  get('use-spool').checked = false;
   busy(true);
   get('problem').textContent = get('notice').textContent = '';
   get('layout').hidden = true;
@@ -175,12 +214,17 @@ async function load() {
   } finally { if (active === controller) busy(false); }
 }
 
-async function preview() {
+async function preview(exclusionsChanged = false) {
   active?.abort();
   const controller = active = new AbortController();
   ready = false;
   get('save').disabled = true;
   get('notice').textContent = '';
+  if (exclusionsChanged && get('use-spool').checked) {
+    get('use-spool').checked = false;
+    get('notice').textContent = 'Exclusions changed. Review the new size and reselect disk backing if needed.';
+  }
+  get('use-spool').disabled = true;
   get('proposed').textContent = 'Preparing changes…';
   try {
     const next = await request('/preview', {id:current.id, choices:choices()}, controller.signal);
@@ -190,10 +234,14 @@ async function preview() {
       get('proposed').textContent = 'Preview unavailable';
       get('notice').textContent = error.message;
     }
+  } finally {
+    if (active === controller) get('use-spool').disabled = false;
   }
 }
 
-get('layout').addEventListener('change', event => { if (event.target.type === 'checkbox') void preview(); });
+get('layout').addEventListener('change', event => {
+  if (event.target.type === 'checkbox') void preview(event.target.name === 'exclude');
+});
 get('rescan').addEventListener('click', load);
 get('reset').addEventListener('click', () => {
   for (const input of document.querySelectorAll('input')) input.checked = false;

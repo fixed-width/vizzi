@@ -38,6 +38,26 @@
         <div id="folders"></div>
         <p class="hint" id="omitted"></p>
       </section>
+      <section aria-labelledby="resources-title">
+        <h2 id="resources-title">Project resources</h2>
+        <p class="hint">Estimates use the files left after exclusions. Rescan to refresh available memory and disk space.</p>
+        <dl id="resources"></dl>
+        <p id="input-warning" class="warning"></p>
+        <div id="storage-advice" role="status">
+          <p id="spool-note"></p>
+          <p class="hint" id="spool-cost"></p>
+        </div>
+        <div id="spool-option" hidden>
+          <label class="item">
+            <input type="checkbox" id="use-spool" aria-labelledby="spool-title" aria-describedby="spool-cost">
+            <div>
+              <strong id="spool-title">Use disk-backed source</strong>
+              <div class="hint">Store captured source in temporary files in the cache. Pinned versions can fill the spool.</div>
+            </div>
+            <span class="measure" id="spool-capacity"></span>
+          </label>
+        </div>
+      </section>
       <section aria-labelledby="providers-title">
         <h2 id="providers-title">Language servers</h2>
         <p class="hint">Choose providers for definitions and references. Setup checks launcher files without running them. Versions and compatibility are unverified.</p>

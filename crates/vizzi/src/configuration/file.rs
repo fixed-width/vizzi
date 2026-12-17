@@ -50,15 +50,22 @@ impl Target {
         Ok((text, Some(metadata.permissions())))
     }
 
+    pub(super) fn read_revision(
+        &self,
+        expected_revision: &str,
+    ) -> Result<(String, Option<fs::Permissions>), Error> {
+        if self.revision != expected_revision {
+            return Err((StatusCode::CONFLICT, CONFLICT.into()));
+        }
+        self.read()
+    }
+
     pub(super) fn update(
         &mut self,
         expected_revision: &str,
         edit: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<(), Error> {
-        if self.revision != expected_revision {
-            return Err((StatusCode::CONFLICT, CONFLICT.into()));
-        }
-        let (before, permissions) = self.read()?;
+        let (before, permissions) = self.read_revision(expected_revision)?;
         let text = edit(&before).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
         if text.len() as u64 > FILE_BYTES {
             return Err((

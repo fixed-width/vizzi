@@ -44,6 +44,12 @@ aside { position:sticky; top:12px; max-height:calc(100dvh - 24px); overflow:auto
 aside details { border-top:1px solid var(--faint-border); padding-top:12px; }
 dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 16px; margin-bottom:0; font-variant-numeric:tabular-nums; }
 dd { font-size:12px; text-align:right; margin:0; overflow-wrap:anywhere; }
+#resources { grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); margin:12px 0; }
+#resources dd { font-size:13px; }
+#storage-advice { border-top:1px solid var(--faint-border); padding-top:4px; }
+#spool-note.recommendation { color:var(--link); font-weight:600; }
+#spool-option .item { margin-top:0; border:0; }
+#input-warning { font-size:12px; }
 @media(max-width:800px){
   main { padding:16px 12px; }
   #layout:not([hidden]) { grid-template-columns:minmax(0,1fr); gap:16px; }
