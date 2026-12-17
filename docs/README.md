@@ -27,7 +27,7 @@ branches together, with shared module labels.
 - [Configure language servers and local dependencies](how-to/configure-language-servers.md)
 - [Explore an editor call with the VS Code extension](../editors/vscode/INSTALL.md)
 - [Open Vizzi and return to source in Neovim](../editors/neovim/INSTALL.md)
-- [Save launch settings](how-to/configure-vizzi.md)
+- [Set up a project and save launch settings](how-to/configure-vizzi.md)
 - [Browse files and declarations](how-to/browse-source.md)
 - [Inspect services in Docker Compose and Kubernetes](how-to/inspect-services.md)
 - [Find HTTP connections in source](how-to/inspect-services.md#follow-http-in-source)

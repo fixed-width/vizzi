@@ -229,3 +229,23 @@ Protocol background: [LSP 3.17](https://microsoft.github.io/language-server-prot
 and [VS Code provider commands](https://code.visualstudio.com/api/references/commands).
 
 Recorded checks and their limits are in the [validation record](../development/configuration-validation.md).
+
+## Project setup
+
+Use the same classification and directory traversal as native capture, reading
+metadata without source inputs, parsing or watcher activation. Aggregate
+candidate sizes and counts separately from the indexed snapshot. A native
+provider catalogue binds supported languages to known launcher names and
+TOML keys. Only the native layer can supply an executable or destination.
+A scoped, cancellable inventory powers terminal and browser choices.
+
+Keep the original launch state distinct from the proposed next launch. Verify
+selected recommendations before producing a TOML change preview. Share the
+matrix configuration writer's revision check, exclusive lock, validation
+and atomic replacement. Replay provider overrides for validation only. Use
+native paths for file operations and display strings in reports. The setup
+page consumes the workspace event stream passively and registers its own
+editor delivery channel so navigation stays available before indexing.
+Exercise mixed-language projects, excluded and
+inaccessible paths, missing tools, shared providers, concurrent file edits,
+repeat setup and the pre-index browser route.

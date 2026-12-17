@@ -1,7 +1,50 @@
 # Save Vizzi launch settings
 
-Use a TOML file to keep launch options for a project without repeating them in your
-shell. Copy [the annotated example](../../vizzi.example.toml) to `vizzi.toml` in
+## Set up a project
+
+Run `vizzi init` in the project directory. In a running workspace, open
+**Settings → Project setup**. To inspect a large project before indexing,
+start `vizzi` and go straight to `/setup` at the printed address, for example
+`http://127.0.0.1:7474/setup`.
+
+`vizzi init` uses your existing trust decision. It never asks you to
+grant or decline trust. To inspect an untrusted project's settings after
+reviewing the file, select it for this run with `vizzi init --config vizzi.toml`.
+
+1. Check the root, loaded or skipped configuration and file counts. Expand
+   **Largest top-level folders** to see where the source bytes are.
+   Counts come from file names and sizes. A file may still be unreadable or
+   unsupported when Vizzi opens it.
+2. Select any folders to leave out. A directory called `build` or `vendor`
+   can contain code you maintain, so check the paths. In the terminal,
+   enter several folder numbers separated by spaces or press Enter to skip.
+3. Choose any [language servers](configure-language-servers.md) you want
+   Vizzi to use. Setup looks for launchers without running or installing
+   them. If you use VS Code provider sharing, keep managing those tools in
+   the editor.
+4. Check the remaining file count, proposed TOML additions and destination.
+   Confirm in the terminal or choose **Save configuration**. Vizzi keeps
+   existing settings and comments. Command-line overrides apply to the
+   check and stay out of the saved file.
+5. Relaunch Vizzi with the saved file. Saving does not grant trust. If a
+   project still has gaps, [adjust dependency scanning](#adjust-dependency-scanning).
+
+For example, in a Python project with a `.venv` folder and
+`pyright-langserver` on PATH, preview both choices and then save them.
+
+```sh
+vizzi init --exclude .venv --enable pyright --json
+vizzi init --exclude .venv --enable pyright --write
+vizzi --config vizzi.toml
+```
+
+Excluding the environment keeps its source out of the inventory. To tell
+Pyright which environment to use, set `python-path` as shown below.
+Run setup again when the project changes to find new suggestions.
+
+## Edit the launch file by hand
+
+Copy [the annotated example](../../vizzi.example.toml) to `vizzi.toml` in
 your project directory and uncomment the settings you want. For a minimal Python
 setup, save the following as `vizzi.toml`.
 

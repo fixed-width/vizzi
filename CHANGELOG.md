@@ -8,6 +8,10 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Run `vizzi init` or open **Settings → Project setup** to see source
+  counts and sizes, review possible exclusions and choose installed language
+  servers. Preview the changes before saving them to your launch file.
+
 - In **Dependencies → Scan settings**, preview which files a size change
   affects, try settings in the current tab, compare coverage and revert or
   save the settings. Scans and evidence inspection now work with source

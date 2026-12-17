@@ -11,7 +11,8 @@ const views = [
 
 // Pages supply their existing controls; common navigation and menu behaviour live here.
 export function installAppHeader(root, onArchitecture = () => {}) {
- const current = views.find(view => view.id === root.dataset.appView);
+ const current = root.dataset.appView === 'setup' ? {id:'setup', label:'Project setup'}
+  : views.find(view => view.id === root.dataset.appView);
  if (!current) throw new Error('Unknown header view');
  const document = root.ownerDocument;
  const controls = root.querySelector('[data-header-controls]');
@@ -85,6 +86,12 @@ export function installAppHeader(root, onArchitecture = () => {}) {
   </summary>
   <div><label>Theme<select id="theme" aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div>`;
  if (extra) settings.lastElementChild.append(extra.content);
+ if (current.id !== 'setup') {
+  const link = document.createElement('a');
+  link.href = '/setup';
+  link.textContent = 'Project setup';
+  settings.lastElementChild.append(link);
+ }
  bar.append(brand, navigation, settings);
  controls.classList.add('mode-toolbar');
  controls.setAttribute('role', 'group');

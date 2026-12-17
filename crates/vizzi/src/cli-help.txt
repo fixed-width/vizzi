@@ -1,7 +1,21 @@
 Vizzi - visual codebase inspection.
 
 Usage: vizzi [--root DIR] [--cache DIR] [OPTIONS]
+       vizzi init [--root DIR] [--config FILE] [--exclude PATH] [--enable ID] [--write] [--json]
        vizzi trust | vizzi untrust
+
+Project setup:
+  init
+      Inspect source sizes and available providers before indexing. In a terminal,
+      choose suggestions and confirm saving. Open /setup on the local server for
+      the browser version. Discovery does not run project tools or providers.
+      Use --config FILE to select a file for setup without changing trust.
+  --exclude PATH / --enable ID
+      Select a suggested folder to exclude or a provider to enable. Repeatable.
+      Example: vizzi init --exclude .venv --enable pyright --write
+  --write / --json
+      Save the selected changes without prompting / print a JSON preview.
+      Noninteractive setup only writes when --write is supplied.
 
 Paths and server:
   --config FILE

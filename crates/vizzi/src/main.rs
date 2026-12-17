@@ -2,7 +2,7 @@
 
 use std::{
     io::{BufRead, Write},
-    path::PathBuf,
+    path::Path,
     sync::Arc,
 };
 use vizzi::admission::Admission;
@@ -28,9 +28,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         configuration::Invocation::Launch(options) => *options,
     };
     let policy = options.policy()?;
+    let mut directory = Directory::with_policy(
+        options.root.as_deref().unwrap_or(Path::new(".")),
+        policy.clone(),
+        Arc::new(Languages::builtin()?),
+    )?;
+    let project = configuration::setup::Project::new(&options, directory.root().to_owned(), policy);
     let configuration::Options {
         selected_file,
-        root,
+        init,
         cache,
         workers,
         port,
@@ -49,11 +55,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         csharp_cli_opt_in,
         ..
     } = options;
-    let mut directory = Directory::with_policy(
-        &root.unwrap_or_else(|| PathBuf::from(".")),
-        policy,
-        Arc::new(Languages::builtin()?),
-    )?;
+    if let Some(init) = init {
+        let file =
+            configuration::file::Endpoint::new(directory.root().to_owned(), selected_file, 0)?;
+        return init.run(project, &file).map_err(Into::into);
+    }
     let cache = match cache {
         Some(path) => vizzi::cache::external_path(&path, directory.root())?,
         None => vizzi::cache::default_path(directory.root())?,
@@ -202,11 +208,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let listener =
             tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port.unwrap_or(7474)))
                 .await?;
-        let router = router.merge(configuration::scan::router(
+        let file = configuration::file::Endpoint::new(
             source_root,
             selected_file,
             listener.local_addr()?.port(),
-        )?);
+        )?;
+        let router = router
+            .merge(configuration::scan::router(file.clone()))
+            .merge(configuration::setup::router(project, file));
         eprintln!("Vizzi: http://{}", listener.local_addr()?);
         axum::serve(listener, router)
             .with_graceful_shutdown(async move {

@@ -275,3 +275,28 @@ The handoff uses a source-checked native call identity. Only opaque snapshot/cal
 cross the tab's URL fragment; source text, credentials and native paths do not. Changing
 from another Vizzi mode returns to Call workspace. The fragment is consumed, so the
 same call can be requested again without reloading an existing Call workspace.
+
+## Project setup
+
+1. `vizzi init` and **Settings → Project setup** offer the same local
+   inventory. Open `/setup` directly to review a project before live indexing.
+   Discovery never launches a provider or build, installs packages, or changes
+   trust. A terminal can select changes interactively. Noninteractive use
+   previews by default.
+2. Report the effective root, configuration selection, current launch limits,
+   exclusions and language assignments. Count candidate source files and
+   bytes by language, show the largest folders and flag files beyond the
+   matrix size setting. Distinguish browsing inputs and ambiguous headers
+   from analyzable code. Report inaccessible paths.
+3. Offer explained exclusions for likely environments, generated output and
+   vendored trees. Show the file and byte impact. No directory is excluded
+   without a choice. Keep existing source policy and skip symlinks.
+4. For each detected or configured language, report configured providers,
+   PATH candidates, editor ownership and known missing prerequisites.
+   Finding a launcher cannot verify compatibility. Enabling a provider
+   requires an explicit choice. Keep existing managed and editor settings.
+5. Preview only the proposed configuration changes. Save to the launch
+   configuration or create a missing workspace vizzi.toml. Preserve comments
+   and unrelated values. Refuse stale edits and unselected existing files.
+   Relaunch to apply saved settings. Repeat setup after project changes to
+   see fresh candidates without duplicating saved choices.

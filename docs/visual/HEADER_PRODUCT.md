@@ -26,9 +26,10 @@ The bare `/investigate` route also opens Saved locations.
 Mode-specific actions occupy a second row. Workspace task/group and bubble controls,
 source/review history, and location actions retain their current behaviour. Status text
 belongs beside the controls for the view it describes. Settings always starts with
-**Theme**. **Code layout** follows it in every view and shares one preference.
-**Module outlines** follows **Code layout** in Explore.
-Navigation and location actions do not appear in Settings. Menu exclusivity, outside
+**Theme**. **Code layout** follows it in code views and shares one preference.
+**Module outlines** follows **Code layout** in Explore. **Project setup**
+opens the pre-index configuration page at `/setup` and is omitted on that page.
+View switching and location actions stay outside Settings. Menu exclusivity, outside
 dismissal and Escape/focus return work consistently across views.
 
 The shared header module owns link definitions, current-view indication, common settings

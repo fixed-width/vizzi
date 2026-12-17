@@ -10,6 +10,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn interpreter_path(root: &Path, path: &Path) -> PathBuf {
+    if path.is_relative() && path.components().count() > 1 {
+        absolute(root, path)
+    } else {
+        path.to_owned()
+    }
+}
+
 pub(super) struct Pyright {
     pub interpreter: Option<PathBuf>,
 }
@@ -220,11 +228,7 @@ impl PythonInputs {
         }
         let mut python = json!({"analysis":{"diagnosticMode":"openFilesOnly","autoSearchPaths":true,"useLibraryCodeForTypes":true}});
         if let Some(path) = interpreter {
-            let path = if path.is_relative() && path.components().count() > 1 {
-                absolute(root, path)
-            } else {
-                path.to_owned()
-            };
+            let path = interpreter_path(root, path);
             python["pythonPath"] = path.to_string_lossy().to_string().into();
         }
         Ok(Setup {
