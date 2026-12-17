@@ -2,12 +2,13 @@
 use super::references::TargetMatch;
 use crate::{
     go_module::{
-        captured_module, directives, enclosing_files, import_path, nearest_manifest, package_name,
-        unquote,
+        captured_module_name, directives, enclosing_files, import_path, nearest_manifest,
+        package_name, unquote,
     },
-    model::Snapshot,
+    model::{Snapshot, SourceReadError},
     modules::join,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 const MANIFEST_BYTES: usize = 128 * 1024;
@@ -16,14 +17,14 @@ const PACKAGE_FILES: usize = 512;
 
 pub(super) struct Imports<'a> {
     snapshot: &'a Snapshot,
-    contexts: BTreeMap<String, Context>,
-    workspaces: BTreeMap<String, Option<Workspace<'a>>>,
+    contexts: BTreeMap<String, Result<Context, SourceReadError>>,
+    workspaces: BTreeMap<String, Result<Option<Workspace<'a>>, SourceReadError>>,
     packages: BTreeMap<String, TargetMatch<'a>>,
 }
 
 struct Workspace<'a> {
     path: String,
-    text: &'a str,
+    text: Cow<'a, str>,
     roots: BTreeSet<String>,
 }
 
@@ -51,23 +52,34 @@ impl<'a> Imports<'a> {
         let Some(manifest) = nearest_manifest(self.snapshot, source) else {
             return TargetMatch::Missing;
         };
-        let work = enclosing_files(manifest.path(), "go.work").find_map(|path| {
-            let work = self
+        let mut selected = None;
+        for path in enclosing_files(manifest.path(), "go.work") {
+            match self
                 .workspaces
                 .entry(path.clone())
-                .or_insert_with(|| workspace(self.snapshot, path));
-            // Return an owned key to look it up after the cache borrow ends.
-            work.as_ref().map(|work| work.path.clone())
-        });
-        let work = work
+                .or_insert_with(|| workspace(self.snapshot, path))
+            {
+                Ok(Some(work)) => {
+                    if work.roots.contains(parent(manifest.path())) {
+                        selected = Some(work.path.clone());
+                    }
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => return TargetMatch::Unavailable,
+            }
+        }
+        let work = selected
             .as_ref()
-            .and_then(|path| self.workspaces.get(path)?.as_ref())
-            .filter(|work| work.roots.contains(parent(manifest.path())));
+            .and_then(|path| self.workspaces.get(path)?.as_ref().ok()?.as_ref());
         let key = work.map_or(manifest.path(), |work| work.path.as_str());
         let context = self
             .contexts
             .entry(key.into())
             .or_insert_with(|| context(self.snapshot, manifest.path(), work));
+        let Ok(context) = context else {
+            return TargetMatch::Unavailable;
+        };
         let mut found = BTreeSet::new();
         if context.vendor.contains(name.as_ref()) {
             let directory = format!("{}/{name}", context.vendor_dir);
@@ -100,6 +112,7 @@ impl<'a> Imports<'a> {
                 }
                 TargetMatch::Ambiguous => return TargetMatch::Ambiguous,
                 TargetMatch::Missing => {}
+                TargetMatch::Unavailable => return TargetMatch::Unavailable,
             }
         }
         if found.len() > 1 {
@@ -137,17 +150,22 @@ fn local(directory: &str, path: &str) -> Option<String> {
     None
 }
 
-fn source<'a>(snapshot: &'a Snapshot, path: &str) -> Option<&'a str> {
-    snapshot
-        .file_by_path(path)?
-        .resident_source()
-        .filter(|text| text.len() <= MANIFEST_BYTES)
+fn source<'a>(snapshot: &'a Snapshot, path: &str) -> Result<Option<Cow<'a, str>>, SourceReadError> {
+    let Some(doc) = snapshot
+        .file_by_path(path)
+        .filter(|doc| doc.bytes() <= MANIFEST_BYTES)
+    else {
+        return Ok(None);
+    };
+    doc.captured().read_text(MANIFEST_BYTES)
 }
 
-fn workspace(snapshot: &Snapshot, path: String) -> Option<Workspace<'_>> {
-    let text = source(snapshot, &path)?;
+fn workspace(snapshot: &Snapshot, path: String) -> Result<Option<Workspace<'_>>, SourceReadError> {
+    let Some(text) = source(snapshot, &path)? else {
+        return Ok(None);
+    };
     let mut roots = BTreeSet::new();
-    for (directive, args) in directives(text) {
+    for (directive, args) in directives(&text) {
         if let ("use", [dir]) = (directive, args.as_slice())
             && let Some(root) = local(parent(&path), dir)
         {
@@ -158,10 +176,14 @@ fn workspace(snapshot: &Snapshot, path: String) -> Option<Workspace<'_>> {
             }
         }
     }
-    Some(Workspace { path, text, roots })
+    Ok(Some(Workspace { path, text, roots }))
 }
 
-fn context(snapshot: &Snapshot, manifest: &str, work: Option<&Workspace<'_>>) -> Context {
+fn context(
+    snapshot: &Snapshot,
+    manifest: &str,
+    work: Option<&Workspace<'_>>,
+) -> Result<Context, SourceReadError> {
     let root = parent(manifest);
     let mut context = Context::default();
     let mut requirements = BTreeMap::new();
@@ -172,16 +194,16 @@ fn context(snapshot: &Snapshot, manifest: &str, work: Option<&Workspace<'_>>) ->
     );
     for dir in roots {
         let path = at(dir, "go.mod");
-        let Some(text) = source(snapshot, &path) else {
+        let Some(text) = source(snapshot, &path)? else {
             continue;
         };
         if let Some(name) = snapshot
             .file_by_path(&path)
-            .and_then(|doc| captured_module(doc, MANIFEST_BYTES))
+            .and_then(|doc| captured_module_name(doc, &text))
         {
             context.modules.push((name.into_owned(), dir.into()));
         }
-        for (directive, args) in directives(text) {
+        for (directive, args) in directives(&text) {
             if let ("require", [name, version]) = (directive, args.as_slice())
                 && let Some(name) = module_name(name)
                 && let Some(version) = unquote(version)
@@ -192,12 +214,12 @@ fn context(snapshot: &Snapshot, manifest: &str, work: Option<&Workspace<'_>>) ->
                     .insert(version.into_owned());
             }
         }
-        add_replacements(&mut module_replacements, text, dir);
+        add_replacements(&mut module_replacements, &text, dir);
     }
 
     let mut work_replacements = Replacements::new();
     if let Some(work) = work {
-        add_replacements(&mut work_replacements, work.text, parent(&work.path));
+        add_replacements(&mut work_replacements, &work.text, parent(&work.path));
     }
     for name in module_replacements
         .keys()
@@ -215,7 +237,7 @@ fn context(snapshot: &Snapshot, manifest: &str, work: Option<&Workspace<'_>>) ->
         }
     }
     let vendor_dir = at(work.map_or(root, |work| parent(&work.path)), "vendor");
-    if let Some(text) = source(snapshot, &at(&vendor_dir, "modules.txt")) {
+    if let Some(text) = source(snapshot, &at(&vendor_dir, "modules.txt"))? {
         context.vendor = text
             .lines()
             .filter_map(import_path)
@@ -223,7 +245,7 @@ fn context(snapshot: &Snapshot, manifest: &str, work: Option<&Workspace<'_>>) ->
             .collect();
         context.vendor_dir = vendor_dir;
     }
-    context
+    Ok(context)
 }
 
 // A replacement without a captured local path still shadows a lower-priority

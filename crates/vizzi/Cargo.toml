@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 toml = { workspace = true, features = ["display"] }
+toml_edit.workspace = true
 url.workspace = true
 percent-encoding.workspace = true
 java-properties.workspace = true

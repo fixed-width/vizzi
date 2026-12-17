@@ -20,7 +20,7 @@
     <label>Code layout<select id="code-layout" aria-label="Code layout"><option value="smart">Smart reflow</option><option value="original">Original lines</option></select></label>
   </template>
 </header>
-<main data-project="__MATRIX_PROJECT__" data-cache-pages="__MATRIX_CACHE_PAGES__" data-cache-code-units="__MATRIX_CACHE_CODE_UNITS__">
+<main data-stream="__MATRIX_STREAM__" data-limits='__MATRIX_LIMITS__' data-cache-pages="__MATRIX_CACHE_PAGES__" data-cache-code-units="__MATRIX_CACHE_CODE_UNITS__">
   <h1>Dependencies</h1>
   <p class="description" id="matrix-reading-note">Rows reference columns. Blank cells mean zero matches were found in this view.</p>
   <div class="matrix-controls">
@@ -29,8 +29,52 @@
       <button>Go</button>
       <button type="button" id="matrix-up" disabled>Up</button>
     </form>
-    <label>Order <select id="matrix-order"><option value="path">By path</option><option value="dependencies">By dependency</option></select></label>
+    <div class="scan-tools"><button type="button" id="show-scan-settings" aria-controls="scan-settings" aria-expanded="false" disabled>Scan settings</button>
+    <label>Order <select id="matrix-order"><option value="path">By path</option><option value="dependencies">By dependency</option></select></label></div>
   </div>
+  <section id="scan-settings" aria-label="Scan settings" hidden>
+    <form id="scan-form">
+      <div class="scan-fields">
+        <label>Scan scope
+          <select name="scan"><option value="project">Whole project</option><option value="page">Current page</option></select>
+        </label>
+        <label>Maximum file size (KiB)
+          <input name="max-file-kib" type="number" min="1" max="32768" step="1" required>
+        </label>
+        <label>Positions per file
+          <input name="semantic-positions-per-file" type="number" min="0" step="1" max="9007199254740991" aria-describedby="position-hint">
+        </label>
+        <label>External columns
+          <input name="external-columns" type="number" min="0" step="1" max="9007199254740991" required>
+        </label>
+      </div>
+      <p id="position-hint">Leave positions blank to use the scope default. Zero disables language-server lookups.</p>
+      <div class="scan-suggestion" hidden>
+        <span></span>
+        <button type="button" id="suggest-size"></button>
+        <button type="button" id="suggest-positions">Use default positions</button>
+      </div>
+      <div class="scan-preview" hidden>
+        <strong id="scan-preview-status" role="status"></strong>
+        <button type="button" id="scan-retry" hidden>Retry preview</button>
+        <ul id="scan-files"></ul>
+        <div class="scan-paging" hidden>
+          <button id="scan-back" type="button">Previous files</button>
+          <button id="scan-next" type="button">Next files</button>
+        </div>
+      </div>
+      <div class="scan-actions">
+        <button type="submit" id="scan-apply">Apply for this session</button>
+        <button type="button" id="scan-revert">Revert</button>
+        <button type="button" id="scan-save" disabled>Save to vizzi.toml</button>
+      </div>
+      <p id="scan-target"></p>
+      <p id="scan-message" role="status"></p>
+      <p id="scan-stale" role="status"></p>
+      <p id="scan-problem" role="alert"></p>
+    </form>
+  </section>
+  <p id="scan-change" role="status" hidden></p>
   <p id="matrix-error" role="alert" hidden></p>
   <div id="matrix-result-status" role="status"></div>
   <div class="matrix-layout" id="matrix-view" hidden>
@@ -44,12 +88,7 @@
       <div class="matrix-analysis" id="project-scan" hidden>
         <button type="button">Pause project scan</button>
         <span role="status"></span>
-        <details hidden>
-          <summary>Scan settings</summary>
-          <p>Update <code>[limits.dependency-matrix]</code> in <code>vizzi.toml</code> and relaunch Vizzi to change coverage.</p>
-          <p data-file-limit></p>
-          <p data-position-limit>Remove <code>semantic-positions-per-file</code> to check every available position. This can take longer.</p>
-        </details>
+        <span id="scan-advice" hidden>Suggestions available in Scan settings</span>
       </div>
       <div class="matrix-legend">
         <span id="matrix-range"></span>

@@ -25,10 +25,24 @@ a { color:var(--link); }
 #matrix-analysis-status,#matrix-analysis-counts,#matrix-analysis-time { color:var(--muted); }
 #matrix-analysis-time { font-variant-numeric:tabular-nums; }
 #project-scan { color:var(--muted); font-variant-numeric:tabular-nums; line-height:1.45; }
-#project-scan details[open] { flex-basis:100%; }
-#project-scan summary { cursor:pointer; color:var(--link); }
-#project-scan p { margin:5px 0 0; }
-#project-scan code { color:var(--text); overflow-wrap:anywhere; }
+#scan-advice { color:var(--link); }
+.scan-tools,.scan-actions,.scan-suggestion:not([hidden]),.scan-paging:not([hidden]) { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+#show-scan-settings[aria-expanded="true"] { color:var(--selected-text); background:var(--selected-bg); }
+#scan-settings { background:var(--paper); border:1px solid var(--border); border-radius:6px; padding:14px; margin-bottom:12px; }
+.scan-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,178px),1fr)); gap:12px; }
+.scan-fields label { display:grid; gap:5px; font-weight:600; }
+.scan-fields :is(input,select) { width:100%; min-width:0; font-weight:400; }
+#scan-settings p { color:var(--muted); line-height:1.45; overflow-wrap:anywhere; margin:8px 0 0; }
+#scan-settings p:empty { display:none; }
+.scan-actions { margin-top:12px; }
+.scan-suggestion,.scan-preview { margin-top:10px; padding:10px; background:var(--background); border-radius:4px; line-height:1.5; }
+#scan-files { margin:6px 0; padding:0; list-style:none; overflow:auto; max-height:132px; }
+#scan-files li { display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px solid var(--faint-border); }
+#scan-files code { overflow-wrap:anywhere; }
+#scan-files span { white-space:nowrap; color:var(--muted); }
+#scan-apply:enabled { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
+#scan-settings #scan-problem { color:var(--error-text); }
+#scan-change { margin:8px 0 12px; color:var(--muted); }
 .matrix-legend,.matrix-pages { padding:9px 12px; }
 .matrix-legend { display:flex; gap:8px 16px; justify-content:space-between; align-items:center; flex-wrap:wrap; color:var(--muted); }
 #show-coverage { border-color:transparent; color:var(--link); }

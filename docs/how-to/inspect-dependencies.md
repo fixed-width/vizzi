@@ -56,7 +56,9 @@ The project summary counts each root page once, even if you visit several
 subdirectories. Check the numbers of partial, skipped and unsupported files.
 Processing every page does not establish that every relationship was resolved.
 The grid, cycles and **Coverage details** describe the page in view. Open
-**Scan settings** when offered for [settings based on this project](configure-vizzi.md#adjust-dependency-scanning).
+**Scan settings** to [preview files and try different limits](configure-vizzi.md#adjust-dependency-scanning).
+The size preview includes code in the source spool. Source excerpts and
+evidence refer to the original captured bytes even after a saved edit.
 
 With a [configured language server or editor-shared provider](configure-language-servers.md),
 Vizzi automatically checks supported import, include, type and call positions on the

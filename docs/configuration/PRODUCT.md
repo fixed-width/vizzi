@@ -16,7 +16,10 @@ providers so Vizzi does not need a second language-server process.
    looks for the nearest `vizzi.toml` from the current directory through the Git
    checkout root. Outside Git or with invalid checkout metadata, only the current
    directory is checked. With no matching file, Vizzi uses its defaults. Files are
-   read once at startup. Changes require a restart.
+   applied once at startup. External edits require a restart. A reader can
+   [try matrix limits](../visual/DEPENDENCY_MATRIX_PRODUCT.md#try-scan-settings)
+   in a single Dependencies tab and explicitly save them. This never
+   reloads tools, source rules, trust or other launch settings.
 2. Group TOML keys by responsibility. Put shared budgets under `[limits]`, feature
    budgets under `[limits.<feature>]` and provider options under
    `[language-servers.<provider>]`. Keep CLI names independent and maintain the

@@ -441,6 +441,31 @@ try {
   assert.equal(params.has('resume'), false);
   await large.getByRole('button', { name: 'app → new, 4352 references' }).waitFor();
   assert.equal(await complete.count(), 0);
+  await large.getByRole('button', { name: 'Scan settings', exact: true }).click();
+  // Applying settings to a stopped live preview must continue the forced
+  // lookup even after the original request's pending state has been cleared.
+  await rm(join(tools, 'release-preview'));
+  await large.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await large.getByRole('button', { name: 'app → new, 2048 references' }).waitFor();
+  await large.getByRole('button', { name: 'Stop language-server analysis' }).click();
+  await large.getByText(/Preview · 2,048 of 4,353/).waitFor();
+  await large.getByLabel('External columns').fill('63');
+  await writeFile(join(tools, 'release-preview'), '');
+  const settingsStream = large.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/dependency-matrix' && url.searchParams.has('stream');
+  });
+  await large.getByRole('button', { name: 'Apply for this session' }).click();
+  const resumed = new URL((await settingsStream).url()).searchParams;
+  assert.equal(resumed.get('refresh'), 'true');
+  assert.equal(resumed.has('resume'), false);
+  await large.getByRole('button', { name: 'app → new, 4352 references' }).waitFor();
+  for (const [limit, delta] of [['1', '4,353 → 17'], ['2', '17 → 34']]) {
+    await large.getByLabel('Positions per file', { exact: true }).fill(limit);
+    await large.getByRole('button', { name: 'Apply for this session' }).click();
+    await large.locator('#scan-change').filter({ hasText: /^Project/ })
+      .filter({ hasText: 'positions checked ' + delta }).waitFor();
+  }
   await large.close();
 
   console.log('Semantic matrix: mixed evidence, external packages, configured limits, cancellation, saved scans and cross-capture invalidation');

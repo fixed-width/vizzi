@@ -1,4 +1,5 @@
 //! Native launch settings and command-line overrides.
+pub(super) mod scan;
 use serde::Deserialize;
 #[cfg(unix)]
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -52,6 +53,17 @@ fn matrix_file_limit<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Resul
         ));
     }
     Ok(value)
+}
+
+impl DependencyMatrixLimits {
+    pub fn settings(&self) -> MatrixLimits {
+        MatrixLimits {
+            scan: self.scan,
+            max_file_kib: self.max_file_kib,
+            semantic_positions_per_file: self.semantic_positions_per_file,
+            external_columns: self.external_columns,
+        }
+    }
 }
 
 impl Default for DependencyMatrixLimits {
@@ -189,6 +201,7 @@ struct VsCode {
 #[derive(Deserialize)]
 #[serde(from = "FileConfig")]
 pub(super) struct Options {
+    pub selected_file: Option<(PathBuf, blake3::Hash)>,
     pub root: Option<PathBuf>,
     pub cache: Option<PathBuf>,
     pub matrix_cache_file: Option<PathBuf>,
@@ -220,6 +233,7 @@ impl From<FileConfig> for Options {
     fn from(file: FileConfig) -> Self {
         let providers = file.language_servers;
         Self {
+            selected_file: None,
             root: file.workspace.root,
             cache: file.storage.cache,
             matrix_cache_file: file.storage.matrix_cache_file,
@@ -439,7 +453,9 @@ impl Options {
             if text.len() as u64 > FILE_BYTES {
                 return Err("configuration exceeds 1 MiB".into());
             }
-            Ok(toml::from_str(&text)?)
+            let mut options: Self = toml::from_str(&text)?;
+            options.selected_file = Some((file.clone(), blake3::hash(text.as_bytes())));
+            Ok(options)
         };
         let mut options = read().map_err(|e| e.to_string())?;
         let base = file.parent().ok_or("Config file has no parent directory")?;

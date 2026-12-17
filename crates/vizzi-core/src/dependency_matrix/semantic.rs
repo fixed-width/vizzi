@@ -571,13 +571,13 @@ pub(super) fn prepare_page<'a>(
             }
             if let Some(rules) = LanguageRules::for_document(doc)
                 && doc.bytes() <= scan.max_file_bytes
-                && let Some(text) = doc.resident_source()
+                && doc.encoding() == crate::model::SourceEncoding::Utf8
                 && supports(doc)
             {
-                files.push((row, doc, rules, text));
+                files.push((row, doc, rules));
             }
         }
-        files.sort_by_key(|(_, doc, _, _)| {
+        files.sort_by_key(|(_, doc, _)| {
             let crate_entry = doc.classification().assigned_language() == Some("rust")
                 && matches!(doc.path().rsplit('/').next(), Some("lib.rs" | "main.rs"));
             (!crate_entry, doc.path())
@@ -592,16 +592,13 @@ pub(super) fn prepare_page<'a>(
     let mut admitted = Vec::new();
     let empty = (BTreeSet::new(), ContentId::derive(&[]));
     let candidates = || round_robin(files_by_row.iter().map(|row| row.iter().copied()).collect());
-    let reserved = super::reserve_initial(
-        &mut budget,
-        candidates().map(|(_, doc, _, _)| doc),
-        cancelled,
-    )?;
-    for (row, doc, rules, text) in candidates() {
+    let reserved =
+        super::reserve_initial(&mut budget, candidates().map(|(_, doc, _)| doc), cancelled)?;
+    for (row, doc, rules) in candidates() {
         if cancelled() {
             return None;
         }
-        if !reserved.contains(doc.path()) && !admit_source(&mut budget, text.len()) {
+        if !reserved.contains(doc.path()) && !admit_source(&mut budget, doc.bytes()) {
             coverage
                 .entry(language(doc))
                 .or_default()
@@ -614,7 +611,7 @@ pub(super) fn prepare_page<'a>(
             _ => None,
         };
         if let Some(manifest) = manifest {
-            cargo_dependencies
+            let dependencies = cargo_dependencies
                 .entry(manifest.path())
                 .or_insert_with(|| {
                     if !scan.admits(manifest)
@@ -628,22 +625,35 @@ pub(super) fn prepare_page<'a>(
                     }
                     local_crate_dependencies(snapshot, manifest, scan)
                 });
+            if dependencies.is_none() {
+                // Preserve lexical evidence, but don't select or cache semantic
+                // positions using incomplete import priorities.
+                continue;
+            }
         }
-        admitted.push((row, doc, rules, text, manifest.map(Document::path)));
+        admitted.push((row, doc, rules, manifest.map(Document::path)));
     }
 
-    let admitted = admitted.iter().map(|&(row, doc, rules, text, manifest)| {
+    let admitted = admitted.iter().map(|&(row, doc, rules, manifest)| {
         let metadata = manifest
-            .and_then(|path| cargo_dependencies.get(path))
+            .and_then(|path| cargo_dependencies.get(path)?.as_ref())
             .unwrap_or(&empty);
-        (row, doc, rules, text, metadata)
+        (row, doc, rules, metadata)
     });
-    scan.retain_semantic_sites(admitted.clone().map(|(_, doc, _, _, (_, id))| (doc, id)));
-    for (row, doc, rules, text, (names, dependency_id)) in admitted {
+    scan.retain_semantic_sites(
+        admitted.clone().map(|(_, doc, _, (_, id))| (doc, id)),
+        positions_per_file,
+    );
+    for (row, doc, rules, (names, dependency_id)) in admitted {
         if cancelled() {
             return None;
         }
-        let Some(prepared) = scan.semantic_sites(doc, dependency_id, |scan| {
+        let Ok(Some(input)) = doc.captured().read_text(scan.max_file_bytes) else {
+            answers.insert(doc.path(), Err(CoverageReason::SourceUnavailable));
+            continue;
+        };
+        let text = input.as_ref();
+        let Some(prepared) = scan.semantic_sites(doc, dependency_id, positions_per_file, |scan| {
             let tree = scan.semantic_tree(doc, &rules.grammar(), text)?;
             rules.sites(&tree, doc, text, names, positions_per_file, cancelled)
         }) else {
@@ -760,22 +770,22 @@ fn cargo_manifest<'a>(snapshot: &'a Snapshot, source: &str) -> Option<&'a Docume
 
 fn local_crate_dependencies<'a>(
     snapshot: &'a Snapshot,
-    manifest: &Document,
+    manifest: &'a Document,
     scan: &mut PageScan<'a, '_>,
-) -> (BTreeSet<String>, ContentId) {
-    let paths = manifest
-        .resident_source()
-        .and_then(|text| scan.cargo_paths(snapshot, manifest, text))
-        .and_then(|result| result.as_ref().ok());
+) -> Option<(BTreeSet<String>, ContentId)> {
+    let paths = match scan.manifest(snapshot, manifest) {
+        Some(Ok(parsed)) => parsed.paths.as_slice(),
+        Some(Err(CoverageReason::SourceUnavailable)) => return None,
+        _ => &[],
+    };
     let names: BTreeSet<_> = paths
-        .into_iter()
-        .flatten()
+        .iter()
         .filter(|path| path.target.is_some())
         .map(|path| path.name.replace('-', "_"))
         .collect();
     let parts: Vec<_> = names.iter().map(|name| name.as_bytes()).collect();
     let id = ContentId::derive(&parts);
-    (names, id)
+    Some((names, id))
 }
 
 fn prefer_directives<T>(

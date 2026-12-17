@@ -18,8 +18,8 @@ mod scan;
 mod semantic;
 use evidence::EvidenceBuilder;
 pub use evidence::{
-    CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceIndex, IndexPool,
-    Occurrence, PageIndexes,
+    CoverageIndex, CoverageLocation, CoverageReason, CoverageRecord, EvidenceCursor, EvidenceIndex,
+    IndexPool, Occurrence, PageIndexes,
 };
 use references::{MAX_REFERENCES, Rules, TargetMatch};
 pub use scan::{MatrixScans, ScanCacheLimits};
@@ -133,6 +133,21 @@ impl Default for MatrixLimits {
 }
 
 impl MatrixLimits {
+    /// Check the same file allowance used by native launch and session overrides.
+    pub fn validate(self) -> Result<Self, &'static str> {
+        if !(1..=32768).contains(&self.max_file_kib) {
+            return Err("max-file-kib must be between 1 and 32768");
+        }
+        if self
+            .semantic_positions_per_file
+            .is_some_and(|value| i64::try_from(value).is_err())
+            || i64::try_from(self.external_columns).is_err()
+        {
+            return Err("Scan limits must fit in a TOML integer");
+        }
+        Ok(self)
+    }
+
     fn positions(self) -> usize {
         self.semantic_positions_per_file.unwrap_or(match self.scan {
             ScanMode::Project => usize::MAX,
@@ -267,7 +282,7 @@ pub struct Evidence<'a> {
     /// Relationship type.
     pub kind: Kind,
     /// Spelling in source.
-    pub written: &'a str,
+    pub written: Cow<'a, str>,
     /// Provider context for verified semantic evidence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub semantic_context: Option<Cow<'a, str>>,
@@ -402,6 +417,8 @@ pub enum SemanticTarget {
     Ambiguous,
     /// No destination was returned.
     Unmatched,
+    /// Captured source needed to validate an answer failed to load.
+    SourceUnavailable,
     /// The provider could not answer.
     Unavailable,
     /// The selected lookup did not run.
@@ -467,7 +484,7 @@ enum Projection<'a> {
 /// Projects dependency matrix pages with bounded reuse of written references.
 #[derive(Default)]
 pub struct MatrixProjector {
-    scans: ScanCache,
+    scans: Arc<ScanCache>,
     limits: MatrixLimits,
 }
 
@@ -480,7 +497,15 @@ impl MatrixProjector {
     /// Creates a projector with independently configured scan retention.
     pub fn with_cache_limits(limits: MatrixLimits, cache: ScanCacheLimits) -> Self {
         Self {
-            scans: ScanCache::new(cache),
+            scans: Arc::new(ScanCache::new(cache)),
+            limits,
+        }
+    }
+
+    /// Project another tab's policy within the same bounded scan caches.
+    pub fn with_limits(&self, limits: MatrixLimits) -> Self {
+        Self {
+            scans: self.scans.clone(),
             limits,
         }
     }
@@ -650,6 +675,7 @@ fn project_page<'a>(
         coverage: BTreeMap::new(),
         extra_samples: EXTRA_SAMPLES,
         evidence: EvidenceBuilder::default(),
+        failed_manifests: BTreeSet::new(),
         external_limit: limits.external_columns,
     };
     let total_files: usize = groups.iter().map(|group| group.len()).sum();
@@ -766,6 +792,7 @@ struct PageOutput<'a> {
     coverage: BTreeMap<&'a str, Coverage>,
     extra_samples: usize,
     evidence: EvidenceBuilder,
+    failed_manifests: BTreeSet<&'a str>,
     external_limit: usize,
 }
 
@@ -831,10 +858,7 @@ fn collect_batch<'a>(
                 scan.max_file_bytes
             };
             if doc.bytes() > size_limit {
-                if !manifest
-                    && doc.encoding() == crate::model::SourceEncoding::Utf8
-                    && doc.captured().resident_bytes().is_some()
-                {
+                if !manifest && doc.encoding() == crate::model::SourceEncoding::Utf8 {
                     coverage.largest_skipped_code_kib = coverage
                         .largest_skipped_code_kib
                         .max(Some(doc.bytes().div_ceil(1024)));
@@ -844,9 +868,9 @@ fn collect_batch<'a>(
                 evidence.file_issue(document_index, CoverageReason::FileSize);
                 continue;
             }
-            let Some(text) = doc.resident_source() else {
+            if doc.encoding() != crate::model::SourceEncoding::Utf8 {
                 coverage.skipped += 1;
-                evidence.file_issue(document_index, CoverageReason::SourceUnavailable);
+                evidence.file_issue(document_index, CoverageReason::UnsupportedEncoding);
                 continue;
             };
             let lexical_ready = scan.admits(doc);
@@ -857,6 +881,11 @@ fn collect_batch<'a>(
             }
             let prepared = match semantic_answers.remove(doc.path()) {
                 Some(Ok(prepared)) => Some(prepared),
+                Some(Err(CoverageReason::SourceUnavailable)) => {
+                    coverage.skipped += 1;
+                    evidence.file_issue(document_index, CoverageReason::SourceUnavailable);
+                    continue;
+                }
                 Some(Err(reason)) => {
                     evidence.file_issue(document_index, reason);
                     None
@@ -867,22 +896,35 @@ fn collect_batch<'a>(
                 coverage.skipped += 1;
                 continue;
             }
-            let declared = if manifest {
-                match scan.cargo_paths(snapshot, doc, text) {
-                    Some(Ok(paths)) if paths.is_empty() => {
+            let (input, declared) = if manifest {
+                match scan.manifest(snapshot, doc)? {
+                    Ok(parsed) if parsed.paths.is_empty() => {
                         coverage.browse_only += 1;
                         continue;
                     }
-                    Some(Ok(paths)) => paths.as_slice(),
-                    _ => {
+                    Ok(parsed) => {
+                        let scan::Manifest { input, paths } = std::mem::take(parsed);
+                        (input, paths)
+                    }
+                    Err(reason) => {
                         coverage.skipped += 1;
-                        evidence.file_issue(document_index, CoverageReason::MalformedManifest);
+                        // Failed reads are reported once per manifest below,
+                        // including metadata from outside the displayed scope.
+                        if reason != CoverageReason::SourceUnavailable {
+                            evidence.file_issue(document_index, reason);
+                        }
                         continue;
                     }
                 }
             } else {
-                &[]
+                let Ok(Some(input)) = doc.captured().read_text(size_limit) else {
+                    coverage.skipped += 1;
+                    evidence.file_issue(document_index, CoverageReason::SourceUnavailable);
+                    continue;
+                };
+                (input, Vec::new())
             };
+            let text = input.as_ref();
             let mut partial = lexical_limited || (semantic.is_some() && prepared.is_none());
             let mut scanned = false;
             let mut verified = BTreeSet::new();
@@ -894,7 +936,7 @@ fn collect_batch<'a>(
                              target: Cow<'a, str>,
                              kind,
                              span: std::ops::Range<usize>,
-                             written,
+                             written: &str,
                              semantic_context: Option<String>| {
                 let Some(column) = column else {
                     coverage.outside += 1;
@@ -939,7 +981,7 @@ fn collect_batch<'a>(
                         version: doc.version(),
                         line: doc.lines(&span).start,
                         kind,
-                        written,
+                        written: Cow::Owned(written.to_owned()),
                         semantic_context: semantic_context.map(Cow::Owned),
                     });
                 }
@@ -1074,6 +1116,10 @@ fn collect_batch<'a>(
                             coverage.semantic_unmatched += 1;
                             CoverageReason::SemanticUnmatched
                         }
+                        SemanticTarget::SourceUnavailable => {
+                            partial = true;
+                            CoverageReason::SourceUnavailable
+                        }
                         SemanticTarget::Unavailable => {
                             coverage.unavailable += 1;
                             partial = true;
@@ -1136,6 +1182,16 @@ fn collect_batch<'a>(
                                     None,
                                 );
                             }
+                            TargetMatch::Unavailable => {
+                                partial = true;
+                                evidence.reference_issue(
+                                    document_index,
+                                    CoverageReason::SourceUnavailable,
+                                    reference.span.clone(),
+                                    None,
+                                    false,
+                                );
+                            }
                             TargetMatch::Missing => {
                                 coverage.unmatched += 1;
                                 evidence.reference_issue(
@@ -1191,6 +1247,14 @@ fn collect_batch<'a>(
             } else {
                 coverage.scanned += 1;
             }
+        }
+    }
+    for path in scan.failed_manifests() {
+        if output.failed_manifests.insert(path) {
+            let index = snapshot
+                .documents()
+                .partition_point(|doc| doc.path() < path);
+            evidence.file_issue(index, CoverageReason::SourceUnavailable);
         }
     }
     Some(())
@@ -1257,8 +1321,8 @@ fn reserve_initial<'a>(
             if initial.0 == 0 {
                 break;
             }
-            if let Some(text) = doc.resident_source()
-                && admit_source(&mut initial, text.len())
+            if doc.encoding() == crate::model::SourceEncoding::Utf8
+                && admit_source(&mut initial, doc.bytes())
             {
                 reserved.insert(doc.path());
             }
@@ -1276,6 +1340,37 @@ fn admit_source((files, bytes): &mut (usize, usize), size: usize) -> bool {
     *files -= 1;
     *bytes -= size;
     true
+}
+
+/// Lists code files crossing a size threshold, without loading their contents.
+/// Manifest rules, excluded files and unsupported encodings are independent.
+pub fn size_changes(
+    snapshot: &Snapshot,
+    from_kib: usize,
+    to_kib: usize,
+    cancelled: impl Fn() -> bool,
+    supports: impl Fn(&Document) -> bool,
+) -> impl Iterator<Item = &Document> {
+    let low = from_kib.min(to_kib);
+    let high = from_kib.max(to_kib);
+    snapshot
+        .documents()
+        .iter()
+        .map(AsRef::as_ref)
+        .take_while(move |_| !cancelled())
+        .filter(move |doc| {
+            let kib = doc.bytes().div_ceil(1024);
+            kib > low
+                && kib <= high
+                && doc.encoding() == crate::model::SourceEncoding::Utf8
+                && !cargo::is_manifest(doc)
+                && (doc
+                    .classification()
+                    .assigned_language()
+                    .and_then(Rules::for_language)
+                    .is_some()
+                    || (semantic::LanguageRules::for_document(doc).is_some() && supports(doc)))
+        })
 }
 
 /// Whether the displayed page contains supported source admitted by a semantic provider.

@@ -1,3 +1,4 @@
+import { scanSettings } from '/scan-settings.js';
 import { projectScan } from '/dependency-project.js';
 import { installAppHeader } from '/app-header.js';
 import { installAppearance, installCodeLayout, mapFileTypes } from '/appearance.js';
@@ -63,7 +64,8 @@ const offsetParam = Number(query.get('offset'));
 const initialOffset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
 const sessionKey = 'vizzi.dependency-matrix.v1';
 const matrixSettings = document.querySelector('main').dataset;
-const project = matrixSettings.project === 'true' ? projectScan(element('project-scan'), transport) : undefined;
+const settings = scanSettings(JSON.parse(matrixSettings.limits), transport, applySettings);
+const project = projectScan(element('project-scan'), transport, settings.projectSummary);
 const sessionPageLimit = Number(matrixSettings.cachePages);
 const sessionLimit = Number(matrixSettings.cacheCodeUnits);
 directory.value = initialScope;
@@ -71,7 +73,7 @@ let shown, latest, stream, request, retry, selection, expandedEvidence, previewR
 let saved = readMatrixSession();
 const pages = new Map();
 let cachedSize = 0;
-let phaseTimer, enriching = false, requestKey;
+let phaseTimer, enriching = false, requestKey, pendingPage;
 const lookupNumber = new Intl.NumberFormat();
 const lookupPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
 
@@ -90,6 +92,7 @@ function remember(matrix, view, blocked = false) {
   const key = pageKey(matrix.data.snapshot, matrix.scope, matrix.data.offset, matrix.stream);
   const size = JSON.stringify(matrix.data).length;
   forget(key);
+  if (matrix.data.coverage_groups?.some(group => group.reason === 'source_unavailable')) return;
   if (sessionPageLimit === 0 || size > sessionLimit) return;
   pages.set(key, { ...matrix, view, blocked, size });
   cachedSize += size;
@@ -102,7 +105,7 @@ function forget(key) {
 }
 
 function rememberShown(blocked) {
-  if (!shown) return;
+  if (!shown || shown.policy !== settings.override) return;
   const view = {
     cell: shown.data.cells.indexOf(selection),
     preview: expandedEvidence?.index,
@@ -119,10 +122,10 @@ window.addEventListener('pagehide', () => {
   request?.abort();
   cancelEvidenceFilter();
   if (!shown) return;
-  const view = rememberShown();
+  const view = rememberShown() ?? {};
   cancelCoverageRead();
   const { scope, data, stream } = shown;
-  const position = { stream, scope, projectPause: project?.pauseReason, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open,
+  const position = { stream, scope, settings: settings.session(), projectPause: project?.pauseReason, offset: data.offset, order: order.value, coverageOpen: coverageDetails.open,
     coverage: view.coverage };
   const stored = { ...position, snapshot: data.snapshot, pages: [] };
   let size = JSON.stringify(stored).length;
@@ -192,6 +195,7 @@ function sourceExpansion(data) {
 
 function controls() {
   const data = shown?.data;
+  settings.available(shown && latest?.snapshot === data.snapshot && stream === shown.stream ? data.snapshot : undefined);
   if (latest?.snapshot) {
     refresh.disabled = Boolean(request);
     refresh.textContent = shown && latest.snapshot !== data.snapshot ? 'Refresh to latest' : 'Refresh';
@@ -228,18 +232,27 @@ const startup = createStartup({
 followChanges({
   session: () => ({
     receive(change) {
-      if (stream !== change.stream || latest?.snapshot !== change.status.snapshot) project?.interrupt(true);
+      // Launch limits, the config revision and all cached grids belong to
+      // one host. Reload the current directory URL with the new launch.
+      if (change.stream !== matrixSettings.stream) {
+        project.interrupt(true);
+        request?.abort();
+        location.reload();
+        return true;
+      }
+      if (stream !== change.stream || latest?.snapshot !== change.status.snapshot) project.interrupt(true);
       latest = change.status;
       appHeader.observe(latest.snapshot);
       stream = change.stream;
       startup.receive(latest, stream);
       if (!shown && !request && !retry && latest.snapshot) {
         const stored = saved?.stream === stream ? saved : undefined;
-        project?.restorePause(stored?.projectPause);
+        settings.restore(stored?.settings);
+        project.restorePause(stored?.projectPause);
         saved = undefined;
         if (Array.isArray(stored?.pages)) {
           for (const page of [...stored.pages].reverse()) {
-            if (page?.stream === stream && page.data?.snapshot) remember(page, page.view, page.blocked);
+            if (page?.stream === stream && page.data?.snapshot && page.policy === settings.override) remember(page, page.view, page.blocked);
           }
         }
         const hasLocation = history.state?.matrixLocation || query.has('scope') || query.has('offset');
@@ -390,21 +403,35 @@ function maybeEnrich() {
   if (!blocked && pending && (data.source_pending || latest?.snapshot === data.snapshot)) {
     void load(data.snapshot, scope, data.offset, { enrich: true });
   } else if (!blocked && !pending && latest?.snapshot === data.snapshot && shown.stream === stream) {
-    project?.ready(shown);
+    if (settings.project) project.ready(shown, settings.override);
   }
 }
 
-async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, bypassTabCache = false, reading } = {}) {
+function applySettings() {
+  project.interrupt(true);
+  pages.clear();
+  cachedSize = 0;
+  const destination = pendingPage ?? (shown && {
+    snapshot: shown.data.snapshot, scope: shown.scope, offset: shown.data.offset, refresh: shown.forceLive,
+  });
+  if (destination && destination.snapshot === latest?.snapshot && shown?.stream === stream) {
+    void load(destination.snapshot, destination.scope, destination.offset, { changed: true, refresh: destination.refresh });
+  } else {
+    request?.abort();
+  }
+}
+
+async function load(snapshot, scope, offset = 0, { enrich = false, refresh = false, bypassTabCache = false, reading, changed = false } = {}) {
   if (enrich && shown.forceLive) refresh = true;
   const key = pageKey(snapshot, scope, offset);
-  if (!refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
+  if (!changed && !refresh && (requestKey === key || (!enrich && !request && !retry && shown &&
       key === pageKey(shown.data.snapshot, shown.scope, shown.data.offset, shown.stream)))) return;
   project?.interrupt(refresh);
   if (!enrich) rememberShown();
   request?.abort();
   stopPhaseTimer();
   request = undefined;
-  requestKey = undefined;
+  requestKey = pendingPage = undefined;
   enriching = false;
   retry = undefined;
   failure.hidden = true;
@@ -424,6 +451,8 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
 
   const controller = new AbortController();
   const requestedStream = stream;
+  const policy = settings.override;
+  pendingPage = { snapshot, scope, offset, refresh };
   request = controller;
   requestKey = key;
   enriching = enrich;
@@ -434,21 +463,23 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
   let loaded = false;
   try {
     const params = new URLSearchParams({ snapshot, scope, offset });
+    if (policy) params.set('limits', policy);
     if (enrich) params.set('stream', 'true');
     if (!enrich || sourceExpansion(shown.data)) params.set('source_only', 'true');
     if (!refresh) params.set('resume', 'true');
     if (refresh) params.set('refresh', 'true');
     const data = enrich ? await streamedMatrix(params, controller, preview => {
-      if (request !== controller || stream !== requestedStream || latest?.snapshot !== snapshot) return;
-      const matrix = { scope, data: { ...preview, preview: true }, stream: requestedStream, forceLive: refresh };
+      if (request !== controller || stream !== requestedStream || policy !== settings.override || latest?.snapshot !== snapshot) return;
+      const matrix = { policy, scope, data: { ...preview, preview: true }, stream: requestedStream, forceLive: refresh };
       const view = selectionFor(matrix.data);
       remember(matrix, view);
       showMatrix(matrix, view);
       controls();
     }) : await transport('/api/dependency-matrix?' + params, { signal: controller.signal });
-    if (request !== controller || controller.signal.aborted || stream !== requestedStream) return;
-    const view = enrich ? selectionFor(data) : reading;
-    const matrix = { scope, data, stream: requestedStream, forceLive: refresh && !enrich };
+    if (request !== controller || controller.signal.aborted || stream !== requestedStream || policy !== settings.override) return;
+    const samePage = shown?.scope === scope && shown.data.offset === data.offset && shown.data.snapshot === snapshot;
+    const view = enrich || (changed && samePage) ? selectionFor(data) : reading;
+    const matrix = { policy, scope, data, stream: requestedStream, forceLive: refresh && !enrich };
     remember(matrix, view);
     showMatrix(matrix, view);
     loaded = true;
@@ -472,7 +503,7 @@ async function load(snapshot, scope, offset = 0, { enrich = false, refresh = fal
     if (request === controller) {
       stopPhaseTimer();
       request = undefined;
-      requestKey = undefined;
+      requestKey = pendingPage = undefined;
       enriching = false;
       region.setAttribute('aria-busy', 'false');
       controls();
@@ -486,6 +517,10 @@ function showMatrix(matrix, resume) {
   dismissCoverage();
   shown = matrix;
   const { scope, data } = matrix;
+  if (data.snapshot === latest?.snapshot && matrix.stream === stream) {
+    settings.available(data.snapshot);
+    settings.pageSummary(scope, data);
+  }
   selection = data.cells[resume?.cell];
   directory.value = scope;
   const url = new URL(location.href);

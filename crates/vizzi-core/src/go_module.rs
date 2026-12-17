@@ -194,6 +194,14 @@ pub(crate) fn nearest_manifest<'a>(
 }
 
 pub(crate) fn captured_module(doc: &crate::model::Document, limit: usize) -> Option<Cow<'_, str>> {
+    let text = doc.resident_source().filter(|text| text.len() <= limit)?;
+    captured_module_name(doc, text)
+}
+
+pub(crate) fn captured_module_name<'a>(
+    doc: &crate::model::Document,
+    text: &'a str,
+) -> Option<Cow<'a, str>> {
     use crate::policy::{Classification, GO_PROJECT_METADATA, SourceOnlyReason};
     if !matches!(doc.classification(), Classification::SourceOnly {
         language: Some(language), reason: SourceOnlyReason::ProjectMetadata, ..
@@ -201,5 +209,5 @@ pub(crate) fn captured_module(doc: &crate::model::Document, limit: usize) -> Opt
     {
         return None;
     }
-    module_path(doc.resident_source().filter(|text| text.len() <= limit)?)
+    module_path(text)
 }

@@ -230,6 +230,7 @@ enum Target {
 #[derive(Clone, Copy)]
 pub(super) enum TargetMatch<'a> {
     Matched(&'a str),
+    Unavailable,
     Missing,
     Ambiguous,
 }

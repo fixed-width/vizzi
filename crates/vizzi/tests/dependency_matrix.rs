@@ -520,6 +520,7 @@ struct AllDefinitions {
     invalid_context_check: AtomicUsize,
     pause: Option<LookupPause>,
     target: Option<&'static str>,
+    position: Option<Position>,
     stable_configuration: bool,
     prepared_scans: Option<AtomicUsize>,
 }
@@ -552,10 +553,10 @@ impl AllDefinitions {
             locations: vec![Location {
                 capture: None,
                 path: self.target().into(),
-                position: Position {
+                position: self.position.unwrap_or(Position {
                     line: 0,
                     character: 0,
-                },
+                }),
             }],
             outside: 0,
             context: self.context.load(Ordering::Relaxed).to_string(),
@@ -1669,7 +1670,7 @@ async fn project_cache_rejects_a_change_in_source_backing() {
             .unwrap()
     };
     let warmed = json_response(backed.oneshot(request("/project?")).await.unwrap()).await;
-    assert_eq!(warmed["coverage"]["typescript"]["skipped"], 2);
+    assert_eq!(warmed["coverage"]["typescript"]["scanned"], 2);
     let (resident, current) = start(false);
     assert_eq!(current, snapshot);
     let initial = json_response(
@@ -1688,18 +1689,31 @@ async fn project_cache_rejects_a_change_in_source_backing() {
     assert_eq!(current, snapshot);
     let grid = json_response(
         backed
+            .clone()
             .oneshot(request("?source_only=true&resume=true&"))
             .await
             .unwrap(),
     )
     .await;
-    assert_eq!(grid["coverage"]["typescript"]["skipped"], 2);
-    assert!(grid["cells"].as_array().unwrap().is_empty());
-    assert!(
-        grid["coverage"]["python"]
-            .get("largest_skipped_code_kib")
-            .is_none()
-    );
+    // The first backed page is still compatible after the resident scan.
+    assert_eq!(grid["saved_scan"], true);
+    assert_eq!(grid["coverage"]["typescript"]["skipped"], 0);
+    assert_eq!(grid["cells"][0]["count"], 150);
+    assert_eq!(grid["coverage"]["python"]["largest_skipped_code_kib"], 293);
+    std::fs::write(root.path().join("client.ts"), "changed on disk").unwrap();
+    let uri = evidence_endpoint(&snapshot, &grid, 0);
+    let page = json_response(
+        backed
+            .oneshot(
+                Request::get(format!("{uri}&offset=127"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(page["items"][0]["written"], "'./target.ts'");
 }
 
 #[tokio::test]
@@ -1763,4 +1777,430 @@ async fn project_cache_promotes_a_warmed_page_only_after_the_reader_opens_it() {
             .get("saved_scan")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn spooled_matrix_matches_resident_source_and_provider_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let files = [
+        ("app.ts", "import './target.ts'; value();"),
+        ("target.ts", "export function value() {}"),
+        ("main.rs", "mod helpers;"),
+        ("helpers.rs", ""),
+        ("Cargo.toml", "[dependencies]\nlocal={path='pkg'}"),
+        ("pkg/Cargo.toml", "[package]\nname='local'"),
+        ("go.mod", "module example.org/pkg\n"),
+        (
+            "cmd/main.go",
+            "package main\nimport \"example.org/pkg/util\"\n",
+        ),
+        ("util/x.go", "package util\n"),
+        ("client.rb", "require_relative 'missing'"),
+    ];
+    let (resident, snapshot) = matrix_application(root.path(), cache.path(), &files);
+    let spool = vizzi::source_spool::SourceSpool::new(cache.path(), 1024 * 1024).unwrap();
+    let dir = Directory::open(root.path())
+        .unwrap()
+        .with_spool(Arc::new(spool))
+        .unwrap();
+    let engine = Engine::new(dir, Cache::new(cache.path().into()), 1).unwrap();
+    let backed = Arc::new(Application::new("backed".into()).unwrap());
+    backed.publish(
+        backed.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    for semantic in [false, true] {
+        let mut expected = None;
+        for app in [&resident, &backed] {
+            let mut route = router(app.clone());
+            if semantic {
+                route = route.layer(Extension(
+                    Arc::new(AllDefinitions::default()) as Arc<dyn Provider>
+                ));
+            }
+            let grid =
+                json_response(route.oneshot(matrix_request(&snapshot, ".")).await.unwrap()).await;
+            if let Some(ref initial) = expected {
+                assert_eq!(&grid, initial);
+            } else {
+                assert!(!grid["cells"].as_array().unwrap().is_empty());
+                expected = Some(grid);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn session_settings_preview_and_scan_share_file_eligibility_without_changing_launch_defaults()
+{
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let large = format!("import './target.ts';\n{}", " ".repeat(257 * 1024));
+    let ruby = format!("require_relative 'target'\n{}", " ".repeat(270 * 1024));
+    std::fs::write(root.path().join("invalid.ts"), vec![0xff; 278000]).unwrap();
+    let (app, snapshot) = matrix_application(
+        root.path(),
+        cache.path(),
+        &[
+            ("client.ts", &large),
+            ("client.rb", &ruby),
+            ("target.ts", ""),
+            ("target.rb", ""),
+            ("skip.java", &" ".repeat(270 * 1024)),
+            ("README.md", &" ".repeat(270 * 1024)),
+        ],
+    );
+    let route = router(app);
+    let fetch = |query: &str| {
+        route.clone().oneshot(
+            Request::get(format!("/api/dependency-matrix{query}snapshot={snapshot}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let preview = json_response(fetch("/preview?from=256&to=272&").await.unwrap()).await;
+    assert_eq!(preview["count"], 2);
+    assert_eq!(preview["files"][0]["path"], "client.rb");
+    assert_eq!(preview["files"][1]["kib"], 258);
+    let params = "?source_only=true&limits=%7B%22max-file-kib%22%3A272%7D&";
+    let grid = json_response(fetch(params).await.unwrap()).await;
+    assert_eq!(grid["cells"].as_array().unwrap().len(), 2);
+    let baseline = json_response(fetch("?source_only=true&").await.unwrap()).await;
+    assert_eq!(baseline["cells"].as_array().unwrap().len(), 0);
+    let summary = json_response(
+        fetch("/project?limits=%7B%22max-file-kib%22%3A272%7D&")
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(summary["coverage"]["ruby"]["scanned"], 2);
+    assert_eq!(
+        fetch("?limits=%7B%22max-file-kib%22%3A0%7D&")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        fetch("/preview?from=256&to=32769&").await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn session_position_limits_do_not_poison_other_views_or_repeat_identical_lookups() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let provider = Arc::new(AllDefinitions::default());
+    let (route, snapshot) = matrix_router(
+        root.path(),
+        cache.path(),
+        &[
+            ("client.ts", "value(); value();"),
+            ("lib.rs", "fn f(){value(); value();}"),
+            ("target.ts", ""),
+        ],
+        provider.clone(),
+    );
+    for (limit, selected, reused) in [(1, 2, 0), (0, 0, 0), (2, 4, 2), (1, 2, 2)] {
+        let uri = format!(
+            "/api/dependency-matrix?snapshot={snapshot}&stream=true&limits=%7B%22semantic-positions-per-file%22%3A{limit}%7D"
+        );
+        let bytes = route
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let event: serde_json::Value =
+            serde_json::from_str(std::str::from_utf8(&bytes).unwrap().lines().last().unwrap())
+                .unwrap();
+        assert_eq!(event["matrix"]["lookup_counts"]["selected"], selected);
+        assert_eq!(event["matrix"]["lookup_counts"]["reused"], reused);
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+}
+
+#[tokio::test]
+async fn spooled_and_resident_definitions_validate_utf16_after_a_lone_carriage_return() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("client.ts"), "value();").unwrap();
+    std::fs::write(root.path().join("target.ts"), "x\rlongname\nz").unwrap();
+    for backed in [false, true] {
+        let mut dir = Directory::open(root.path()).unwrap();
+        if backed {
+            let spool = vizzi::source_spool::SourceSpool::new(cache.path(), 1024 * 1024).unwrap();
+            dir = dir.with_spool(Arc::new(spool)).unwrap();
+        }
+        let engine = Engine::new(dir, Cache::new(cache.path().into()), 1).unwrap();
+        let app = Arc::new(Application::new("cr".into()).unwrap());
+        app.publish(
+            app.request(),
+            engine.refresh(None, &|| false).unwrap().unwrap(),
+        );
+        let snapshot = app.snapshot().unwrap();
+        for (character, expected) in [(4, 1), (9, 0)] {
+            let provider = AllDefinitions {
+                position: Some(Position { line: 1, character }),
+                ..Default::default()
+            };
+            let route =
+                router(app.clone()).layer(Extension(Arc::new(provider) as Arc<dyn Provider>));
+            let grid = json_response(
+                route
+                    .oneshot(matrix_request(snapshot.id().as_str(), "."))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(grid["cells"].as_array().unwrap().len(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn filtering_spooled_evidence_reuses_blocks_across_occurrences_and_files() {
+    let _inspector = INSPECTOR.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let spool =
+        Arc::new(vizzi::source_spool::SourceSpool::new(storage.path(), 1024 * 1024).unwrap());
+    let sources = root.path().join("src");
+    std::fs::create_dir(&sources).unwrap();
+    let imports = "import './x.ts';\n".repeat(4000);
+    std::fs::write(sources.join("a.ts"), &imports).unwrap();
+    let second = "import './y.ts';\n";
+    std::fs::write(sources.join("b.ts"), second).unwrap();
+    for file in ["x.ts", "y.ts"] {
+        std::fs::write(sources.join(file), "").unwrap();
+    }
+    let dir = Directory::open(root.path())
+        .unwrap()
+        .with_spool(spool.clone())
+        .unwrap();
+    let engine = Engine::new(dir, Cache::new(storage.path().into()), 1).unwrap();
+    let app = Arc::new(Application::new("spooled".into()).unwrap());
+    app.publish(
+        app.request(),
+        engine.refresh(None, &|| false).unwrap().unwrap(),
+    );
+    let snapshot = app.snapshot().unwrap().id().as_str().to_owned();
+    let route = router(app);
+    let response = route
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/api/dependency-matrix?snapshot={snapshot}&stream=true"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let finished: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&bytes).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!(finished["matrix"]["cells"][0]["count"], 4001);
+    let uri = evidence_endpoint(&snapshot, &finished["matrix"], 0);
+    let before = spool.stats().read_bytes;
+    let result = json_response(
+        route
+            .oneshot(
+                Request::get(format!("{uri}&filter=y.ts"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(result["total"], 1);
+    assert_eq!(result["items"][0]["written"], "'./y.ts'");
+    let read = spool.stats().read_bytes - before;
+    assert_eq!(
+        read,
+        imports.len() + second.len(),
+        "both files should be read once"
+    );
+}
+
+#[tokio::test]
+async fn unsupported_encoding_does_not_discard_complete_source_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("invalid.ts"), [0xff]).unwrap();
+    let imports = "import './target.ts';\n".repeat(145);
+    for warm in [true, false] {
+        let (app, id) = matrix_application(
+            root.path(),
+            cache.path(),
+            &[("client.ts", &imports), ("target.ts", "")],
+        );
+        app.set_matrix_cache_file(cache.path().join("matrix.json"))
+            .unwrap();
+        let path = if warm {
+            "/project?"
+        } else {
+            "?source_only=true&resume=true&"
+        };
+        let grid = json_response(
+            router(app)
+                .oneshot(
+                    Request::get(format!("/api/dependency-matrix{path}snapshot={id}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(grid["coverage"]["typescript"]["skipped"], 1);
+        if !warm {
+            assert_eq!(grid["saved_scan"], true);
+            assert_eq!(grid["cells"][0]["count"], 145);
+            assert!(
+                grid["coverage_groups"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|group| group["reason"] == "unsupported_encoding")
+            );
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Unreadable;
+
+impl vizzi_core::model::SourceReader for Unreadable {
+    fn read_at(&self, _: usize, _: &mut [u8]) -> Result<(), vizzi_core::model::SourceReadError> {
+        Err(vizzi_core::model::SourceReadError::ShortRead)
+    }
+}
+
+#[tokio::test]
+async fn failed_source_reads_outside_the_page_cannot_be_checkpointed() {
+    use vizzi_core::{
+        model::{CapturePolicyId, CapturedSource, WorkspaceId},
+        policy::{Classification, Provenance},
+    };
+    for damaged in ["target.ts", "app/Cargo.toml"] {
+        let cache = tempfile::tempdir().unwrap();
+        let provider = Arc::new(AllDefinitions::default());
+        for broken in [true, false] {
+            let workspace = WorkspaceId::derive(&[b"transient source"]);
+            let spool = vizzi::source_spool::SourceSpool::new(cache.path(), 1024 * 1024).unwrap();
+            let docs = [
+                ("target.ts", "typescript", "export const value = 1;"),
+                (
+                    "app/Cargo.toml",
+                    "cargo",
+                    "[dependencies]\nlocal = { path = '../pkg' }",
+                ),
+                ("pkg/Cargo.toml", "cargo", "[package]\nname='local'"),
+                (
+                    "app/src/lib.rs",
+                    "rust",
+                    "use std::fmt::Debug; use local::Wanted;",
+                ),
+                ("app/src/code.ts", "typescript", "import '../../target.ts';"),
+            ]
+            .into_iter()
+            .map(|(path, language, source)| {
+                let input = CapturedSource::capture(source.as_bytes().to_vec(), None);
+                let input = if path != damaged {
+                    input
+                } else if broken {
+                    input.with_backing(Arc::new(Unreadable))
+                } else {
+                    spool.persist(input).unwrap()
+                };
+                Arc::new(
+                    Document::capture_source(
+                        workspace.clone(),
+                        path.into(),
+                        input,
+                        vec![],
+                        Classification::Assigned {
+                            language: language.into(),
+                            provenance: Provenance::Extension {
+                                extension: "fixture".into(),
+                            },
+                        },
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+            let capture = Arc::new(
+                Snapshot::new(workspace, docs, CapturePolicyId::derive(&[b"policy"])).unwrap(),
+            );
+            let id = capture.id().clone();
+            let app = Arc::new(Application::new("backing".into()).unwrap());
+            app.publish(
+                app.request(),
+                vizzi::engine::Refresh {
+                    snapshot: capture,
+                    directories: None,
+                    measurements: Default::default(),
+                },
+            );
+            app.set_matrix_limits(vizzi_core::dependency_matrix::MatrixLimits {
+                semantic_positions_per_file: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+            app.set_matrix_cache_file(cache.path().join("matrix.json"))
+                .unwrap();
+            let route = router(app).layer(Extension(provider.clone() as Arc<dyn Provider>));
+            let fetch = |options: &str| {
+                route.clone().oneshot(
+                    Request::get(format!(
+                        "/api/dependency-matrix?snapshot={}&scope=app/src&{options}",
+                        id.as_str()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+                )
+            };
+            if !broken {
+                let opened =
+                    json_response(fetch("source_only=true&resume=true").await.unwrap()).await;
+                assert!(
+                    opened.get("saved_scan").is_none(),
+                    "{damaged} caused a saved incomplete page"
+                );
+            }
+            let bytes = fetch("stream=true")
+                .await
+                .unwrap()
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes();
+            let end: serde_json::Value =
+                serde_json::from_str(std::str::from_utf8(&bytes).unwrap().lines().last().unwrap())
+                    .unwrap();
+            let groups = end["matrix"]["coverage_groups"].as_array().unwrap();
+            assert_eq!(
+                groups
+                    .iter()
+                    .any(|group| group["reason"] == "source_unavailable"),
+                broken,
+                "{damaged}: {groups:?}"
+            );
+            assert!(
+                !groups
+                    .iter()
+                    .any(|group| group["reason"] == "provider_unavailable")
+            );
+        }
+    }
 }

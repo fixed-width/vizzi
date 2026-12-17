@@ -8,6 +8,11 @@ remains in Git and the project documentation.
 
 ### Added
 
+- In **Dependencies → Scan settings**, preview which files a size change
+  affects, try settings in the current tab, compare coverage and revert or
+  save the settings. Scans and evidence inspection now work with source
+  kept on disk by `--source-spool-mib`.
+
 - **HTTP in source** finds possible service connections from literal client
   addresses and matching routes. Inspect both ends and trace either side
   without a deployment manifest.
