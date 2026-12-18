@@ -9,7 +9,7 @@
   "devDependencies": {
     "@stryker-mutator/core": "10.1.1",
     "bubblesets": "1.0.2",
-    "node": "26.13.0",
+    "node": "26.15.1",
     "playwright": "1.64.1"
   }
 }
