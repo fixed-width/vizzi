@@ -1,3 +1,4 @@
+import { connectionType, mapFormat, reasons, switchMap } from './architecture-controls.mjs';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -55,7 +56,7 @@ async function open(t, width) {
   const button = name => page.getByRole('button', {name, exact:true});
   const enter = name => button(name).press('Enter');
   const graph = page.getByRole('region', {name:'Connections'});
-  await button('Overview').waitFor();
+  await page.locator('#graph').waitFor();
   return {page, graph, button, enter};
 }
 
@@ -68,19 +69,19 @@ for (const width of [1440, 390]) {
       const worker = 'worker-97' + (kube ? ' · archive/Deployment' : '');
       const detached = 'detached' + (kube ? ' · archive/Pod' : '');
       if (kube) {
-        await page.getByLabel('Discovery method').selectOption('kubernetes');
-        await button('Selectors').waitFor();
+        await switchMap(page,'Discovery method','kubernetes');
+        await connectionType(page).locator('option[value=selector]').waitFor({state:'attached'});
       }
-      assert.equal(await button('Overview').getAttribute('aria-pressed'), 'true');
-      assert.equal(await button('Summary').getAttribute('aria-pressed'), 'true');
+      assert.equal(await button('Overview').isVisible(), false);
+      assert.equal(await mapFormat(page).inputValue(), 'summary');
       const reads = [];
       page.on('request', r => {if (r.url().includes('/api/service-map')) reads.push(r.url());});
-      await enter('Diagram');
+      await mapFormat(page).selectOption('diagram');
       assert.equal(await graph.locator('.node').count(), 102);
       await enter('Fit');
       await paint(page);
       const group = '100 incoming Addresses for ' + collector;
-      assert.equal(await button('Summary').getAttribute('aria-pressed'), 'true');
+      assert.equal(await mapFormat(page).inputValue(), 'summary');
       assert.equal(await button('Explore ' + detached).count(), 1);
       assert.equal(await graph.locator('.node').count(), 0);
       assert.equal(await button(group).evaluate(n => parseFloat(getComputedStyle(n).fontSize) >= 13), true);
@@ -99,15 +100,15 @@ for (const width of [1440, 390]) {
       assert.equal(await search.inputValue(), 'worker-97');
       assert.ok(await button('Explore ' + worker).evaluate(b => b === document.activeElement));
       await enter('Hide ' + collector);
-      assert.match(await page.locator('#count').innerText(), /101 nodes · 0 directed pairs/);
+      assert.match(await page.locator('#count').innerText(), /101 (services|resources) · 0 connections/);
       assert.match(await page.locator('#visibility').innerText(), /100 hidden pairs/);
       assert.equal(await button(group).count(), 0);
       assert.equal(await button('Explore ' + detached).count(), 1);
-      await enter('Table');
+      await mapFormat(page).selectOption('table');
       assert.equal(await graph.locator('tbody tr').count(),101);
       await enter('Restore ' + collector);
       assert.equal(await graph.locator('tbody tr').count(),102);
-      await enter('Summary');
+      await mapFormat(page).selectOption('summary');
       assert.equal(await button(group).count(), 1);
       assert.deepEqual(reads, []);
     });
@@ -116,10 +117,10 @@ for (const width of [1440, 390]) {
 
 test('landing diagram and visibility keep directions, mixed evidence and omissions separate', async t => {
   const {page, button, enter} = await open(t,1440);
-  await page.getByLabel('Compose file').selectOption({label:'other/compose.yaml'});
+  await switchMap(page,'Compose file',{label:'other/compose.yaml'});
   await button('Focus a').waitFor();
-  assert.equal(await button('Diagram').getAttribute('aria-pressed'), 'true');
-  await enter('Summary');
+  assert.equal(await mapFormat(page).inputValue(), 'diagram');
+  await mapFormat(page).selectOption('summary');
   await enter('1 incoming Addresses for b');
   const inspected = [];
   page.on('request', request => {
@@ -129,19 +130,19 @@ test('landing diagram and visibility keep directions, mixed evidence and omissio
   await enter('a to b');
   await page.getByRole('article',{name:'a',exact:true}).getByText(/environment:/).first().waitFor();
   assert.equal(inspected.includes('3'),false,'address inspection must skip the startup reference');
-  const picker = page.getByRole('combobox', {name:'Written reference'});
-  assert.match(await picker.inputValue(), /URL|API/);
-  assert.equal(await picker.locator('option').count(),3);
+  const picker = reasons(page);
+  assert.match(await picker.locator('[aria-pressed=true]').innerText(), /URL|API/);
+  assert.equal(await picker.getByRole('button').count(),3);
   assert.equal(await button('1 outgoing Addresses for b').count(), 1);
   assert.equal(await button('2 incoming Startup order for b').count(), 1);
   await enter('2 incoming Startup order for b');
   assert.equal(await button('a to b').getAttribute('aria-pressed'), 'false');
   await enter('a to b');
-  assert.match(await picker.inputValue(), /depends_on/);
+  assert.match(await picker.locator('[aria-pressed=true]').innerText(), /depends_on/);
   assert.equal(await button('a to b').getAttribute('aria-pressed'), 'true');
-  await picker.selectOption({index:2});
+  await picker.getByRole('button').nth(2).click();
   assert.equal(await button('a to b').getAttribute('aria-pressed'), 'false');
-  await enter('Addresses');
+  await connectionType(page).selectOption('address');
   await page.getByRole('button',{name:/^Coverage/}).click();
   await page.getByRole('dialog').getByText(/1 more pair.*excluded by evidence type/).waitFor();
   await page.keyboard.press('Escape');
@@ -150,15 +151,15 @@ test('landing diagram and visibility keep directions, mixed evidence and omissio
   assert.match(await page.locator('#visibility').innerText(), /3 hidden pairs/);
   await enter('Hide c');
   await enter('Hide d');
-  assert.equal(await button('Focused service').count(), 0);
+  assert.equal(await button(/^Center /).count(), 0);
   await page.getByText(/All nodes are hidden/).waitFor();
   await page.getByRole('button',{name:/^Coverage/}).click();
   await page.getByRole('dialog').getByText(/1 unresolved reference/).waitFor();
   await page.keyboard.press('Escape');
   await enter('Restore all');
-  assert.match(await page.locator('#count').innerText(), /4 nodes · 2 directed pairs/);
+  assert.match(await page.locator('#count').innerText(), /4 services · 2 connections/);
   await enter('Hide a');
-  await page.getByLabel('Compose file').selectOption({label:'compose.yaml'});
+  await switchMap(page,'Compose file',{label:'compose.yaml'});
   await button('Focus collector').waitFor();
   assert.equal(await page.locator('#visibility').isVisible(), false);
 });
@@ -181,22 +182,22 @@ test('Fit in a focused neighbourhood respects direction, hidden peers and eviden
   assert.equal(await button('99 incoming Addresses for collector').count(), 0);
   assert.equal(await button('Explore collector').count(), 1);
   await direction.selectOption('both');
-  await enter('Startup order');
+  await connectionType(page).selectOption('startup');
   assert.equal(await button('99 incoming Addresses for collector').count(), 0);
-  await enter('All');
+  await connectionType(page).selectOption('all');
   await enter('Restore worker-30');
   assert.equal(await button('100 incoming Addresses for collector').count(), 1);
-  await enter('Diagram');
+  await mapFormat(page).selectOption('diagram');
   assert.equal(await graph.locator('.node').count(), 101);
 });
 
 test('a filtered-out focus stays marked and reachable above a connected branch', async t => {
   const {page, graph, button, enter} = await open(t, 390);
-  await page.getByLabel('Compose file').selectOption({label:'other/compose.yaml'});
+  await switchMap(page,'Compose file',{label:'other/compose.yaml'});
   await enter('Focus b');
   await enter('Explore c');
-  await enter('Addresses');
-  await enter('Summary');
+  await connectionType(page).selectOption('address');
+  await mapFormat(page).selectOption('summary');
   const focused = button('Explore c');
   assert.equal(await focused.count(), 1);
   assert.equal(await focused.getAttribute('aria-current'), 'true');
@@ -204,7 +205,7 @@ test('a filtered-out focus stays marked and reachable above a connected branch',
   await enter('1 incoming Addresses for b');
   await graph.evaluate(n => { n.scrollTop = n.scrollHeight; });
   assert.ok(await graph.evaluate(n => n.scrollTop > 0));
-  await enter('Focused service');
+  await enter('Center c');
   await paint(page);
   const area = await graph.boundingBox(), box = await focused.boundingBox();
   assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height);
@@ -232,21 +233,21 @@ for (const kind of ['empty', 'invalid']) {
   test('first nonempty map after refreshing an ' + kind + ' selection chooses a readable format', async t => {
     const {page, button, enter} = await open(t,1440);
     if (kind === 'empty') {
-      await page.getByLabel('Discovery method').selectOption('kubernetes');
-      await page.getByLabel('Manifest folder').selectOption({label:'k8s/unready'});
+      await switchMap(page,'Discovery method','kubernetes');
+      await switchMap(page,'Manifest folder',{label:'k8s/unready'});
       await page.getByText(/No supported declarations/).waitFor();
       await writeFile(join(input.root,'k8s/unready/services.yaml'), manifests);
     } else {
-      await page.getByLabel('Compose file').selectOption({label:'broken/compose.yaml'});
+      await switchMap(page,'Compose file',{label:'broken/compose.yaml'});
       await page.getByRole('alert').getByText(/Invalid YAML/).waitFor();
       await writeFile(join(input.root,'broken/compose.yaml'), compose);
     }
     await enter('Refresh to latest');
-    await button('Overview').waitFor();
-    assert.equal(await button('Summary').getAttribute('aria-pressed'), 'true');
-    await enter('Table');
+    await page.locator('#graph').waitFor();
+    assert.equal(await mapFormat(page).inputValue(), 'summary');
+    await mapFormat(page).selectOption('table');
     await enter('Refresh');
     await page.getByRole('button', {name:'Refresh', exact:true, disabled:false}).waitFor();
-    assert.equal(await button('Table').getAttribute('aria-pressed'), 'true');
+    assert.equal(await mapFormat(page).inputValue(), 'table');
   });
 }

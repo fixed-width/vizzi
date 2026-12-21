@@ -6,8 +6,12 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
   const form = root.querySelector('form');
   const { client, server, back } = form.elements;
   const status = form.querySelector('small');
+  const folders = form.querySelector('details');
+  const submit = form.querySelector('[type=submit]');
+  const summary = folders.querySelector('summary');
   const results = root.querySelector('.code-results');
   const picker = results.querySelector('select');
+  const warning = results.querySelector('.exit-warning');
   const tabs = results.querySelectorAll('[data-site]');
   const save = results.querySelector('.save-hop');
   const proof = results.querySelector('.match-evidence');
@@ -22,10 +26,19 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
   }
   client.value = suggestion(link.from);
   server.value = suggestion(link.to);
+  folders.open = !client.value || !server.value;
+  function updateFolders() {
+    const ready = client.value && server.value;
+    summary.textContent = ready ? 'Search folders · ' + client.value + ' → ' + server.value : 'Choose folders';
+    status.textContent = ready ? '' : initial;
+  }
+  updateFolders();
+  folders.ontoggle = () => { submit.hidden = !results.hidden && !folders.open; };
+  form.addEventListener('invalid',()=>{folders.open=true;},true);
 
   let request, matches, site, currentSite, showingGap;
   const record=()=>({link,view,client:client.value,server:server.value,matches,index:picker.selectedIndex,
-    which:currentSite,status:status.textContent});
+    which:currentSite,status:status.textContent,unmatchedExit:!warning.hidden});
   if(view.index)save.hidden=true;
   else operations.register(save,link,signal);
   save.onclick=()=>operations.save(record());
@@ -42,9 +55,10 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
     showingGap=false;
     back.hidden = results.hidden = true;
     gaps.replaceChildren();
-    status.textContent = initial;
+    submit.hidden = false;
+    updateFolders();
   }
-  back.onclick = () => {site=null;restore();};
+  back.onclick = () => {site=null;restore();submit.focus();};
   form.oninput = restore;
 
   function show(which) {
@@ -76,13 +90,19 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
     const contract=results.querySelector('.contract-callers');
     contract.hidden=!match.contract;
     contract.onclick=()=>upstream(match.contract);
-    results.querySelector('small').textContent = explain(match);
+    results.querySelector('.match-details small').textContent = explain(match);
   }
-  function present(index,which) {
+  function present(index,which,unmatchedExit=false) {
+    warning.hidden = !unmatchedExit;
     picker.replaceChildren(...matches.map((match, index) =>
-      new Option('Candidate ' + (index + 1) + ' of ' + matches.length + ' · ' + match.operation)));
+      new Option('Possible match ' + (index + 1) + ' of ' + matches.length + ' · ' + match.operation)));
     picker.selectedIndex=index;
     results.hidden = false;
+    folders.open = false;
+    if (form.contains(document.activeElement)) picker.focus();
+    submit.hidden = true;
+    if (matchMedia('(max-width:700px)').matches && root.checkVisibility()) root.scrollIntoView({block:'start'});
+    summary.textContent = 'Search folders';
     back.hidden = false;
     show(which);
   }
@@ -117,7 +137,9 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
       const generated = callers.generated + handlers.generated;
       const partial = callers.partial + handlers.partial + schemas.partial;
       status.textContent = [
-        matches.length ? '' : 'No candidates in the scanned source.',
+        matches.length ? '' : !callers.scanned ? 'No client files scanned. Check the client folder.'
+          : !handlers.scanned ? 'No server files scanned. Check the server folder.'
+          : 'No matching calls. Check the folders or try another address.',
         'Files scanned · client ' + callers.scanned + ' / server ' + handlers.scanned + ' / protobuf ' + schemas.scanned,
         skipped ? skipped + ' skipped' + (generated ? ' (' + generated + ' generated)' : '') : '',
         partial ? partial + ' with syntax errors' : '',
@@ -132,15 +154,14 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
             operations.sameSite(item.site,saved.proof.site)) : match[saved.which]));
         if(saved.proof && candidates.length===1)saved.which='proof-'+candidates[0].evidence.findIndex(item=>
           item.kind===saved.proof.kind && operations.sameSite(item.site,saved.proof.site));
-        if(candidates.length===1)present(matches.indexOf(candidates[0]),saved.which);
-        else if(candidates.length)status.textContent='The previous code candidate is ambiguous. Run Find code to choose again.';
-        else status.textContent='The previous code candidate changed or is missing. Run Find code to choose again.';
+        if(candidates.length===1)present(matches.indexOf(candidates[0]),saved.which,saved.unmatchedExit);
+        else if(candidates.length)status.textContent='The previous code candidate is ambiguous. Choose Find matching calls again.';
+        else status.textContent='The previous code candidate changed or is missing. Choose Find matching calls again.';
         return;
       }
-      if (!matches.length) return;
+      if (!matches.length) { folders.open = true; return; }
       const index=site ? matches.findIndex(match=>operations.sameSite(site,match.client)) : 0;
-      if(index<0)status.textContent='Gap · No candidate at the selected exit. Other matches in the folders are shown.';
-      present(Math.max(0,index),'client');
+      present(Math.max(0,index),'client',index<0);
     } catch (error) {
       if (!pending.aborted) status.textContent = error.message;
     }
@@ -150,7 +171,7 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
       if(results.hidden)return;
       const match=matches[picker.selectedIndex];
       return {operation:match.operation,receiver:match.receiver,receiver_root:match.receiver_root,
-        left:match.client,right:match.server,contract:match.contract,which:currentSite,
+        left:match.client,right:match.server,contract:match.contract,which:currentSite,unmatchedExit:!warning.hidden,
         proof:match.evidence?.find((_,i)=>currentSite==='proof-'+i),
         client:client.value,server:server.value};
     },
@@ -166,13 +187,14 @@ export function codeSearch(root, { link, view, read, callers, showPair, declarat
       matches=hop.matches;
       site=null;
       status.textContent=hop.status;
-      present(hop.index,hop.which);
+      present(hop.index,hop.which,hop.unmatchedExit);
     },
     fromSite(source){
       restore();
       site=source;
       client.value=suggestion(link.from)||client.value;
-      status.textContent='Find code for '+source.path+' · line '+source.line+'. Check both folders.';
+      updateFolders();
+      status.textContent='Search from '+source.path+' · line '+source.line+'. Check both folders.';
     },
   };
 }

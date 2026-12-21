@@ -1,3 +1,4 @@
+import { connectionType, mapFormat, mapTool, switchMap } from './architecture-controls.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -33,7 +34,7 @@ async function fixture(t, files = {}) {
   });
   await page.goto(host.url + '/architecture');
   const click = name => page.getByRole('button', { name, exact: true }).click();
-  await click('Startup order');
+  await page.locator('#systems:enabled').waitFor();
   return {page, click, root:input.root};
 }
 
@@ -43,8 +44,7 @@ test('crowded arrowheads describe and open the reference under the pointer', asy
     'compose.yaml': ['services:', '  worker: {}',
       ...sources.map(id => '  ' + id + ': {depends_on: [worker]}')].join('\n'),
   });
-  await click('Overview');
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   const heads = page.locator('#graph .wires .head');
   assert.equal(await heads.count(), sources.length);
   const boxes = await heads.evaluateAll(items =>
@@ -61,28 +61,27 @@ test('crowded arrowheads describe and open the reference under the pointer', asy
       return {x: box.x + box.width / 2, y: box.y + box.height / 2};
     }, key);
     await page.mouse.move(x, y);
-    assert.equal(await page.locator('#connection-hint').innerText(), id + ' → worker · Startup');
+    assert.equal(await page.locator('#connection-hint').innerText(), id + ' → worker · Depends on');
     await page.mouse.click(x, y);
     await page.getByRole('article', {name: id, exact: true}).getByText(/depends_on/).first().waitFor();
-    await click('Close ' + id + ' → worker · Startup');
+    await click('Close ' + id + ' → worker · Depends on');
     await paint(page);
   }
 });
 
 test('filtering out the last pair preserves every node position', async t => {
   const {page, click} = await fixture(t);
-  await click('All');
-  await click('Overview');
+  await connectionType(page).selectOption('all');
   const boxes = () => page.locator('#graph .node').evaluateAll(nodes =>
     nodes.map(node => node.getBoundingClientRect().toJSON()));
   const before = await boxes();
   assert.equal(before.length, 2);
-  await click('Addresses');
+  await connectionType(page).selectOption('address');
   await paint(page);
   assert.equal(await page.locator('#graph .edge').count(), 0);
   await page.getByText(/No matching connections/).waitFor();
   assert.deepEqual(await boxes(), before);
-  await click('All');
+  await connectionType(page).selectOption('all');
   await paint(page);
   assert.deepEqual(await boxes(), before);
 });
@@ -100,9 +99,8 @@ apiVersion: v1
 kind: Pod
 metadata: {name: ${pod}, namespace: ${namespace}, labels: {role: worker}}
 `});
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
-  await click('Selectors');
-  await click('Overview');
+  await switchMap(page,'Discovery method','kubernetes');
+  await connectionType(page).selectOption('selector');
   const edge = page.locator('#graph .edge');
   const bounds = () => Promise.all([edge.boundingBox(), page.locator('#coverage').boundingBox()]);
   const before = await bounds();
@@ -119,7 +117,7 @@ metadata: {name: ${pod}, namespace: ${namespace}, labels: {role: worker}}
 test('old service map links open Architecture, and Dependencies still opens the matrix', async t => {
   const {page, click} = await fixture(t);
   await page.goto(new URL('/dependencies/services', page.url()).href);
-  await click('Startup order');
+  await connectionType(page).selectOption('startup');
   const current = page.locator('.view-navigation [aria-current="page"]');
   assert.equal(await current.innerText(), 'Architecture');
   assert.equal(await current.getAttribute('href'), '/architecture');
@@ -131,7 +129,7 @@ test('old service map links open Architecture, and Dependencies still opens the 
 
 test('unsupported Kubernetes manifests show omissions in the empty selection', async t => {
   const {page} = await fixture(t);
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await switchMap(page,'Discovery method','kubernetes');
   const empty = page.locator('#empty');
   await empty.waitFor();
   assert.match(await empty.innerText(), /1 entr(y|ies) left unmapped/);
@@ -149,7 +147,7 @@ test('coverage distinguishes an unbound Compose setting from an unknown target w
     'compose.yaml': 'services:\n  api: {environment: [DEST=http://worker]}\n  worker: {}',
     'compose.overlay.yaml': 'services:\n  api:\n    environment:\n      - DEST\n      - HOST\n      - MODE=opaque',
   });
-  await click('Configuration');
+  await mapTool(page,'Configuration');
   await page.getByRole('dialog').getByLabel('Overlay').selectOption({label:'compose.overlay.yaml'});
   await page.getByLabel('Variables file').setInputFiles({
     name:'example.env',mimeType:'text/plain',buffer:Buffer.from('HOST=http://private-name:80/key?token=confidential'),
@@ -214,8 +212,7 @@ spec:
   await dialog.getByRole('link', {name:/compose\.yaml.*line 6/}).waitFor();
   assert.doesNotMatch(await dialog.textContent(), /Missing variable binding|No destination in this selection/);
   await click('Close coverage');
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
-  await click('Selectors');
+  await switchMap(page,'Discovery method','kubernetes');
   await checkSettings(await coverage(page), 'Kubernetes envFrom', ['7', '8']);
 });
 
@@ -225,7 +222,7 @@ test('empty Kubernetes coverage separates oversized files, unsupported resources
     'k8s/bad.yaml':'broken: [',
   });
   await page.setViewportSize({width:390,height:800});
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await switchMap(page,'Discovery method','kubernetes');
   await page.locator('#empty').waitFor();
   const dialog = await coverage(page);
   await dialog.getByText('File exceeds 1 MiB',{exact:true}).click();
@@ -240,14 +237,13 @@ test('rejected inputs show the competing declarations and clear them on scope ch
   const {page, click} = await fixture(t, {
     'broken/compose.yaml':'services:\n  cart: {}\n  cart: {}',
   });
-  const file = page.getByLabel('Compose file');
-  await file.selectOption({label:'broken/compose.yaml'});
+  await switchMap(page,'Compose file',{label:'broken/compose.yaml'});
   await page.getByRole('alert').getByText(/Duplicate service name/).waitFor();
   const dialog = await coverage(page);
   await dialog.getByText('Conflicting declarations',{exact:true}).click();
   assert.equal(await dialog.getByRole('link',{name:/broken\/compose\.yaml.*line [23]/}).count(), 2);
   await click('Close coverage');
-  await file.selectOption({label:'compose.yaml'});
+  await switchMap(page,'Compose file',{label:'compose.yaml'});
   await page.getByRole('button',{name:'Focus worker'}).waitFor();
   await coverage(page);
   assert.doesNotMatch(await dialog.textContent(), /Conflicting|broken\/compose/);
@@ -255,7 +251,7 @@ test('rejected inputs show the competing declarations and clear them on scope ch
 
 test('an empty folder that gains resources starts with all relationships visible', async t => {
   const {page, click, root} = await fixture(t);
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await switchMap(page,'Discovery method','kubernetes');
   await page.locator('#empty').waitFor();
   await writeFile(join(root,'k8s/services.yaml'), `apiVersion: v1
 kind: Service
@@ -267,9 +263,8 @@ kind: Pod
 metadata: {name: backend, labels: {role: worker}}
 `);
   await click('Refresh to latest');
-  const all = page.getByRole('button', { name: 'All', exact: true });
-  await all.waitFor();
-  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await connectionType(page).waitFor();
+  assert.equal(await connectionType(page).inputValue(), 'all');
   assert.equal(await page.getByRole('button', {name: /public .* to backend/}).count(), 1);
 });
 

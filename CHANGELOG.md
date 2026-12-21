@@ -35,13 +35,13 @@ remains in Git and the project documentation.
 - Inspect inherited and overridden Compose settings and follow Kubernetes
   addresses through ConfigMaps to their captured declarations.
 
-- In **Architecture → Relationships**, follow a publication through its
+- In **Architecture → Map tools → Find messages**, follow a publication through its
   broker and topic to possible subscribers, compare consumer groups and
   revisit each branch in the operation trail.
-- Inspect HTTP routing and gRPC receiver evidence in **Find code**. Search
+- Inspect HTTP routing and gRPC receiver evidence in **Find matching calls**. Search
   upstream from a handler or protobuf contract across the selected system,
   with source locations, competing candidates and scan coverage.
-- In **Architecture → Systems**, browse deployment inputs across the
+- Select the map name in **Architecture** to browse deployment inputs across the
   repository and return to a previous configuration. **Groups** shows
   namespace or reader-defined boundaries and the exact pairs behind each count.
 - Explore larger systems through a searchable inventory and pages of
@@ -86,10 +86,18 @@ remains in Git and the project documentation.
   side by side with smart reflow and pin a loaded fragment while following another connection.
 - Choose a Compose overlay and a variables file to resolve service addresses.
   See which file, variable lines or defaults contributed to a link.
-- Select an address and use **Find code** to compare possible HTTP and gRPC
+- Select an address and use **Find matching calls** to compare possible HTTP and gRPC
   callers and handlers. Browse captured `.proto` contracts alongside the code.
 
 ### Changed
+
+- **Architecture** now opens on the map with a single map switcher.
+  Select a service to preview its code or an arrow to see why it connects
+  two services. **Find matching calls** is available directly on configured
+  addresses. Keyboard users can skip to the map and navigate the list with
+  arrow keys.
+- Large Architecture maps rank services by distinct connections. Repeated
+  references to the same destination count once in that ranking.
 
 - **Breaking change to `vizzi.toml`**. Move launch settings into named sections
   and give each language server its own table. Shared resource controls now
@@ -109,15 +117,18 @@ remains in Git and the project documentation.
 - **Architecture** and **Find in Architecture** appear when discovery
   connects distinct participants. For standalone applications use Browse,
   Dependencies and Explore. Entry files are available through a service’s
-  **Implementation → Targets**, with tests, examples and tools opt-in.
+  **View code → Entry files**, with tests, examples and tools opt-in.
 
 ### Fixed
+
+- Architecture warns when a code search only finds calls at other exits.
+  Changing filters or closing details keeps unrelated connections in Recent.
 
 - Indexing skips files and subdirectories with denied access. Browse lists
   skipped paths and keeps readable source available. If the project root
   itself is inaccessible, the error includes its path.
 
-- **Find code** follows nested router prefixes and checks the outer
+- **Find matching calls** follows nested router prefixes and checks the outer
   application's listener. It skips HTTP clients that resemble handlers
   and addresses changed by compound assignments.
 

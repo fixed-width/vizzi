@@ -1,3 +1,4 @@
+import { connectionType, mapTool, reasons, switchMap } from './architecture-controls.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -31,10 +32,10 @@ async function fixture(t, files, width = 1280) {
   const roots = dialog.getByRole('region', {name:'Selected source'});
   const choose = async name => {
     await click('Focus ' + name);
-    await click('Implementation');
+    await page.getByRole('button',{name:/^(Choose source|View code)$/}).click();
   };
   await page.goto(host.url + '/architecture');
-  await page.locator('#provider:enabled').waitFor();
+  await page.locator('#systems:enabled').waitFor();
   assert.equal(await page.getByRole('button', {name:'Open application'}).count(), 0);
   return {page, click, dialog, results, preview, roots, choose, root:input.root};
 }
@@ -50,7 +51,7 @@ test('a service can select targets and exact declarations without a build', asyn
     'other.py':'def clear(): pass',
   },390);
   await choose('app');
-  await click('Targets');
+  await click('Entry files');
   await results.getByText('commands/server.go',{exact:true}).waitFor();
   await results.getByText('commands/task.rs',{exact:true}).waitFor();
   assert.doesNotMatch(await results.innerText(), /other.py/);
@@ -88,7 +89,7 @@ test('three roles can share one binary and change their roots independently', as
     await choose(role);
     await dialog.getByText(role,{exact:true}).first().waitFor();
     assert.match(await roots.innerText(),role === 'watch' ? /Compose Dockerfile directory/ : /Compose build context/);
-    await click('Targets');
+    await click('Entry files');
     await click('Use only app/main.go');
     if (role === 'api') {
       await click('Folders');
@@ -121,19 +122,19 @@ test('the Service offers every matching workload and remembers choices on the wo
     'workers/job.rb':'def perform; end',
   });
   await page.getByRole('button',{name:/^Focus public/}).click();
-  await click('Implementation');
+  await click('View code');
   await dialog.getByRole('button',{name:/^Inspect green/}).waitFor();
   assert.match(await dialog.innerText(), /k8s.*Capture/);
   await dialog.getByRole('button',{name:/^Inspect blue/}).click();
   await click('Add workers');
   await click('Open implementation');
   await results.getByText('workers/job.rb',{exact:true}).waitFor();
-  await click('Change role');
+  await click('Change workload');
   await dialog.getByRole('button',{name:/^Inspect green/}).click();
   assert.doesNotMatch(await roots.innerText(), /workers/);
   await click('Close implementation');
   await page.getByRole('button',{name:/^Focus blue/}).click();
-  await click('Implementation');
+  await click('View code');
   await results.getByText('workers/job.rb',{exact:true}).waitFor();
   await click('Close implementation');
   assert.equal(await page.getByRole('button',{name:/^Focus public/}).count(),1);
@@ -199,7 +200,7 @@ test('a role in another deployment configuration has its own source choice', asy
   await click('Open implementation');
   await results.getByText('a/app.rs',{exact:true}).waitFor();
   await click('Close implementation');
-  await click('Configuration');
+  await mapTool(page,'Configuration');
   await dialog.getByLabel('Overlay').selectOption({label:'compose.extra.yaml'});
   await click('Apply configuration');
   await page.getByText('Overlay · compose.extra.yaml',{exact:true}).waitFor();
@@ -209,8 +210,8 @@ test('a role in another deployment configuration has its own source choice', asy
   await click('Open implementation');
   await results.getByText('b/app.rs',{exact:true}).waitFor();
   await click('Close implementation');
-  await click('Clear configuration');
-  await page.locator('#clear').waitFor({state:'hidden'});
+  await mapTool(page,'Clear configuration');
+  await page.locator('#configuration').getByText(/Overlay/).waitFor({state:'hidden'});
   await choose('api');
   await results.getByText('a/app.rs',{exact:true}).waitFor();
 });
@@ -220,10 +221,10 @@ test('a rejected scope offers no implementation and a valid role rejects stale e
     'compose.bad.yaml':'services: {app: {}, app: {}}',
     'tools/job.py':'def task(): pass',
   });
-  await page.getByLabel('Compose file').selectOption({label:'compose.bad.yaml'});
+  await switchMap(page,'Compose file',{label:'compose.bad.yaml'});
   await page.getByRole('alert').getByText(/Duplicate service name/).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Implementation',exact:true}).count(),0);
-  await page.getByLabel('Compose file').selectOption({label:'compose.yaml'});
+  assert.equal(await page.getByRole('button',{name:'View code',exact:true}).count(),0);
+  await switchMap(page,'Compose file',{label:'compose.yaml'});
   let busy = true;
   await page.route('**/api/architecture/sources', async route => {
     const query = route.request().postDataJSON();
@@ -282,7 +283,7 @@ test('non-UTF-8 entry files remain selectable with an explicit preview explanati
   const reads = [];
   page.on('request', request => { if (request.url().includes('/api/window?')) reads.push(request.url()); });
   await choose('app');
-  await click('Targets');
+  await click('Entry files');
   await click('Add bin/__main__.py');
   await click('Open implementation');
   await results.getByText('bin/__main__.py',{exact:true}).waitFor();
@@ -366,7 +367,7 @@ test('component map opens a package in place and separates imports from calls', 
   await click('Back to source');
   await results.getByText('src/api/app.go',{exact:true}).waitFor();
   await click('Close implementation');
-  await page.getByRole('button',{name:'Implementation',exact:true}).waitFor();
+  await page.getByRole('button',{name:'View code',exact:true}).waitFor();
 });
 
 test('single-file component map opens a declaration cycle, hidden members and an isolate', async t => {
@@ -405,7 +406,7 @@ test('switching Kubernetes workloads closes component details and keeps source c
     'other/thing.c':'void task() {}',
   });
   await page.getByRole('button',{name:/^Focus jobs/}).click();
-  await click('Implementation');
+  await click('View code');
   for (const [role,folder,name] of [['first','lib','Tasks'],['second','other','other/thing.c']]){
     await dialog.getByRole('button',{name:new RegExp('^Inspect '+role)}).click();
     await click('Add '+folder);
@@ -414,7 +415,7 @@ test('switching Kubernetes workloads closes component details and keeps source c
     const diagram=dialog.getByRole('region',{name:'Component diagram'});
     await diagram.getByRole('button',{name:'Explore '+name}).click();
     assert.equal(await diagram.locator('.node').count(),1);
-    await click('Change role');
+    await click('Change workload');
     assert.equal(await diagram.count(),0);
   }
 });
@@ -496,8 +497,8 @@ test('a network exit opens the exact configured peer, and a broker setting alone
   await evidence.getByRole('button',{name:'Open peer catalog · API'}).waitFor();
   assert.doesNotMatch(await evidence.textContent(),/Publication|OTHER|BROKER/);
   await click('Open peer catalog · API');
-  await page.getByRole('combobox',{name:'Written reference'}).waitFor();
-  assert.match(await page.locator('#inspect option:checked').first().innerText(),/API · line 6/);
+  await reasons(page).waitFor();
+  assert.match(await reasons(page).getByRole('button',{pressed:true}).innerText(),/API · line 6/);
   await page.getByRole('article',{name:'catalog',exact:true}).waitFor();
 });
 
@@ -509,8 +510,8 @@ test('a Kubernetes implementation uses the chosen workload’s addresses, even u
     'src/worker.py':"def sync(): requests.get(os.getenv('ENDPOINT') + '/items')",
   });
   await page.getByRole('button',{name:/^Focus front/}).click();
-  await click('Selectors');
-  await click('Implementation');
+  await connectionType(page).selectOption('selector');
+  await click('View code');
   await dialog.getByRole('button',{name:/^Inspect green/}).click();
   await click('Add src');
   await click('Open implementation');

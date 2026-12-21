@@ -137,6 +137,13 @@ can connect a literal HTTP request to a compatible route in a sibling
 service folder. These are distinct forms of evidence. An entry point,
 a directory or an import alone cannot establish a service.
 
+The overview starts with no service selected. Service selection exposes
+source choices and a temporary preview of a suggested folder. Connection
+selection exposes the supporting declarations and any available code
+search. Earlier connections remain accessible separately when the current
+filter or neighbourhood excludes them. The map switcher owns discovery and
+scope choices. Configuration and deployment searches live in Map tools.
+
 The header and source actions use the same connection check as the
 automatic map. Each capture is evaluated outside the publication lock.
 Direct links still open the system selector and coverage guidance.

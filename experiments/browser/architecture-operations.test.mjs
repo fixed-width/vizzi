@@ -1,3 +1,4 @@
+import { mapFormat, mapTool, reasons } from './architecture-controls.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -31,10 +32,10 @@ async function fixture(t, files, width = 1280) {
   const roots = dialog.getByRole('region', {name:'Selected source'});
   const choose = async name => {
     await click('Focus ' + name);
-    await click('Implementation');
+    await page.getByRole('button',{name:/^(Choose source|View code)$/}).click();
   };
   await page.goto(host.url + '/architecture');
-  await page.locator('#provider:enabled').waitFor();
+  await page.locator('#systems:enabled').waitFor();
   assert.equal(await page.getByRole('button', {name:'Open application'}).count(), 0);
   return {page, click, dialog, results, preview, roots, choose, root:input.root};
 }
@@ -144,15 +145,15 @@ const system = {
 
 test('a mixed-language trail checks the middle handler, branches and restores both candidates and the pin', async t=>{
  const {page,click}=await fixture(t,system);
- await click('Diagram');
+ await mapFormat(page).selectOption('diagram');
  await click('shop to cart');
- await click('Find code');
+ await click('Find matching calls');
  const picker=page.getByRole('combobox',{name:'Code candidate'});
  await picker.selectOption({index:1});
  await page.getByRole('button',{name:'Pin shop',exact:true}).click();
  await click('Start trail');
  await click('Next hop · cart to alerts');
- await click('Find code');
+ await click('Find matching calls');
  await picker.selectOption({index:0});
  await click('Add hop');
  const trail=page.getByRole('region',{name:'Operation trail'});
@@ -165,7 +166,8 @@ test('a mixed-language trail checks the middle handler, branches and restores bo
  await trail.getByRole('button',{name:/^Revisit hop .*shop.*start/}).click();
  assert.match(await picker.locator('option:checked').innerText(),/start/);
  await click('Next hop · cart to alerts');
- await click('Find code');
+ await page.getByText('Search folders',{exact:true}).filter({visible:true}).click();
+ await click('Find matching calls');
  await picker.selectOption({index:1});
  await click('Add hop');
  assert.equal(await trail.getByRole('button',{name:/^Revisit hop/}).count(),3);
@@ -178,10 +180,10 @@ test('a mixed-language trail checks the middle handler, branches and restores bo
 
 test('starting downstream and adding an unrelated incoming operation leaves a gap',async t=>{
  const {page,click}=await fixture(t,system);
- await click('Diagram');await click('cart to alerts');await click('Find code');
+ await mapFormat(page).selectOption('diagram');await click('cart to alerts');await click('Find matching calls');
  await page.getByRole('combobox',{name:'Code candidate'}).waitFor();
  await click('Start trail');await click('Previous hop · shop to cart');
- await click('Find code');
+ await click('Find matching calls');
  await page.getByRole('combobox',{name:'Code candidate'}).selectOption({index:0});
  await click('Add hop');
  await page.getByRole('region',{name:'Operation trail'}).getByText(/Gap in cart/).waitFor();
@@ -235,10 +237,10 @@ spec: {containers: [{name: worker, env: [{name: ${key}, value: "${value}"}]}]}`;
   const find=async (client,server)=>{
     await page.getByRole('textbox',{name:'Client folder'}).fill(client);
     await page.getByRole('textbox',{name:'Server folder'}).fill(server);
-    await click('Find code');
+    await click('Find matching calls');
     await page.getByRole('combobox',{name:'Code candidate'}).waitFor();
   };
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await page.getByRole('button',{name:/^store .* to cart /}).first().click();
   await find('shop','cart');
   await page.getByRole('combobox',{name:'Code candidate'}).selectOption({index:1});
@@ -259,7 +261,7 @@ spec: {containers: [{name: worker, env: [{name: ${key}, value: "${value}"}]}]}`;
   await dialog.locator('.trace-steps [aria-pressed=true]').getByText(/send/i).first().waitFor();
   await click('Close implementation');
   await click('Inspect workload selection');
-  assert.match(await page.getByRole('combobox',{name:'Written reference'}).locator('option:checked').innerText(),/Pod labels/);
+  assert.match(await reasons(page).innerText(),/Pod labels/);
 });
 
 test('opening a peer from the traced exit carries that exact client into the next hop',async t=>{
@@ -268,14 +270,14 @@ test('opening a peer from the traced exit carries that exact client into the nex
     'cart/api.rs':'#[get("/start")]\nfn accept(){ http::get("http://alerts/z"); http::get("http://alerts/a"); }',
     'alerts/handler.py':"@app.get('/a')\ndef first(): pass\n@app.get('/z')\ndef second(): pass",
   });
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('shop to cart');
-  await click('Find code');
+  await click('Find matching calls');
   await click('Start trail');
   await click('Trace handler');
   await dialog.getByRole('button',{name:/^Step .*Network request/}).first().click();
   await dialog.getByRole('button',{name:/^Open peer alerts/}).click();
-  await click('Find code');
+  await click('Find matching calls');
   await page.getByRole('combobox',{name:'Code candidate'}).waitFor();
   assert.match(await page.getByRole('combobox',{name:'Code candidate'}).locator('option:checked').innerText(),/GET .*z/);
   await click('Add hop');
@@ -285,9 +287,9 @@ test('opening a peer from the traced exit carries that exact client into the nex
 
 test('Explore can locate the current handler in a temporary code search without claiming the role',async t=>{
   const {page,dialog,click,choose}=await fixture(t,system);
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('shop to cart');
-  await click('Find code');
+  await click('Find matching calls');
   await page.getByRole('combobox',{name:'Code candidate'}).selectOption({index:1});
   await click('Trace handler');
   const trace=dialog.getByRole('region',{name:'Possible operation'});
@@ -295,7 +297,7 @@ test('Explore can locate the current handler in a temporary code search without 
   explore.setDefaultTimeout(6000);
   await explore.getByRole('button',{name:'Actions for accept bubble'}).click();
   await explore.getByText('Find in Architecture',{exact:true}).click();
-  await explore.getByRole('button',{name:/^Open cart · .*Find code/}).click();
+  await explore.getByRole('button',{name:/^Open cart · .*Temporary search folder/}).click();
   await page.bringToFront();
   await trace.locator('.trace-steps [aria-pressed=true]').getByText(/accept/).first().waitFor();
   await click('Close implementation');
@@ -304,16 +306,16 @@ test('Explore can locate the current handler in a temporary code search without 
 });
 
 async function startAtShop({click,page}) {
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('shop to cart');
-  await click('Find code');
+  await click('Find matching calls');
   await page.getByRole('combobox',{name:'Code candidate'}).selectOption({index:1});
 }
 
 async function addSecondHop({click,page}) {
   await click('Start trail');
   await click('Next hop · cart to alerts');
-  await click('Find code');
+  await click('Find matching calls');
   await click('Add hop');
   await page.getByRole('region',{name:'Operation trail'}).getByText(/Possible path through cart/).waitFor();
 }
@@ -338,7 +340,7 @@ test('a declaration elsewhere in the same file does not cover the handler or the
   await startAtShop(f);
   await click('Trace handler');
   await dialog.locator('.trace-steps').getByText(/helper/).first().waitFor();
-  assert.match(await roots.innerText(),/Find code folder/);
+  assert.match(await roots.innerText(),/Temporary search folder/);
   await click('Close implementation');
   await addSecondHop(f);
 });
@@ -353,14 +355,15 @@ test('a new variables file isolates Find code and role lookup before the picker 
   await page.bringToFront();
   await click('Close implementation');
   await click('Overview');
-  await click('Configuration');
+  await mapTool(page,'Configuration');
   await dialog.getByLabel('Variables file').setInputFiles({
     name:'new.env',mimeType:'text/plain',buffer:Buffer.from('CART=http://cart'),
   });
   await click('Apply configuration');
   await page.getByText(/Variables · new.env/).first().waitFor();
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('shop to cart');
+  await page.getByText(/Search folders ·/).click();
   assert.equal(await page.getByRole('textbox',{name:'Client folder'}).inputValue(),'shop');
   await browse.getByRole('button',{name:'Find in Architecture'}).click();
   await browse.getByRole('dialog',{name:'Architecture locations'}).getByText(/No matching selection/).waitFor();
@@ -433,7 +436,7 @@ test('an exact handler selection stays narrow but a client in another declaratio
   await addSecondHop(f);
   await click('Trace middle service');
   await dialog.locator('.trace-steps').getByText(/Selected client call/).first().waitFor();
-  assert.match(await roots.innerText(),/Find code folder/);
+  assert.match(await roots.innerText(),/Temporary search folder/);
 });
 
 test('a single Kubernetes workload supplies the saved handler scope and configured peer',async t=>{
@@ -460,20 +463,47 @@ metadata: {name: alerts}`,
     'cart/api.rs':'#[get("/start")]\nfn accept(){ http::get("http://alerts/send"); }',
   });
   await page.getByRole('button',{name:/^Focus blue /}).click();
-  await click('Implementation');
+  await click('View code');
   await click('Files');
   await click('Add cart/api.rs');
   await click('Open implementation');
   await click('Close implementation');
   await click('Overview');
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await page.getByRole('button',{name:/^store .* to cart /}).first().click();
   await page.getByRole('textbox',{name:'Client folder'}).fill('shop');
   await page.getByRole('textbox',{name:'Server folder'}).fill('cart');
-  await click('Find code');
+  await click('Find matching calls');
   await click('Trace handler');
   await dialog.getByRole('button',{name:/^Step .*Network request/}).click();
   assert.match(await roots.innerText(),/cart\/api.rs/);
   await dialog.getByRole('button',{name:/^Open peer alerts /}).click();
   await page.getByRole('button',{name:/^Revisit blue .*alerts/}).waitFor();
+});
+
+test('a different call in the selected folders keeps the unmatched exit warning visible', async t => {
+  const {page,click,dialog} = await fixture(t,{
+    ...system,
+    'cart/api.rs':'#[get("/start")]\nfn accept(){ http::get("http://alerts/missing"); http::get("http://alerts/a"); }',
+    'alerts/handler.py':"@app.get('/a')\ndef first(): pass",
+  });
+  await mapFormat(page).selectOption('diagram');
+  await click('shop to cart');
+  await click('Find matching calls');
+  await click('Start trail');
+  await click('Trace handler');
+  await dialog.getByRole('button',{name:/^Step .*Network request/}).first().click();
+  await dialog.getByRole('button',{name:/^Open peer alerts/}).click();
+  await click('Find matching calls');
+  const candidate = page.getByRole('combobox',{name:'Code candidate'});
+  await candidate.waitFor();
+  assert.match(await candidate.locator('option:checked').innerText(),/GET .*a/);
+  const warning = page.getByText(/No match for the selected exit/).filter({visible:true});
+  assert.ok(await warning.isVisible());
+  assert.equal(await page.getByRole('textbox',{name:'Client folder'}).isVisible(),false);
+  await click('Add hop');
+  await click('Back to configuration');
+  assert.equal(await warning.isVisible(),false);
+  await page.getByRole('button',{name:/^Revisit hop .*GET .*a$/}).click();
+  assert.ok(await warning.isVisible());
 });

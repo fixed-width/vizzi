@@ -70,7 +70,10 @@ With an explicit provider, `projection=adaptive` returns the usual `map`
 up to 512 nodes and 4,096 references. Above either threshold it returns
 `map: null` and an `index` with a keyed `nodes` inventory, distinct directed
 `pairs` count, `references` count, `omissions` and `unresolved`. Each entry
-gives its kind, label, context and incoming and outgoing reference counts.
+gives its kind, label, context, incoming and outgoing reference counts,
+and `connections`, the number of distinct directed pairs involving that
+entry. A self-reference contributes one pair. Opposite directions count
+separately.
 `projection=compact` requests this form even for a small map. The optional
 `grouping` names the declared basis for grouping node contexts.
 Both modes reject graphs over 4,096 nodes or 32,768 references. Omitting

@@ -99,7 +99,7 @@ function pairRows(container,items,roles,inspect,navigate) {
     const from=roles[pair.from].qualified, to=roles[pair.to].qualified;
     const row=element('div','system-pair');
     const button=action(from+' to '+to,'',()=>inspect(pair));
-    button.append(element('strong','',from+' → '+to),element('small','',pair.count+' reference'+(pair.count===1?'':'s')));
+    button.append(element('strong','',pair.from===pair.to ? 'Within '+from : from+' → '+to),element('small','',pair.count+' reference'+(pair.count===1?'':'s')));
     button.dataset.key=JSON.stringify([pair.from,pair.to]);
     row.append(button);
     if(navigate) {
@@ -113,12 +113,12 @@ function pairRows(container,items,roles,inspect,navigate) {
 export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,focus,inspect,read,signal}) {
   const {list,byId}=partition(nodes,ids,custom,basis);
   const bar=element('div','catalog-heading');
-  bar.append(element('h2','',list.length+' group'+(list.length===1?'':'s')),action('New group','New group',()=>editor(custom,null,roles,save,signal)));
+  bar.append(element('h2','',list.length===1 && !list[0].source ? 'Group this map' : list.length+' group'+(list.length===1?'':'s')),action('New group','New group',()=>editor(custom,null,roles,save,signal)));
   const grid=element('div','group-grid');
   const members=element('section','group-members');
   const links=element('section','group-links');
   grid.append(members,links);
-  graph.append(bar,element('p','catalog-note','Counts cover visible participants. Expand a group to see members, or choose a connection to see its actual pairs.'),grid);
+  graph.append(bar,element('p','catalog-note','Expand a group to see its members. Select a connection to see which members are linked.'),grid);
   function showMembers(offset) {
     state.groupOffset=offset;
     members.replaceChildren();
@@ -185,8 +185,8 @@ export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,
       else for(const pair of data.items){
         const from=list[pair.from].label,to=list[pair.to].label;
         const button=action(from+' to '+to,'',()=>connections([pair.from,pair.to]));
-        button.append(element('strong','',from+' → '+to),
-          element('small','',pair.pairs+' directed pair'+(pair.pairs===1?'':'s')+' · '+pair.count+' reference'+(pair.count===1?'':'s')));
+        button.append(element('strong','',pair.from===pair.to ? 'Within '+from : from+' → '+to),
+          element('small','',pair.pairs+' connection'+(pair.pairs===1?'':'s')+' · '+pair.count+' reference'+(pair.count===1?'':'s')));
         links.append(button);
       }
       pager(links,data.total,offset,64,next=>connections(between,next));
@@ -201,7 +201,9 @@ export async function drawIndex(graph,{view,ids,roles,overview,focus,focusId,ins
   const body=element('section','index-list');
   graph.append(heading,body);
   if(overview && filter==='all'){
-    heading.textContent='Participants · '+ids.length;
+    const count=id=>view.index.nodes[id].connections;
+    ids=ids.toSorted((a,b)=>count(b)-count(a));
+    heading.textContent='Most connected first';
     function render(offset){
       state.offset=offset;
       body.replaceChildren();
@@ -222,14 +224,14 @@ export async function drawIndex(graph,{view,ids,roles,overview,focus,focusId,ins
   async function neighbours(offset) {
     state.offset=offset;
     const current=request=Symbol();
-    heading.textContent=overview?'Directed pairs':roles[focusId].qualified;
+    heading.textContent=overview?'Connections':roles[focusId].qualified;
     body.textContent='Reading neighbours…';
     try{
       const data=await read({kind:'pairs',focus:overview?undefined:focusId,direction:overview?'both':direction,offset},signal);
       if(signal.aborted || request!==current)return;
       if(offset && !data.items.length)return neighbours(0);
       if(data.node)details(data.node);
-      heading.textContent+=' · '+data.total+' directed pair'+(data.total===1?'':'s');
+      heading.textContent+=' · '+data.total+' connection'+(data.total===1?'':'s');
       body.textContent=data.total?'':'No matching connections.';
       pairRows(body,data.items,roles,inspect,overview?null:{id:focusId,focus});
       pager(body,data.total,offset,64,neighbours);
