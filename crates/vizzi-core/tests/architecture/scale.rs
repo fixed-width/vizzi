@@ -346,3 +346,23 @@ fn implementation_pages_keep_all_matches_and_exclude_unrelated_roles_and_address
         0
     );
 }
+
+#[test]
+fn compact_connections_count_each_directed_pair_once_per_participant() {
+    let source = capture(&[(
+        "compose.yaml",
+        "services:\n  a: {depends_on: [b], environment: {URL: 'http://b'}}\n  b: {depends_on: [a, b]}\n  c: {}",
+    )]);
+    let data =
+        serde_json::to_value(paging::open(&source, providers(), Query::default(), true).unwrap())
+            .unwrap();
+    let index = &data["index"];
+    assert_eq!(index["references"], 4);
+    assert_eq!(index["pairs"], 3);
+    let nodes = &index["nodes"];
+    assert_eq!(nodes["a"]["outgoing"], 2);
+    assert_eq!(nodes["b"]["incoming"], 3);
+    assert_eq!(nodes["a"]["connections"], 2);
+    assert_eq!(nodes["b"]["connections"], 3);
+    assert_eq!(nodes["c"]["connections"], 0);
+}

@@ -103,21 +103,36 @@ pub struct Opening<'a> {
 }
 
 fn summary(graph: Graph) -> Value {
-    let mut counts = BTreeMap::<&str, (usize, usize)>::new();
+    #[derive(Default)]
+    struct Counts {
+        incoming: usize,
+        outgoing: usize,
+        connections: usize,
+    }
+    let mut counts = BTreeMap::<&str, Counts>::new();
     let mut pairs = BTreeSet::new();
     for link in &graph.links {
-        counts.entry(&link.from).or_default().1 += 1;
-        counts.entry(&link.to).or_default().0 += 1;
-        pairs.insert((&link.from, &link.to));
+        let first = pairs.insert((&link.from, &link.to));
+        let from = counts.entry(&link.from).or_default();
+        from.outgoing += 1;
+        if first {
+            from.connections += 1;
+        }
+        let to = counts.entry(&link.to).or_default();
+        to.incoming += 1;
+        if first && link.from != link.to {
+            to.connections += 1;
+        }
     }
     let nodes: BTreeMap<_, _> = graph
         .nodes
         .iter()
         .map(|(id, node)| {
-            let (incoming, outgoing) = counts.get(id.as_str()).copied().unwrap_or_default();
+            let count = counts.remove(id.as_str()).unwrap_or_default();
             let metadata = json!({
                 "kind": node.kind, "label": node.label, "context": node.context,
-                "incoming": incoming, "outgoing": outgoing,
+                "incoming": count.incoming, "outgoing": count.outgoing,
+                "connections": count.connections,
             });
             (id, metadata)
         })

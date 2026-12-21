@@ -1,6 +1,7 @@
 // Keep only navigation and source coordinates in this tab. A File is owned
 // by the active map alone, and never by a saved configuration.
 export function systemPicker(dialog,{current,transport,activate}) {
+  const choices=dialog.querySelector('#map-choices');
   const visits=new Map();
   // A visit can restore navigation with a replacement file. Reader
   // associations require the exact file selection that created them.
@@ -36,16 +37,16 @@ export function systemPicker(dialog,{current,transport,activate}) {
   function show(destination,after) {
     const view=current();
     const heading=element('div','catalog-heading');
-    const title=element('h2','','Repository systems');
+    const title=element('h2','','Switch map');
     heading.append(title,action('Close systems','Close',()=>dialog.close()));
     const search=element('input');
     search.type='search';
-    search.placeholder='Find a discovery method or scope';
+    search.placeholder='Find a map by path or method…';
     search.setAttribute('aria-label','Find system');
     const body=element('div','catalog-body');
     const nav=element('div','catalog-actions');
-    dialog.replaceChildren(heading,search,body,nav);
-    dialog.onclose=()=>{ request?.abort();dialog.replaceChildren(); };
+    dialog.replaceChildren(heading,choices,search,body,nav);
+    dialog.onclose=()=>{ request?.abort();dialog.replaceChildren(choices); };
     dialog.showModal();
     search.focus();
     let index=0;
@@ -59,7 +60,7 @@ export function systemPicker(dialog,{current,transport,activate}) {
         });
       };
       if(!item.needs)return go();
-      search.hidden=true;
+      choices.hidden=search.hidden=true;
       const label=element('label','','Variables file for '+item.label);
       const file=element('input');
       file.type='file';
@@ -93,9 +94,9 @@ export function systemPicker(dialog,{current,transport,activate}) {
       request?.abort();
       request=new AbortController();
       const {signal}=request;
-      search.hidden=!!scope;
+      choices.hidden=search.hidden=!!scope;
       if(!scope)index=offset;
-      title.textContent=scope?'Inputs · '+scope.label:'Repository systems';
+      title.textContent=scope?'Inputs · '+scope.label:'Switch map';
       const query=new URLSearchParams({snapshot:view.snapshot,offset});
       if(scope) {
         query.set('provider',scope.provider);

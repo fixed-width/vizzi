@@ -34,20 +34,24 @@ const margin = 20;
 const labelPitch = 36;
 const nodePitch = 88;
 
+export function touchesBranch(pair, expanded, direction) {
+  return (direction !== 'in' && expanded.has(pair.from)) ||
+    (direction !== 'out' && expanded.has(pair.to));
+}
+
 // A pair is visible if any open branch admits it. Its endpoints can only
 // offer expansion when opening them would reveal another matching pair.
 export function branchConnections(pairs, expanded, direction) {
   const visible = [], more = new Set();
   const neighbours = new Set();
-  const outgoing = direction !== 'in', incoming = direction !== 'out';
   for (const pair of pairs) {
-    if ((outgoing && expanded.has(pair.from)) || (incoming && expanded.has(pair.to))) {
+    if (touchesBranch(pair, expanded, direction)) {
       visible.push(pair);
       neighbours.add(pair.from);
       neighbours.add(pair.to);
     } else {
-      if (outgoing) more.add(pair.from);
-      if (incoming) more.add(pair.to);
+      if (direction !== 'in') more.add(pair.from);
+      if (direction !== 'out') more.add(pair.to);
     }
   }
   for (const id of more) if (!neighbours.has(id)) more.delete(id);

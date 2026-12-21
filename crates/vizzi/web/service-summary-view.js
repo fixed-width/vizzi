@@ -9,7 +9,7 @@ export function drawSummary(container, {ids, pairs, focus, roles, relations, sta
   let active;
   if (rows.length > 1 || pairs.some(p => p.kind === 'both')) {
     container.append(element('p', 'summary-note',
-      'Each count shows distinct neighbours. A pair can appear under both services or several relationship types.'));
+      'Counts show neighbours. The same connection may appear in several counts.'));
   }
 
   function participant(id, member = false) {

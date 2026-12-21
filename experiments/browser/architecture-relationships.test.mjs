@@ -1,3 +1,4 @@
+import { connectionType, mapFormat, mapTool, reasons } from './architecture-controls.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -28,7 +29,7 @@ async function open(t,files,width=1440) {
     await paint(page);
   };
   await page.goto(host.url+'/architecture');
-  await page.locator('#provider:enabled').waitFor();
+  await page.locator('#systems:enabled').waitFor();
   return {page,button,click,edit};
 }
 
@@ -50,7 +51,7 @@ const messages={
 
 test('a message trail branches through the selected broker without calling a subscriber',async t=>{
   const {page,click,button}=await open(t,messages);
-  await click('Relationships');
+  await mapTool(page,'Find messages');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await click('orders on bus');
   assert.doesNotMatch(await dialog.locator('.channel-flow').innerText(),/outside/);
@@ -71,9 +72,9 @@ test('a message trail branches through the selected broker without calling a sub
   await click('Trace subscriber');
   await page.locator('.trace-steps').getByText(/data access/i).first().waitFor();
   await click('Close implementation');
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await button('checkout to audit').waitFor();
-  await click('Addresses');
+  await connectionType(page).selectOption('address');
   assert.equal(await button('checkout to audit').count(),0);
 });
 
@@ -88,14 +89,15 @@ const http={
 
 test('inspect HTTP routing and find a second caller outside the open folder',async t=>{
   const {click,page}=await open(t,http);
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('one to store');
-  await click('Find code');
+  await click('Find matching calls');
+  await page.getByText('Why this match?',{exact:true}).click();
   await click('Prefix rewrite');
   await page.getByRole('article',{name:'Prefix rewrite'}).getByText(/rewritePrefix/).first().waitFor();
   await click('Listener port');
   await page.getByRole('article',{name:'Listener port'}).getByText(/8080/).first().waitFor();
-  await click('Callers of handler');
+  await click('Find callers of handler');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.getByText(/2 possible callers/).first().waitFor();
   await click(/^Inspect caller two /);
@@ -112,9 +114,10 @@ test('gRPC receiver and contract are inspectable and support a reverse search',a
     'model.proto':'package demo; service Billing { rpc Charge(Request) returns (Reply); }',
     'api/impl.py':"class Service(BillingServicer):\n    def Charge(self,req): pass\nadd_BillingServicer_to_server(Service(), server)",
   });
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('client to billing');
-  await click('Find code');
+  await click('Find matching calls');
+  await page.getByText('Why this match?',{exact:true}).click();
   await click('Client construction');
   await page.getByRole('article',{name:'Client construction'}).locator('.reference-line').getByText(/first=/).first().waitFor();
   assert.equal(await page.getByLabel('Code candidate').locator('option').count(),1);
@@ -133,9 +136,10 @@ test('a matched gateway forwards to the selected backend and its own implementat
     'shop/routes.py':"@router.get('/v1/items')\ndef list_items(): return read()\ndef read(): pass",
     'billing/routes.py':"@router.get('/v1/items')\ndef wrong(): pass",
   });
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('ui to edge');
-  await click('Find code');
+  await click('Find matching calls');
+  await page.getByText('Why this match?',{exact:true}).click();
   await click('Forwarding address');
   await page.getByRole('article',{name:'shop'}).getByText(/list_items/).first().waitFor();
   await click('Trace handler');
@@ -150,7 +154,7 @@ test('reverse search starts at a component handler and flags skipped files',asyn
     'api/handler.py':"@app.get('/items')\ndef items(): pass",
   });
   await click('Focus backend');
-  await click('Implementation');
+  await click('Choose source');
   await click('Open implementation');
   await click('Component map');
   await click('Entry points');
@@ -169,7 +173,7 @@ test('Kubernetes uses role folder choices for the same broker and channel at nar
     'k8s/system.yaml':['apiVersion: v1\nkind: Service\nmetadata: {name: bus}',pod('audit'),pod('checkout')].join('\n---\n'),
     'checkout/main.py':messages['ui/main.py'],'audit/main.js':messages['audit/main.js'],
   },390);
-  await click('Relationships');
+  await mapTool(page,'Find messages');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.getByText('Source folders').click();
   for(const role of ['checkout','audit']){
@@ -185,7 +189,7 @@ test('Kubernetes uses role folder choices for the same broker and channel at nar
 test('a component publication starts on its own channel and leaves the implementation open on return',async t=>{
   const {page,click}=await open(t,{...messages,'ui/main.py':"bus=connect(os.getenv('BUS'))\nbus.publish('aaa', ping)\nbus.publish('orders', OrderPlaced())"});
   await click('Focus checkout');
-  await click('Implementation');
+  await click('Choose source');
   await click('Open implementation');
   await click('Component map');
   await click('Exits');
@@ -204,11 +208,11 @@ test('a route, publication and subscriber share a branching trail with a checked
     'web/main.ts':"fetch('http://checkout/order')",
     'ui/main.py':"bus=connect(os.getenv('BUS'))\n@app.get('/order')\ndef order(): bus.publish('orders', OrderPlaced())",
   });
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('front to checkout');
-  await click('Find code');
+  await click('Find matching calls');
   await click('Start trail');
-  await click('Relationships');
+  await mapTool(page,'Find messages');
   await click('orders on bus');
   await click('Follow to billing');
   const trail=page.getByRole('region',{name:'Operation trail'});
@@ -230,10 +234,10 @@ const forwarded={
 
 test('forwarded handler callers include direct and gateway clients',async t=>{
   const {page,click}=await open(t,forwarded);
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click('web to edge');
-  await click('Find code');
-  await click('Callers of handler');
+  await click('Find matching calls');
+  await click('Find callers of handler');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.getByRole('button',{name:/Inspect caller web /}).waitFor();
   await dialog.getByRole('button',{name:/Inspect caller direct /}).waitFor();
@@ -244,7 +248,7 @@ test('forwarded handler traces retain the selected backend folder across trail v
   const {page,click}=await open(t,{...forwarded,
     'custom/routes/api.py':"@app.get('/out/items')\ndef list_items(): return lookup()",
     'custom/storage/db.py':"def lookup(): db.query(1)"});
-  await click('Relationships');
+  await mapTool(page,'Find messages');
   await click('Callers');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.getByLabel('Destination').selectOption('shop');
@@ -274,13 +278,13 @@ test('a Kubernetes selector bridges an incoming request and a publication in its
     'checkout/api.py':"bus=connect(os.getenv('BUS'))\n@app.get('/pay')\ndef pay(): bus.publish('orders',msg)",
     'audit/main.js':messages['audit/main.js'],
   });
-  await click('Diagram');
+  await mapFormat(page).selectOption('diagram');
   await click(/^caller .* to endpoint /);
   await page.getByLabel('Client folder').fill('web');
   await page.getByLabel('Server folder').fill('checkout');
-  await click('Find code');
+  await click('Find matching calls');
   await click('Start trail');
-  await click('Relationships');
+  await mapTool(page,'Find messages');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.getByText('Source folders').click();
   for(const id of ['checkout','audit']){
@@ -291,15 +295,15 @@ test('a Kubernetes selector bridges an incoming request and a publication in its
   await click(/^Follow to audit /);
   await page.getByText(/Possible path through checkout/).waitFor();
   await click('Inspect workload selection');
-  const reference=page.getByRole('combobox',{name:'Written reference'});
-  assert.match(await reference.locator('option:checked').innerText(),/Pod labels/);
+  const reference=reasons(page);
+  assert.match(await reference.innerText(),/Pod labels/);
 });
 
 test('channel navigation and tracing use a decorated subscription invocation',async t=>{
   const {page,click}=await open(t,{...messages,'audit/main.js':'',
     'audit/worker.py':"q=connect(os.getenv('BUS'))\n@q.subscribe('orders')\ndef record(evt): db.query(evt)"});
   await click('Focus audit');
-  await click('Implementation');
+  await click('Choose source');
   await click('Open implementation');
   await click('Component map');
   await click('Entry points');
@@ -319,7 +323,7 @@ test('one-line RPC contract handoff keeps the chosen operation',async t=>{
     'api/server.py':"class BillingServicer:\n    def Charge(self):pass\n    def Pay(self):pass",
   });
   await click('client to billing');
-  await click('Find code');
+  await click('Find matching calls');
   await page.getByLabel('Code candidate').selectOption({index:1});
   await click('Callers of contract');
   const dialog=page.getByRole('dialog',{name:'System relationships'});

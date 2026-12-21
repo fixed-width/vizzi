@@ -12,7 +12,7 @@ function serverFolder(hop){
 }
 const sameSite = (a,b) => a && b && a.file===b.file && a.version===b.version &&
   a.line===b.line && a.column===b.column;
-const folderChoice = path => [{type:'folder',path,reason:'Find code folder'}];
+const folderChoice = path => [{type:'folder',path,reason:'Temporary search folder'}];
 const root = item => item.file ? {file:item.file,version:item.version,entity:item.entity} : {folder:item.path};
 
 // A trail records the reader's choices independently of the evidence tabs.
@@ -39,8 +39,8 @@ export function operationTrail(panel,{current,qualifiedName,openLink,openMessage
       link:links.indexOf(link),via:links.indexOf(via),parent:parent?.number,forward,
     });
     const records=hops.map(hop=>{
-      const {number,client,server,matches,index,which,status,pin,note,join,checking}=hop;
-      return {number,client,server,matches,index,which,status,pin,note,join,checking,message:hop.message,...coordinates(hop)};
+      const {number,client,server,matches,index,which,status,unmatchedExit,pin,note,join,checking}=hop;
+      return {number,client,server,matches,index,which,status,unmatchedExit,pin,note,join,checking,message:hop.message,...coordinates(hop)};
     });
     return {records,active:active.number,pending:pending && coordinates(pending)};
   }
@@ -92,6 +92,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,openMessage
     const site=matchOf(record)[side];
     const role=side==='client'?ends(record).from:ends(record).to;
     implementation(role,{
+      route: record.message ? record.message.channel.topic : matchOf(record).operation,
       async resolve(id,signal) {
         if(side==='server' && matchOf(record).receiver_root)return folderChoice(serverFolder(record));
         const choices=selected(id);
@@ -137,7 +138,7 @@ export function operationTrail(panel,{current,qualifiedName,openLink,openMessage
     const actions=element('div','hop-actions');
     const summary=element('div','hop-note');
     if(pending) {
-      summary.append(element('span','','Branch from hop '+active.number+' · Find code and choose a candidate to add.'),
+      summary.append(element('span','','Branch from hop '+active.number+' · Choose a possible call to add.'),
         action('Cancel branch','Cancel branch',()=>revisit(active)));
     } else {
       const view=current();

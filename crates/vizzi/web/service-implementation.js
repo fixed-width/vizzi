@@ -72,14 +72,14 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       }
       for(const match of queried.get(key)){
         const name=qualifiedName(id);
-        const label=[name,match.label,match.root,transient && 'Find code folder'].filter(Boolean).join(' · ');
+        const label=[name,match.label,match.root,transient && 'Temporary search folder'].filter(Boolean).join(' · ');
         results.push({id,selected,view,match,transient,label});
       }
     }
     return {results,incomplete};
   }
 
-  function inspect(view, origin, bindings, jump) {
+  function inspect(view, origin, bindings, jump, previewSuggested = false) {
     if (origin == null || !Object.hasOwn(view.map?.nodes ?? {},origin)) return;
     if (capture !== view.snapshot) {
       choices.clear();
@@ -92,7 +92,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     let candidates = !view.index ? participants(view, origin, provider) : new Map();
     let rolePage;
     const context = [
-      provider.label, view.selected.label,
+      trace?.route, provider.label, view.selected.label,
       view.overlay?.label, bindings?.name,
     ];
     document.getElementById('implementation-title').textContent =
@@ -172,6 +172,8 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       const initial = node?.suggest_file
         ? [{type:'file', ...node.source, reason:node.root_reason}]
         : folder ? [{type:'folder', path:folder, reason:node.root_reason}] : [];
+      // Previewing a build folder should not assign it to this service.
+      if (previewSuggested && !saved && id === origin && initial.length) saved = initial;
       setMode(!saved, saved ?? initial);
       if (jump) toggle.click();
       else if (dialog.open) input.focus();
@@ -206,7 +208,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       cancel();
       get('switch').hidden = get('body').hidden = true;
       get('roles').hidden = false;
-      get('roles').replaceChildren(element('strong', '', 'Choose a matching role'));
+      get('roles').replaceChildren(element('strong', '', 'Choose a matching workload'));
       for (const [id, link] of candidates) {
         const name = qualifiedName(id);
         const button = action('Inspect ' + name, name, () => chooseRole(id));
@@ -338,10 +340,11 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       input.value = '';
       input.placeholder = kind === 'declarations' ? 'Filter by name or path' : 'Filter by path';
       for (const tab of kinds) tab.setAttribute('aria-pressed',tab.dataset.kind === kind);
-      const targetHint = 'Entry files come from source or declared binary paths. Tests, examples and tools are hidden by path unless included.';
+      const targetHint = 'Entry files include startup code and declared binary paths.';
       get('hint').textContent = kind === 'targets' ? targetHint : editing
-        ? 'Select a folder to look inside it. Add combines up to 16 choices. Use only replaces the selection. Suggested folders can include unrelated code.'
-        : 'Select a file or declaration to preview it. Open in Browse shows the surrounding source.';
+        ? 'Choose the folders or files that implement this service. You can combine up to 16.'
+        : saved !== choices.get(roleKey) ? 'Preview only. Edit the selection to save your source choices.'
+        : 'Select a file or declaration to preview its code.';
       search();
     }
 

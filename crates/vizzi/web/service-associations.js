@@ -12,8 +12,8 @@ export function associations(dialog, button, {systems, current, focus, selected,
       groups.clear();
       snapshot = view.snapshot;
     }
-    button.hidden=!groups.size && !Object.keys(view.map?.nodes??{}).length;
-    button.textContent = groups.size ? 'Associations · ' + groups.size : 'Associations';
+    button.hidden=!groups.size && id == null;
+    button.textContent = id == null ? 'Linked maps · ' + groups.size : 'Link across maps';
     button.classList.toggle('linked', id != null && [...groups.values()].some(g=>g.has(active())));
   }
 
@@ -32,7 +32,7 @@ export function associations(dialog, button, {systems, current, focus, selected,
     const item = participant();
     const heading = element('div','catalog-heading');
     heading.append(element('h2','','Service associations'),action('Close associations','Close',()=>dialog.close()));
-    const note = element('p','catalog-note','Link participants across systems in this capture. These choices stay in this tab and leave each map unchanged.');
+    const note = element('p','catalog-note','Link the same service across maps. Links stay in this tab until the source version changes.');
     const body = element('div','catalog-body');
     const start = element('form','association-start');
     const label = element('input');
@@ -58,7 +58,7 @@ export function associations(dialog, button, {systems, current, focus, selected,
       };
       label.oninput = ()=>label.setCustomValidity('');
     } else {
-      start.append(element('strong','','Focus a participant to start or extend an association.'));
+      start.append(element('strong','','Select an item on the map to add a link.'));
     }
     if (retired) note.append(' Choices from the previous capture have been cleared. Check the new declarations before linking them.');
     dialog.replaceChildren(heading,note,start,body);
@@ -93,7 +93,7 @@ export function associations(dialog, button, {systems, current, focus, selected,
     function render() {
       update();
       body.replaceChildren();
-      if (!groups.size) body.append(element('p','catalog-note','Start with a participant in the current system. Then focus another participant and return here to add it.'));
+      if (!groups.size) body.append(element('p','catalog-note','Name the link, then select the service on another map to add it.'));
       for (const [name,group] of groups) {
         const block = element('section','association');
         const title = element('div','catalog-heading');

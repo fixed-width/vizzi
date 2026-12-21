@@ -57,7 +57,7 @@ test('a standalone app never offers an architecture map or source lookup in prim
     await page.getByRole('heading',{name:'No service connections found'}).waitFor();
     await ready(false);
     assert.equal(await page.getByRole('button',{name:'Open application'}).count(),0);
-    assert.equal(await page.getByRole('button',{name:'Implementation'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'View code'}).count(),0);
     for(const dest of ['browse','dependencies','explore'])await page.locator('.architecture-guide a[href="/'+dest+'"]').waitFor();
   }
 });
@@ -110,7 +110,7 @@ test('source evidence alone enables the service workflow without a standalone pi
   await link.click();
   await page.getByRole('button',{name:'Focus shop',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Open application'}).count(),0);
-  await page.getByRole('button',{name:'Implementation',exact:true}).click();
+  await page.getByRole('button',{name:'Choose source',exact:true}).click();
   await page.getByText('Implementation · shop',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Open implementation'}).click();
   await page.getByRole('button',{name:'Component map'}).click();
@@ -118,7 +118,7 @@ test('source evidence alone enables the service workflow without a standalone pi
   await page.getByLabel('Filter entry points').selectOption('handler');
   await page.locator('#component-evidence').getByText(/items/).first().waitFor();
   assert.equal(await page.getByRole('button',{name:'Find callers'}).count(),0);
-  assert.equal(await page.getByRole('button',{name:'Relationships'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Find messages'}).count(),0);
 });
 
 test('a pending probe clears navigation and source actions from the previous capture',async t=>{

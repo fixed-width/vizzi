@@ -16,7 +16,7 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
   const label = step => [
     step.client ? 'Selected client call' : descriptions[step.kind] ?? step.kind,
     name(step.source),
-    step.target && name(step.target)!==name(step.source) && name(step.target),
+    step.target && !name(step.source).split(' · ').includes(name(step.target)) && name(step.target),
     step.cycle && 'Cycle',step.joined && 'Rejoins',step.gap && !step.client && 'Gap',
   ].filter(Boolean).join(' · ');
 
@@ -116,7 +116,7 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
         if (link) info.append(action('Open peer '+qualifiedName(link.to)+' · '+link.lookup.setting,
           'Open peer · '+qualifiedName(link.to),()=>openPeer(link,step.source)));
       }
-      if (step.client) info.append(element('small','','The path reaches the selected invocation. Check its possible destination in Find code.'));
+      if (step.client) info.append(element('small','','The path reaches the selected invocation. Use Find matching calls to check the destination.'));
       else if (step.gap) info.append(element('small','trace-gap',step.alternatives.length ?
         'Gap · Choose a possible branch to inspect separately.' : 'Gap · No supported continuation in this selection.'));
       for (const [i,item] of step.alternatives.entries()) {

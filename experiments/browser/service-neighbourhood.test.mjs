@@ -1,3 +1,4 @@
+import { connectionType, mapFormat, reasons, switchMap } from './architecture-controls.mjs';
 import {after, before, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {browser, buildHost, paint, startHost, workspace} from './support.mjs';
@@ -86,13 +87,13 @@ async function open(t) {
     left:region.scrollLeft, top:region.scrollTop,
     positions:[...region.querySelectorAll('.node')].map(el => el.getBoundingClientRect().toJSON()),
   }));
-  await button('Overview').waitFor();
+  await page.locator('#graph').waitFor();
   return {page, graph, button, node, enter, camera};
 }
 
 async function largeMap(t) {
   const view = await open(t);
-  await view.page.getByLabel('Compose file').selectOption({label:'large/compose.yaml'});
+  await switchMap(view.page,'Compose file',{label:'large/compose.yaml'});
   await view.button('Focus api-05').waitFor();
   return view;
 }
@@ -114,11 +115,10 @@ test('automatic zoom keeps the focused neighbourhood visible when evidence takes
 
 test('a different occurrence in a branch leaves the original table evidence and bottom row intact', async t => {
   const {page, graph, enter, node, camera} = await largeMap(t);
-  await enter('Overview');
-  await enter('Table');
+  await mapFormat(page).selectOption('table');
   await enter('z-client to api-11');
-  const occurrence = page.getByRole('combobox', {name:'Written reference'});
-  await occurrence.selectOption({index:1});
+  const occurrence = reasons(page);
+  await occurrence.getByRole('button').nth(1).click();
   await page.getByRole('article', {name:'z-client'}).getByText(/URL: /).first().waitFor();
   await page.getByRole('article', {name:'api-11',exact:true}).getByText(/api-11: /).first().waitFor();
   await page.getByLabel('Client folder').fill('edited-scope');
@@ -128,14 +128,14 @@ test('a different occurrence in a branch leaves the original table evidence and 
   const before = await camera();
   assert.ok(before.top > 0);
   await page.keyboard.press('Enter');
-  await occurrence.selectOption({index:0});
+  await occurrence.getByRole('button').nth(0).click();
   await page.getByRole('article', {name:'z-client'}).getByText(/depends_on/).first().waitFor();
   const reads = [];
   page.on('request', request => { if (request.url().includes('/api/window?')) reads.push(request.url()); });
   await enter('Overview');
   await page.getByRole('article', {name:'z-client'}).getByText(/URL: /).first().waitFor();
   await paint(page);
-  assert.equal(await occurrence.evaluate(n => n.selectedIndex), 1);
+  assert.equal(await occurrence.getByRole('button').evaluateAll(buttons=>buttons.findIndex(b=>b.ariaPressed==='true')), 1);
   assert.deepEqual(await camera(), before);
   assert.equal(await page.getByLabel('Client folder').inputValue(), 'edited-scope');
   assert.deepEqual(reads, []);
@@ -144,61 +144,59 @@ test('a different occurrence in a branch leaves the original table evidence and 
 test('collapsing keeps the direction and relationship filters', async t => {
   const {page, button, enter} = await open(t);
   await enter('Focus gateway');
-  await enter('Startup order');
+  await connectionType(page).selectOption('startup');
   const direction = page.getByLabel('Direction');
   await direction.selectOption('out');
   await enter('Explore cart');
   await enter('Collapse branches');
   assert.equal(await direction.inputValue(), 'out');
-  assert.equal(await button('Startup order').getAttribute('aria-pressed'), 'true');
+  assert.equal(await connectionType(page).inputValue(), 'startup');
   assert.equal(await button('gateway to cart').count(), 0);
   assert.equal(await button('cache to cart').count(), 0);
   assert.equal(await button('cart to cache').count(), 1);
 });
 
-for (const origin of ['Focused service', 'Revisit client-api-05-0 → api-05 · Address']) {
-  test('return restores keyboard focus to ' + origin, async t => {
-    const {page, enter, graph, button} = await largeMap(t);
-    await enter('Focus api-05');
-    await enter('client-api-05-0 to api-05');
-    await page.getByRole('article', {name:'api-05',exact:true}).getByText(/api-05: /).first().waitFor();
-    await enter('Overview');
-    await enter('Table');
-    await graph.evaluate(g => { g.scrollTop = g.scrollHeight; });
-    const top = await graph.evaluate(g => g.scrollTop);
-    await enter(origin);
-    await enter('Overview');
-    await paint(page);
-    assert.equal(await graph.evaluate(g => g.scrollTop), top);
-    assert.equal(await button(origin).evaluate(n => n === document.activeElement), true);
-  });
-}
+test('return restores keyboard focus to the earlier connection', async t => {
+  const origin = 'Revisit client-api-05-0 → api-05 · URL';
+  const {page, enter, graph, button} = await largeMap(t);
+  await enter('Focus api-05');
+  await enter('client-api-05-0 to api-05');
+  await page.getByRole('article', {name:'api-05',exact:true}).getByText(/api-05: /).first().waitFor();
+  await enter('Overview');
+  await mapFormat(page).selectOption('table');
+  await graph.evaluate(g => { g.scrollTop = g.scrollHeight; });
+  const top = await graph.evaluate(g => g.scrollTop);
+  await enter(origin);
+  await enter('Overview');
+  await paint(page);
+  assert.equal(await graph.evaluate(g => g.scrollTop), top);
+  assert.equal(await button(origin).evaluate(n => n === document.activeElement), true);
+});
 
-test('closing the tab that opened a branch discards its saved preview and gives Overview focus', async t => {
+test('closing the tab that opened a branch discards its saved preview and gives the map focus', async t => {
   const {page, enter, button} = await open(t);
   await enter('Focus gateway');
   await enter('gateway to cart');
-  const pair = 'gateway → cart · Mixed × 3';
+  const pair = 'gateway → cart · 3 reasons';
   await enter('Overview');
   await enter('Revisit ' + pair);
-  await page.getByRole('combobox', {name:'Written reference'}).selectOption({index:1});
+  await reasons(page).getByRole('button').nth(1).click();
   await enter('Close ' + pair);
   await enter('Overview');
   assert.equal(await page.getByRole('article').count(), 0);
   assert.equal(await button('Revisit ' + pair).count(), 0);
-  assert.equal(await button('Overview').evaluate(n => n === document.activeElement), true);
+  assert.equal(await page.getByRole('region',{name:'Connections'}).evaluate(n => n === document.activeElement), true);
 });
 
 test('expand two branches without moving the first and inspect a declaration by keyboard', async t => {
   const {page, button, node, enter} = await open(t);
-  await enter('Overview');
   await node('gateway').focus();
   const original = await node('gateway').boundingBox();
   await enter('Explore gateway');
   assert.equal(await node('detached').count(), 0);
   assert.equal(await node('cache').count(), 0);
   assert.match(await node('cart').getAttribute('aria-description'), /Expand/);
-  assert.match(await page.locator('#declaration').innerText(), /Suggested folder · edge/);
+  assert.match(await page.locator('#declaration').innerText(), /Preview edge\//);
   assert.equal(await page.locator('#count').innerText(), '0 incoming · 2 outgoing');
   const initial = await node('gateway').boundingBox();
   await enter('Explore cart');
@@ -227,7 +225,7 @@ test('expand two branches without moving the first and inspect a declaration by 
   await page.getByRole('article', {name:'cart',exact:true}).getByText(/depends_on: \[cache\]/).waitFor();
   await enter('Focus detached');
   assert.equal(await node('cache').count(), 0);
-  await enter('Revisit cart → cache · Startup');
+  await enter('Revisit cart → cache · Depends on');
   assert.equal(await node('db').count(), 1);
   assert.equal(await node('cache').count(), 1);
   await node('mail').focus();
@@ -239,11 +237,10 @@ test('expand two branches without moving the first and inspect a declaration by 
 
 test('returning restores the diagram camera, filters, selected reference and verified pin', async t => {
   const {page, graph, button, node, enter, camera} = await open(t);
-  await enter('Overview');
-  await enter('Addresses');
+  await connectionType(page).selectOption('address');
   await enter('gateway to cart');
-  const occurrence = page.getByRole('combobox', {name:'Written reference'});
-  await occurrence.selectOption({index:1});
+  const occurrence = reasons(page);
+  await occurrence.getByRole('button').nth(1).click();
   await enter('Pin gateway');
   const pinned = page.getByRole('article', {name:'Pinned gateway'});
   await pinned.getByText(/CART_URL/).waitFor();
@@ -256,7 +253,7 @@ test('returning restores the diagram camera, filters, selected reference and ver
   const before = await camera();
   assert.ok(before.left > 0);
   await page.keyboard.press('Enter');
-  await enter('Startup order');
+  await connectionType(page).selectOption('startup');
   await enter('Explore cart');
   await enter('cart to cache');
   await enter('Pin cart');
@@ -266,9 +263,9 @@ test('returning restores the diagram camera, filters, selected reference and ver
   page.on('request', r => { if (r.url().includes('/api/')) requests.push(r.url()); });
   await enter('Overview');
   await paint(page);
-  assert.equal(await button('Addresses').getAttribute('aria-pressed'), 'true');
+  assert.equal(await connectionType(page).inputValue(), 'address');
   assert.equal(await button('gateway to cart').getAttribute('aria-pressed'), 'true');
-  assert.equal(await occurrence.evaluate(n => n.selectedIndex), 1);
+  assert.equal(await occurrence.getByRole('button').evaluateAll(buttons=>buttons.findIndex(b=>b.ariaPressed==='true')), 1);
   await pinned.getByText(/CART_URL/).waitFor();
   assert.equal(await pinned.locator('pre').innerText(), original);
   assert.deepEqual(await camera(), before);
@@ -278,7 +275,6 @@ test('returning restores the diagram camera, filters, selected reference and ver
 
 test('fit covers the open branches and a narrow viewport keeps the active service visible', async t => {
   const {page, graph, button, node, enter} = await open(t);
-  await enter('Overview');
   await enter('Explore gateway');
   await enter('Explore cart');
   await enter('Explore mail');
@@ -302,20 +298,19 @@ test('fit covers the open branches and a narrow viewport keeps the active servic
   await page.getByLabel('Direction').selectOption('in');
   assert.equal(await button('gateway to mail').count(), 1);
   assert.equal(await node('db').count(), 0);
-  await enter('Addresses');
+  await connectionType(page).selectOption('address');
   assert.equal(await node('mail').count(), 1);
   await page.getByText(/No matching connections/).waitFor();
 });
 
 test('a Kubernetes address expands to selectors in its own namespace and returns to the table', async t => {
   const {page, button, node, enter} = await open(t);
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
-  await button('Selectors').waitFor();
+  await switchMap(page,'Discovery method','kubernetes');
+  await connectionType(page).locator('option[value=selector]').waitFor({state:'attached'});
   const gateway = 'gateway · sales/Deployment';
   const service = 'cart · sales/Service';
   const cart = 'cart · sales/Deployment';
-  await enter('Overview');
-  await enter('Table');
+  await mapFormat(page).selectOption('table');
   await enter('Explore ' + gateway);
   assert.equal(await node(cart).count(), 0);
   await enter('Explore ' + service);
@@ -339,8 +334,7 @@ test('a Kubernetes address expands to selectors in its own namespace and returns
   assert.equal(await node('cart · stage/Deployment').count(), 1);
   await enter('Explore ' + gateway);
   await enter('Explore ' + service);
-  await page.getByLabel('Discovery method').selectOption('compose');
-  await button('Startup order').waitFor();
-  await enter('Overview');
-  assert.equal(await button('Diagram').getAttribute('aria-pressed'), 'true');
+  await switchMap(page,'Discovery method','compose');
+  await connectionType(page).locator('option[value=startup]').waitFor({state:'attached'});
+  assert.equal(await mapFormat(page).inputValue(), 'diagram');
 });

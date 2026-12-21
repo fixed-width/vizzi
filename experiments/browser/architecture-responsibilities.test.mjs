@@ -1,3 +1,4 @@
+import { switchMap } from './architecture-controls.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -28,7 +29,7 @@ async function open(t,files,width=1440) {
     await paint(page);
   };
   await page.goto(host.url+'/architecture');
-  await page.locator('#provider:enabled').waitFor();
+  await page.locator('#systems:enabled').waitFor();
   return {page,button,click,edit,root:input.root};
 }
 
@@ -40,7 +41,7 @@ const layered={
 };
 async function inspectRole({click}){
   await click('Focus orders');
-  await click('Implementation');
+  await click('View code');
   await click('Add app');
   await click('Open implementation');
   await click('Component map');
@@ -143,7 +144,7 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
     'k8s/s.yaml':'apiVersion: v1\nkind: Pod\nmetadata: {name: api}', 'app/start.go':'package api\nfunc Run(){ save() }\nfunc save(){}'});
   const {page,click,button}=ctx;
   await click('Focus api');
-  await click('Implementation');
+  await click('Choose source');
   await click('Open implementation');
   await click('Component map');
   await click('Group manually');
@@ -151,9 +152,9 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await click('Apply view');
   await button('Explore Request').waitFor();
   await click('Close implementation');
-  await page.getByLabel('Discovery method').selectOption('kubernetes');
+  await switchMap(page,'Discovery method','kubernetes');
   await click(/^Focus api · default/);
-  await click('Implementation');
+  await click('View code');
   await click('Add app');
   await click('Open implementation');
   await click('Component map');
@@ -162,9 +163,9 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await add(ctx,'Kube only',['app/start.go']);
   await click('Cancel responsibilities');
   await click('Close implementation');
-  await page.getByLabel('Discovery method').selectOption('compose');
+  await switchMap(page,'Discovery method','compose');
   await click('Focus api');
-  await click('Implementation');
+  await click('View code');
   await click('Component map');
   await click('By responsibility');
   await button('Explore Request').waitFor();

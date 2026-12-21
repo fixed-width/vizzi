@@ -37,7 +37,7 @@ async function sample([name,fixture,participant,expected],projection) {
     const response=page.waitForResponse(r=>r.url().includes('/api/service-map?'));
     await time('overview',async()=>{
       await page.goto(host.url+'/architecture');
-      await page.locator('#provider:enabled').waitFor();
+      await page.locator('#systems:enabled').waitFor();
     });
     const body=await (await response).body();
     timing.bytes=body.length;

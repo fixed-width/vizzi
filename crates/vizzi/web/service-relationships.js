@@ -86,7 +86,7 @@ export function relationships(dialog,{current,read,qualifiedName,selected,previe
       search();
     }));
     details.append(element('summary','','Source folders'),element('small','',
-      'The search uses saved single roots and build suggestions. Set a workspace-relative folder per role for this search. Shared folders can give ambiguous results.'),controls);
+      'Choose where to search for each service. Shared folders may give several matches.'),controls);
     const status=element('p','relationship-status');
     status.setAttribute('role','status');
     const coverage=element('details','relationship-coverage');
@@ -225,7 +225,7 @@ export function relationships(dialog,{current,read,qualifiedName,selected,previe
             document.getElementById('implementation').close();
             const code=openLink(view,link);
             code?.resume({client:row.client,server:row.server,matches:[match],index:0,which:'client',
-              status:'Selected in the caller search. Find code to compare alternatives.'});
+              status:'From the caller search. Open Search folders to compare alternatives.'});
           }));
           list.querySelector('.caller-detail')?.remove();
           const detail=element('div','caller-detail');
@@ -266,7 +266,7 @@ export function relationships(dialog,{current,read,qualifiedName,selected,previe
         status.textContent=[summary,site && site.path+' · line '+site.line,
           reverse?(data.searched.length+data.probes.length)+' address searches · '+data.reused+' reused':data.roles+' roles checked',
           data.unmapped && data.unmapped+' missing folder choices',data.limited && 'Search limit reached',
-          partial && 'Partial results. Other evidence may be missing.',!count && !partial && 'No matches in the searched source.'].filter(Boolean).join(' · ');
+          partial && 'Partial results. Other evidence may be missing.',!count && !partial && 'Check Source folders or search another map.'].filter(Boolean).join(' · ');
         coverage.replaceChildren(element('summary','','Search coverage'));
         coverage.hidden=false;
         if(reverse) {
