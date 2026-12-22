@@ -9,7 +9,8 @@ remains in Git and the project documentation.
 ### Added
 
 - Captured YAML uses syntax colours and smart wrapping in Browse and
-  source previews. Architecture coverage names skipped environment variables.
+  source previews. Architecture coverage keeps ordinary environment variables
+  out of the skipped count.
 - Architecture groups survive restarts in the same browser and workspace.
   Group names and colours appear on the diagram and in the service list.
 
@@ -30,7 +31,7 @@ remains in Git and the project documentation.
   addresses and matching routes. Inspect both ends and trace either side
   without a deployment manifest.
 
-- In **Architecture → Component map**, group files and declarations by
+- In **Architecture → Map tools → Code structure**, group files and declarations by
   responsibility, mark shared code and switch back to the structural view.
   After a refresh, review changed and missing members before reusing groups.
 
@@ -58,11 +59,11 @@ remains in Git and the project documentation.
 - Build a branching trail from HTTP and gRPC candidates. Revisit a hop
   with its selected source and pin, and check where the middle service
   connects two hops or leaves a gap.
-- In **Architecture → Component map**, inspect entry points and exits for
+- In **Architecture → Map tools → Code structure**, inspect entry points and exits for
   an implementation or one component. Compare registered callbacks with
   possible targets and follow a matched network request back to the
   configured service address.
-- Open **Component map** inside an implementation to explore modules,
+- Open **Code structure** inside an implementation to explore modules,
   packages, files and declarations. Follow imports and possible calls to
   their source, including repeated references and calls within one file.
 - In **Architecture**, select a service and choose **Manage source**.
@@ -105,18 +106,22 @@ remains in Git and the project documentation.
 - Architecture remembers the chosen entry point and lets you change it
   beside the primary action. Secondary actions share one style. Use
   **Map tools → Same service on other maps** to link matching entries.
-- Architecture uses consistent colours and line patterns for Compose
-  overlays. Dependencies repeated in both files now appear as **Both files**.
+- Compose overlay arrows show **Added**, **Both** or **Base** alongside
+  the connection type. Service labels still show where each service is defined.
   Select a highlighted arrow again to collapse its details without losing
   the pin or trail.
 - Open a service’s starting function directly in **Explore**. Its **Calls**
   list puts possible project matches first. **Browse source** opens the
   service’s files in Browse, where you can also choose code for the service.
 - In **Architecture**, **Source** shows the location Browse and Explore use.
-  **Save this folder** marks it as **Saved source**.
-  Saved choices survive reloads in the same tab and capture unless they
-  use a temporary variables file. **Find exits** keeps reverse tracing
-  available for specific requests and writes.
+  **Manage source** opens one picker on the map. **Open full Browse**
+  continues the current selection in the repository.
+- Use **Map tools → Link service sources** and **Save & next** to assign
+  different folders in one pass. Links survive restarts in the same browser
+  and are checked against the current source when the map opens.
+- **Map tools → Requests, messages & data** groups possible interactions
+  separately from other calls. Trace callers from an exact site. **Code
+  structure** shows calls inside small modules and supports custom code groups.
 
 - **Architecture** remembers your map when switching views in the same tab.
   Filter arrows relative to the selected service and use **?** for examples.

@@ -20,14 +20,19 @@ const targets = {
 
 export function categoryFilter(heading, kind, reload) {
   const picker = element('select');
-  picker.setAttribute('aria-label',kind === 'entries' ? 'Filter entry points' : 'Filter exits');
+  const interactions=kind==='exits';
+  picker.setAttribute('aria-label',interactions ? 'Filter interactions' : 'Filter entry points');
   picker.onchange = () => reload(picker.value || undefined);
   heading.append(picker);
   return categories => {
-    const value = picker.value;
-    picker.replaceChildren(new Option('All kinds',''));
-    for (const [key,count] of Object.entries(categories)) {
-      picker.add(new Option(kinds[key] + ' · ' + count,key));
+    const value=interactions?'interactions':'';
+    const count=(categories.network??0)+(categories.publication??0)+(categories.data_access??0);
+    picker.replaceChildren(interactions
+      ? new Option('Requests, messages & data · '+count,'interactions')
+      : new Option('All kinds',''));
+    for (const [key,total] of Object.entries(categories)) {
+      const name=key==='call'?'Other calls':kinds[key];
+      picker.add(new Option(name+' · '+total,key));
     }
     picker.value = value;
   };
@@ -42,9 +47,12 @@ export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,
   const controls = element('div','boundary-actions');
   const preview = element('div');
   let choice;
-  if (nextAction) {
-    const text=startOn==='entries' ? 'Follow calls' : 'Trace callers';
-    nextAction.replaceChildren(action(text,text,()=>follow(choice)));
+  if (startOn==='exits') {
+    const trace=action('Trace callers','Trace callers',()=>follow(choice));
+    trace.className='trace-callers';
+    controls.append(trace);
+  } else if (nextAction) {
+    nextAction.replaceChildren(action('Follow calls','Follow calls',()=>follow(choice)));
   } else controls.append(action('Follow operation','Follow operation',()=>follow(choice)));
   if(relationships && kind==='handler')controls.append(action('Find callers','Find callers',
     ()=>relationships(entry.boundary.operation??entry.source,'callers')));
@@ -79,7 +87,8 @@ export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,
     const link = addresses[index];
     if (!link) continue;
     const name = qualifiedName(link.to) + ' · ' + link.lookup.setting;
-    const button = action('Open peer ' + name,'Open peer · ' + name,() => openPeer(link));
+    const button = action('Open peer ' + name,'Open peer · ',() => openPeer(link));
+    button.append(element('code','',qualifiedName(link.to)),' · ',element('code','',link.lookup.setting));
     button.title = link.source.path + ' · line ' + link.source.line;
     controls.append(button);
   }

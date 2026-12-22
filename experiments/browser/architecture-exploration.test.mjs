@@ -122,7 +122,7 @@ test('connection filter explains configuration and indicates empty categories',a
   assert.match(await page.locator('#connection-hint').innerText(),/address/i);
   await click('Explain connection filters');
   const help=page.getByRole('dialog');
-  assert.match(await help.innerText(),/depends_on/);
+  assert.equal(await help.locator('code').filter({hasText:'depends_on'}).innerText(),'depends_on');
   assert.match(await help.innerText(),/address/i);
   await page.keyboard.press('Escape');
   await filter.selectOption('all');
@@ -227,7 +227,7 @@ test('groups stay with their map, and temporary configuration groups stay out of
   await button('Explore worker').getByText('Base team',{exact:true}).waitFor();
 });
 
-test('YAML fragments use source colours and reflow, and Coverage names skipped variables',async t=>{
+test('YAML previews and code labels retain syntax, and ordinary variables do not inflate coverage warnings',async t=>{
   const {page,click}=await open(t,{'compose.yaml':[
     'services:',
     '  app:',
@@ -236,6 +236,7 @@ test('YAML fragments use source colours and reflow, and Coverage names skipped v
     '  db: {}',
   ].join('\n')});
   await click('app to db');
+  assert.equal(await page.locator('.reasons code').innerText(),'depends_on');
   const source=page.getByRole('article',{name:'app',exact:true}).locator('pre');
   await source.locator('.syntax-attribute').filter({hasText:'depends_on'}).waitFor();
   const line=source.locator('.reference-line');
@@ -245,7 +246,13 @@ test('YAML fragments use source colours and reflow, and Coverage names skipped v
   await click('Pin app');
   await page.getByRole('article',{name:'Pinned app'}).locator('.syntax-attribute').first().waitFor();
   await click(/^Coverage/);
-  await page.getByText('Environment variables without a service address').click();
+  const coverage=page.getByRole('dialog');
+  assert.equal(await page.locator('#coverage').innerText(),'Coverage');
+  assert.doesNotMatch(await coverage.innerText(),/LOG_LEVEL|skipped|2 other omissions/);
+  await coverage.getByText('How Vizzi builds this map').click();
+  await coverage.locator('code').filter({hasText:'depends_on'}).first().waitFor();
+  await coverage.getByText('Other environment variables').click();
+  await coverage.locator('code').filter({hasText:'LOG_LEVEL'}).waitFor();
   const text=await page.getByRole('dialog').innerText();
   assert.match(text,/LOG_LEVEL/);
   assert.match(text,/RETRIES/);
@@ -512,6 +519,85 @@ test('selecting the active arrow again collapses details without losing the pin 
   assert.equal(await details.isVisible(),false);
 });
 
+test('an overlay marks added and repeated dependencies independently of the shared services',async t=>{
+  const {page,button,click,graph}=await open(t,{
+    'docker-compose.yml': 'services: {vote: {depends_on: [redis]}, result: {depends_on: [db]}, seed: {depends_on: [vote]}, redis: {}, db: {}}',
+    'result/docker-compose.test.yml': 'services: {vote: {depends_on: [redis, db]}, result: {depends_on: [redis, db]}, redis: {}, db: {}}',
+  });
+  assert.equal(await button('vote to redis').innerText(),'Depends on');
+  await mapTool(page,'Configuration');
+  await page.getByLabel('Overlay').selectOption({label:'result/docker-compose.test.yml'});
+  await click('Apply configuration');
+  const key=page.getByRole('group',{name:'Connection origins'});
+  await key.waitFor();
+  assert.match(await key.innerText(),/Added by overlay/);
+  for(const id of ['vote','result','redis','db'])assert.match(await button('Explore '+id).innerText(),/Both files/);
+  for(const [pair,badge] of [['vote to redis','Both'],['result to db','Both'],
+      ['vote to db','Added'],['result to redis','Added'],['seed to vote','Base']]){
+    const edge=button(pair);
+    assert.match(await edge.innerText(),new RegExp(badge),pair);
+    assert.match(await edge.innerText(),/Depends on/);
+  }
+  await click('Focus vote');
+  const added=button('vote to db');
+  assert.match(await added.innerText(),/Added/);
+  await added.click();
+  const detail=page.getByRole('region',{name:'Source evidence'});
+  assert.match(await detail.innerText(),/Added by overlay/);
+  await click('vote to redis');
+  assert.match(await detail.innerText(),/Both files/);
+  await click('Overview');
+  await mapFormat(page).selectOption('table');
+  assert.match(await added.innerText(),/Added/);
+  await mapFormat(page).selectOption('summary');
+  const group=button('2 outgoing Dependencies for vote');
+  assert.match(await group.innerText(),/Mixed/);
+  const groupColor=await group.evaluate(node=>getComputedStyle(node).borderColor);
+  await group.click();
+  assert.match(await added.innerText(),/Added/);
+  const repeated=button('vote to redis');
+  assert.match(await repeated.innerText(),/Both/);
+  assert.notEqual(groupColor,await repeated.evaluate(node=>getComputedStyle(node).borderColor));
+  await mapTool(page,'Clear configuration');
+  await key.waitFor({state:'hidden'});
+  await mapFormat(page).selectOption('diagram');
+  assert.equal(await added.count(),0);
+  assert.equal(await button('vote to redis').innerText(),'Depends on');
+  assert.equal(await graph.getByText('Added',{exact:true}).count(),0);
+});
+
+test('long address names leave space for an overlay badge and the arrow',async t=>{
+  const {page,click,button}=await open(t,{
+    'compose.yaml':'services: {app: {depends_on: [db]}, db: {}, cache: {}}',
+    'compose.extra.yml':'services: {app: {environment: {WWWWWWWWWWWWWWWW: "http://cache"}}}',
+  });
+  await mapTool(page,'Configuration');
+  await page.getByLabel('Overlay').selectOption({label:'compose.extra.yml'});
+  await click('Apply configuration');
+  const edge=button('app to cache');
+  await edge.waitFor();
+  assert.match(await edge.innerText(),/Added/);
+  assert.match(await edge.innerText(),/W{16}/);
+  assert.ok(await edge.evaluate(node=>node.scrollWidth<=node.clientWidth && node.offsetHeight<36));
+});
+
+test('overlay references keep the chosen source visible in a long list',async t=>{
+  const {page,click,button}=await open(t,{
+    'compose.yaml':'services: {app: {depends_on: [db], environment: {ONE: "http://db", TWO: "http://db"}}, db: {}}',
+    'compose.extra.yml':'services: {app: {environment: {THREE: "http://db", FOUR: "http://db"}}}',
+  });
+  await mapTool(page,'Configuration');
+  await page.getByLabel('Overlay').selectOption({label:'compose.extra.yml'});
+  await click('Apply configuration');
+  await button('Focus app').getByText('Both files').waitFor();
+  await click('app to db');
+  const picker=page.getByRole('combobox',{name:'Written reference'});
+  await picker.selectOption({label:'Overlay · FOUR · line 1'});
+  await page.getByRole('region',{name:'Source evidence'}).getByText('Added by overlay',{exact:true}).waitFor();
+  await picker.selectOption({label:'Base · ONE · line 1'});
+  await page.getByRole('region',{name:'Source evidence'}).getByText('Base only',{exact:true}).waitFor();
+});
+
 test('a dependency repeated by the overlay is shared even when its condition changes',async t=>{
   const {page,button,click}=await open(t,{
     'compose.yaml':'services: {worker: {depends_on: {db: {condition: service_healthy}}, environment: {URL: "http://old"}}, db: {}, old: {}, cache: {}}',
@@ -523,7 +609,7 @@ test('a dependency repeated by the overlay is shared even when its condition cha
   const shared=button('worker to db');
   await button('Explore worker').getByText('Both files').waitFor();
   assert.match(await shared.getAttribute('aria-description'),/Both files/);
-  assert.match(await button('worker to cache').getAttribute('aria-description'),/Overlay/);
+  assert.match(await button('worker to cache').getAttribute('aria-description'),/Added by overlay/);
   assert.equal(await button('worker to old').count(),0);
   await shared.click();
   const details=page.getByRole('region',{name:'Source evidence'});
@@ -565,6 +651,14 @@ test('overlay arrows, arrowheads, service labels and selected reasons share laye
       assert.deepEqual(inks,[color,color,color],scheme+' '+name);
     }
     assert.equal(new Set(colors).size,3);
+    const mixed=button('shared to target');
+    assert.match(await mixed.innerText(),/Both/);
+    assert.equal(await mixed.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+    await connectionType(page).selectOption('address');
+    assert.match(await mixed.innerText(),/Added/);
+    await connectionType(page).selectOption('startup');
+    assert.match(await mixed.innerText(),/Base/);
+    await connectionType(page).selectOption('all');
     for (const [index,name] of ['base','extra'].entries()) {
       await click(name+' to target');
       assert.equal(await page.locator('#inspect .resolution:visible').evaluate(n=>getComputedStyle(n).color),colors[index]);
@@ -578,6 +672,53 @@ test('overlay arrows, arrowheads, service labels and selected reasons share laye
     await click('Back to map');
     assert.equal(await graph.getByRole('button',{pressed:true}).count(),0);
   }
+});
+
+test('Map tools shows the internal calls of a single module and separates interactions from other calls',async t=>{
+  const {page,click,button}=await open(t,{
+    'compose.yaml':'services: {worker: {build: ./worker, depends_on: [db]}, db: {}}',
+    'worker/app.py':'def main():\n'+'    log.debug("notice")\n'.repeat(40)+'    persist()\ndef persist():\n    query = "insert"\n    db.execute(query)\n',
+  });
+  await click('Focus worker');
+  await click('Manage source');
+  assert.equal(await button('Code structure').count(),0);
+  assert.equal(await button('Requests, messages & data').count(),0);
+  await page.keyboard.press('Escape');
+  await mapTool(page,'Code structure');
+  const dialog=page.getByRole('dialog');
+  await button('main to persist').waitFor();
+  assert.equal(await button('By declaration').getAttribute('aria-pressed'),'true');
+  const zoom=dialog.getByRole('group',{name:'Map zoom'});
+  const fitted=await zoom.innerText();
+  await zoom.getByRole('button',{name:'Zoom in'}).click();
+  assert.notEqual(await zoom.innerText(),fitted);
+  await zoom.getByRole('button',{name:'Zoom to fit'}).click();
+  assert.equal(await zoom.innerText(),fitted);
+  await click('Group code');
+  const groups=page.getByRole('dialog',{name:'Edit code groups'});
+  assert.match(await groups.innerText(),/only this diagram/i);
+  assert.equal(await groups.getByRole('button',{name:'Apply to diagram'}).isDisabled(),true);
+  await click('Cancel code groups');
+  await click('By module');
+  await dialog.getByRole('button',{name:'Explore app',exact:true}).waitFor();
+  await click('Close implementation');
+  await mapTool(page,'Requests, messages & data');
+  const filter=dialog.getByLabel('Filter interactions');
+  await dialog.getByRole('button',{name:/^Inspect Possible data access/}).waitFor();
+  assert.equal(await filter.inputValue(),'interactions');
+  const preview=dialog.getByRole('article',{name:'execute',exact:true});
+  await preview.locator('.reference-line').getByText(/db.execute/).first().waitFor();
+  assert.match(await preview.innerText(),/query = "insert"/);
+  await dialog.locator('.component-items code').filter({hasText:/^persist$/}).waitFor();
+  assert.equal(await button(/^Inspect Unresolved call/).count(),0);
+  await click('Trace callers');
+  await dialog.getByRole('region',{name:'Possible operation'}).getByText(/persist/).first().waitFor();
+  await click('Back to interactions');
+  await filter.selectOption('call');
+  await dialog.getByRole('button',{name:/^Inspect Unresolved call/}).first().waitFor();
+  await click('Close implementation');
+  await click('Manage source');
+  await button('Save worker/').waitFor();
 });
 
 test('one start opens its calls directly and selecting a call shows its code without map controls',async t=>{
@@ -597,14 +738,14 @@ test('one start opens its calls directly and selecting a call shows its code wit
   await click('Preview worker/');
   await dialog.getByText(/func main/).first().waitFor();
   const primary=await button('Follow calls').boundingBox();
-  const secondary=await button('Component map').boundingBox();
+  const secondary=await button('Code structure').boundingBox();
   assert.ok(Math.abs(primary.y+primary.height/2-secondary.y-secondary.height/2)<2);
   await click('Follow calls');
   const path=dialog.getByRole('region',{name:'Possible operation'});
   await path.getByRole('button',{name:/^Step .*save/}).click();
   await path.locator('.reference-line').getByText(/func save/).first().waitFor();
   assert.equal(await dialog.getByRole('region',{name:'Component diagram'}).count(),0);
-  assert.equal(await button('Group manually').count(),0);
+  assert.equal(await button('Group code').count(),0);
   await click('Show call site');
   await path.locator('.reference-line').getByText(/func main/).first().waitFor();
   await click('Back to entry points');
@@ -612,16 +753,19 @@ test('one start opens its calls directly and selecting a call shows its code wit
   await click('Back to source');
   assert.ok(await button('Follow calls').evaluate(el=>el===document.activeElement));
   await dialog.getByText(/func main/).first().waitFor();
-  await click('Find exits');
-  await dialog.getByLabel('Filter exits').waitFor();
+  await click('Requests, messages & data');
+  await dialog.getByText(/No requests, messages or data access identified/).first().waitFor();
+  assert.equal(await button('Trace callers').count(),0);
+  await dialog.getByLabel('Filter interactions').selectOption('call');
   await button('Trace callers').waitFor();
-  assert.match(await dialog.innerText(),/Unresolved call · Print/);
+  assert.match(await dialog.innerText(),/save → Print/);
+  assert.match(await dialog.innerText(),/Unresolved call/);
   assert.match(await dialog.innerText(),/may be local/);
   await click('Trace callers');
   await path.getByText(/save/).first().waitFor();
   assert.match(await path.innerText(),/Possible callers of Print/);
   await click('Back to source');
-  await click('Component map');
+  await click('Code structure');
   await dialog.getByRole('region',{name:'Component diagram'}).getByRole('button',{name:/Explore/}).first().waitFor();
-  await button('Group manually').waitFor();
+  await button('Group code').waitFor();
 });

@@ -98,7 +98,7 @@ async function serviceTrace(t, files, width) {
   await f.choose('api');
   await f.click('Add service');
   await f.click('Save & view code');
-  await f.click('Component map');
+  await f.click('Code structure');
   await f.click('Entry points');
   return f;
 }
@@ -122,8 +122,8 @@ test('follow a single handler without joining its sibling through a shared modul
   await click('Back to evidence');
   assert.equal(await evidence.getByLabel('Filter entry points').inputValue(),'handler');
   await evidence.locator('.reference-line').getByText(/left/).first().waitFor();
-  await click('Exits');
-  await evidence.getByLabel('Filter exits').selectOption('publication');
+  await click('Interactions');
+  await evidence.getByLabel('Filter interactions').selectOption('publication');
   await click('Follow operation');
   await trace.getByText(/Handler registration/).first().waitFor();
   assert.match(await trace.locator('.trace-steps').innerText(),/second/);
@@ -156,7 +156,7 @@ test('Explore keeps the exact helper and returns to the same branch, with every 
     await choose(role); await click('Save & view code');
     if(role!=='three')await click('Close implementation');
   }
-  await click('Component map');await click('Entry points');
+  await click('Code structure');await click('Entry points');
   await dialog.getByLabel('Filter entry points').selectOption('handler');
   await click('Follow operation');
   const trace=dialog.getByRole('region',{name:'Possible operation'});
@@ -180,7 +180,7 @@ test('Explore keeps the exact helper and returns to the same branch, with every 
   await source.getByRole('button',{name:'Find in Architecture'}).click();
   await source.getByRole('button',{name:/^Open one ·/}).click();
   await page.bringToFront();
-  await dialog.getByText('Component map · one',{exact:true}).waitFor();
+  await dialog.getByText('Code structure · one',{exact:true}).waitFor();
   await dialog.getByRole('region',{name:'Component diagram'}).waitFor();
 });
 
@@ -306,7 +306,7 @@ spec: {containers: [{name: worker, env: [{name: ${key}, value: "${value}"}]}]}`;
   await click('Add hop');
   await trail.getByText(/Possible path through blue/).waitFor();
   await click('Trace middle service');
-  await dialog.getByText(/^Component map · blue /).first().waitFor();
+  await dialog.getByText(/^Code structure · blue /).first().waitFor();
   await dialog.locator('.trace-steps [aria-pressed=true]').getByText(/send/i).first().waitFor();
   await click('Close implementation');
   await click('Inspect workload selection');
@@ -381,7 +381,7 @@ test('a declaration elsewhere in the same file does not cover the handler or the
   const f=await fixture(t,system);
   const {click,choose,dialog,roots}=f;
   await choose('cart');
-  await click('Declarations');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   await dialog.getByRole('button',{name:/^Use only unrelated · cart/}).click();
   await click('Save & view code');
   await click('Close implementation');
@@ -472,7 +472,7 @@ test('an exact handler selection stays narrow but a client in another declaratio
   const f=await fixture(t,system);
   const {click,choose,dialog,roots}=f;
   await choose('cart');
-  await click('Declarations');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   await dialog.getByRole('button',{name:/^Use only accept · cart/}).click();
   await click('Save & view code');
   await click('Close implementation');
@@ -514,7 +514,7 @@ metadata: {name: alerts}`,
   await page.getByRole('button',{name:/^Focus blue /}).click();
   await click('Manage source');
   await click('Choose source');
-  await click('Files');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('files');
   await click('Add cart/api.rs');
   await click('Save & view code');
   await click('Close implementation');

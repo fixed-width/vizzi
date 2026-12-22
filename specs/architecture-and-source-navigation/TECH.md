@@ -24,11 +24,18 @@ document can host several systems and many successive selections.
   declaration delivery path for functions and maintain ordinary Explore
   resolution rules. Rank possible project calls for discovery without
   changing their source identities or treating matches as bindings.
-- Use [Browse](../../crates/vizzi/web/service-source.js) for reading and picking source. Resolve choices with the
-  native implementation source query. Return changes to the map that owns
-  the assignment and recheck the scope and previous selection before save.
-  Preserve the separate service analysis for registrations, scoped exits
-  and paths that have no standalone function.
+- Keep setup in the [Architecture picker](../../crates/vizzi/web/service-implementation.js).
+  It owns the selected service and draft. [Browse](../../crates/vizzi/web/service-source.js)
+  can continue a draft using the repository map, search and outline.
+  Recheck the originating service, configuration, capture and draft before
+  applying a choice. In a single panel, restore the original draft on cancel.
+- The [link store](../../crates/vizzi/web/service-link-store.js) saves
+  identifiers separately from tab-local navigation and entry preferences.
+  Read the latest records before updating one service. On reopening, the
+  native `source_links` projection rebuilds each valid selection independently.
+  Keep the original declaration file and check all selected roots, including
+  exact versions for file or declaration choices. Exclude roles that delegate
+  implementation to workloads, even when those workloads are hidden.
 
 ## Testing and validation
 

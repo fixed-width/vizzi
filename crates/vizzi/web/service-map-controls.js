@@ -35,6 +35,13 @@ export function mapCounts(provider, count, connections) {
 
 export const layerLabels = {base:'Base', overlay:'Overlay', both:'Both files'};
 
+// A service can appear in both files while just one file declares an arrow.
+export const connectionOrigins = {
+  base: {badge:'Base', label:'Base only'},
+  overlay: {badge:'Added', label:'Added by overlay'},
+  both: {badge:'Both', label:'Both files'},
+};
+
 export function referenceLayer(link) {
   if (link.also_in_base) return 'both';
   return link.overlay ? 'overlay' : 'base';
@@ -123,14 +130,16 @@ export function referencePicker(pair, evidence, layered) {
         list.onchange = () => picker.choose(list.selectedIndex);
         root.append(list);
       } else if (pair.links.length === 1) {
-        const item = element('strong','',label(pair.links[0]));
+        const item = element('strong');
+        item.append(element('code','',pair.links[0].label),' · line '+pair.links[0].source.line);
         if (layered) item.dataset.layer = referenceLayer(pair.links[0]);
         root.append(item);
       } else {
         for (const [index, link] of pair.links.entries()) {
           const reason = link.kind === 'startup' ? 'Dependency' : link.kind === 'address' ? 'Address' : '';
           const title = (reason ? reason + ' · ' : '') + label(link);
-          const button = action(title,title,()=>picker.choose(index));
+          const button = action(title,'',()=>picker.choose(index));
+          button.append(reason ? reason+' · ' : '',element('code','',link.label),' · line '+link.source.line);
           if (layered) {
             button.dataset.layer = referenceLayer(link);
             button.setAttribute('aria-description',layerLabels[button.dataset.layer]);
@@ -148,7 +157,7 @@ export function referencePicker(pair, evidence, layered) {
       const select = root.querySelector('select');
       if (select) {
         select.selectedIndex = picker.selectedIndex;
-        if (layered) select.dataset.layer = layer(pair.links[picker.selectedIndex]);
+        if (layered) select.dataset.layer = referenceLayer(pair.links[picker.selectedIndex]);
       }
       for (const [i,button] of root.querySelectorAll('button').entries()) {
         button.setAttribute('aria-pressed',i === picker.selectedIndex);
@@ -157,6 +166,19 @@ export function referencePicker(pair, evidence, layered) {
   };
   picker.render();
   return picker;
+}
+
+// Format literals in provider guidance as text nodes, never as HTML.
+export function configurationText(text) {
+  const fragment=document.createDocumentFragment();
+  const literals=/\b(?:API_URL=http:\/\/api:8080|depends_on|env_file|envFrom|env|extends|metadata\.name|configMapKeyRef|configMapRef|valueFrom|apps\/v1|v1)\b/g;
+  let start=0;
+  for(const match of text.matchAll(literals)){
+    fragment.append(text.slice(start,match.index),element('code','',match[0]));
+    start=match.index+match[0].length;
+  }
+  fragment.append(text.slice(start));
+  return fragment;
 }
 
 const filterHelp = {
@@ -175,7 +197,9 @@ export function explainFilters(dialog, method) {
   list.replaceChildren(element('dt','','All connections'),
     element('dd','','Show every kind of arrow. A single arrow can have several reasons.'));
   for (const relation of method.relations) {
-    list.append(element('dt','',relation.filter),element('dd','',filterHelp[relation.id] ?? method.help));
+    const help=element('dd');
+    help.append(configurationText(filterHelp[relation.id] ?? method.help));
+    list.append(element('dt','',relation.filter),help);
   }
   list.append(element('dt','','Direction'),
     element('dd','','Incoming arrows end at the selected item. Outgoing arrows start there. Both directions shows each direct arrow once. A self-reference counts as both incoming and outgoing.'));
@@ -225,7 +249,7 @@ export const mapPositionCodec = {
 };
 
 // The diagram has a camera. Other representations remain scrollable documents.
-export function diagramCamera(surface, bar) {
+export function diagramCamera(surface, bar, {fitOnOpen=false}={}) {
   let frame, draw, bounds, camera, drag, framing, overview;
   const viewport=()=>({width:surface.clientWidth,height:surface.clientHeight});
   const controls=installZoomControls(surface,bar,{
@@ -327,7 +351,7 @@ export function diagramCamera(surface, bar) {
       const b=size.bounds;
       bounds=b ? {...b,x:b.x-b.width/2,y:b.y-b.height/2} : {x:0,y:0,width:size.width,height:size.height};
       framing=null;
-      if(!position?.camera)fit(true);
+      if(!position?.camera)fit(!fitOnOpen);
       else {camera={...position.camera};paint();}
     },
   };

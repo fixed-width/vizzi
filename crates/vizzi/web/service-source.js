@@ -40,13 +40,21 @@ export async function eligibleLocation(snapshot,site) {
   return item;
 }
 
+export const sourceTypes={folders:'Folders',files:'Files',targets:'Entry files',declarations:'Declarations'};
+
 export function startServiceSource({read,open,leave}) {
   const panel=document.querySelector('.map-panel');
   const scope=element('section');
   scope.id='service-scope';
   scope.setAttribute('aria-label','Service source');
   const title=element('h2','Opening service source…');
-  const context=element('small'), choice=element('div'), tabs=element('div'), list=element('div');
+  const context=element('small'), choice=element('div'), list=element('div');
+  const show=element('label','Show ');
+  const types=element('select');
+  types.setAttribute('aria-label','Source type');
+  types.onchange=()=>switchTo(types.value);
+  show.append(types);
+  show.className='scope-type';
   const tools=element('div'), message=element('div'), pages=element('div');
   message.setAttribute('role','status');
   const filter=element('input');
@@ -86,13 +94,12 @@ export function startServiceSource({read,open,leave}) {
     dialog.showModal();
     return false;
   }
-  const sectionNames={folders:'Folders',files:'Files',targets:'Entry files',declarations:'Declarations'};
   const filters=element('div');
   const all=action('All folders',()=>switchTo('folders'));
   filters.append(all,filter,include);
-  for (const node of [tools,tabs,choice,pages])node.className='scope-controls';
+  for (const node of [tools,choice,pages])node.className='scope-controls';
   list.className='scope-results';
-  scope.append(title,context,choice,tools,message,tabs,filters,list,pages);
+  scope.append(title,context,choice,tools,message,show,filters,list,pages);
   panel.prepend(scope);
   panel.classList.add('service-scope');
   function toggleRepository(){
@@ -103,11 +110,11 @@ export function startServiceSource({read,open,leave}) {
     expanded=!expanded;
     panel.classList.toggle('service-scope',!expanded);
     scope.classList.toggle('expanded',expanded);
-    const text=expanded?'Return to '+subject.name+' source':'Show whole repository';
+    const text=expanded ? picking?'Choose from list':'Return to '+subject.name+' source' : 'Show whole repository';
     whole.textContent=text;
     whole.setAttribute('aria-label',text);
     addCurrent.hidden=!expanded;
-    for(const node of [tabs,filters,list,pages]) node.hidden=expanded;
+    for(const node of [show,filters,list,pages]) node.hidden=expanded;
     window.dispatchEvent(new Event('resize'));
     if(!expanded && reader)open(reader,subject.snapshot);
   }
@@ -117,7 +124,7 @@ export function startServiceSource({read,open,leave}) {
     all.hidden=!folder;
     include.hidden=kind!=='targets';
     filter.value='';
-    for(const b of tabs.children)b.setAttribute('aria-pressed',b.dataset.kind===kind);
+    types.value=kind;
     void load(0);
   }
   async function commit(){
@@ -141,7 +148,8 @@ export function startServiceSource({read,open,leave}) {
     draft=items;
     choice.replaceChildren();
     for(const item of draft){
-      const chip=element('span',label(item));
+      const chip=element('span');
+      chip.append(element('code',label(item)));
       chip.append(action('Remove '+label(item),()=>change(draft.filter(v=>id(v)!==id(item))),'×'));
       choice.append(chip);
     }
@@ -169,6 +177,7 @@ export function startServiceSource({read,open,leave}) {
         row.dataset.id=id(item);
         const view=action('Open '+name,()=>item.file?open(item,subject.snapshot):switchTo('files',item),name);
         view.className='scope-item';
+        view.replaceChildren(element('code',name));
         if(picking) {
           const plus=action('Add '+name,()=>change([...draft,item]),'+');
           plus.className='scope-add';
@@ -178,7 +187,7 @@ export function startServiceSource({read,open,leave}) {
         if(picking)row.append(action('Use only '+name,()=>change([item]),'Use only'));
         list.append(row);
       }
-      if(!page.items.length)list.append(element('p','No matching '+sectionNames[kind].toLowerCase()+'.'));
+      if(!page.items.length)list.append(element('p','No matching '+sourceTypes[kind].toLowerCase()+'.'));
       else if(picking)change(draft);
       pages.append(element('small',page.matching+(page.matching===1?' match':' matches')+(page.partial || page.unavailable?' · Partial analysis':'')));
       if(offset)pages.append(action('Previous',()=>load(page.previous)));
@@ -198,7 +207,8 @@ export function startServiceSource({read,open,leave}) {
       scope.setAttribute('aria-label',heading);
       context.textContent=subject.config;
       if(picking){
-        if(subject.declaration)open(subject.declaration,subject.snapshot);
+        const initial=subject.preview??subject.declaration;
+        if(initial)open(initial,subject.snapshot);
         baseline=JSON.stringify(subject.items.map(root));
         change(subject.items);
         save.textContent='Save for '+subject.name;
@@ -208,16 +218,15 @@ export function startServiceSource({read,open,leave}) {
         window.addEventListener('beforeunload',event=>{if(dirty()){event.preventDefault();event.returnValue=true;}});
       }
       tools.append(whole);
-      for(const [key,text] of Object.entries(sectionNames)){
+      for(const [key,text] of Object.entries(sourceTypes)){
         if(!picking && key==='folders')continue;
-        const tab=action(text,()=>switchTo(key));
-        tab.dataset.kind=key;
-        tabs.append(tab);
+        types.add(new Option(text,key));
       }
       filter.oninput=support.onchange=()=>load(0);
       kind=picking?'folders':subject.items.every(item=>item.entity)?'declarations':'files';
       all.hidden=include.hidden=true;
-      for(const b of tabs.children)b.setAttribute('aria-pressed',b.dataset.kind===kind);
+      types.value=kind;
+      if(picking && subject.editor)toggleRepository();
       await load(0,true);
     } catch(error){scope.replaceChildren(element('p',error.message),action('Back to map',leave));}
   }

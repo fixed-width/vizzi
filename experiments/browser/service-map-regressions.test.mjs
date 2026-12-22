@@ -168,7 +168,9 @@ test('coverage distinguishes an unbound Compose setting from an unknown target w
   await dialog.getByText('No destination in this selection', {exact:true}).click();
   await dialog.getByRole('link', {name:/compose\.overlay\.yaml.*line 5/}).waitFor();
   await dialog.getByText(/does not establish an external service/).waitFor();
-  await dialog.getByText('Environment variables without a service address', {exact:true}).click();
+  assert.equal(await page.locator('#coverage').innerText(),'Coverage · 2 skipped');
+  await dialog.getByText('How Vizzi builds this map').click();
+  await dialog.getByText('Other environment variables',{exact:true}).click();
   await dialog.getByText(/MODE · compose\.overlay\.yaml/).waitFor();
   assert.doesNotMatch(await dialog.textContent(), /private-name|confidential|opaque/);
   const [source] = await Promise.all([page.waitForEvent('popup'), open.click()]);

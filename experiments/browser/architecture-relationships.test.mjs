@@ -143,7 +143,7 @@ test('a matched gateway forwards to the selected backend and its own implementat
   await click('Forwarding address');
   await page.getByRole('article',{name:'shop'}).getByText(/list_items/).first().waitFor();
   await click('Trace handler');
-  await page.getByRole('dialog').getByText('Component map · shop',{exact:true}).waitFor();
+  await page.getByRole('dialog').getByText('Code structure · shop',{exact:true}).waitFor();
   await page.locator('.trace-steps').getByText(/read/).first().waitFor();
 });
 
@@ -157,7 +157,7 @@ test('reverse search starts at a component handler and flags skipped files',asyn
   await click('Manage source');
   await click('Choose source');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   await click('Entry points');
   await page.getByLabel('Filter entry points').selectOption('handler');
   await click('Find callers');
@@ -193,9 +193,9 @@ test('a component publication starts on its own channel and leaves the implement
   await click('Manage source');
   await click('Choose source');
   await click('Save & view code');
-  await click('Component map');
-  await click('Exits');
-  await page.getByLabel('Filter exits').selectOption('publication');
+  await click('Code structure');
+  await click('Interactions');
+  await page.getByLabel('Filter interactions').selectOption('publication');
   await page.locator('#component-evidence .component-items button').nth(1).click();
   await click('Follow channel');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
@@ -265,7 +265,7 @@ test('forwarded handler traces retain the selected backend folder across trail v
   await click(/^Revisit hop 1 /);
   await click('Trace handler');
   await page.locator('.trace-steps').getByText(/data access/i).first().waitFor();
-  assert.equal(await page.locator('#impl-roots strong').innerText(),'custom');
+  assert.equal(await page.getByRole('region',{name:'Selected source'}).locator('code').innerText(),'custom/');
 });
 
 test('a Kubernetes selector bridges an incoming request and a publication in its workload',async t=>{
@@ -308,7 +308,7 @@ test('channel navigation and tracing use a decorated subscription invocation',as
   await click('Manage source');
   await click('Choose source');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   await click('Entry points');
   await page.getByLabel('Filter entry points').selectOption('subscriber');
   await click('Follow channel');

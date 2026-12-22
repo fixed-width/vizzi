@@ -107,7 +107,21 @@ pub struct Opening<'a> {
     index: Option<Value>,
 }
 
-fn summary(graph: Graph) -> Value {
+fn workload_parents<'a>(graph: &'a Graph, info: &Info) -> BTreeSet<&'a str> {
+    graph
+        .links
+        .iter()
+        .filter(|link| {
+            info.relations
+                .iter()
+                .any(|r| r.implementation && r.id == link.kind)
+        })
+        .map(|link| link.from.as_str())
+        .collect()
+}
+
+fn summary(graph: Graph, info: &Info) -> Value {
+    let parents = workload_parents(&graph, info);
     #[derive(Default)]
     struct Counts {
         incoming: usize,
@@ -139,6 +153,9 @@ fn summary(graph: Graph) -> Value {
                 "incoming": count.incoming, "outgoing": count.outgoing,
                 "connections": count.connections,
             });
+            if parents.contains(id.as_str()) {
+                metadata["has_workloads"] = json!(true);
+            }
             if let Some(layer) = node.layer {
                 metadata["layer"] = json!(layer);
             }
@@ -163,7 +180,14 @@ pub fn open<'a>(
     let index = view
         .map
         .take_if(|g| compact || g.nodes.len() > full.nodes || g.links.len() > full.links)
-        .map(summary);
+        .map(|graph| {
+            let info = view
+                .providers
+                .iter()
+                .find(|info| info.id == view.provider)
+                .expect("validated provider");
+            summary(graph, info)
+        });
     Ok(Opening { view, index })
 }
 
@@ -180,6 +204,9 @@ enum Direction {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Selection {
     Groups,
+    SourceLinks {
+        links: BTreeMap<String, super::implementation::SavedSource>,
+    },
     Implementations {
         focus: String,
     },
@@ -237,7 +264,25 @@ pub fn read(
     if filter != "all" && !info.relations.iter().any(|r| r.id == filter) {
         return Err(Error::Invalid("Unknown relationship type"));
     }
-    let mut page = detail.page(&graph, info, filter)?;
+    let mut page = if let Selection::SourceLinks { links } = &detail.selection {
+        if links.len() > INDEX.nodes {
+            return Err(Error::Invalid("Too many service source links"));
+        }
+        let parents = workload_parents(&graph, info);
+        let items: BTreeMap<_, _> = links
+            .iter()
+            .filter_map(|(id, link)| {
+                if parents.contains(id.as_str()) {
+                    return None;
+                }
+                let items = link.restore(snapshot, graph.nodes.get(id)?)?;
+                Some((id, items))
+            })
+            .collect();
+        json!({"items":items})
+    } else {
+        detail.page(&graph, info, filter)?
+    };
     page["snapshot"] = json!(snapshot.id());
     page["provider"] = json!(view.provider);
     page["scope"] = json!(view.selected.map(|s| s.id));

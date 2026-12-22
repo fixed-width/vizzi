@@ -83,7 +83,7 @@ test('entry files and manifest evidence are available through a service implemen
   await click('Focus orders');
   await click('Manage source');
   await click('Choose source');
-  await click('Entry files');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('targets');
   await button('Add cmd/app.go').waitFor();
   await button('Add work/send.rs').waitFor();
   assert.equal(await button('Add examples/demo.rs').count(),0);
@@ -95,9 +95,9 @@ test('entry files and manifest evidence are available through a service implemen
   await click('Add cmd/app.go');
   await click('Save & view code');
   await page.getByRole('region',{name:'Source preview'}).getByText(/func main/).first().waitFor();
-  await click('Component map');
-  assert.equal(await button('By responsibility').count(),0);
-  await button('Group manually').waitFor();
+  await click('Code structure');
+  assert.equal(await button('My groups').count(),0);
+  await button('Group code').waitFor();
 });
 
 test('a deployment without links keeps access to implementations without an automatic diagram',async t=>{
@@ -177,7 +177,7 @@ test('one component can link to two deployments, a workload and a source target 
   await add('default/Pod/api');
   await click('Manage source');
   await click('Choose source');
-  await click('Entry files');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('targets');
   await click('Add cmd/app.go');
   await click('Save & view code');
   await click('Close implementation');
@@ -254,8 +254,8 @@ test('a declaration stays attached to its role when revisiting an association',a
   await click('Focus api');
   await click('Manage source');
   await click('Choose source');
-  await click('Declarations');
-  await page.getByRole('dialog').getByRole('searchbox').fill('shared.py');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
+  await page.getByRole('dialog').getByRole('searchbox',{name:'Filter source'}).fill('shared.py');
   await click(/^Add f · shared.py/);
   await click('Save & view code');
   await click('Close implementation');

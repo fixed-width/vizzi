@@ -65,8 +65,8 @@ Main → UpdateVote**.
    Starts after        redis   db
    ```
 
-   **Manage source** beside the folder offers **Save this folder** or
-   **Choose in Browse**. Neither is required to start reading. Select a
+   **Manage source** beside the folder offers **Save `worker/`** or
+   **Choose source**. Neither is required to start reading. Select a
    dependency arrow to inspect its declaration.
 2. **Explore Main** opens [the worker entry point][main]. Select
    **Calls** to inspect possible destinations. In the earlier build [UpdateVote at line 53][call]
@@ -119,12 +119,12 @@ HTTP or gRPC example.
 | Current capability | Proposed destination | Preserve before retiring the old control |
 | --- | --- | --- |
 | Source suggestion, linked path and saved indicator | Service details on the map | Provenance, explicit acceptance, changes, removal and per-workload choices. |
-| Folder, file, entry-file and declaration picker | A selection mode in Browse | Multiple roots, one declaration in a shared file, support-file filters, cancellation and previous selections. |
+| Folder, file, entry-file and declaration picker | Architecture setup with optional full Browse | Multiple roots, one declaration in a shared file, support-file filters, cancellation and previous selections. |
 | General preview and file reader | Scoped Browse | Exact file version, line and column, search and a route back. Keep short evidence excerpts on the map. |
 | **Follow calls**, local callers and function definitions | Explore | Start at the correct function or call site, retain candidates and ambiguity, preserve task layout and return. |
-| **Find exits**, **Find matching calls**, channel and peer actions | Service or connection details | Prioritise requests, messages and data access. Keep unresolved calls available separately. Distinguish callers across services from callers of a function. |
+| **Requests, messages & data**, **Find matching calls**, channel and peer actions | Service or connection details | Prioritise requests, messages and data access. Keep unresolved calls available separately. Distinguish callers across services from callers of a function. |
 | Multi-hop operations | Architecture with individual steps in Explore | Branches, exact matching exits, alternate targets, unsupported steps, pins and return to a particular hop. |
-| Module and responsibility overview | Optional **Components** inside Architecture | Group boundaries, shared helpers, unassigned members and the ability to compare incoming and outgoing operations. Keep manual groups editable. |
+| Module and responsibility overview | **Map tools → Code structure** | Group boundaries, shared helpers, unassigned members and the ability to compare incoming and outgoing operations. Keep manual groups editable. |
 | Declaration graph, module imports and file counts | Evaluate against Explore and Dependencies | A graph of all declarations and a small call trail answer different questions. Keep any unique overview reachable until its replacement is demonstrated. |
 
 The existing [component research](../explanation/service-internals.md) shows
@@ -172,8 +172,8 @@ replacement works in the browser and embedded workspace.
    or a union of roots. Keep the reader's prior repository search recoverable.
    Carry the return route through Browse → Explore. Once those journeys
    work, retire the dialog's general file reader.
-4. **Move source selection into Browse.** Let Architecture initiate a choice
-   and Browse return the reviewed selection. Keep one-click acceptance on
+4. **Set up service links on the map.** Keep the picker open across services.
+   Let Browse continue a selection and return it to the same service. Keep one-click acceptance on
    the map. Allow the reverse journey from an existing file or function.
    Reopen existing saved choices, verify cancel, unlink, shared code,
    switches and stale captures. Offer eligible implementation source only.
@@ -201,12 +201,38 @@ controls. Repeat with Main already open. Keep the fallback until this works.
 
 The direct routes, Browse selection and return controls are available for
 the [first trial](../development/service-internals-evidence.md#architecture-and-source-navigation).
-The system-level tools still handle operation boundaries, exact exits,
-workload selection, components and pinned evidence. **Manage source →
-Preview on this map** retains the original reader and picker. Removing them
-and deciding which internal diagrams to keep remain subject to the reader
-checks below. A successful scripted round trip alone cannot settle those
-decisions.
+Architecture owns source setup. **Manage source → Choose source** and
+**Map tools → Link service sources** use the same picker. **Save & next**
+saves each service independently. **Open full Browse** continues the
+selection in the full repository when more context is needed.
+
+For a setup trial, open `docker-compose.images.yml` in the Voting App.
+This file has no build paths. Link `result`, `vote` and `worker` to their
+respective folders. Leave the external database and cache unlinked.
+Reopen Vizzi at the same address and check that the three links still
+work, then open the base map to check that it has its own choices.
+
+## What the Voting App revealed
+
+The worker has one module. Its six possible internal calls originally
+appeared as a single loop. **Code structure** now starts with individual
+declarations when a single module has internal calls and 2–18 declarations.
+This uses the existing small-diagram limit. For larger modules the reader
+can switch to **By declaration**. **Group code** is optional. It becomes
+useful when grouping database or queue functions reveals relationships
+that the package layout hides.
+
+For this version of the worker, four possible database operations were
+mixed with 38 other calls, including operators. **Requests, messages & data**
+now starts with the four operations. The containing method and the previous
+three lines help distinguish the write in `UpdateVote` from setup and
+keepalive code. A reverse trace starts at the exact call site. Explore
+remains the place to follow individual functions.
+
+The database username and password settings originally counted as skipped
+connections. The coverage badge now excludes ordinary variables. A reader
+checking why an expected address is missing can inspect setting names
+under **How Vizzi builds this map**.
 
 ## Decisions to revisit after the first trial
 

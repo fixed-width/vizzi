@@ -34,6 +34,12 @@
     <details class="app-menu" id="map-tools">
       <summary>Map tools</summary>
       <div>
+        <section id="service-analysis" hidden>
+          <strong>Inside <code></code></strong>
+          <button id="structure" aria-haspopup="dialog">Code structure</button>
+          <button id="interactions" aria-haspopup="dialog">Requests, messages &amp; data</button>
+        </section>
+        <button id="link-sources" aria-haspopup="dialog" hidden>Link service sources</button>
         <button id="associations" aria-haspopup="dialog" hidden>Same service on other maps</button>
         <button id="relationships" aria-haspopup="dialog" hidden>Find messages</button>
         <button id="find-callers" aria-haspopup="dialog" hidden>Find callers</button>
@@ -96,18 +102,12 @@
       <button id="manage-source" popovertarget="source-menu" disabled>Manage source</button>
       <div id="source-menu" popover aria-label="Manage source">
         <div id="source-choices"></div>
-        <strong>Preview on this map</strong>
-        <div id="source-preview"></div>
         <button id="role-implementation" aria-haspopup="dialog" disabled>Choose source</button>
+        <div id="source-preview"></div>
       </div>
     </div>
     <div class="reading">
-      <div id="layer-key" role="group" aria-label="Connection origins" hidden>
-        Declared in
-        <span data-layer="base">Base</span>
-        <span data-layer="overlay">Overlay</span>
-        <span data-layer="both">Both files</span>
-      </div>
+      <div id="layer-key" role="group" aria-label="Connection origins" hidden>Connections</div>
       <div id="visibility" hidden>
         <span role="status"></span>
         <button id="restore-all">Restore all</button>
@@ -160,9 +160,10 @@
       </div>
       <div class="impl-actions" role="group" aria-label="Source actions">
         <button id="impl-cancel">Cancel changes</button>
+        <button id="impl-next-service" hidden>Save &amp; next</button>
         <button id="impl-apply">Save &amp; view code</button>
-        <button id="impl-toggle-map" hidden>Component map</button>
-        <button id="impl-exits" hidden title="Inspect outgoing calls, requests and data access">Find exits</button>
+        <button id="impl-toggle-map" hidden>Code structure</button>
+        <button id="impl-exits" hidden>Requests, messages &amp; data</button>
         <button id="impl-entries" hidden>Follow calls</button>
         <div id="impl-continue"></div>
       </div>
@@ -172,24 +173,20 @@
         <div role="group" aria-label="Group components">
           <button id="by-module">By module</button>
           <button id="by-declaration">By declaration</button>
-          <button id="by-responsibility">By responsibility</button>
+          <button id="by-responsibility">My groups</button>
+          <button id="manual-grouping" aria-haspopup="dialog">Group code</button>
           <button id="edit-responsibilities" aria-haspopup="dialog" hidden>Edit groups</button>
         </div>
         <div role="group" aria-label="Across this implementation">
           <button id="component-entries" aria-label="Entry points" disabled>Entry points</button>
-          <button id="component-exits" aria-label="Exits" disabled>Exits</button>
+          <button id="component-exits" aria-label="Interactions" disabled>Interactions</button>
         </div>
         <label><input id="component-candidates" type="checkbox" checked> Show call candidates</label>
         <span id="component-status" role="status"></span>
-        <div>
-          <button id="component-out" aria-label="Zoom component map out">−</button>
-          <button id="component-fit">Fit</button>
-          <button id="component-in" aria-label="Zoom component map in">+</button>
-        </div>
+        <div id="component-zoom"></div>
       </div>
       <div class="component-workspace">
         <div class="component-library">
-          <button id="manual-grouping" aria-haspopup="dialog">Group manually</button>
           <input type="search" id="component-search" placeholder="Find component" aria-label="Find component">
           <div id="component-groups"></div>
         </div>
@@ -202,12 +199,15 @@
       <div id="component-coverage"></div>
     </section>
     <div class="impl-layout">
+      <section id="impl-services" aria-label="Service links" hidden>
+        <div class="impl-service-count"><strong>Services</strong><small id="impl-progress" role="status"></small></div>
+        <input type="search" id="impl-filter-services" placeholder="Find a service" aria-label="Find a service to link">
+        <div id="impl-service-list"></div>
+      </section>
       <div class="impl-library">
-        <div id="impl-kinds" role="group" aria-label="Source type">
-          <button data-kind="folders">Folders</button>
-          <button data-kind="targets">Entry files</button>
-          <button data-kind="files">Files</button>
-          <button data-kind="declarations">Declarations</button>
+        <div class="impl-list-controls">
+          <label>Show <select id="impl-kinds" aria-label="Source type"></select></label>
+          <div id="impl-browse"></div>
         </div>
         <div id="impl-within" hidden><button id="impl-all">All folders</button><strong></strong></div>
         <label id="impl-include" hidden><input type="checkbox" id="impl-support"> Include tests, examples and tools</label>
@@ -236,7 +236,7 @@
     <button value="save"></button>
   </form>
 </dialog>
-<dialog id="responsibility-editor" aria-label="Edit responsibilities"></dialog>
+<dialog id="responsibility-editor" aria-label="Edit code groups"></dialog>
 <dialog id="declaration-preview" aria-labelledby="declaration-title">
   <form method="dialog"><button aria-label="Close declaration">×</button></form>
   <h2 id="declaration-title">Service declaration</h2>
@@ -309,6 +309,7 @@
   <details>
     <summary>How Vizzi builds this map</summary>
     <p id="method-help"></p>
+    <div id="coverage-other"></div>
     <p>Connections come from files. They can’t tell you whether a request ran or how a failure would spread.</p>
     <p><b>Find matching calls</b> compares HTTP methods and paths or protobuf RPC names. Suggested folders can include unrelated code. Dynamic paths, generated code and wrappers can hide matches.</p>
   </details>

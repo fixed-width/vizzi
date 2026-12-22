@@ -146,7 +146,7 @@ test('landing diagram and visibility keep directions, mixed evidence and omissio
   assert.equal(await button('a to b').getAttribute('aria-pressed'), 'false');
   await connectionType(page).selectOption('address');
   await page.getByRole('button',{name:/^Coverage/}).click();
-  await page.getByRole('dialog').getByText(/1 more pair.*excluded by evidence type/).waitFor();
+  await page.getByRole('dialog').getByText(/1 pair excluded by connection type/).waitFor();
   await page.keyboard.press('Escape');
   await enter('Hide a');
   await enter('Hide b');

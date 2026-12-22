@@ -27,7 +27,7 @@ export async function serviceEntries(container,{transport,snapshot,items,explore
     const fn=item.kind==='function' && item.entity;
     const link=fn ? explore(item) : browse('Browse '+(item.spelling || item.name || item.path),item.line,item);
     if (fn) {
-      link.textContent='Explore '+item.name+(item.name_truncated?'…':'');
+      link.replaceChildren('Explore ',element('code','',item.name+(item.name_truncated?'…':'')));
     }
     link.dataset.returnTo=name;
     const location=[item.path,'line '+(item.declaration_line??item.line),kind==='candidate' && 'Possible match'].filter(Boolean).join(' · ');

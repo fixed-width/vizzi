@@ -6,12 +6,12 @@ import { followChanges } from '/updates.js';
 import { fetchRead } from '/read-retry.js';
 import { installWorkspaceDelivery } from '/editor-delivery.js';
 import {
-  connectionLabel, connectionLayer, connectionTitle, explainFilters, inventoryKeys, layerLabels,
+  configurationText, connectionLabel, connectionLayer, connectionOrigins, connectionTitle, explainFilters, inventoryKeys, layerLabels,
   itemNames, mapCounts, participantNames, mapPositionCodec, referenceLayer, referencePicker, updateFilters,
 } from '/service-map-controls.js';
 import { codeSearch } from '/service-operations.js';
 import { relationships, supportsRelationships } from '/service-relationships.js';
-import { implementationPicker, sourceSummary, suggestedSource } from '/service-implementation.js';
+import { implementationPicker, sourceSummary, sourcePath, suggestedSource } from '/service-implementation.js';
 import { serviceEntries } from '/service-entries.js';
 import { eligibleLocation, sourceRoot } from '/service-source.js';
 import { architectureHost, departure, takeInlineChoice } from '/architecture-links.js';
@@ -37,6 +37,11 @@ const main = document.querySelector('main');
 const coverageButton = get('coverage');
 const legend = coverageButton.parentElement;
 const trail = get('trail');
+for(const [layer,origin] of Object.entries(connectionOrigins)) {
+  const key=element('span','',origin.label);
+  key.dataset.layer=layer;
+  get('layer-key').append(key);
+}
 const direction = get('direction');
 const formats = get('overview-format');
 const filters = get('filters');
@@ -69,7 +74,7 @@ const systems = systemPicker(get('systems-dialog'),{
 });
 const open = new Map();
 const implementations = implementationPicker({transport, qualifiedName, openPeer,explore:exploreLink,readPage,
-  onChange:sourceChanged,
+  onChange:sourceChanged, browsePicker, currentCapture:()=>latest,
   focusWorkload(id){
     const visible=new Set(hidden);
     visible.delete(id);
@@ -159,6 +164,8 @@ function updateStatus() {
   get('systems').disabled = Boolean(loading) || !view;
   const resume=get('resume-map');
   if(resume)resume.disabled=!!loading;
+  get('link-sources').disabled=Boolean(loading) || !hasNodes(view);
+  get('structure').disabled=get('interactions').disabled=get('associations').disabled;
   get('manage-source').disabled = get('role-implementation').disabled = get('associations').disabled;
   const suggestion = get('source-preview').querySelector('.preview-folder');
   if (suggestion) suggestion.disabled = get('role-implementation').disabled;
@@ -193,12 +200,14 @@ function guide(message, title) {
 
 function updateCoverage() {
   const {map, error, selected, overlay} = view;
-  const omitted = map?.omissions ?? 0;
+  // Ordinary environment settings are useful when diagnosing a missing
+  // address, but they are expected inputs and need no warning.
+  const omitted = Math.max(0,(map?.omissions ?? 0) - (view.coverage.non_address?.count ?? 0));
   const unresolved = map?.unresolved ?? 0;
-  const other = omitted - unresolved;
-  const inputs = [method.label, selected?.label, overlay?.label, bindings && 'Variables supplied'];
+  const other = Math.max(0,omitted - unresolved);
   get('coverage-info').close();
   get('coverage-reasons').replaceChildren();
+  get('coverage-other').replaceChildren();
   get('landing').hidden = !main.hidden;
   get('guide').replaceChildren();
   if (main.hidden) {
@@ -209,15 +218,22 @@ function updateCoverage() {
   }
   (main.hidden ? get('empty-actions') : legend).append(coverageButton);
   coverageButton.textContent = omitted ? 'Coverage · ' + omitted + ' skipped' : 'Coverage';
-  coverageButton.title = Object.values(view.coverage).map(reason => reason.label).join(' · ') || 'What this map includes';
-  get('stats').textContent = inputs.filter(Boolean).join(' · ') + ' · Capture ' + view.snapshot.slice(0, 8);
+  coverageButton.title = coverageWarnings().map(reason => reason.label).join(' · ') || 'What this map includes';
+  const stats=get('stats');
+  stats.replaceChildren(method.label);
+  for (const scope of [selected,overlay]) {
+    if(scope)stats.append(' · ',element('code','',scope.label));
+  }
+  if(bindings)stats.append(' · Variables supplied');
+  stats.append(' · Capture ',element('code','',view.snapshot.slice(0,8)));
   get('visibility-stats').hidden = main.hidden;
-  if (main.hidden) get('visibility-stats').textContent = '';
-  get('omissions').textContent = map
-    ? Object.keys(map.nodes).length + ' nodes · ' + (view.index?.references ?? map.links.length) + ' matched references · ' +
-      unresolved + (unresolved === 1 ? ' unresolved reference' : ' unresolved references') +
-      ' · ' + other + (other === 1 ? ' other omission' : ' other omissions')
-    : error ?? 'No eligible inputs. Check which files were captured and whether the workspace excludes them.';
+  get('visibility-stats').textContent = '';
+  get('omissions').textContent = map ? [
+    Object.keys(map.nodes).length + ' nodes',
+    (view.index?.references ?? map.links.length) + ' matched references',
+    unresolved && unresolved + (unresolved === 1 ? ' unresolved reference' : ' unresolved references'),
+    other && other + (other === 1 ? ' other omission' : ' other omissions'),
+  ].filter(Boolean).join(' · ') : error ?? 'No eligible inputs. Check which files were captured and whether the workspace excludes them.';
   get('empty').hidden = !main.hidden || Boolean(error) || (automatic && !omitted);
   get('empty').textContent = selected
     ? (method.scope_label?'No supported declarations in this selection. ':'') + omitted + (omitted === 1 ? ' entry' : ' entries') +
@@ -225,20 +241,34 @@ function updateCoverage() {
     : method.empty;
 }
 
+function coverageWarnings() {
+  return Object.values(view.coverage).filter(reason=>reason!==view.coverage.non_address);
+}
+
 function showCoverage() {
   const reasons = get('coverage-reasons');
   reasons.replaceChildren();
-  for (const {label, action, count, locations} of Object.values(view.coverage)) {
+  const other=get('coverage-other');
+  other.replaceChildren();
+  for (const [key,{label, action, count, locations}] of Object.entries(view.coverage)) {
+    const ordinary=key==='non_address';
     const details = element('details');
     const summary = element('summary');
-    summary.append(element('strong', '', count), element('span', '', label));
+    const title=element('span');
+    title.append(configurationText(ordinary?'Other environment variables':label));
+    summary.append(element('strong', '', count),title);
     const body = element('div');
-    body.append(element('p', '', action));
+    const advice=element('p');
+    advice.append(configurationText(ordinary?'These values did not match a URL or host and port.':action));
+    body.append(advice);
     const list = element('ul');
     for (const site of locations) {
       const text = site.line ? site.path + ' · line ' + site.line : site.path;
       const row = element('li');
-      row.append(element('span', '', site.setting ? site.setting+' · '+text : text));
+      const location=element('span');
+      if(site.setting)location.append(element('code','',site.setting),' · ');
+      location.append(element('code','',site.path),site.line?' · line '+site.line:'');
+      row.append(location);
       if (site.line) {
         const link = sourceLink('Open in Browse', site.line, site);
         link.setAttribute('aria-label', 'Open ' + text + ' in Browse');
@@ -252,7 +282,7 @@ function showCoverage() {
         ? 'Showing one example location.' : 'Showing ' + locations.length + ' distinct example locations.'));
     }
     details.append(summary, body);
-    reasons.append(details);
+    (ordinary?other:reasons).append(details);
   }
   const dialog = get('coverage-info');
   dialog.showModal();
@@ -296,13 +326,13 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     drawing?.abort();
     paging?.abort();
     restoration?.abort();
+    get('service-analysis').hidden=true;
     get('implementation').close();
     get('relationships-dialog').close();
     get('associations-dialog').close();
     get('declaration-preview').close();
     changes([]);
     view = result;
-    implementations.loadSources(stream,view.snapshot);
     automatic=requested==='auto';
     connected=view.index?view.index.connected:!!view.map?.links.some(l=>l.from!==l.to);
     if (automatic || connected) appHeader.showArchitecture(connected);
@@ -328,7 +358,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     get('inventory-title').textContent = items[0].toUpperCase() + items.slice(1);
     get('search').placeholder = 'Find ' + (item === 'item' ? 'an ' : 'a ') + item + '…';
     get('search').setAttribute('aria-label','Find ' + item);
-    get('method-help').textContent = method.help + (view.index
+    get('method-help').replaceChildren(configurationText(method.help),view.index
       ? ' This inventory counts all matched references. Neighbours and source references load in pages. Diagram, Table, configured peer suggestions and multi-hop trails need a full graph.'
       : '');
     get('configure').hidden = !method.configuration;
@@ -355,6 +385,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     format = view.index?'summary':'diagram';
     get('skip-map').hidden = main.hidden = !hasNodes(view);
     get('count').hidden = main.hidden;
+    get('link-sources').hidden=main.hidden;
     get('skip-details').hidden = true;
     (main.hidden?get('empty-actions'):get('cards')).prepend(get('pinned'));
     updateCoverage();
@@ -366,6 +397,11 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
       }
       return;
     }
+    // Keep the previous inventory inert while saved links are rechecked.
+    main.inert=true;
+    let sourceWarning;
+    try {sourceWarning=await implementations.loadSources(stream,view,bindings);}
+    finally {main.inert=false;}
     custom=readerGroups(view,variables).load()??new Map();
     const { nodes, links } = view.map;
     shown = visibleMap(Object.keys(nodes), links, hidden);
@@ -389,6 +425,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     get('total').textContent = degree.size;
     if(saved)await resume(saved);
     else render({landing: !view.index && !compare});
+    if(sourceWarning) changes([get('changes').querySelector('span')?.textContent,sourceWarning].filter(Boolean));
   } catch (error) {
     if (view) provider.value = view.provider;
     if (error.status === 404 && file && view && view.snapshot !== snapshot) {
@@ -764,7 +801,9 @@ function overviewTable(pairs) {
       button.dataset.kind = pair.kind;
       if (pair.layer) {
         button.dataset.layer = pair.layer;
+        button.prepend(element('span','connection-origin',pair.badge));
         button.setAttribute('aria-description',pair.description);
+        button.title=pair.description;
       }
       targets.append(button);
     }
@@ -791,7 +830,9 @@ function groupPairs(evidenceType, links=shown.links) {
     pair.label = connectionLabel(pair, method.relations);
     if (view.overlay) {
       pair.layer = connectionLayer(pair.links);
-      pair.description = pair.label + ' · ' + layerLabels[pair.layer];
+      const origin=connectionOrigins[pair.layer];
+      pair.badge = origin.badge;
+      pair.description = pair.label + ' · ' + origin.label;
     }
   }
   return pairs;
@@ -802,6 +843,8 @@ function activeBranches() {
 }
 
 function systemLayout(edges, place, points, step, width) {
+  // Reserve room for the origin badge, including when changing filters.
+  if (view.overlay) step+=44;
   // Branches keep the full map’s coordinates even when unrelated nodes are hidden.
   if (!overview) {
     branchLayout ??= overviewLayout(Object.keys(roles), [...groupPairs('all',view.map.links).values()],step,width);
@@ -898,7 +941,9 @@ function previewSite(name,source,extra) {
   function show(label,site){
     body.replaceChildren(excerpt(label,site,request.signal));
     if(extra?.root || extra?.suggest_file) {
-      body.append(element('p','folder',sourceSummary(suggestedSource(extra),extra.root_reason ?? 'Source')));
+      const folder=element('p','folder',(extra.root_reason ?? 'Source')+' · ');
+      folder.append(element('code','',sourcePath(suggestedSource(extra)[0])));
+      body.append(folder);
     }
     if(extra?.evidence?.length){
       const bar=element('div','origin-sites');
@@ -941,7 +986,7 @@ function markSource(button) {
 
 function sourceChanged(id,items,temporary) {
   roles[id].savedSource=sourceSummary(items);
-  if(temporary) changes(['This source choice is temporary. Keep this map open to use it.']);
+  if(temporary) changes(['This change to source links lasts until reload. Browser storage is unavailable or the configuration uses temporary variables.']);
   for (const button of main.querySelectorAll('[data-service]')) {
     if (button.dataset.service===id) markSource(button);
   }
@@ -1001,18 +1046,28 @@ async function acceptSource(subject,items) {
   function check() {
     if (subject.mode!=='pick' || !Array.isArray(items) || !items.length || items.length>16 ||
         loading || stream!==subject.stream || subject.snapshot!==latest || view.snapshot!==subject.snapshot ||
-        systems.active()!==subject.system || overview || focusId!==subject.id ||
+        systems.active()!==subject.system || !Object.hasOwn(view.map.nodes,subject.id) ||
+        (subject.editor ? window.parent===window && !implementations.canAccept(subject.editor) : overview || focusId!==subject.id) ||
         JSON.stringify(sourceSubject(subject.id,'pick').saved)!==JSON.stringify(subject.saved)) {
       throw new Error('The map or source choice changed. Return to the service and review the new selection.');
     }
   }
   check();
+  // An embedded picker may return to the overview of a paged map. Fetch the
+  // actual role, independent of the map's current filters and focused service.
+  if(!view.map.nodes[subject.id].source && view.index){
+    const page=await readPage({kind:'pairs',focus:subject.id,filter:'all',hidden:[]},new AbortController().signal);
+    check();
+    if(page.node?.source.file!==subject.declaration?.file)throw Error('The service declaration changed.');
+    view.map.nodes[subject.id]=page.node;
+  }
   const verified=await transport('/api/architecture/sources',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({snapshot:view.snapshot,kind:'files',roots:items.map(sourceRoot)})});
   if (verified.snapshot!==subject.snapshot || !verified.files) throw new Error('The source is no longer available.');
   check();
-  implementations.assign(view,subject.id,bindings,items);
-  get('manage-source').focus({preventScroll:true});
+  const saved=implementations.assign(view,subject.id,bindings,items);
+  if(subject.editor)implementations.applied(subject.editor,saved);
+  else get('manage-source').focus({preventScroll:true});
 }
 
 const sourceMenu=get('source-menu');
@@ -1026,29 +1081,47 @@ sourceMenu.addEventListener('click',event=>{
   if(event.target.closest('a,button'))sourceMenu.hidePopover();
 },true);
 
-function browseService(label,mode) {
-  const id=focusId,link=element('a','',label);
+function browsePicker(id,items,editor,setup,preview) {
+  const link=browseService('Open full Browse','pick',id,{items,editor,setup,preview});
+  link.setAttribute('aria-label','Open full Browse');
+  link.id='picker-browse';
+  return link;
+}
+
+function browseService(label,mode,id=focusId,draft) {
+  const link=element('a','',label);
   link.href='/browse#'+new URLSearchParams({architecture:architectureTab,'service-source':mode});
   link.dataset.currentSource=view.snapshot;
   if(window.parent===window){link.target='_blank';link.rel='noopener';}
   link.onclick=event=>{
-    if (focusId!==id || loading || latest!==view.snapshot) {event.preventDefault();return;}
+    if ((draft ? !implementations.canAccept(draft.editor) : focusId!==id) || loading || latest!==view.snapshot) {event.preventDefault();return;}
     const subject=sourceSubject(id,mode);
+    if(draft)Object.assign(subject,{items:draft.items,editor:draft.editor,setup:draft.setup,preview:draft.preview()});
     try {
       if (window.parent!==window && (bindings || !takePosition.canRetain())) {
         throw new Error('This panel cannot preserve the map. Use the implementation tools to keep the current selection.');
       }
       departure(link,departurePosition(),subject.name,subject);
-    } catch(error) {event.preventDefault();report(error);}
+    } catch(error) {
+      event.preventDefault();
+      if(draft)get('impl-status').textContent=error.message;
+      else report(error);
+    }
   };
   return link;
+}
+
+function setSource(items) {
+  try {implementations.assign(view,focusId,bindings,items);}
+  catch(error){report(error);}
 }
 
 function serviceDetails() {
   const node=view.map.nodes[focusId];
   const {source,root}=node;
   const site = source.path + ' · line ' + source.line;
-  const preview = action('Preview declaration', site, () => previewSite(qualifiedName(focusId),source,node));
+  const preview = action('Preview declaration', '', () => previewSite(qualifiedName(focusId),source,node));
+  preview.append(element('code','',source.path),' · line '+source.line);
   preview.title = 'Preview declaration · ' + site;
   preview.setAttribute('aria-haspopup', 'dialog');
   const details = get('declaration');
@@ -1066,33 +1139,41 @@ function serviceDetails() {
   const workload=method.relations.some(rel=>rel.implementation && (view.index && node.kind==='Service' ||
     view.map.links.some(link=>link.from===focusId && link.kind===rel.id)));
   showProposal(workload);
+  get('service-analysis').hidden=true;
   if (savedSource || (!workload && items.length)) {
-    const summary=savedSource || sourceSummary(items,'Source');
-    const hint=element('span','saved-source',summary);
-    hint.title=!linked && node.root_reason ? summary+' · '+node.root_reason : summary;
+    const hint=element('span','saved-source');
+    const path=sourcePath(items[0]);
+    hint.append(savedSource?'Saved source · ':'Source · ',element('code','',path));
+    if(items.length>1)hint.append(' + '+(items.length-1)+' more');
+    hint.title=[hint.textContent,!linked && node.root_reason].filter(Boolean).join(' · ');
     origin.prepend(hint);
   }
   if (!workload) {
     if (!linked && items.length) {
       if(node.root_reason)choices.append(element('small','',node.root_reason));
-      const label=items[0].file?'Save this file':'Save this folder';
-      choices.append(action(label,label,()=>implementations.assign(view,focusId,bindings,items)));
+      const path=sourcePath(items[0]);
+      const save=action('Save '+path,'Save ',()=>setSource(items));
+      save.append(element('code','',path));
+      choices.append(save);
     }
-    choices.append(browseService(linked?'Change source':items.length?'Choose in Browse':'Link source','pick'));
-    if(linked) choices.append(action('Unlink source','Unlink source',()=>implementations.assign(view,focusId,bindings,[])));
     if(items.length) {
       const browse=browseService('Browse source','read');
       browse.className='browse-service';
       details.append(browse);
-      for (const [mode,label] of [['exits','Find exits'],['components','Component map']]) {
-        choices.append(action(label,label,()=>implementations(view,focusId,bindings,undefined,true,mode)));
-      }
+      get('service-analysis').hidden=false;
+      get('service-analysis').querySelector('code').textContent=qualifiedName(focusId);
     }
   }
-  get('role-implementation').textContent = savedSource ? 'View code' : 'Choose source';
+  get('role-implementation').textContent = linked ? 'Change source' : 'Choose source';
+  if(linked) {
+    const viewCode=action('View code','View code',()=>implementations(view,focusId,bindings));
+    viewCode.setAttribute('aria-haspopup','dialog');
+    get('source-preview').append(viewCode,action('Unlink source','Unlink source',()=>setSource([])));
+  }
   if (root && !linked) {
     const path = root === '.' ? 'workspace' : root + '/';
-    const folder = action('Preview ' + path, 'Preview ' + path, () => implementations(view,focusId,bindings,undefined,true));
+    const folder = action('Preview ' + path, 'Preview ', () => implementations(view,focusId,bindings,undefined,true));
+    folder.append(element('code','',path));
     folder.title = (node.root_reason ?? 'Detected folder') + ' · ' + path;
     folder.className = 'preview-folder';
     folder.setAttribute('aria-haspopup','dialog');
@@ -1124,8 +1205,10 @@ function updateCounts({incoming,outgoing},all) {
     shown.hiddenPairs + (shown.hiddenPairs === 1 ? ' hidden pair' : ' hidden pairs');
   visibility.querySelector('span').textContent = hiddenText;
   const filtered = all.size - pairs.size;
-  get('visibility-stats').textContent = hiddenText + ' · ' + filtered +
-    (filtered === 1 ? ' more pair' : ' more pairs') + ' excluded by evidence type.';
+  get('visibility-stats').textContent = [
+    hidden.size && hiddenText,
+    filtered && filtered + (filtered===1?' pair':' pairs')+' excluded by connection type',
+  ].filter(Boolean).join(' · ');
 }
 
 async function relationshipSearch(capture,detail,signal,roots={}) {
@@ -1220,11 +1303,12 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   }
   filters.value = filter;
   get('service-tools').hidden = overview;
+  get('service-analysis').hidden=true;
   if (overview || view.index) showProposal(true);
   get('overview').title = returnView ? 'Return to overview (Escape in the diagram)' : 'Show the full selection';
   get('collapse').hidden = overview || !!view.index || direction.value!=='both' || expanded.size < 2;
   mappings.update();
-  get('service-name').textContent = nodeCount ? qualifiedName(focusId) : '';
+  get('service-name').replaceChildren(element('code','',nodeCount ? qualifiedName(focusId) : ''));
   get('center').hidden = overview || !nodeCount || !connected;
   iconButton(get('center'),'center','Center '+get('service-name').textContent);
   graph.classList.toggle('whole-map',overview);
@@ -1274,7 +1358,7 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
     graph.append(element('p', 'empty', 'All nodes are hidden. Restore a node from the inventory or choose Restore all.'));
   } else if (!connected && format==='diagram') {
     graph.append(guide(overview
-      ? 'Select a name to see its code. ' + (Object.values(view.coverage)[0]?.label ?? '')
+      ? 'Select a name to see its code. ' + (coverageWarnings()[0]?.label ?? '')
       : 'Use the source controls above to look inside ' + qualifiedName(focusId) + '.',
       overview ? mapCounts(view.provider, nodeCount, 0) : 'No connections for ' + qualifiedName(focusId)));
   } else if (format==='groups' || view.index) {
@@ -1520,14 +1604,14 @@ function inspect(pair, kind, reference) {
         origin.dataset.layer = referenceLayer(link);
         activate.dataset.layer = pair.layer ?? origin.dataset.layer;
       }
-      origin.textContent = [layerLabels[origin.dataset.layer], link.also_in_base && 'Overlay takes precedence',
+      origin.textContent = [connectionOrigins[origin.dataset.layer]?.label, link.also_in_base && 'Overlay takes precedence',
         resolution(link)].filter(Boolean).join(' · ');
       origins.replaceChildren(...(link.evidence??[]).map(({label,site})=>{
         const text=label+' · '+site.path+' · line '+site.line;
         return action(text,text,()=>previewSite(label,site));
       }));
       const target = link.target ?? view.map.nodes[pair.to].source;
-      destination.textContent = '→ ' + target.path + ' · line ' + target.line;
+      destination.replaceChildren('→ ',element('code','',target.path),' · line '+target.line);
       const reuse = saved?.occurrence === occurrence.selectedIndex && saved.pair.page?.offset===pair.page?.offset;
       entry.content = reuse ? saved.content : referenceContent(pair, link, target);
       body.replaceChildren(entry.content.search, entry.content.fragments);
@@ -1617,7 +1701,7 @@ function excerpt(name, descriptor, signal, pinRecord, implementation = false, ca
   iconButton(pin,pinned?'unpin':'pin',verb+' '+name);
   pin.disabled = !pinned;
   header.append(element('strong', '', heading));
-  header.append(element('small', '', path));
+  header.append(element('code','fragment-path',path));
   if(pinned && snapshot!==view.snapshot) {
     header.append(element('small','past-source','Earlier capture · '+snapshot.slice(0,8)+' · line '+line));
   } else header.append(sourceLink('Open in Browse', line, descriptor));
@@ -1635,7 +1719,10 @@ function excerpt(name, descriptor, signal, pinRecord, implementation = false, ca
     return card;
   }
   preview.code.textContent = 'Loading source…';
-  const params = new URLSearchParams({ snapshot, file, version, line_start: line, line_count: implementation ? 24 : 6, outline_count: 1, reflow: true });
+  // The query, message or URL often appears just before the call using it.
+  // Keep the original site for highlighting, column selection and Browse.
+  const start=implementation && descriptor.spelling && line ? Math.max(1,line-3) : line;
+  const params = new URLSearchParams({ snapshot, file, version, line_start: start, line_count: implementation ? 24 : 6, outline_count: 1, reflow: true });
   if (descriptor.column != null) {
     params.set('column_line', line);
     params.set('column', descriptor.column);
@@ -1684,7 +1771,7 @@ const takePosition = appHeader.rememberPosition(() => {
 // actual storage capacity while the reader can still decide to stay.
 document.addEventListener('click',event=>{
   const link=event.target.closest('a[href]');
-  if (!link || !hasNodes(view) || link.target || event.defaultPrevented || event.button ||
+  if (!link || link.id==='picker-browse' || !hasNodes(view) || link.target || event.defaultPrevented || event.button ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const editing=get('implementation').matches('[open][data-draft]');
   if (!bindings && !editing && takePosition.canRetain()) return;
@@ -1713,8 +1800,13 @@ async function openMap(snapshot) {
     }
     await load(snapshot,saved.scope,saved.overlay,undefined,saved.provider,saved.place);
     if (choice) {
-      try { await acceptSource(choice.subject,choice.items); }
-      catch(error){report(error);}
+      const {subject,items}=choice;
+      try {
+        if(items)await acceptSource(subject,items);
+        if(subject.editor && subject.stream===stream && subject.snapshot===view.snapshot && subject.system===systems.active()) {
+          implementations(view,subject.id,bindings,undefined,false,subject.setup?'setup':'edit',items?undefined:subject.items);
+        }
+      } catch(error){report(error);}
     }
     if (saved.needsVariables) changes(['To restore your configuration, select the variables file again in Map tools.']);
   } catch {
@@ -1758,7 +1850,10 @@ get('refresh').onclick = () => {
   if (automatic && !connected && !hasNodes(view)) return load(latest,undefined,undefined,undefined,'auto');
   return load(latest, view?.selected?.id, view?.overlay?.id, bindings);
 };
-get('role-implementation').onclick = () => implementations(view, focusId, bindings);
+get('structure').onclick=()=>implementations(view,focusId,bindings,undefined,true,'components');
+get('interactions').onclick=()=>implementations(view,focusId,bindings,undefined,true,'exits');
+get('role-implementation').onclick = () => implementations(view,focusId,bindings,undefined,false,'edit');
+get('link-sources').onclick = () => implementations(view,overview?null:focusId,bindings,undefined,false,'setup');
 let overlayRequest;
 get('overlay').onchange = async () => {
   overlayRequest?.abort();

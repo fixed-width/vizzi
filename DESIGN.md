@@ -147,8 +147,9 @@ filter or neighbourhood excludes them. The map switcher owns discovery and
 scope choices. Choosing a discovery method narrows the source list and
 keeps the current map intact. Configuration and deployment searches live
 in Map tools. A Compose overlay combines service keys only on explicit
-application. Keep both declaration sites when names coincide. Colours
-identify which files declare a service or connection. A repeated dependency
+application. Keep both declaration sites when names coincide. Service labels
+identify the files declaring the service. Show connection origins separately
+on the arrows using words, colour and line style. A repeated dependency
 counts once and shows both origins. The details show which rule applies.
 
 Direction counts cover distinct arrows at the selected participant.
@@ -177,21 +178,27 @@ starts from a role in the selected system. Execution landmarks,
 file versions and declaration identities come from the same capture as Browse.
 Provider hints and reader choices remain separate. Several roles can share
 code, and a role with multiple candidate implementations keeps every choice
-available. The tab scopes selections to the role, configuration and capture.
+available. Scope links by workspace, provider, configuration and role.
 Remember the reader's chosen entry point within that source selection,
 including its exact location and a way to choose another starting point.
 Browsing and temporary previews leave the assignment unchanged. Saving marks
-the role on the map and keeps its source choice across reloads in the same
-tab and host. Choices tied to a temporary variables file stay in memory.
-Offer to save or discard pending changes before closing or switching roles.
-Architecture owns the role and configuration. Browse owns reading and
-choosing code. Explore owns local calls in the active task. Keep each
+the role on the map. Store the chosen roots and declaring file in browser
+local storage and verify each role independently on the current capture.
+Folder links follow edits. Exact files and declarations require their saved
+versions. Choices tied to a temporary variables file stay in memory.
+
+Architecture owns the picker and lets readers assign multiple services
+in one pass, saving each separately. Offer to save or discard pending
+changes before closing or switching roles. Browse owns repository navigation
+and can continue an exact draft. Explore owns local calls. Keep each
 departure addressable when a reader moves on in the original map. A
 changed task in another tab must remain recoverable. Retain the scoped
 operation tools for exact exits, inline callbacks and service boundaries.
 See the [transition plan](docs/plans/architecture-and-source-navigation.md).
 
-The [component map](docs/how-to/inspect-services.md#inspect-the-component-map)
+**Manage source** shows the path being saved. Browse has one source type
+selector. **Map tools** contains the service analysis tools for the
+selected source. The [Code structure diagram](docs/how-to/inspect-services.md#inspect-the-component-map)
 projects that selection by language module, with a file fallback, or by
 declaration. It reuses module identities, written source references and call
 facts. Each relationship retains its source occurrences. Candidate matches
@@ -210,7 +217,10 @@ against the selected capture before reuse. Automatic grouping remains a
 [Entry points and exits](docs/how-to/inspect-services.md#locate-entry-points-and-exits)
 stay attached to the selected implementation and its source evidence. A
 registration, a declaration and a possible target have distinct roles.
-Network sites can refer back to the selected deployment's address evidence.
+**Requests, messages & data** initially shows network requests, message
+publications and data access with the containing declaration where known.
+Keep other calls separately selectable. Network sites can refer back to
+the selected deployment's address evidence.
 Neither a role assignment nor a configured address proves execution.
 
 An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).

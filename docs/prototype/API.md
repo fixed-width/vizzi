@@ -74,7 +74,7 @@ up to 512 nodes and 4,096 references. Above either threshold it returns
 `pairs` count, `references` count, `omissions` and `unresolved`. Each entry
 gives its kind, label, context, incoming and outgoing reference counts,
 and `connections`, the number of distinct directed pairs involving that
-entry. A self-reference contributes one pair. Opposite directions count
+entry. Nodes with implementation candidates carry `has_workloads: true`. A self-reference contributes one pair. Opposite directions count
 separately.
 `projection=compact` requests this form even for a small map. The optional
 `grouping` names the declared basis for grouping node contexts.
@@ -102,6 +102,7 @@ participant IDs and `offset` selects a page.
 | --- | --- |
 | `groups` | Supply `groups`, a map from visible IDs to local group numbers. Up to 64 ordered group pairs give distinct `pairs` and occurrence `count`. |
 | `pairs` | Optional `focus` with `direction` of `in`, `out` or `both`, or `groups` with `between` set to two group numbers. Up to 64 directed pairs give `from`, `to` and `count`. The focused `node` includes its declaration. |
+| `source_links` | Supply `links` keyed by up to 4,096 participant IDs. Each has a `declaration` file ID and 1–16 `roots` as in the source query. The `items` object contains only complete selections revalidated in this capture. Roles with implementation candidates must be linked on the workload. |
 | `implementations` | Required `focus`. Returns up to 32 outgoing links to distinct implementation candidates, with `previous` and `next` offsets. Only provider relations marked `implementation` qualify. Display filters, groups and hidden IDs do not narrow this selection. |
 | `references` | Supply `from` and `to` participant IDs. Up to 32 written links include endpoint evidence, with both declarations outside the array. Optional `locate` with `path`, `kind` and `label` selects the page containing a unique match. The actual `offset` and nullable `selected` index are absolute. |
 
@@ -112,6 +113,9 @@ carry `file`, `version`, `path` and a one-based `line` or `null` for a whole
 file. For `non_address` the location also gives the environment variable name
 in `setting`. A reason concerning only transient bindings has no source location.
 Groups never include submitted binding values or raw source text.
+
+The Architecture badge excludes `non_address` from its skipped count.
+The response retains those entries for troubleshooting.
 
 On success the counts explain `map.omissions`, including the subset
 `map.unresolved`. Compose counts failed setting expansion in that subset.
@@ -200,7 +204,9 @@ Source coordinates work with the same pinned windows as the picker.
 Each group also reports `entries` and `exits`. Use `"detail":{"kind":"entries"}`
 or `"detail":{"kind":"exits"}` for the entire selection. Set `detail.index`
 to a group index to narrow the list. Optional `detail.category` filters the
-page by evidence kind. The `categories` object gives counts before category
+page by evidence kind. For exits, `"category":"interactions"` combines
+`network`, `publication` and `data_access` before paging. Use `call` for
+the remaining call sites. The `categories` object gives counts before category
 filtering and is absent when there are no results. An entry page includes
 the selection’s `coverage` so a caller can detect a partial scan without
 requesting the diagram. A command with an owning declaration supplies that
@@ -210,6 +216,8 @@ For these pages, `item.boundary` gives `group` and the zero-based `index`
 within that group's unfiltered entries or exits, plus kind, explanation,
 `targets`, the number of `additional` matches and `peers`. Each target
 includes its own source and role. The maximum is eight targets per site.
+Optional `boundary.owner` is the containing declaration’s display name.
+Use the original group and index to trace a site even when names repeat.
 The projection admits up to 131,072 entry and exit records in total.
 `coverage.boundaries_limited` counts unavailable scans and a reached record
 limit. Syntax scans share the byte allowances below with import discovery.

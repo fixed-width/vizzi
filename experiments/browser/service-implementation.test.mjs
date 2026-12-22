@@ -113,7 +113,7 @@ test('previewing code stays temporary until explicitly saved, including at phone
   assert.ok(await dialog.getByRole('button',{name:'Save source'}).isVisible());
   // The dialog recentres as the preview loads. Compare both in one frame.
   const row=dialog.getByRole('group',{name:'Source actions'});
-  const centres=await row.getByRole('button',{name:/^(Follow calls|Component map)$/}).evaluateAll(buttons=>
+  const centres=await row.getByRole('button',{name:/^(Follow calls|Code structure)$/}).evaluateAll(buttons=>
     buttons.map(button=>{
       const {y,height}=button.getBoundingClientRect();
       return y+height/2;
@@ -122,7 +122,7 @@ test('previewing code stays temporary until explicitly saved, including at phone
   assert.ok(Math.abs(centres[0]-centres[1])<2);
   assert.equal(await symbol(),suggested);
   await click('Save source');
-  await dialog.getByText('Saved in this tab',{exact:true}).waitFor();
+  await dialog.getByText('Saved in this browser',{exact:true}).waitFor();
   assert.notEqual(await symbol(),suggested);
   assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
   await page.keyboard.press('Escape');
@@ -226,8 +226,8 @@ test('reload keeps saved sources separate from temporary variables and other ove
   await dialog.getByText('Saved until reload').waitFor();
   await page.reload();
   await choose('worker');
-  await dialog.getByText('Saved in this tab').waitFor();
-  assert.equal(await roots.getByText('worker',{exact:true}).count(),1);
+  await dialog.getByText('Saved in this browser').waitFor();
+  assert.equal(await roots.getByText('worker/',{exact:true}).count(),1);
   await click('Close implementation');
   await configure(false);
   await choose('worker');
@@ -242,7 +242,7 @@ test('a service can select targets and exact declarations without a build', asyn
     'other.py':'def clear(): pass',
   },390);
   await choose('app');
-  await click('Entry files');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('targets');
   await results.getByText('commands/server.go',{exact:true}).waitFor();
   await results.getByText('commands/task.rs',{exact:true}).waitFor();
   assert.doesNotMatch(await results.innerText(), /other.py/);
@@ -252,8 +252,8 @@ test('a service can select targets and exact declarations without a build', asyn
   assert.match(await roots.innerText(), /Entry point in captured syntax/);
   assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
   await click('Edit selection');
-  await click('Declarations');
-  await dialog.getByRole('searchbox').fill('serve');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
+  await dialog.getByRole('searchbox',{name:'Filter source'}).fill('serve');
   await click('Use only serve · commands/server.go · line 3 · byte 6');
   await click('Save & view code');
   await preview.locator('.reference-line').waitFor();
@@ -280,10 +280,10 @@ test('three roles can share one binary and change their roots independently', as
     await choose(role);
     await dialog.getByRole('heading',{name:'Choose source for '+role,exact:true}).waitFor();
     assert.match(await roots.innerText(),role === 'watch' ? /Compose Dockerfile directory/ : /Compose build context/);
-    await click('Entry files');
+    await dialog.getByRole('combobox',{name:'Source type'}).selectOption('targets');
     await click('Use only app/main.go');
     if (role === 'api') {
-      await click('Folders');
+      await dialog.getByRole('combobox',{name:'Source type'}).selectOption('folders');
       await click('Add lib');
     }
     await click('Save & view code');
@@ -336,7 +336,7 @@ test('the Service offers every matching workload and remembers choices on the wo
 test('capture changes keep old previews separate and clear old choices on refresh', async t => {
   const {page,click,root,preview,roots,choose} = await roleFixture(t,{'a.py':'def start(): pass'});
   await choose('app');
-  await click('Files');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('files');
   await click('Add a.py');
   await click('Save & view code');
   await preview.getByText(/start/).first().waitFor();
@@ -349,7 +349,7 @@ test('capture changes keep old previews separate and clear old choices on refres
   await page.locator('#refresh:enabled').waitFor();
   await choose('app');
   assert.doesNotMatch(await roots.innerText(),/a.py/);
-  await click('Files');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('files');
   await click('Preview a.py');
   await preview.getByText(/changed/).first().waitFor();
 });
@@ -367,8 +367,8 @@ test('browsing a folder narrows a paged picker without selecting unrelated paths
   await click('Add apps/unit/part-34.py');
   assert.deepEqual(await dialog.evaluate(d=>d.contains(document.activeElement)), true);
   await click('Previous');
-  await click('Declarations');
-  await dialog.getByRole('searchbox').fill('run0');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
+  await dialog.getByRole('searchbox',{name:'Filter source'}).fill('run0');
   await click('Add run0 · apps/unit/part-00.py · line 1 · byte 5');
   assert.doesNotMatch(await results.innerText(), /backup/);
   await click('All folders');
@@ -376,7 +376,7 @@ test('browsing a folder narrows a paged picker without selecting unrelated paths
   await click('Save & view code');
   await results.getByText('backup/apps/unit/old.py',{exact:true}).waitFor();
   assert.match(await roots.innerText(), /run0/);
-  await click('Declarations');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   await dialog.getByText('1–3 of 3',{exact:true}).waitFor();
   await click('Preview run34 · apps/unit/part-34.py · line 1 · byte 5');
   await preview.getByText(/run34/).first().waitFor();
@@ -399,7 +399,7 @@ test('a role in another deployment configuration has its own source choice', asy
   await page.getByText('Overlay · compose.extra.yaml',{exact:true}).waitFor();
   await choose('api');
   assert.match(await dialog.innerText(),/compose.yaml · compose.extra.yaml · Capture/);
-  assert.equal(await roots.getByText('b',{exact:true}).count(),1);
+  assert.equal(await roots.getByText('b/',{exact:true}).count(),1);
   await click('Save & view code');
   await results.getByText('b/app.rs',{exact:true}).waitFor();
   await click('Close implementation');
@@ -433,14 +433,14 @@ test('a rejected scope offers no implementation and a valid role rejects stale e
     return route.continue();
   });
   await choose('app');
-  await click('Declarations');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   await click('Preview task · tools/job.py · line 1 · byte 5');
   await preview.getByText(/task/).first().waitFor();
-  await dialog.getByRole('searchbox').fill('task');
+  await dialog.getByRole('searchbox',{name:'Filter source'}).fill('task');
   await dialog.getByText(/Source belongs to another capture/).waitFor();
   assert.equal(await results.getByRole('button').count(),0);
   assert.equal(await preview.getByRole('link').count(),0);
-  await dialog.getByRole('searchbox').fill('');
+  await dialog.getByRole('searchbox',{name:'Filter source'}).fill('');
   await click('Add task · tools/job.py · line 1 · byte 5');
   await click('Save & view code');
   await preview.getByText(/task/).first().waitFor();
@@ -459,7 +459,7 @@ test('same-line declarations beyond the first window fragment open at their byte
     const url = new URL(request.url());
     if (url.pathname === '/api/window') fragments.push(url.searchParams);
   });
-  await click('Declarations');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   const rows = results.getByRole('button',{name:/^Preview load · cli.js/});
   await rows.first().click();
   await preview.locator('.reference-line').waitFor();
@@ -478,7 +478,7 @@ test('non-UTF-8 entry files remain selectable with an explicit preview explanati
   await preview.getByRole('article',{name:'Declaration'}).locator('.reference-line').waitFor();
   const reads = [];
   page.on('request', request => { if (request.url().includes('/api/window?')) reads.push(request.url()); });
-  await click('Entry files');
+  await page.getByRole('combobox',{name:'Source type'}).selectOption('targets');
   await click('Add bin/__main__.py');
   await click('Save & view code');
   await results.getByText('bin/__main__.py',{exact:true}).waitFor();
@@ -492,8 +492,8 @@ test('a truncated name can be found by its suffix and selected without a large l
   const name = 'a'.repeat(127) + 'é'.repeat(800) + 'done';
   const {click,dialog,preview,roots,results,choose} = await roleFixture(t, {'lib.py':'def ' + name + '(): pass'});
   await choose('app');
-  await click('Declarations');
-  await dialog.getByRole('searchbox').fill('done');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
+  await dialog.getByRole('searchbox',{name:'Filter source'}).fill('done');
   const add = results.getByRole('button',{name:/^Add /});
   await add.waitFor();
   assert.ok((await add.getAttribute('aria-label')).includes('a'.repeat(127) + '…'));
@@ -521,7 +521,7 @@ test('component map opens a package in place and separates imports from calls', 
   await results.getByText('src/api/app.go',{exact:true}).waitFor();
   assert.ok(reads.length>0 && reads.every(r=>r.detail?.kind==='entries'));
   reads.length=0;
-  await click('Component map');
+  await click('Code structure');
   const diagram = dialog.getByRole('region',{name:'Component diagram'});
   const evidence = dialog.getByRole('region',{name:'Component evidence'});
   const node = diagram.getByRole('button',{name:'Explore example.com/sample/store'});
@@ -572,10 +572,10 @@ test('single-file component map opens a declaration cycle, hidden members and an
     Array.from({length:36},(_,i)=>'def task'+i+'(): pass').join('\n');
   const {click,dialog,choose} = await roleFixture(t, {'command.py':code},390);
   await choose('app');
-  await click('Files');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('files');
   await click('Add command.py');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   const diagram=dialog.getByRole('region',{name:'Component diagram'});
   const evidence=dialog.getByRole('region',{name:'Component evidence'});
   await diagram.getByRole('button',{name:'Explore command'}).press('Enter');
@@ -609,7 +609,7 @@ test('switching Kubernetes workloads closes component details and keeps source c
     await dialog.getByRole('button',{name:new RegExp('^Inspect '+role)}).click();
     await click('Add '+folder);
     await click('Save & view code');
-    await click('Component map');
+    await click('Code structure');
     const diagram=dialog.getByRole('region',{name:'Component diagram'});
     await diagram.getByRole('button',{name:'Explore '+name}).click();
     assert.equal(await diagram.locator('.node').count(),1);
@@ -630,7 +630,7 @@ test('component evidence follows nested imports, annotation types and file-level
   await choose('app');
   await click('Add src');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   const diagram = dialog.getByRole('region',{name:'Component diagram'});
   const evidence = dialog.getByRole('region',{name:'Component evidence'});
   const inspect = async (name,pattern) => {
@@ -658,7 +658,7 @@ test('entry points keep registrations, unresolved callbacks and multiple hook im
   await choose('app');
   await click('Add src');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   const evidence=dialog.getByRole('region',{name:'Component evidence'});
   const filter=evidence.getByRole('combobox',{name:'Filter entry points'});
   const source=evidence.getByRole('combobox',{name:'Related source'});
@@ -675,8 +675,8 @@ test('entry points keep registrations, unresolved callbacks and multiple hook im
   await filter.selectOption('callback');
   await evidence.getByText(/Unresolved callback/).waitFor();
   assert.equal(await source.count(),0);
-  await click('Exits');
-  await evidence.getByRole('combobox',{name:'Filter exits'}).selectOption('publication');
+  await click('Interactions');
+  await evidence.getByRole('combobox',{name:'Filter interactions'}).selectOption('publication');
   await evidence.locator('.reference-line').getByText(/publish/).first().waitFor();
   assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
 });
@@ -688,10 +688,10 @@ test('a network exit opens the exact configured peer, and a broker setting alone
   });
   await choose('web');
   await click('Save & view code');
-  await click('Component map');
-  await click('Exits');
+  await click('Code structure');
+  await click('Interactions');
   const evidence=dialog.getByRole('region',{name:'Component evidence'});
-  await evidence.getByRole('combobox',{name:'Filter exits'}).selectOption('network');
+  await evidence.getByRole('combobox',{name:'Filter interactions'}).selectOption('network');
   await evidence.getByRole('button',{name:'Open peer catalog · API'}).waitFor();
   assert.doesNotMatch(await evidence.textContent(),/Publication|OTHER|BROKER/);
   await click('Open peer catalog · API');
@@ -714,8 +714,8 @@ test('a Kubernetes implementation uses the chosen workload’s addresses, even u
   await dialog.getByRole('button',{name:/^Inspect green/}).click();
   await click('Add src');
   await click('Save & view code');
-  await click('Component map');
-  await click('Exits');
+  await click('Code structure');
+  await click('Interactions');
   const peer=dialog.getByRole('button',{name:/^Open peer east/});
   await peer.waitFor();
   assert.equal(await dialog.getByRole('button',{name:/^Open peer west/}).count(),0);
@@ -733,7 +733,7 @@ test('a handler lists competing targets and each target can reopen the registrat
   await choose('app');
   await click('Add src');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   await click('Entry points');
   const evidence=dialog.getByRole('region',{name:'Component evidence'});
   await evidence.getByRole('combobox',{name:'Filter entry points'}).selectOption('handler');
@@ -751,13 +751,13 @@ test('method routers preserve each registration and the selected function owns t
     'app.rs':'fn router(){ app\n.route("/work", get(view).post(edit))\n'+routes+'; }\nfn view() {}\nfn edit() {}',
   });
   await choose('app');
-  await click('Declarations');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   const results=dialog.getByRole('region',{name:'Source results'});
   for (const name of ['router','view','edit']) {
     await results.getByRole('button',{name:new RegExp('^Add '+name+' ·')}).click();
   }
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   await click('By declaration');
   await click('Explore router');
   await click('142 entry points in router');
@@ -778,13 +778,16 @@ test('exits keep the peer for fetch with dynamic options but hide the URL in cha
   });
   await choose('app');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   const pending=page.waitForResponse(r=>r.url().endsWith('/api/architecture/components')&&r.request().postDataJSON().detail?.kind==='exits');
-  await click('Exits');
+  await click('Interactions');
   const data=await (await pending).json();
   assert.doesNotMatch(JSON.stringify(data),/private|https:/);
   const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  const filter=evidence.getByLabel('Filter interactions');
+  await filter.selectOption('call');
   await evidence.getByRole('button',{name:/^Inspect Unresolved call · then/}).waitFor();
+  await filter.selectOption('network');
   await evidence.getByRole('button',{name:/^Inspect Network request · fetch/}).click();
   await click('Open peer store · API');
   await page.getByRole('article',{name:'store',exact:true}).waitFor();
@@ -794,10 +797,10 @@ test('large component lists open late groups without mounting all evidence contr
   const code = Array.from({length: 513}, (_, i) => 'def task' + i + '(): pass').join('\n');
   const {click, dialog, choose} = await roleFixture(t, {'command.py': code});
   await choose('app');
-  await click('Files');
+  await dialog.getByRole('combobox',{name:'Source type'}).selectOption('files');
   await click('Add command.py');
   await click('Save & view code');
-  await click('Component map');
+  await click('Code structure');
   await click('By declaration');
   const groups = dialog.locator('#component-groups');
   await groups.locator('summary').filter({hasText: 'task512'}).waitFor();

@@ -60,7 +60,7 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
 
   function heading() {
     const bar=element('div','evidence-heading');
-    const back=startOn==='entries'?'entry points':startOn==='exits'?'exits':'evidence';
+    const back=startOn==='entries'?'entry points':startOn==='exits'?'interactions':'evidence';
     bar.append(action('Back to '+back,'← '+back[0].toUpperCase()+back.slice(1),()=>close()));
     if (history.length) bar.append(action('Previous branch','Previous branch',()=>{
       pending?.abort();
@@ -73,7 +73,9 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
       const incoming=current.direction==='incoming';
       const start=incoming ? first.source : first.target ?? first.source;
       const from=incoming?'Possible callers of ':'Possible calls from ';
-      bar.append(element('strong','',from+name(start)));
+      const title=element('strong','',from);
+      title.append(element('code','',name(start)));
+      bar.append(title);
     } else if (!startOn) bar.append(element('strong','','Possible path'));
     if (!startOn) for (const dir of ['outgoing','incoming']) {
       const button=action('Trace ' + dir,dir==='outgoing'?'Outgoing':'Incoming',()=>start(current.start,dir));

@@ -92,6 +92,15 @@ impl Point {
                 None
             },
             boundary: Some(Evidence {
+                owner: self.owner.and_then(|member| {
+                    let doc = &snapshot.documents()[member.doc];
+                    let entry = doc.entry(member.index)?;
+                    let mut name = entry.name;
+                    if entry.name_truncated {
+                        name.push('…');
+                    }
+                    Some(name)
+                }),
                 operation: self.operation.and_then(|byte| match self.site {
                     Site::Written(doc, _, _) => Some(crate::service_map::operations::Endpoint::at(
                         &snapshot.documents()[doc],
@@ -120,6 +129,9 @@ impl Point {
 
 #[derive(Serialize)]
 pub(super) struct Evidence {
+    // Display context only. Traces still use the exact group and site index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     operation: Option<crate::service_map::operations::Endpoint>,
     index: usize,
@@ -163,7 +175,16 @@ pub(super) fn page(
         .enumerate()
         {
             *categories.entry(point.kind).or_default() += 1;
-            if category.is_none_or(|c| c == point.kind) {
+            // Keep the unfiltered coordinates used by reverse traces. Filter
+            // before paging so unresolved calls cannot bury service interactions.
+            let include = match category {
+                None => true,
+                Some("interactions") => {
+                    matches!(point.kind, "network" | "publication" | "data_access")
+                }
+                Some(kind) => kind == point.kind,
+            };
+            if include {
                 rows.push((i, index, point));
             }
         }

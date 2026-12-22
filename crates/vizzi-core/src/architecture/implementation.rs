@@ -53,7 +53,7 @@ pub struct Query {
 /// A target is an entry file recognized by Browse. Its build status is unknown.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Item {
+pub(super) enum Item {
     Folder {
         path: String,
     },
@@ -142,7 +142,56 @@ pub(super) fn target(doc: &Document) -> Option<&'static str> {
     })
 }
 
+// The browser persists coordinates only. Reconstruct every display field
+// from the current capture and reject a partially missing selection as a unit.
+#[derive(Deserialize)]
+pub(super) struct SavedSource {
+    declaration: FileId,
+    roots: Vec<Root>,
+}
+
+impl SavedSource {
+    pub(super) fn restore(&self, snapshot: &Snapshot, node: &super::Node) -> Option<Vec<Item>> {
+        if self.declaration != node.source.file || !(1..=16).contains(&self.roots.len()) {
+            return None;
+        }
+        self.roots
+            .iter()
+            .map(|root| root.restore(snapshot))
+            .collect()
+    }
+}
+
 impl Root {
+    fn restore(&self, snapshot: &Snapshot) -> Option<Item> {
+        match self {
+            Self::Folder { folder } => self.valid(snapshot).then(|| Item::Folder {
+                path: folder.clone(),
+            }),
+            Self::File {
+                file,
+                version,
+                entity,
+            } => {
+                let doc = snapshot.file(file.as_str())?;
+                let language = source_language(doc)?;
+                if doc.version() != version {
+                    return None;
+                }
+                let Some(entity) = entity else {
+                    return Some(file_item(doc, language, target(doc)));
+                };
+                let index = doc.entity_position(entity.as_str())?;
+                let (analysis, fact) = doc
+                    .analyses()
+                    .iter()
+                    .flat_map(|a| a.facts.iter().map(move |f| (a, f)))
+                    .nth(index)?;
+                Some(declaration_item(doc, index, analysis, fact))
+            }
+        }
+    }
+
     fn valid(&self, snapshot: &Snapshot) -> bool {
         match self {
             Self::Folder { folder } => {

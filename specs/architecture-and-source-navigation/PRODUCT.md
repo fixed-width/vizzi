@@ -37,7 +37,7 @@ below are proposed labels.
    | Several plausible starts | **Choose entry point** | Show a short list by role, route or command with file and line. The reader chooses the destination. |
    | Source with no confirmed starting function, or an incomplete search | **Browse source** | Open the selected code in Browse. Show any coverage limit. |
    | Several matching workloads | **Choose workload** | Show all matching workloads with namespace, declaration and source choice, including hidden or paged matches. |
-   | No linked or suggested code | **Open declaration** | Show how the role is configured. Offer **Link source** if the reader knows where its code lives. |
+   | No linked or suggested code | **Open declaration** | Show how the role is configured. Offer **Choose source** if the reader knows where its code lives. |
 
 4. Resolve the workload before offering its implementation. Prefer the
    reader's saved choice over a suggestion. A single public helper, a
@@ -60,33 +60,25 @@ below are proposed labels.
 6. **Source** shows the location used for Browse and Explore. Explain how
    it was detected in **Manage source** and the source tooltip. Show **Saved
    source** with the chosen path or selection count after an explicit save.
-   **Save this folder** or **Save this file** accepts the detected location.
-   **Choose in Browse** opens the picker, as do **Link source** for an unlinked role and **Change source**
-   for an existing choice. Browse opens with a
-   visible instruction such as “Choose source for worker” and the originating
-   configuration. The map remains the place to review or remove the link.
-7. Browse provides its usual repository tree, search, landmarks, declaration
-   list and source reader. In selection mode, readers can include or remove
-   folders, entry files, files and exact declarations, replace the choice with
-   one item, and review up to 16 items. Searching and previewing leave the
-   draft alone. Overlapping roots count each file once.
-8. **Save for worker** applies the draft to the named role and returns to the
-   same map with the source indicator updated. **Cancel** preserves the old
-   choice. Leaving an edited draft offers save, discard or continued editing.
-   A failed save keeps the draft available. **Unlink source** removes only
-   the selected role's association and reveals any original suggestion.
-9. Saving scopes a choice to this role, workload, map, configuration, tab,
-   host and source capture. Several roles can use the same code. A matching
-   name on another map or overlay gives no permission to copy a choice.
-   Linking roles across maps remains a separate decision.
-10. Saved links survive reloads within the current [storage limits](../../docs/reference/storage.md#architecture-navigation).
-    If storage is blocked, full or tied to a temporary variables file, explain
-    that the choice is temporary. No source text or variables file contents
-    accompany a saved link. After a capture change, require a fresh choice
-    before reusing the earlier assignment.
-
-### Read and explore
-
+   **Save** includes the detected folder or file path in the button.
+   **Choose source** or **Change source** opens the in-map picker.
+7. **Map tools → Link service sources** starts setup from any map.
+   Show each service's link state and a running count. **Save & next**
+   records one service and advances to an unlinked role. Changing services
+   never copies one selection onto another. Keep earlier saves on close.
+8. **Open full Browse** passes the active role and draft to the repository.
+   Preserve the original draft on cancel. Accept **Save for** the named role
+   only if its selection and capture still match. Return to the same picker.
+   Offer to save, keep editing or discard unsaved changes. **Unlink source**
+   removes only that service's link.
+9. Scope saved choices to the workspace, provider, map, overlay and service
+   or workload. Different roles can deliberately share code. Keep matching
+   roles across maps separate from implementation choices.
+10. Revalidate [stored links](../../docs/reference/storage.md#architecture-navigation)
+    on reopening. Folders survive edits to their contents. Changed file
+    versions, missing source or a different declaring file require review.
+    Explain when storage is unavailable, full or temporary. Never save
+    excerpts or temporary variables with a link.
 11. **Browse source** uses ordinary reading mode. A single folder opens at
     that folder. A file or declaration opens at its exact location. Multiple
     roots show their combined files and declarations, with a visible service
@@ -120,7 +112,9 @@ below are proposed labels.
 16. Architecture distinguishes Compose dependencies, addresses, selectors, ownership,
     matched routes, message channels and possible data access. Show which
     file supplied each reason, including both origins and the effective
-    setting for a repeated Compose dependency. Direction and filters keep
+    setting for a repeated Compose dependency. Label each overlay arrow
+    **Added**, **Both** or **Base** using the displayed connection reasons
+    independently of the service labels. Direction and filters keep
     their existing meanings.
     Direction counts cover the selected participant. Keep selection and
     branch expansion independent. **Map tools → Same service on other maps**
@@ -134,8 +128,10 @@ below are proposed labels.
     path in Explore on demand. A missing middle step stays visible even when
     another call matches. Reader choices and static candidates never prove
     runtime execution, ordering or message delivery.
-19. Keep an optional component overview for relationships between service
-    responsibilities and external boundaries. Preserve reader groupings,
+19. Offer **Code structure** and **Requests, messages & data** under
+    **Map tools** for the selected service. Default to recognised
+    interactions with a separate **Other calls** filter. **Group code**
+    changes the service diagram in this tab. Preserve reader groupings,
     shared and unassigned members and their evidence. Open members in Browse
     and calls in Explore. File and directory reference counts and cycles
     remain in Dependencies, independent of deployments and responsibility

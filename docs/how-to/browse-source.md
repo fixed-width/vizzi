@@ -12,6 +12,12 @@ The file and declaration lists cover that service’s selected source.
 Use **Return to … source** to narrow the list again. Widening the search
 leaves the service assignment alone.
 
+When you choose **Open full Browse** from the Architecture source picker,
+Browse keeps the service and draft at the top. **Add current location**
+adds the selected file or declaration. **Choose from list** also offers
+folders and entry files. Choose **Save for** the named service to return
+to setup or **Cancel** to keep the original draft.
+
 Use **Find in Architecture** to see which open maps associate a location
 with a role. **Return to** the named service goes back to the map you left,
 even after following calls in Explore. To change which files belong to a

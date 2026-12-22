@@ -37,24 +37,25 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
     dialog.close();
   }
   const title=element('div','catalog-heading');
-  title.append(element('h2','','Edit responsibilities'),
-    action('Cancel responsibilities','Cancel',close));
-  const help=element('p','responsibility-note','Reader groups change the map for this selection. A declaration takes precedence over its file. Other code keeps its structural grouping.');
+  title.append(element('h2','','Edit code groups'),
+    action('Cancel code groups','Cancel',close));
+  const help=element('p','responsibility-note','Group files or declarations by what they do. This changes only this diagram in this tab.');
   const columns=element('div','responsibility-columns');
   const sidebar=element('section','responsibility-sidebar');
   const groups=element('div','responsibility-list');
-  const create=action('New responsibility','+ New responsibility',()=>activate(blank()));
-  sidebar.append(element('strong','','Responsibilities'),groups,create);
+  const create=action('New group','+ New group',()=>activate(blank()));
+  sidebar.append(element('strong','','Code groups'),groups,create);
   const editor=element('section','responsibility-edit');
   const form=element('div','responsibility-name');
   const name=element('input');
   name.setAttribute('aria-label','Group name');
-  name.placeholder='Group name';
+  name.placeholder='Group name, e.g. Database access';
   const shared=element('input');
   shared.type='checkbox';
   const checkbox=element('label');
   checkbox.append(shared,' Shared code');
-  const remove=action('Remove responsibility','Remove responsibility',()=>{
+  checkbox.title='Mark this group as shared by several parts of the service.';
+  const remove=action('Remove group','Remove group',()=>{
     for (const member of selected.members) pending.delete(identity(member));
     draft.splice(draft.indexOf(selected),1);
     activate(draft[0]);
@@ -85,7 +86,7 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
   const footer=element('div','catalog-actions');
   const message=element('small');
   message.setAttribute('role','status');
-  const apply=action('Apply view','Apply view',save);
+  const apply=action('Apply to diagram','Apply to diagram',save);
   footer.append(message,apply);
   dialog.replaceChildren(title,help,columns,footer);
   dialog.oncancel=event=>{event.preventDefault();close();};
@@ -102,7 +103,8 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
     let error='';
     for (const group of draft){
       const value=group.name.trim();
-      if (!value || new TextEncoder().encode(value).length>128) error='Name each group using up to 128 bytes.';
+      if (!value) error='Name the group to get started.';
+      else if (new TextEncoder().encode(value).length>128) error='Group names can use up to 128 bytes.';
       else if (names.has(value)) error='Choose distinct group names.';
       else if (!group.members.length) error='Select members or remove empty groups.';
       names.add(value);
@@ -111,7 +113,7 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
     if(count>256)error='Choose up to 256 explicit members.';
     if(pending.size)error=pending.size+' need review. Confirm changed members or remove missing ones.';
     message.textContent=error || (draft.length?count+' selected · This tab only':'Apply to return to the original map.');
-    message.classList.toggle('review-needed',!!error);
+    message.classList.toggle('review-needed',!!pending.size || names.size!==draft.length || count>256);
     apply.disabled=!!error;
     create.disabled=draft.length>=64;
   }
@@ -186,7 +188,7 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
       }));
       members.append(row);
     }
-    if(!members.childElementCount)members.append(element('small','','Choose files or individual declarations below.'));
+    if(!members.childElementCount)members.append(element('small','','Select files or declarations below. A declaration overrides its file’s group.'));
   }
 
   function whole(item){
@@ -234,7 +236,7 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
             changed();
           };
           const show=action('Preview '+text,'',()=>inspect(item));
-          show.append(element('strong','',item.entity?displayName(item):item.path),
+          show.append(element('code','',item.entity?displayName(item):item.path),
             element('small','',item.entity?item.kind+' · '+position(item):item.language));
           row.append(check,show,element('small'));
           choices.append(row);

@@ -42,6 +42,7 @@ export function takeInlineChoice() {
     const draft=JSON.parse(sessionStorage.getItem(inlineKey));
     sessionStorage.removeItem(inlineKey);
     if(draft?.id===initial.get('apply-source') && draft.items) return draft;
+    if(draft?.id===initial.get('resume-source') && draft.subject?.editor) return draft;
   } catch { /* Navigation without a saved choice. */ }
 }
 
@@ -224,7 +225,7 @@ export function installArchitectureReturn(beforeReturn=()=>true) {
   let pending=false;
   function returnToOwner(header) {
     if (pending || !beforeReturn()) return;
-    if (embedded) return location.assign('/architecture');
+    if (embedded) return location.assign(serviceMode==='pick' && visit ? '/architecture#resume-source='+visit : '/architecture');
     pending=true;
     const request=deliveryId();
     const timeout=setTimeout(()=>{

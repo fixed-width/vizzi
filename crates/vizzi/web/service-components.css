@@ -10,7 +10,14 @@
 #component-status,#component-coverage,.boundary { font-size:12px; color:var(--muted) }
 #component-status { flex:1; min-width:180px }
 #component-coverage { padding:8px 14px; border-top:1px solid var(--border) }
-#impl-map button:not(.node,.edge) { padding:4px 8px }
+#impl-map button:not(.node,.edge,.map-zoom button) { padding:4px 8px }
+#component-zoom { width:160px; max-width:100% }
+#component-coverage:empty { display:none }
+#component-diagram .node { padding:5px 6px; grid-template-columns:22px minmax(0,1fr); align-items:center }
+#component-diagram .node strong { font:600 12px/1.25 ui-monospace,monospace; white-space:normal; overflow-wrap:anywhere; max-height:2.5em }
+#component-diagram .node:has(small:empty) { grid-template-rows:1fr }
+#component-diagram .node small:empty { display:none }
+#component-diagram .node .icon { grid-row:1/-1; width:17px }
 .component-workspace {
   display:grid; grid-template-columns:clamp(230px,25%,325px) minmax(0,1fr);
   height:clamp(430px,62dvh,740px);
@@ -31,6 +38,7 @@
 .component-links { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; margin:8px 12px }
 .component-links button { text-align:left; overflow-wrap:anywhere; color:var(--ink) }
 .component-inspector { display:grid; grid-template-rows:minmax(0,42%) minmax(0,1fr); min-height:0 }
+#implementation[data-service-tool] .component-inspector { grid-template-rows:minmax(0,62%) minmax(0,1fr) }
 #component-diagram {
   overflow:auto; position:relative; display:flex; flex-direction:column;
   background:radial-gradient(var(--faint-border) .85px, transparent 1px) 0 0/16px 16px var(--background);
@@ -152,6 +160,7 @@
 .responsibility-choices { flex:1; min-height:94px; border-block:1px solid var(--border) }
 .responsibility-choice { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; border-bottom:1px solid var(--faint-border) }
 .responsibility-choice:has(:checked) button { color:var(--link) }
+.responsibility-choice code { font-weight:600 }
 .responsibility-choice > small { max-width:18ch }
 .responsibility-choice input { width:16px; height:16px; cursor:pointer }
 .responsibility-preview:empty { display:none }

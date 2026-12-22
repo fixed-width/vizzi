@@ -7,7 +7,7 @@ For users checking what will remain after navigation, reload or a server restart
 | Visual tasks | Browser local storage | Same browser profile and origin; task/source bindings may become unavailable |
 | [Architecture groups](../how-to/inspect-services.md) | Browser local storage | Same browser profile, origin, workspace, map and overlay across restarts |
 | [Architecture map position](../how-to/inspect-services.md#leave-the-map-and-return) | Browser session storage | Same tab and running host, up to 524,288 UTF-16 code units. Reloading resets the position. |
-| [Saved service source](../how-to/inspect-services.md#choose-an-implementation) | Browser session storage | Survives reloads in this tab for the same host and capture, up to 524,288 UTF-16 code units. |
+| [Service source links](../how-to/inspect-services.md#link-several-services-in-one-pass) | Browser local storage | Same profile, origin, workspace, map and overlay across restarts. Up to 524,288 UTF-16 code units per configuration. |
 | Theme and display preferences | Browser local storage | Shared across views at the same origin |
 | Saved locations, notes and reader connections | Server memory, or `--state-file` | Session-only without a file; persisted with a configured file |
 | Captured source and pinned views | Native retained source/session data | Older captures can expire; pinning is not permanent storage |
@@ -46,13 +46,18 @@ source tab addresses its own departure. An embedded panel uses a temporary
 session record to send a selection back to the map. This route requires
 storage and excludes temporary variables.
 
-Vizzi stores saved source choices separately from the map position. The
-record contains source paths, versioned identifiers and display metadata.
-It also remembers up to 64 recent entry-point choices in this tab. Vizzi
-checks the selected source and entry location before offering the shortcut.
-It excludes code excerpts and choices made with a temporary variables file.
-If the browser blocks storage or a choice exceeds the limit, that choice
-lasts only while the current Architecture page is open.
+Saved source links contain the service identity, declaration file identifier
+and selected folder paths or versioned file and declaration identifiers.
+When a map opens, Vizzi rechecks these against the current capture. A link
+is usable only if the service is still declared in the same file and all
+selected items are valid. Files and declarations require the saved version.
+Folders require at least one eligible source file. A failed check for one
+service leaves other services available.
+
+The current tab also remembers up to 64 recent entry points for the same
+running host and capture. Source records exclude code excerpts and choices
+made with a temporary variables file. If browser storage is unavailable
+or full, a change lasts only while the current map is open.
 
 ## Cache location
 

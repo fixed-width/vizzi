@@ -469,6 +469,23 @@ const pagedKube={
   'api/routes.py':"@app.get('/list')\ndef orders(): pass",
 };
 
+test('setup reaches a later page of workloads and keeps the selector out of the source list',async t=>{
+  const {page,click}=await open(t,pagedKube);
+  await mapTool(page,'Link service sources');
+  const dialog=page.getByRole('dialog',{name:/Choose source for/});
+  const search=dialog.getByRole('searchbox',{name:'Find a service to link'});
+  await search.fill('orders');
+  await dialog.getByText('No matching services').waitFor();
+  await search.fill('worker32');
+  await click(/^Set source for worker32/);
+  await click('Add api');
+  await click('Save & close');
+  await page.reload();
+  await page.getByRole('searchbox',{name:'Find resource'}).fill('worker32');
+  await click(/^Focus worker32/);
+  await page.getByText('Saved source · api/',{exact:true}).waitFor();
+});
+
 for(const trace of [false,true]){
   test('paged workload choices for '+(trace?'Trace handler':'Choose source')+' include hidden and later matches',async t=>{
     const {page,click}=await open(t,pagedKube);

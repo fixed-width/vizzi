@@ -191,7 +191,10 @@ a { color:var(--link); }
 #service-scope .scope-controls span button { border:0; background:transparent; color:inherit }
 #service-scope button { font-size:12px; padding:6px 8px; max-width:100% }
 #service-scope .save-service { color:var(--on-accent); background:var(--accent-fill); font-weight:600 }
-#service-scope button[aria-pressed=true] { background:var(--active-bg); color:var(--selected-text); font-weight:650 }
+#service-scope .scope-type { display:flex; gap:8px; align-items:center; font-size:12px }
+#service-scope .scope-type select { flex:1; min-width:0; padding:6px; color:var(--text); background:var(--paper); border:1px solid var(--border); border-radius:5px }
+#service-scope code { font-size:12px; overflow-wrap:anywhere }
+#service-scope input[type=checkbox] { width:auto; padding:0; accent-color:var(--accent-fill); vertical-align:middle }
 #service-scope input[type=search] { width:100%; padding:7px }
 #service-scope .scope-results { min-height:140px; overflow:auto; flex:auto }
 #service-scope .scope-results > div { display:flex; align-items:center; gap:4px; border-top:1px solid var(--faint-border); padding:4px 0 }

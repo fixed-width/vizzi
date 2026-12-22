@@ -426,3 +426,118 @@ fn support_file_names_leave_application_targets_visible_and_can_be_included() {
     assert_eq!(all["matching"], 7);
     assert_eq!(page(&s, json!({"kind":"files"}))["matching"], 7);
 }
+
+#[test]
+fn saved_links_recheck_each_service_and_every_root_in_the_new_capture() {
+    use vizzi_core::architecture::{Query, paging, providers};
+    let snapshot = |code: &str| {
+        capture(&[
+            (
+                "compose.yaml",
+                "services: {front: {depends_on: [api]}, api: {}, tasks: {}, other: {}}",
+            ),
+            ("ui/app.js", "function run(){return 1}"),
+            ("backend/api.py", code),
+        ])
+    };
+    let original = snapshot("def first(): pass\ndef second(): pass");
+    let declaration = original.file_by_path("compose.yaml").unwrap().id();
+    let file = original.file_by_path("backend/api.py").unwrap();
+    let api = json!({"file":file.id(),"version":file.version()});
+    let mut function = api.clone();
+    function["entity"] = json!(file.entry(1).unwrap().id);
+    let mut links = json!({
+        "front":{"declaration":declaration,"roots":[{"folder":"ui"}]},
+        "api":{"declaration":declaration,"roots":[{"folder":"backend"},function]},
+        "tasks":{"declaration":declaration,"roots":[api]},
+        "other":{"declaration":declaration,"roots":[{"folder":"missing"}]},
+        "gone":{"declaration":declaration,"roots":[{"folder":"backend"}]}
+    });
+    let restore = |s: &Snapshot, links: &Value| {
+        paging::read(
+            s,
+            providers(),
+            Query::default(),
+            &serde_json::from_value(json!({"kind":"source_links","links":links})).unwrap(),
+        )
+        .unwrap()["items"]
+            .clone()
+    };
+    let items = restore(&original, &links);
+    assert_eq!(items.as_object().unwrap().len(), 3);
+    assert_eq!(items["api"][1]["name"], "second");
+    assert_eq!(items["tasks"][0]["path"], "backend/api.py");
+    let changed = snapshot("def replacement(): pass");
+    let current = restore(&changed, &links);
+    assert_eq!(current, json!({"front":[{"type":"folder","path":"ui"}]}));
+    links["api"]["roots"] = json!([{"folder":"backend"}]);
+    links["front"]["declaration"] = json!(file.id());
+    links["other"]["roots"] = json!([]);
+    assert_eq!(
+        restore(&changed, &links),
+        json!({"api":[{"type":"folder","path":"backend"}]})
+    );
+    links["api"]["roots"] = json!(vec![json!({"folder":"backend"}); 17]);
+    assert_eq!(restore(&changed, &links), json!({}));
+}
+
+#[test]
+fn saved_links_only_target_workloads_of_a_service_with_selectors() {
+    use vizzi_core::architecture::{Query, paging, providers};
+    let s = capture(&[
+        (
+            "k8s/system.yaml",
+            "apiVersion: v1\nkind: Service\nmetadata: {name: jobs}\nspec: {selector: {app: jobs}}\n---\napiVersion: v1\nkind: Pod\nmetadata: {name: worker, labels: {app: jobs}}",
+        ),
+        ("worker/run.go", "package main\nfunc main() {}"),
+    ]);
+    let link = json!({"declaration":s.file_by_path("k8s/system.yaml").unwrap().id(),"roots":[{"folder":"worker"}]});
+    let q = json!({"kind":"source_links","links":{"default/Service/jobs":link,"default/Pod/worker":link}});
+    let result = paging::read(
+        &s,
+        providers(),
+        Query::default(),
+        &serde_json::from_value(q).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        result["items"],
+        json!({"default/Pod/worker":[{"type":"folder","path":"worker"}]})
+    );
+    let compact =
+        serde_json::to_value(paging::open(&s, providers(), Query::default(), true).unwrap())
+            .unwrap();
+    let nodes = &compact["index"]["nodes"];
+    assert_eq!(nodes["default/Service/jobs"]["has_workloads"], true);
+    assert!(nodes["default/Pod/worker"].get("has_workloads").is_none());
+}
+
+#[test]
+fn saved_links_admit_the_entire_inventory_and_reject_oversized_batches() {
+    use vizzi_core::architecture::{Query, paging, providers};
+    let s = capture(&[
+        (
+            "compose.yml",
+            "services: {worker: {depends_on: [db]}, db: {}}",
+        ),
+        ("app.py", "pass"),
+    ]);
+    let link =
+        json!({"declaration":s.file_by_path("compose.yml").unwrap().id(),"roots":[{"folder":"."}]});
+    let mut links = serde_json::Map::new();
+    links.insert("worker".to_string(), link.clone());
+    for i in 1..4096 {
+        links.insert(i.to_string(), link.clone());
+    }
+    let read = |entries: &serde_json::Map<String, Value>| {
+        paging::read(
+            &s,
+            providers(),
+            Query::default(),
+            &serde_json::from_value(json!({"kind":"source_links","links":entries})).unwrap(),
+        )
+    };
+    assert_eq!(read(&links).unwrap()["items"]["worker"][0]["path"], ".");
+    links.insert("overflow".to_string(), link);
+    assert!(read(&links).is_err());
+}

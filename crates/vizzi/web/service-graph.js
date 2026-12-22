@@ -163,6 +163,10 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
     label.dataset.key = edge.id;
     label.dataset.kind = edge.kind;
     if (edge.layer) line.dataset.layer = label.dataset.layer = edge.layer;
+    if (edge.badge) {
+      label.replaceChildren(element("span", "connection-origin", edge.badge),
+        element("span", "connection-label", edge.label));
+    }
     label.setAttribute("aria-description", edge.description ?? edge.label);
     if (routes) label.dataset.direction = tip.angle === 0 ? 'right' : tip.angle === 180 ? 'left' : 'loop';
     label.title = edge.name + " · " + (edge.diagram ? "Diagram only" : edge.description ?? edge.label);
