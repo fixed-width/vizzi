@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/service-graph.css">
   <link rel="stylesheet" href="/service-map.css">
   <link rel="stylesheet" href="/service-components.css">
+  <link rel="stylesheet" href="/zoom-controls.css">
   <script defer src="/service-graph.js"></script>
   <script type="module" src="/service-map.js"></script>
 </head>
@@ -21,15 +22,19 @@
   <div data-header-controls>
     <h1><button id="systems" aria-haspopup="dialog" disabled>Switch map</button></h1>
     <span id="method"></span>
-    <span id="configuration"></span>
+    <button id="configuration" aria-haspopup="dialog" hidden></button>
     <span id="count" role="status"></span>
     <span id="status" role="status" data-header-status>Connecting to workspace…</span>
     <select id="overview-format" aria-label="Map format" hidden></select>
-    <select id="filters" aria-label="Connection type" hidden></select>
+    <div id="filter-tools" hidden>
+      <select id="filters" aria-label="Connection type"></select>
+      <button id="filter-help" aria-label="Explain connection filters" title="Explain connection filters" aria-haspopup="dialog">?</button>
+    </div>
     <button id="refresh" disabled>Refresh</button>
     <details class="app-menu" id="map-tools">
       <summary>Map tools</summary>
       <div>
+        <button id="associations" aria-haspopup="dialog" hidden>Same service on other maps</button>
         <button id="relationships" aria-haspopup="dialog" hidden>Find messages</button>
         <button id="find-callers" aria-haspopup="dialog" hidden>Find callers</button>
         <button id="configure" aria-haspopup="dialog" hidden>Configuration</button>
@@ -47,10 +52,9 @@
 <dialog id="systems-dialog" class="catalog" aria-label="Repository systems">
   <div id="map-choices">
     <label>Discovery method <select id="provider" disabled></select></label>
-    <label><span id="scope-label">Scope</span> <select id="file" disabled></select></label>
   </div>
 </dialog>
-<dialog id="associations-dialog" class="catalog" aria-label="Associations"></dialog>
+<dialog id="associations-dialog" class="catalog" aria-label="Same service on other maps"></dialog>
 <dialog id="relationships-dialog" aria-label="System relationships"></dialog>
 <dialog id="group-editor" class="catalog" aria-label="Edit group"></dialog>
 <template id="connection-guide">
@@ -69,6 +73,15 @@
   <p id="empty" hidden></p>
   <div id="empty-actions"></div>
 </section>
+<div id="return-position" role="status" hidden></div>
+<div id="proposed-source" role="status" hidden></div>
+<dialog id="leave-map" aria-labelledby="leave-title">
+  <h2 id="leave-title">Leave this map?</h2>
+  <p>Some selections, pins or trail steps may be lost. Temporary variables must be selected again.</p>
+  <form method="dialog" class="impl-actions">
+    <button value="stay" autofocus>Stay on map</button><button value="leave">Continue</button>
+  </form>
+</dialog>
 <main hidden>
   <aside aria-label="Service inventory">
     <h2><span id="inventory-title">Services</span> <span id="total"></span></h2>
@@ -78,13 +91,23 @@
   <div id="scene">
     <div class="tools" id="service-tools" hidden>
       <button id="overview" aria-label="Overview">← Overview</button>
-      <button id="center"></button>
+      <strong id="service-name" tabindex="-1"></strong>
       <span id="declaration"></span>
-      <button id="role-implementation" aria-haspopup="dialog" disabled>View code</button>
-      <button id="associations" aria-haspopup="dialog" hidden>Link across maps</button>
-      <button id="collapse" title="Keep only neighbours of the focused service">Collapse branches</button>
+      <button id="manage-source" popovertarget="source-menu" disabled>Manage source</button>
+      <div id="source-menu" popover aria-label="Manage source">
+        <div id="source-choices"></div>
+        <strong>Preview on this map</strong>
+        <div id="source-preview"></div>
+        <button id="role-implementation" aria-haspopup="dialog" disabled>Choose source</button>
+      </div>
     </div>
     <div class="reading">
+      <div id="layer-key" role="group" aria-label="Connection origins" hidden>
+        Declared in
+        <span data-layer="base">Base</span>
+        <span data-layer="overlay">Overlay</span>
+        <span data-layer="both">Both files</span>
+      </div>
       <div id="visibility" hidden>
         <span role="status"></span>
         <button id="restore-all">Restore all</button>
@@ -94,19 +117,18 @@
         <option value="in">Incoming only</option>
         <option value="out">Outgoing only</option>
       </select>
+      <button id="collapse" title="Keep only neighbours of the focused service" hidden>Collapse branches</button>
     </div>
     <section id="graph" aria-label="Connections" tabindex="0"></section>
     <div class="legend">
-      <div id="zoom">
-        <button id="out" aria-label="Zoom out">−</button>
-        <button id="fit">Fit</button>
-        <button id="in" aria-label="Zoom in">+</button>
-      </div>
-      <span id="connection-hint">Select a service to see its code, or an arrow to see why it’s connected.</span>
+      <div id="zoom"></div>
+      <button id="center" hidden></button>
+      <span id="connection-hint"></span>
       <div id="detail-bar">
         <div id="trail"></div>
         <button id="back-map">Back to map</button>
       </div>
+      <button id="show-details" aria-expanded="true" aria-controls="evidence">Hide saved details</button>
       <button id="coverage" aria-haspopup="dialog">Coverage</button>
     </div>
     <section id="evidence" aria-label="Source evidence" tabindex="-1">
@@ -119,24 +141,30 @@
   <div class="impl-heading">
     <div>
       <h2 id="implementation-title"></h2>
+      <div id="impl-purpose" hidden></div>
       <div id="impl-context"></div>
       <div id="impl-stale" hidden>New source is available. Close this view and refresh Architecture to switch captures.</div>
     </div>
     <button id="impl-switch" hidden>Change workload</button>
-    <form method="dialog"><button aria-label="Close implementation">×</button></form>
+    <button id="impl-close" aria-label="Close implementation" title="Close">×</button>
   </div>
   <div id="impl-roles"></div>
   <div id="impl-body">
     <div class="impl-selection">
       <div>
         <strong id="impl-role"></strong>
+        <span id="impl-state" role="status"></span>
+        <button id="impl-save" hidden>Save source</button>
+        <button id="impl-edit">Edit selection</button>
         <section id="impl-roots" aria-label="Selected source"></section>
       </div>
-      <div class="impl-actions">
-        <button id="impl-toggle-map" hidden>Component map</button>
+      <div class="impl-actions" role="group" aria-label="Source actions">
         <button id="impl-cancel">Cancel changes</button>
-        <button id="impl-edit">Edit selection</button>
-        <button id="impl-apply">Open implementation</button>
+        <button id="impl-apply">Save &amp; view code</button>
+        <button id="impl-toggle-map" hidden>Component map</button>
+        <button id="impl-exits" hidden title="Inspect outgoing calls, requests and data access">Find exits</button>
+        <button id="impl-entries" hidden>Follow calls</button>
+        <div id="impl-continue"></div>
       </div>
     </div>
     <section id="impl-map" aria-label="Internal components" hidden>
@@ -199,6 +227,15 @@
     </div>
   </div>
 </dialog>
+<dialog id="impl-confirm" aria-labelledby="impl-question">
+  <h2 id="impl-question"></h2>
+  <p id="impl-pending"></p>
+  <form method="dialog" class="impl-actions">
+    <button value="edit" autofocus>Keep editing</button>
+    <button value="discard">Discard changes</button>
+    <button value="save"></button>
+  </form>
+</dialog>
 <dialog id="responsibility-editor" aria-label="Edit responsibilities"></dialog>
 <dialog id="declaration-preview" aria-labelledby="declaration-title">
   <form method="dialog"><button aria-label="Close declaration">×</button></form>
@@ -241,8 +278,13 @@
 <dialog id="config" aria-labelledby="config-title">
   <form method="dialog">
     <h2 id="config-title">Map configuration</h2>
-    <p>Apply an optional overlay to <strong id="base-name"></strong>. Check Coverage for the selected method’s rules.</p>
+    <p>Base file · <strong id="base-name"></strong></p>
     <label>Overlay<select id="overlay"></select></label>
+    <div id="overlay-review" hidden>
+      <p>Applying an overlay combines same-named services. Settings in the overlay take precedence.</p>
+      <div id="overlap" role="status"></div>
+      <button type="button" id="separate">Open separately</button>
+    </div>
     <label>Variables file<input type="file" id="bindings" aria-describedby="privacy"></label>
     <label id="reuse" hidden><input type="checkbox" id="keep"><span></span></label>
     <p id="privacy">Use a small, sanitised dotenv file. Applying or refreshing sends its contents to the local Vizzi process. Vizzi keeps the file selection in this tab only. It never reads your shell environment.</p>
@@ -251,6 +293,11 @@
       <button value="apply">Apply configuration</button>
     </div>
   </form>
+</dialog>
+<dialog id="filter-guide" aria-labelledby="filter-title">
+  <form method="dialog"><button aria-label="Close filter help">×</button></form>
+  <h2 id="filter-title">Which connections are shown?</h2>
+  <dl></dl>
 </dialog>
 <dialog id="coverage-info" aria-labelledby="coverage-title">
   <form method="dialog"><button aria-label="Close coverage">×</button></form>

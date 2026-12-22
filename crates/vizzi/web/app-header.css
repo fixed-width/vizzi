@@ -42,3 +42,6 @@
   background:var(--background); color:var(--link); border-radius:5px; border:1px solid var(--border); cursor:pointer }
 #workspace-settings a { color:var(--link); text-decoration:none; padding:6px 0 0; border-top:1px solid var(--faint-border); }
 #workspace-settings a:hover { text-decoration:underline; }
+
+.architecture-locations h2 { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.architecture-locations h2 button { padding:3px 9px; font-size:16px }

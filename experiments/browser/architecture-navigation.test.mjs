@@ -110,9 +110,10 @@ test('source evidence alone enables the service workflow without a standalone pi
   await link.click();
   await page.getByRole('button',{name:'Focus shop',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Open application'}).count(),0);
+  await page.getByRole('button',{name:'Manage source'}).click();
   await page.getByRole('button',{name:'Choose source',exact:true}).click();
-  await page.getByText('Implementation · shop',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Open implementation'}).click();
+  await page.getByText('Choose source for shop',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Save & view code'}).click();
   await page.getByRole('button',{name:'Component map'}).click();
   await page.getByRole('button',{name:'Entry points',exact:true}).click();
   await page.getByLabel('Filter entry points').selectOption('handler');

@@ -143,7 +143,7 @@ test('a matched gateway forwards to the selected backend and its own implementat
   await click('Forwarding address');
   await page.getByRole('article',{name:'shop'}).getByText(/list_items/).first().waitFor();
   await click('Trace handler');
-  await page.getByRole('dialog').getByText('Implementation · shop',{exact:true}).waitFor();
+  await page.getByRole('dialog').getByText('Component map · shop',{exact:true}).waitFor();
   await page.locator('.trace-steps').getByText(/read/).first().waitFor();
 });
 
@@ -154,8 +154,9 @@ test('reverse search starts at a component handler and flags skipped files',asyn
     'api/handler.py':"@app.get('/items')\ndef items(): pass",
   });
   await click('Focus backend');
+  await click('Manage source');
   await click('Choose source');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
   await click('Entry points');
   await page.getByLabel('Filter entry points').selectOption('handler');
@@ -189,8 +190,9 @@ test('Kubernetes uses role folder choices for the same broker and channel at nar
 test('a component publication starts on its own channel and leaves the implementation open on return',async t=>{
   const {page,click}=await open(t,{...messages,'ui/main.py':"bus=connect(os.getenv('BUS'))\nbus.publish('aaa', ping)\nbus.publish('orders', OrderPlaced())"});
   await click('Focus checkout');
+  await click('Manage source');
   await click('Choose source');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
   await click('Exits');
   await page.getByLabel('Filter exits').selectOption('publication');
@@ -303,8 +305,9 @@ test('channel navigation and tracing use a decorated subscription invocation',as
   const {page,click}=await open(t,{...messages,'audit/main.js':'',
     'audit/worker.py':"q=connect(os.getenv('BUS'))\n@q.subscribe('orders')\ndef record(evt): db.query(evt)"});
   await click('Focus audit');
+  await click('Manage source');
   await click('Choose source');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
   await click('Entry points');
   await page.getByLabel('Filter entry points').selectOption('subscriber');

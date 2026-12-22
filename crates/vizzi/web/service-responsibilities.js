@@ -1,7 +1,6 @@
 // Keep reader choices apart from server projections and from implementation
 // picks. File and entity IDs identify the scope. Versions are checked on use.
-export function responsibilityLibrary() {
-  const roles = new Map();
+export function responsibilityLibrary(roles = new Map()) {
   return (role, roots, snapshot) => {
     const key = JSON.stringify(roots.map(r=>JSON.stringify([r.folder,r.file,r.entity])).sort());
     const plans = roles.get(role) ?? new Map();
@@ -243,8 +242,8 @@ export function editResponsibilities({snapshot,roots,book,transport,read,preview
         sync();
         choices.scrollTop=0;
         paging.replaceChildren(element('small','',reply.matching?(offset+1)+'–'+(offset+reply.items.length)+' of '+reply.matching:'No matching members.'));
-        if(offset)paging.append(action('Previous choices','Previous',()=>load(reply.previous)));
-        if(reply.next!=null)paging.append(action('Next choices','Next',()=>load(reply.next)));
+        if(offset)paging.append(pageAction('Previous choices','previous',()=>load(reply.previous)));
+        if(reply.next!=null)paging.append(pageAction('Next choices','next',()=>load(reply.next)));
       }catch(error){if(!signal.aborted)paging.textContent=error.message;}
     },delay);
   }

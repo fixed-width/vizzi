@@ -747,6 +747,8 @@ fn compose_reports_the_effective_reference_without_disclosing_values() {
     );
     assert_eq!(coverage["expansion_limit"]["locations"][0]["line"], 7);
     assert_eq!(coverage["non_address"]["count"], 1);
+    assert_eq!(coverage["non_address"]["locations"][0]["setting"], "PLAIN");
+    assert_eq!(json["workspace"], snapshot.workspace().as_str());
     assert_eq!(json["map"]["omissions"], 6);
     assert_eq!(json["map"]["unresolved"], 3);
     assert_eq!(json["map"]["links"], serde_json::json!([]));

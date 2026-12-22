@@ -33,7 +33,7 @@ pub fn systems(
     registry: &[&dyn Provider],
     query: &Inventory,
 ) -> Result<Value, Error> {
-    if query.filter.len() > 1024 || query.provider.is_some() != query.scope.is_some() {
+    if query.filter.len() > 1024 || (query.scope.is_some() && query.provider.is_none()) {
         return Err(Error::Invalid("Choose a system or a shorter search"));
     }
     let filter = query.filter.to_lowercase();
@@ -85,7 +85,12 @@ pub fn systems(
             total += 1;
         }
     }
-    if query.scope.is_some() {
+    if query.scope.is_some()
+        || query
+            .provider
+            .as_deref()
+            .is_some_and(|id| !methods.contains(id))
+    {
         return Err(Error::Missing("Unknown system"));
     }
     Ok(
@@ -129,11 +134,14 @@ fn summary(graph: Graph) -> Value {
         .iter()
         .map(|(id, node)| {
             let count = counts.remove(id.as_str()).unwrap_or_default();
-            let metadata = json!({
+            let mut metadata = json!({
                 "kind": node.kind, "label": node.label, "context": node.context,
                 "incoming": count.incoming, "outgoing": count.outgoing,
                 "connections": count.connections,
             });
+            if let Some(layer) = node.layer {
+                metadata["layer"] = json!(layer);
+            }
             (id, metadata)
         })
         .collect();

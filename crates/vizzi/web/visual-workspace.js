@@ -25,7 +25,8 @@ import {installWorkspaceDelivery} from '/editor-delivery.js';
 import {findArchitecture,installArchitectureReturn} from '/architecture-links.js';
 import {createCallPreparation,resolveCallChoice,directDestination} from '/call-delivery.js';
 const appHeader=installAppHeader(document.querySelector('body > header'));
-installArchitectureReturn();
+installArchitectureReturn(()=>flushSave());
+
 const el=id=>document.getElementById(id),node=(tag,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;},svg=(tag,attrs={})=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
 const error=createMessage(el('visual-error'),{label:'Dismiss workspace error'}),notice=createMessage(el('visual-notice'),{label:'Dismiss workspace notice'});
 let definitionProvider=false,javaImportAvailable=false;
@@ -226,9 +227,8 @@ async function prepareBubble(action,{signal}){
  return {commit(){
   verify();
   const target=savedView();
-  if(!target){openFunction(symbol,prepared);return;}
-  const source=workspace.usable(target.id)?prepared:{...prepared,actions:[]};
-  revealBubble(target.id,source);
+  if(!target) openFunction(symbol,prepared);
+  else revealBubble(target.id,workspace.usable(target.id)?prepared:{...prepared,actions:[]});
  }};
 }
 const editorCalls=installWorkspaceDelivery({mode:'call',
@@ -695,8 +695,14 @@ async function comparisonEdit(id,direction){
 }
 function sourceStatus(r,text){r.sourceStatus=model?.view(r.id).symbol.origin&&text.startsWith('Live')?text.replace('Live','Captured dependency'):text;updateFragmentStatus(r);}
 async function prepareDefinitions(id){await definitionCapabilities;const r=mounted.get(id);if(!definitionProvider||!r||!model.usable(id))return;if(definitionWarmup.start(model.snapshot,r.sites)){const pending=setTimeout(()=>{if(mounted.get(id)===r){r.warming=true;updateFragmentStatus(r);}},150);void definitionWarmup.wait().finally(()=>{clearTimeout(pending);if(mounted.get(id)===r){r.warming=false;updateFragmentStatus(r);}});}}
-function flushSave(){clearTimeout(saveTimer);if(model&&taskControls)taskControls.save();}
-function save(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,120);}
+function flushSave(){clearTimeout(saveTimer);return !model || !taskControls || taskControls.save();}
+function save(){
+ clearTimeout(saveTimer);
+ saveTimer=setTimeout(()=>{
+  if(navigator.locks)void navigator.locks.request('vizzi-explore-save',()=>taskControls.save()).catch(fail);
+  else flushSave();
+ },120);
+}
 window.addEventListener('pagehide',flushSave);
 function size(){const r=el('workspace-canvas').getBoundingClientRect();return{w:r.width,h:r.height};}
 function fitViewport(){
@@ -978,15 +984,25 @@ function callLine(site){return site.identifier_line??site.source.line;}
 function renderCalls(id){
  const r=mounted.get(id);if(!r)return;
  const view=model.view(id);
- r.popup.replaceChildren(node('p',`${r.sites.length} of ${r.matching} written calls.`));
- for(const site of r.sites){
+ if(!r.popup.hidden && r.nextCalls!=null && r.sites.length<64 && r.nextCalls>0){
+  const offset=r.nextCalls;
+  r.nextCalls=null;
+  r.popup.replaceChildren(node('p','Finding written calls…'));
+  void loadCalls(id,offset);
+  return;
+ }
+ const local=site=>!!(site.binding || site.candidate_count);
+ const sites=[...r.sites].sort((a,b)=>Number(local(b))-Number(local(a)));
+ const hint=sites.some(local) && sites.some(site=>!local(site)) ? ' Possible project matches first.' : '';
+ r.popup.replaceChildren(node('p',`${r.sites.length} of ${r.matching} written calls.${hint}`));
+ for(const site of sites){
   const action=button(`${site.semantic_only?site.spelling:site.name??'Dynamic call'} · line ${callLine(site)}`,null,()=>chooseCall(id,site));
   if(!canLookInFile(view,site)){r.popup.append(action);continue;}
   const row=node('div');row.className='captured-call-row';
   row.append(action,button('Look in another file…',`Look for ${site.name} in another file`,()=>void chooseCapturedCall(id,site,{anotherFile:true})));
   r.popup.append(row);
  }
- if(r.nextCalls!=null&&r.sites.length<64)r.popup.append(button('More written calls',null,()=>void loadCalls(id,r.nextCalls)));
+ if(r.nextCalls!=null)r.popup.append(button('More written calls',null,()=>void loadCalls(id,r.nextCalls)));
  if(!r.matching)r.popup.append(node('p','No attributed calls recorded. This does not prove no runtime calls.'));
 }
 function toggleCalls(id){editorCalls.manual();const r=mounted.get(id);if(!r||!model.navigable(id))return;hideDestinations();for(const[other,x]of mounted)if(other!==id)x.popup.hidden=true;r.popup.hidden=!r.popup.hidden;if(!r.callsReady){r.popup.replaceChildren(node('p','Loading written calls…'));void loadCalls(id,0);}else renderCalls(id);}
@@ -1025,7 +1041,7 @@ function positionDestinations(){
 }
 function showDestinations(id,{site,note,semantic,captured}) {
  highlightCall(id,site);const candidates=site.candidates,stack=el('destination-stack');
- stack.replaceChildren(node('h2',site.spelling),node('p',candidates.length?`Choose among ${site.candidate_count} ${semantic?'definition locations':'terminal-name matches'}. ${candidates.length} captured destinations are shown.${note?' '+note:''}`:note||'No indexed destination. Dynamic or external calls remain unresolved.'));stack.append(button('Close choices',null,hideDestinations));
+ stack.replaceChildren(node('h2',site.spelling),node('p',candidates.length?`Choose among ${site.candidate_count} ${semantic?'definition locations':'terminal-name matches'}. ${candidates.length} captured destinations are shown.${note?' '+note:''}`:note||'No indexed destination. Dynamic or external calls remain unresolved.'));stack.append(button('×','Close choices',hideDestinations));
  if(captured?.browse)stack.append(button('Look in another file…',null,captured.browse));
  for(const candidate of candidates){const b=button([...candidate.parents,candidate.name].join('::'),null,()=>captured?captured.open(candidate):follow(id,site,candidate));b.dataset.candidate=candidate.id;b.dataset.path=candidate.source.path;b.append(node('small',`${candidate.origin?originLabel(candidate.origin)+' · ':''}${candidate.source.path}:${candidate.source.line}`));stack.append(b);}
  stack.dataset.caller=id;stack.hidden=false;positionDestinations();
@@ -1234,7 +1250,7 @@ installCodeLayout(el('code-layout'),enabled=>{
  referenceStacks.setReflow(enabled);
 },message=>notice.show(message));
 const taskGroups=installTaskGroups(el('task-group-layer'),{read:()=>model,changed:()=>{geometry();save();},edit:id=>taskControls.showGroups(id),failed:fail});
-taskControls=installTaskControls({read:()=>model,replace:replaceTask,snapshot:()=>currentSnapshot,changed:()=>{geometry();save();},failed:fail});
+taskControls=installTaskControls({read:()=>model,replace:replaceTask,snapshot:()=>currentSnapshot,changed:()=>{geometry();save();},failed:fail,notice:e=>notice.show(e.message)});
 void transport('/api/investigation').then(view=>{board=view.board;editorName=view.editor;editorJavaArchives=view.editor_java_archives===true;for(const r of mounted.values()){r.editor.setAttribute('aria-label',`Open in ${editorName}`);r.editor.title=`Open in ${editorName}`;}geometry();}).catch(fail);
 followChanges({session:()=>({receive(change){receive(change.status);return true;},close(e){if(e)notice.show('Source updates disconnected; the visual layout is retained.');}})});
 void post('/api/workspace/start',{}).catch(fail);

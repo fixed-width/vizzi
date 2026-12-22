@@ -5,6 +5,10 @@ a picture of the system, then check that picture against the code. Start with
 orientation, follow work across services, then broaden discovery. Each milestone
 below delivers a workflow a reader can try in [Architecture](../how-to/inspect-services.md).
 
+The [Architecture and source navigation proposal](architecture-and-source-navigation.md)
+revisits which view should own the workflows in milestones 2, 3 and 7.
+The items below record the original scope and delivery checks.
+
 | Milestone | Items in delivery order | What a reader can do |
 | --- | --- | --- |
 | [1. System overview](#1-system-overview) | A1, A2, A3, A6 | Find a service, inspect its neighbours and explain gaps in the map. |

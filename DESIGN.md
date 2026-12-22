@@ -137,12 +137,28 @@ can connect a literal HTTP request to a compatible route in a sibling
 service folder. These are distinct forms of evidence. An entry point,
 a directory or an import alone cannot establish a service.
 
-The overview starts with no service selected. Service selection exposes
-source choices and a temporary preview of a suggested folder. Connection
+The overview starts with no service selected. Service selection offers a
+direct route to a verified starting function in Explore or to the selected
+files in Browse. Show the active source path as soon as it is available.
+Reserve the saved indicator for explicit service links. Connection
 selection exposes the supporting declarations and any available code
 search. Earlier connections remain accessible separately when the current
 filter or neighbourhood excludes them. The map switcher owns discovery and
-scope choices. Configuration and deployment searches live in Map tools.
+scope choices. Choosing a discovery method narrows the source list and
+keeps the current map intact. Configuration and deployment searches live
+in Map tools. A Compose overlay combines service keys only on explicit
+application. Keep both declaration sites when names coincide. Colours
+identify which files declare a service or connection. A repeated dependency
+counts once and shows both origins. The details show which rule applies.
+
+Direction counts cover distinct arrows at the selected participant.
+Choosing Both directions restores the expanded branches. Select a neighbour
+independently of expanding or collapsing it. Preserve other branches and
+the camera. Use the common map gestures and fit controls. Keep one recent
+entry per directed pair across filters.
+Tab-local positions survive navigation between views. Restore architecture
+coordinates against the current host and recheck source evidence. Temporary
+variable files and source excerpts stay outside the position record.
 
 The header and source actions use the same connection check as the
 automatic map. Each capture is evaluated outside the publication lock.
@@ -162,6 +178,18 @@ file versions and declaration identities come from the same capture as Browse.
 Provider hints and reader choices remain separate. Several roles can share
 code, and a role with multiple candidate implementations keeps every choice
 available. The tab scopes selections to the role, configuration and capture.
+Remember the reader's chosen entry point within that source selection,
+including its exact location and a way to choose another starting point.
+Browsing and temporary previews leave the assignment unchanged. Saving marks
+the role on the map and keeps its source choice across reloads in the same
+tab and host. Choices tied to a temporary variables file stay in memory.
+Offer to save or discard pending changes before closing or switching roles.
+Architecture owns the role and configuration. Browse owns reading and
+choosing code. Explore owns local calls in the active task. Keep each
+departure addressable when a reader moves on in the original map. A
+changed task in another tab must remain recoverable. Retain the scoped
+operation tools for exact exits, inline callbacks and service boundaries.
+See the [transition plan](docs/plans/architecture-and-source-navigation.md).
 
 The [component map](docs/how-to/inspect-services.md#inspect-the-component-map)
 projects that selection by language module, with a file fallback, or by
@@ -215,7 +243,9 @@ the trail and answers source location lookups from Browse and Explore.
 
 The [systems inventory](docs/how-to/inspect-services.md#switch-between-systems)
 uses provider metadata before reading another scope. A group partitions
-the visible participants for counting. Only provider evidence connects
+the visible participants for counting. Save reader groups by workspace,
+provider, scope and overlay in browser storage. Keep temporary configurations
+in memory. Show group labels on the diagram. Only provider evidence connects
 individual participants. Large scopes use a bounded inventory with
 on-demand pair and occurrence pages. Each request repeats the capture and
 configuration, with temporary bindings confined to the active selection.

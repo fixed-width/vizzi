@@ -1,5 +1,6 @@
 import {installAppHeader} from '/app-header.js';
-import {findArchitecture,installArchitectureReturn} from '/architecture-links.js';
+import {findArchitecture,installArchitectureReturn,carryArchitecture,serviceMode} from '/architecture-links.js';
+import {startServiceSource} from '/service-source.js';
 import {headingPlacement} from "/map-headings.js";
 import {workspaceLabel,permissionWarning} from "/view-status.js";
 import {createMapModel} from "/map-scene.js";
@@ -25,7 +26,8 @@ const header = document.querySelector('body > header');
 const appHeader=installAppHeader(header,available=>{
   document.getElementById('find-architecture').hidden=!available;
 });
-installArchitectureReturn();
+let canLeaveService=()=>true;
+const returnToMap=installArchitectureReturn(()=>canLeaveService());
 const originalLocation = new URLSearchParams(location.hash.slice(1));
 const element = id => document.getElementById(id);
 const pathFilter = element("filter"), clearFilters = element("clear-filters");
@@ -275,7 +277,9 @@ const inspector = createInspector({
     const isFunction=action.kind==="function";
     const open=()=>{
       if(!trigger.isConnected || captured.snapshot!==view?.snapshot || captured.source.id!==view.source?.id)return;
+      if(!canLeaveService())return;
       const hash=new URLSearchParams({[isFunction?"source-function":"source-call"]:action.id,snapshot:captured.snapshot,file:captured.source.id});
+      carryArchitecture(hash);
       if(!isFunction)hash.set("source-call-name",action.name);
       location.assign(`/explore#${hash}`);
     };
@@ -311,7 +315,7 @@ function captureLocation() {
 const SOURCE_SESSION_KEY = "vizzi.source-browser.v1", SOURCE_SESSION_LIMIT = 256 * 1024;
 function readSourceSession() {
   const link = new URLSearchParams(location.hash.slice(1));
-  if (link.has("editor-file") || link.has("vizzi-delivery")) return;
+  if (link.has("editor-file") || link.has("vizzi-delivery") || serviceMode) return;
   try {
     const raw = sessionStorage.getItem(SOURCE_SESSION_KEY);
     if (!raw || raw.length > SOURCE_SESSION_LIMIT) return;
@@ -323,7 +327,7 @@ function readSourceSession() {
 }
 let sourceSession = readSourceSession();
 window.addEventListener("pagehide", () => {
-  if (!view) return;
+  if (!view || serviceMode) return;
   try {
     const saved = {workspace:view.workspace,location:captureLocation(),matchesOpen:matchPanel.open};
     const map = mapModel.preferences();
@@ -508,6 +512,19 @@ const controller = createController({
     else if(first || changedMapFilter || changedPage || info.intent?.returning)fit(true);else invalidate();
     if(revealSelection && !first && !info.intent?.returning){const file=scene.files.find(f=>f.id===next.selection.file);if(file){const x=camera.x+(file.rect.x+file.rect.width/2)*camera.scale,y=camera.y+(file.rect.y+file.rect.height/2)*camera.scale;if(x<12 || y<12 || x>canvas.clientWidth-12 || y>canvas.clientHeight-12){camera=jumpCamera(camera,{x:file.rect.x+file.rect.width/2,y:file.rect.y+file.rect.height/2},canvas.clientWidth,canvas.clientHeight);fitMode=null;invalidate();}}}
     if(info.intent || !editorFiles.pending())navigation.observe(info.intent);
+    if(first && serviceMode) {
+      canLeaveService=startServiceSource({
+        read:()=>view,
+        leave:()=>returnToMap?.(),
+        open(item,snapshot){
+          const {file,version,entity=null}=item;
+          if(snapshot!==view.snapshot)return messages["navigation-notice"].show('Source changed. Reopen the service from Architecture.');
+          editorFiles.manual();
+          void navigation.navigate({file,entity,types:'',filter:'',offset:0,directory:'.'},
+            {file,version,entity,snapshot,line:item.line??1},{replaceHistory:false});
+        },
+      });
+    }
     if(resumed?.location.file && resumed.location.file!==next.selection.file){
       messages["navigation-notice"].show(`Previously selected file is no longer available: ${resumed.location.path}`);
     }

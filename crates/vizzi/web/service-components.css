@@ -1,5 +1,5 @@
 /* Keep component exploration inside the implementation selection. */
-#implementation:has(#impl-map:not([hidden])) { width:min(1350px,96vw) }
+#implementation:has(#impl-map:not(.direct,[hidden])) { width:min(1350px,96vw) }
 #impl-toggle-map { color:var(--link) }
 .component-toolbar,.component-toolbar > div,.component-counts,.evidence-heading,.component-paging {
   display:flex; align-items:center; gap:6px; flex-wrap:wrap;
@@ -98,8 +98,26 @@
 #component-diagram.tracing .wires g.on-path path:not(.hit) { stroke-width:3 }
 #component-groups .on-path { border-left:3px solid var(--link) }
 .component-preview > a { display:inline-block; margin:0 8px 6px; font-size:12px }
+/* Following calls from the source reader needs just the step list and code. */
+#impl-map.direct :is(.component-toolbar,.component-library,#component-diagram),
+#impl-map.direct #component-coverage:empty { display:none }
+#impl-map.direct .component-workspace { display:flex; height:clamp(345px,60dvh,640px) }
+#impl-map.direct .component-inspector { display:flex; flex:1; min-width:0 }
+#impl-map.direct :is(#component-evidence,#component-operation) { flex:1; min-width:0; border:0 }
+#impl-map.direct #component-evidence:not(:has(*)) { padding:18px; color:var(--muted) }
+#impl-map.direct .component-page { grid-template-columns:minmax(0,34%) minmax(0,1fr) }
+#impl-map.direct .evidence-heading { padding:9px 14px; gap:10px }
+#impl-map.direct .evidence-heading small { flex:1 1 240px; text-align:right }
+#impl-map.direct .component-items button { padding:10px 14px; border-bottom:1px solid var(--faint-border) }
+#impl-map.direct .component-items button[aria-pressed=true] { box-shadow:inset 3px 0 var(--accent-fill) }
+#impl-map.direct .component-preview { padding:14px }
+#impl-map.direct .trace-controls small { flex:1 1 auto; text-align:right; order:1 }
 @media (max-width:850px) {
   .component-inspector #component-operation { display:block }
+  #impl-map.direct .component-workspace { display:block; height:auto }
+  #impl-map.direct .evidence-heading small { text-align:left }
+  #impl-map.direct .component-items { max-height:26dvh }
+  #impl-map.direct .component-preview { padding:10px; max-height:44dvh }
 }
 
 /* Membership editing is a draft over the same captured selection. */

@@ -81,7 +81,8 @@ test('entry files and manifest evidence are available through a service implemen
     'build.rs':'fn main(){}','Cargo.toml':"[package]\nname='example'\n[[bin]]\nname='send'\npath='work/send.rs'",
     'work/send.rs':'fn run(){}'},390);
   await click('Focus orders');
-  await click('View code');
+  await click('Manage source');
+  await click('Choose source');
   await click('Entry files');
   await button('Add cmd/app.go').waitFor();
   await button('Add work/send.rs').waitFor();
@@ -92,7 +93,7 @@ test('entry files and manifest evidence are available through a service implemen
   await page.getByLabel('Include tests, examples and tools').check();
   for (const path of ['examples/demo.rs','tests/demo.py','build.rs','tools/__main__.py'])await button('Add '+path).waitFor();
   await click('Add cmd/app.go');
-  await click('Open implementation');
+  await click('Save & view code');
   await page.getByRole('region',{name:'Source preview'}).getByText(/func main/).first().waitFor();
   await click('Component map');
   assert.equal(await button('By responsibility').count(),0);
@@ -104,8 +105,9 @@ test('a deployment without links keeps access to implementations without an auto
   await page.getByRole('heading',{name:'1 service · 0 connections'}).waitFor();
   assert.equal(await page.locator('#graph .node').count(),0);
   await click('Focus web');
+  await click('Manage source');
   await click('Choose source');
-  await button('Open implementation').waitFor();
+  await button('Save & view code').waitFor();
 });
 
 test('a direct source match opens its exact evidence and handler without deployment setup',async t=>{
@@ -126,6 +128,10 @@ test('a direct source match opens its exact evidence and handler without deploym
   await page.getByRole('region',{name:'Possible operation'}).getByText(/run/).first().waitFor();
   await click('Close implementation');
   await click('Focus shop');
+  const source=page.locator('#declaration .saved-source');
+  assert.equal(await source.innerText(),'Source · apps/shop/');
+  assert.match(await source.getAttribute('title'),/HTTP evidence/);
+  await click('Manage source');
   await click('Choose source');
   await button('Remove apps/shop').waitFor();
 });
@@ -143,17 +149,18 @@ test('catalogue-only map keeps API declarations inspectable and groups by system
 
 test('one component can link to two deployments, a workload and a source target and unlink independently',async t=>{
   const {page,click,button}=await open(t,mixed);
-  const dialog=page.getByRole('dialog',{name:'Associations'});
+  const dialog=page.getByRole('dialog',{name:'Same service on other maps'});
   await method(page,'backstage');
   await focus(page,'component:default/api');
-  await click('Link across maps');
-  await page.getByLabel('Logical service name').fill('Shop API');
-  await click('Start association');
+  await mapTool(page,'Same service on other maps');
+  await page.getByText('Create a named link',{exact:true}).click();
+  await page.getByLabel('Link name').fill('Shop API');
+  await click('Create link');
   await click('Close associations');
   async function add(id) {
     await focus(page,id);
-    await click('Link across maps');
-    await click('Add to Shop API');
+    await mapTool(page,'Same service on other maps');
+    await click('Link with Shop API');
     await click('Close associations');
   }
   await method(page,'compose');
@@ -161,31 +168,32 @@ test('one component can link to two deployments, a workload and a source target 
   await switchMap(page,'Compose file',{label:'staging/compose.yaml'});
   await page.locator('#total').getByText('1',{exact:true}).waitFor();
   await focus(page,'api');
-  await click('Link across maps');
-  assert.equal(await button('Add to Shop API').isEnabled(),true);
+  await mapTool(page,'Same service on other maps');
+  assert.equal(await button('Link with Shop API').isEnabled(),true);
   assert.doesNotMatch(await dialog.innerText(),/Reader choice.*staging\/compose/);
-  await click('Add to Shop API');
+  await click('Link with Shop API');
   await click('Close associations');
   await method(page,'kubernetes');
   await add('default/Pod/api');
-  await click('View code');
+  await click('Manage source');
+  await click('Choose source');
   await click('Entry files');
   await click('Add cmd/app.go');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Close implementation');
   await page.setViewportSize({width:390,height:850});
-  await click('Link across maps');
-  assert.equal(await dialog.getByText(/Reader choice/).count(),4);
+  await mapTool(page,'Same service on other maps');
+  assert.equal(await dialog.getByRole('button',{name:/^Unlink /}).count(),4);
   assert.match(await dialog.innerText(),/cmd\/app.go/);
   assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
   await click(/^Unlink api · Docker Compose · staging/);
-  assert.equal(await dialog.getByText(/Reader choice/).count(),3);
+  assert.equal(await dialog.getByRole('button',{name:/^Unlink /}).count(),3);
   await click('Open api · Docker Compose · compose.yaml');
   await button('Focus api').waitFor();
-  await page.locator('#role-implementation:visible').waitFor();
-  assert.equal(await page.getByLabel('Compose file').locator('option:checked').innerText(),'compose.yaml');
-  await click('Link across maps');
-  await click('Remove association Shop API');
+  await button('Manage source').waitFor();
+  assert.equal(await page.locator('#systems').innerText(),'compose.yaml');
+  await mapTool(page,'Same service on other maps');
+  await click('Delete link Shop API');
   await click('Close associations');
   assert.equal(await page.locator('#inventory button[data-service]').count(),2);
   await method(page,'backstage');
@@ -196,12 +204,13 @@ test('new captures retire manual associations even if the service name survives'
   const {page,click,edit}=await open(t,mixed);
   await method(page,'compose');
   await click('Focus api');
-  await click('Link across maps');
-  await click('Start association');
+  await mapTool(page,'Same service on other maps');
+  await page.getByText('Create a named link',{exact:true}).click();
+  await click('Create link');
   await click('Close associations');
   await edit('compose.yaml','services: {api: {image: another}}');
-  await click('Link across maps');
-  assert.equal(await page.getByText(/Reader choice/).count(),0);
+  await mapTool(page,'Same service on other maps');
+  assert.equal(await page.getByRole('button',{name:/^Unlink /}).count(),0);
   await page.getByText(/previous capture/i).first().waitFor();
 });
 
@@ -243,24 +252,27 @@ test('a declaration stays attached to its role when revisiting an association',a
   const {page,click}=await open(t,mixed);
   await method(page,'compose');
   await click('Focus api');
-  await click('View code');
+  await click('Manage source');
+  await click('Choose source');
   await click('Declarations');
   await page.getByRole('dialog').getByRole('searchbox').fill('shared.py');
   await click(/^Add f · shared.py/);
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Close implementation');
   await method(page,'compose');
   await click('Focus api');
-  await click('Link across maps');
-  await click('Start association');
+  await mapTool(page,'Same service on other maps');
+  await page.getByText('Create a named link',{exact:true}).click();
+  await click('Create link');
   await page.getByText(/Selected source · f · shared.py/).waitFor();
   await click('Close associations');
   await method(page,'kubernetes');
   await focus(page,'default/Pod/api');
-  await click('Link across maps');
-  await click('Add to api');
+  await mapTool(page,'Same service on other maps');
+  await click('Link with api');
   await click('Open api · Docker Compose · compose.yaml');
   await page.getByRole('button',{name:/Switch map · compose.yaml/}).waitFor();
+  await click('Manage source');
   await click('View code');
   await page.getByRole('region',{name:'Selected source'}).getByText(/f · shared.py/).waitFor();
 });
@@ -276,10 +288,13 @@ test('reopening a visit with another variables file requires a new association',
   await click('Apply configuration');
   await button('client to staging').waitFor();
   await click('Focus client');
-  await click('Link across maps');
-  await click('Start association');
+  await mapTool(page,'Same service on other maps');
+  await page.getByText('Create a named link',{exact:true}).click();
+  await click('Create link');
   await click('Close associations');
-  assert.equal(await button('Link across maps').evaluate(b=>b.classList.contains('linked')),true);
+  await page.getByText('Map tools',{exact:true}).click();
+  assert.equal(await button('Same service on other maps').evaluate(b=>b.classList.contains('linked')),true);
+  await page.keyboard.press('Escape');
   await method(page,'kubernetes');
   await button(/^Focus api/).waitFor();
   await page.getByRole('button',{name:/^Switch map/}).click();
@@ -288,14 +303,14 @@ test('reopening a visit with another variables file requires a new association',
   await click('Reopen configuration');
   await button('client to production').waitFor();
   await click('Focus client');
-  await click('Link across maps');
-  await click('Add to client');
-  const members=page.getByRole('dialog').getByRole('button',{name:/^Open client · Docker Compose/});
+  await mapTool(page,'Same service on other maps');
+  await click('Link with client');
+  const members=page.getByRole('dialog').getByRole('button',{name:/^Unlink client · Docker Compose/});
   assert.equal(await members.count(),2);
   const names=await members.evaluateAll(items=>items.map(e=>e.getAttribute('aria-label')));
   assert.notEqual(names[0],names[1]);
   assert.doesNotMatch(await page.getByRole('dialog').innerText(),/confidential|settings.env/);
-  await members.first().click();
+  await click(/^Open client · Docker Compose/);
   await page.getByLabel('Variables file for compose.yaml').waitFor();
 });
 
@@ -311,15 +326,16 @@ metadata: {name: billing}
 `});
   await click('default/billing · Component to default/billing · API');
   await click('Focus default/billing · Component');
-  await click('Link across maps');
-  await click('Start association');
+  await mapTool(page,'Same service on other maps');
+  await page.getByText('Create a named link',{exact:true}).click();
+  await click('Create link');
   await click('Close associations');
   await click('Focus default/billing · API');
-  await click('Link across maps');
-  await click('Add to default/billing');
+  await mapTool(page,'Same service on other maps');
+  await click('Link with default/billing');
   const dialog=page.getByRole('dialog');
   for(const kind of ['Component','API']){
-    assert.equal(await dialog.getByRole('button',{name:new RegExp('^Open default/billing · '+kind+' · ')}).count(),1);
+    assert.equal(await dialog.getByRole('button',{name:new RegExp('^Unlink default/billing · '+kind+' · ')}).count(),1);
   }
 });
 

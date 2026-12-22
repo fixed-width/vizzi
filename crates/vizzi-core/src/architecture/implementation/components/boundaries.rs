@@ -84,7 +84,13 @@ impl Point {
     fn row(&self, snapshot: &Snapshot, group: usize, index: usize) -> Row {
         Row {
             source: self.site.item(snapshot),
-            target: None,
+            // A command may be a top-level region. Only offer its precise
+            // function when the analyser associated one with this landmark.
+            target: if self.kind == "command" {
+                self.owner.map(|member| member.item(snapshot))
+            } else {
+                None
+            },
             boundary: Some(Evidence {
                 operation: self.operation.and_then(|byte| match self.site {
                     Site::Written(doc, _, _) => Some(crate::service_map::operations::Endpoint::at(

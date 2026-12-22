@@ -1,6 +1,16 @@
 // Classic script so the offline experiment and the hosted view share one renderer.
 // Layout belongs to the view. Source and deployment evidence never moves with it.
 const symbols = {
+  pin: "M9 3h6m-5 0v7l-4 4v2h12v-2l-4-4V3M12 16v6",
+  previous: "M15 5l-7 7 7 7", next: "M9 5l7 7-7 7",
+  first: "M6 5v14m12-14-7 7 7 7", last: "M18 5v14M6 5l7 7-7 7",
+  unpin: "M3 3l18 18 M9 3h6m-1 0v7l4 4M10 10l-4 4v2h10M12 16v6",
+  refresh: "M20 10a8 8 0 1 0-2 8 M20 4v6h-6",
+  center: "M12 2v4m0 12v4M2 12h4m12 0h4 M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0 M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
+  up: "M5 15l7-7 7 7", down: "M5 9l7 7 7-7",
+  back: "M20 12H4m7-7-7 7 7 7",
+  unlink: "M9 15l6-6M7 9l-3 3a5 5 0 0 0 7 7l2-2M17 15l3-3a5 5 0 0 0-7-7l-2 2M3 4l3 2m12 12 3 2",
+
   cart: "M2 4h3l3 12h11l2-9H6 M10 20h.1 M18 20h.1",
   card: "M3 5h18v14H3z M3 10h18 M7 15h4",
   mail: "M2 5h20v14H2z M2 6l10 8L22 6",
@@ -11,6 +21,7 @@ const symbols = {
   shield: "M12 2l8 3v6q0 6-8 11-8-5-8-11V5z M8 11l3 3 5-5",
   store: "M3 6a9 3 0 1 0 18 0a9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6 M3 12a9 3 0 0 0 18 0",
   service: "M3 4h18v6H3z M3 14h18v6H3z M7 7h.1 M7 17h.1",
+  code: "M7 6l-5 6 5 6 M17 6l5 6-5 6 M14 3l-4 18",
 };
 
 function element(tag, className = "", text = "") {
@@ -39,13 +50,39 @@ function icon(type = "service") {
   return shape;
 }
 
+function iconButton(button,type,name) {
+  button.setAttribute("aria-label",name);
+  button.title=name;
+  button.replaceChildren(icon(type));
+}
+
+function pageAction(name,type,activate) {
+  const control=action(name,'',activate);
+  iconButton(control,type,name);
+  return control;
+}
+
+function serviceDetail({group,detail}) {
+  const line=element("small","",detail);
+  if (group) {
+    const tag=element("span","service-group",group);
+    let hash=0;
+    for (const letter of group) hash=(hash*31+letter.codePointAt(0))%360;
+    tag.style.setProperty("--group-hue",hash);
+    line.append(detail ? " · " : "",tag);
+    line.title=group;
+  }
+  return line;
+}
+
 function serviceButton(id, navigate, roles) {
   const { name, detail, type, qualified = name } = roles[id];
   const node = action("Explore " + qualified, "", () => navigate(id));
   node.className = "node";
   node.dataset.service = id;
-  node.title = name + " · " + detail;
-  node.append(icon(type), element("strong", "", name), element("small", "", detail));
+  if (roles[id].layer) node.dataset.layer = roles[id].layer;
+  node.title = [name,detail,roles[id].group].filter(Boolean).join(" · ");
+  node.append(icon(type), element("strong", "", name), serviceDetail(roles[id]));
   return node;
 }
 
@@ -125,9 +162,10 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
     label.className = "edge";
     label.dataset.key = edge.id;
     label.dataset.kind = edge.kind;
-    label.setAttribute("aria-description", edge.label);
+    if (edge.layer) line.dataset.layer = label.dataset.layer = edge.layer;
+    label.setAttribute("aria-description", edge.description ?? edge.label);
     if (routes) label.dataset.direction = tip.angle === 0 ? 'right' : tip.angle === 180 ? 'left' : 'loop';
-    label.title = edge.name + " · " + edge.kind + " · " + (edge.diagram ? "Diagram only" : edge.label);
+    label.title = edge.name + " · " + (edge.diagram ? "Diagram only" : edge.description ?? edge.label);
     label.style.left = x + "px";
     label.style.top = y + "px";
     label.addEventListener("focus", () => line.classList.add("hot"));
@@ -158,6 +196,6 @@ function drawGraph(container, edges, focus, navigate, inspect, roles, customLayo
     frame.style.width = Math.ceil(width * scale) + "px";
     frame.style.height = Math.ceil(height * scale) + "px";
     scene.style.transform = "scale(" + scale + ")";
-    return { scale, ratio, bounds };
+    return { scale, ratio, bounds, width, height };
   };
 }

@@ -329,6 +329,13 @@ fn annotated_routes_and_subscribers_link_to_the_declaration_they_mark() {
         assert_eq!(row["source"]["line"], 1);
         assert_eq!(row["boundary"]["targets"][0]["kind"], "implementation");
         assert_eq!(row["boundary"]["targets"][0]["source"]["line"], 2);
+        if path == "app.py" {
+            let operation = &row["boundary"]["operation"];
+            assert_eq!(operation["file"], row["source"]["file"]);
+            assert_eq!(operation["version"], row["source"]["version"]);
+            assert_eq!(operation["line"], 1);
+            assert_eq!(operation["column"], source.find("post").unwrap());
+        }
     }
 }
 

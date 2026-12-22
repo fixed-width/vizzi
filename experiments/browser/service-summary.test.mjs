@@ -78,7 +78,9 @@ for (const width of [1440, 390]) {
       page.on('request', r => {if (r.url().includes('/api/service-map')) reads.push(r.url());});
       await mapFormat(page).selectOption('diagram');
       assert.equal(await graph.locator('.node').count(), 102);
-      await enter('Fit');
+      await enter('Zoom to fit');
+      assert.equal(await mapFormat(page).inputValue(),'diagram');
+      await mapFormat(page).selectOption('summary');
       await paint(page);
       const group = '100 incoming Addresses for ' + collector;
       assert.equal(await mapFormat(page).inputValue(), 'summary');
@@ -134,8 +136,8 @@ test('landing diagram and visibility keep directions, mixed evidence and omissio
   assert.match(await picker.locator('[aria-pressed=true]').innerText(), /URL|API/);
   assert.equal(await picker.getByRole('button').count(),3);
   assert.equal(await button('1 outgoing Addresses for b').count(), 1);
-  assert.equal(await button('2 incoming Startup order for b').count(), 1);
-  await enter('2 incoming Startup order for b');
+  assert.equal(await button('2 incoming Dependencies for b').count(), 1);
+  await enter('2 incoming Dependencies for b');
   assert.equal(await button('a to b').getAttribute('aria-pressed'), 'false');
   await enter('a to b');
   assert.match(await picker.locator('[aria-pressed=true]').innerText(), /depends_on/);
@@ -169,7 +171,9 @@ test('Fit in a focused neighbourhood respects direction, hidden peers and eviden
   await enter('Focus collector');
   const direction = page.getByLabel('Direction');
   await direction.selectOption('in');
-  await enter('Fit');
+  await enter('Zoom to fit');
+  assert.equal(await graph.locator('.node').count(),101);
+  await mapFormat(page).selectOption('summary');
   assert.equal(await button('100 incoming Addresses for collector').count(), 1);
   await enter('Hide worker-30');
   await enter('99 incoming Addresses for collector');

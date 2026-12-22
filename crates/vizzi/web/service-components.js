@@ -1,6 +1,6 @@
 import { editResponsibilities, partition } from '/service-responsibilities.js';
 import { overviewLayout } from '/service-overview.js';
-import { kinds, categoryFilter, renderBoundary } from '/service-boundaries.js';
+import { boundaryLabel, categoryFilter, renderBoundary } from '/service-boundaries.js';
 import { operationViewer, declarationAnchor } from '/service-trace.js';
 
 const labels = {
@@ -43,7 +43,7 @@ function connections(groups, edges, visible) {
   return [...pairs.values()];
 }
 
-export function componentMap(root, {snapshot,roots,book,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump,relationships}) {
+export function componentMap(root, {snapshot,roots,book,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump,startOn,nextAction,relationships}) {
   const peers = addresses.slice(0,128).map(link=>link.lookup);
   const get = name => root.querySelector('#component-' + name);
   const diagram = get('diagram'), list = get('groups'), search = get('search');
@@ -72,7 +72,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     previous={name,item,cache};
     return preview(name,item,signal,cache);
   }
-  const operation=operationViewer({panel:get('operation'),evidence,diagram,list,read,displayName,groups:()=>groups,
+  const operation=operationViewer({panel:get('operation'),evidence,diagram,list,read,displayName,groups:()=>groups,startOn,
     preview(name,item,signal,cache){
       tracePreview={name,item,cache};
       return preview(name,item,signal,cache);
@@ -104,6 +104,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
 
   function resetEvidence() {
     operation.close(false);
+    nextAction?.replaceChildren();
     detail?.abort();
     fragment?.abort();
     evidence.replaceChildren();
@@ -140,7 +141,8 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     visible = compact ? pairs.filter(p => p.from === active || p.to === active).slice(0,12) : pairs;
     const ids = compact ? [...new Set([active,...visible.flatMap(p => [p.from,p.to])])] : Object.keys(groups);
     status.textContent = compact ? 'Focused diagram · ' + describe(groups.length - ids.length,'group','groups') + ' hidden · All groups in list'
-      : 'Select a group or connection to inspect its source.';
+      : groups.length === 1 && !byDeclaration ? 'One component. Choose By declaration to see individual calls.'
+      : 'Select a component or arrow to see its code.';
     scaleGraph = drawGraph(diagram,visible,null,id => expand(id,true),pair => {
       expand(pair.from,true,false);
       openPair(pair.indices);
@@ -267,7 +269,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
   function evidenceHeading(text) {
     const heading = element('div','evidence-heading');
     heading.append(element('strong','',text));
-    if (visible.length) heading.append(action('Show diagram connections','Connections',connectionList));
+    if (!startOn && visible.length) heading.append(action('Show diagram connections','Connections',connectionList));
     evidence.append(heading);
     evidence.scrollTop = 0;
     return heading;
@@ -276,10 +278,11 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
   function openMembers(index,kind) {
     resetEvidence();
     const title = {entries:'Entry points',exits:'Exits',files:'Files', declarations:'Declarations', types:'Types & interfaces'}[kind];
-    const heading = evidenceHeading(title + ' · ' + (groups[index]?.qualified ?? 'All components'));
+    const heading = evidenceHeading(startOn ? kind==='entries' ? 'Choose a starting point' : 'Choose an exit'
+      : title + ' · ' + (groups[index]?.qualified ?? 'All components'));
     if (kind === 'entries' || kind === 'exits') {
       const populate = categoryFilter(heading,kind,category=>loadPage({kind,index,category}));
-      loadPage({kind,index},0,populate);
+      loadPage({kind,index},0,populate,startOn==='entries');
     } else loadPage({kind,index});
   }
 
@@ -307,9 +310,10 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     activate(chosen);
   }
 
-  async function loadPage(query,offset = 0,populate) {
+  async function loadPage(query,offset = 0,populate,followSingle=false) {
     detail?.abort();
     fragment?.abort();
+    nextAction?.replaceChildren();
     detail = new AbortController();
     const {signal} = detail;
     evidence.querySelector('.component-page')?.remove();
@@ -326,8 +330,8 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
       const paging = element('div','component-paging');
       const hidden = page.matching - page.items.length;
       paging.append(element('small','', (offset+1) + '–' + (offset+page.items.length) + ' of ' + page.matching + (hidden ? ' · ' + hidden + ' hidden' : '')));
-      if (offset) paging.append(action('Previous members','Previous',() => loadPage(query,page.previous)));
-      if (page.next != null) paging.append(action('Next members','Next',() => loadPage(query,page.next)));
+      if (offset) paging.append(pageAction('Previous members','previous',() => loadPage(query,page.previous)));
+      if (page.next != null) paging.append(pageAction('Next members','next',() => loadPage(query,page.next)));
       members.append(items,paging);
       body.replaceChildren(members,reader);
       const name = item => item.entity ? displayName(item) : (item.spelling || item.path);
@@ -344,9 +348,9 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
         reader.replaceChildren();
         reader.scrollTop = 0;
         if (entry.boundary) {
-          select(String(entry.boundary.group),false);
+          if (!startOn) select(String(entry.boundary.group),false);
           const {group,index}=entry.boundary;
-          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName,relationships,
+          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName,relationships,startOn,nextAction,
             follow:choice=>operation.start({kind:query.kind,group,index,choice},query.kind==='entries'?'outgoing':'incoming')});
           return;
         }
@@ -365,13 +369,19 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
       for (const [i,entry] of page.items.entries()) {
         const item = entry.source;
         const site = item.column == null ? item.language : position(item);
-        const label = entry.boundary ? kinds[entry.boundary.kind] + ' · ' + name(item) : name(item);
+        const kind = entry.boundary && boundaryLabel(entry.boundary);
+        const label = kind && kind !== name(item) ? kind + ' · ' + name(item) : name(item);
         const button = action('Inspect ' + label + ' · ' + site,'',() => show(entry,i));
         button.append(element('strong','',label),element('small','',(item.kind ? item.kind + ' · ' : '') + site));
         items.append(button);
       }
       show(page.items[0],0);
-      if (offset) items.firstChild.focus({preventScroll:true});
+      const first=page.items[0].boundary;
+      // Only the initial unfiltered list can establish a single starting point.
+      if (followSingle && page.matching===1 && !first.additional &&
+          (first.targets.length===1 || ['command','public_function','hook_implementation'].includes(first.kind))) {
+        operation.start({kind:'entries',group:first.group,index:first.index},'outgoing');
+      } else if (offset || startOn && populate) items.firstChild.focus({preventScroll:true});
     } catch (error) {
       if (!signal.aborted) body.textContent = error.message;
     }
@@ -424,6 +434,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
     list.classList.remove('no-match');
     get('coverage').textContent = '';
     status.textContent = 'Reading component boundaries…';
+    if (startOn) evidence.textContent = startOn==='entries' ? 'Finding starting points…' : 'Finding exits…';
     loading = new AbortController();
     const {signal} = loading;
     try {
@@ -440,7 +451,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
       for (const group of groups) group.qualified = duplicates.has(group.label) ? group.label + ' · ' + group.root : group.label;
       roles = diagramRoles(groups);
       zoom = 1;
-      project();
+      if (!startOn) project();
       if (previous && !jump) {
         // Numeric group and edge indices are local to a projection. Carry
         // only the selected immutable source window across a regrouping.
@@ -466,15 +477,21 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
       }
       const {partial, unavailable, calls_limited, imports_limited,boundaries_limited} = data.coverage;
       get('coverage').textContent = [
-        stale && 'Review earlier memberships before using this view.',
-        custom ? 'Reader groups use captured source. File and module groups retain unassigned evidence.' :
-        byDeclaration ? 'Calls only. Imports belong to files.' : 'File groups fill gaps in module information.',
-        'Call candidates match a unique name in this selection. Runtime targets may differ.',
+        !startOn && stale && 'Review earlier memberships before using this view.',
+        !startOn && (custom ? 'Reader groups use captured source. File and module groups retain unassigned evidence.' :
+        byDeclaration ? 'Calls only. Imports belong to files.' : 'File groups fill gaps in module information.'),
+        !startOn && 'Call candidates match a unique name in this selection. Runtime targets may differ.',
         partial && 'Some syntax is incomplete.',unavailable && 'Some files lack syntax.',
         calls_limited && 'Some call evidence is missing.',imports_limited && 'Some import scans are incomplete.',
         boundaries_limited && 'Some entry and exit evidence is missing.',
         addresses.length > peers.length && 'Only the first 128 configured addresses were checked.',
       ].filter(Boolean).join(' ');
+      if (startOn) {
+        if (get(startOn).disabled) {
+          evidence.textContent = 'No ' + (startOn === 'entries' ? 'entry points' : 'exits') +
+            ' found. Go back to source to read the files or edit the selection.';
+        } else openMembers(undefined,startOn);
+      }
       if (jump) {
         const destination=jump;
         jump=null;
@@ -482,7 +499,7 @@ export function componentMap(root, {snapshot,roots,book,transport,preview,displa
         if (destination.start) operation.start(destination.start,destination.direction,destination.focus);
       }
     } catch (error) {
-      if (!signal.aborted) status.textContent = error.message;
+      if (!signal.aborted) (startOn ? evidence : status).textContent = error.message;
     }
   }
 

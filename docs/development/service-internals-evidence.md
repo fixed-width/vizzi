@@ -391,6 +391,31 @@ record first-choice accuracy and elapsed time across repeat rounds. Review
 mode exposes the joins and accepts explicit rejections. The scripted tests
 of these controls are excluded from reader outcomes.
 
+## Architecture and source navigation
+
+The [navigation plan](../plans/architecture-and-source-navigation.md) uses
+Docker’s Voting App at `63e9150` as a development example. In the initial
+Chromium check, opening the worker’s `Main` in Explore showed eight of
+23 written calls. Finding `UpdateVote`, call 20 in source order, took two
+additional pages. In the revised workflow, **Explore Main** opened the
+active task with the matching call visible at line 53. The caller stayed
+beside the candidate definition at line 133. We returned to `worker` and
+opened the existing task again.
+
+A separate replay started with `GetIp` open in a different tab. Previously,
+adding `OpenDbConnection` there removed the saved Main and UpdateVote
+branch. The revised shelf retained one version with GetIp, Main and
+UpdateVote and a recovered version with GetIp and OpenDbConnection.
+The root Compose map supplied five startup rules and no address matches.
+That example checks the explanation of unavailable trails. The existing
+mixed-language operation fixtures check actual candidate hops.
+
+[Browser regressions](../../experiments/browser/architecture-handoffs.test.mjs)
+cover separate departures, source selection and cancellation, an embedded
+panel, stale choices, shared files, workload identity and denied storage.
+These are scripted checks. The unaided reader comparison and the decision
+about retiring the earlier tools remain open.
+
 ## Checks to carry into a reader trial
 
 | Start | A useful answer includes | Mistake to record |

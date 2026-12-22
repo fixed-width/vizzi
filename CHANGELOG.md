@@ -8,6 +8,11 @@ remains in Git and the project documentation.
 
 ### Added
 
+- Captured YAML uses syntax colours and smart wrapping in Browse and
+  source previews. Architecture coverage names skipped environment variables.
+- Architecture groups survive restarts in the same browser and workspace.
+  Group names and colours appear on the diagram and in the service list.
+
 - Project setup now estimates available CPUs, memory and cache disk space.
   Review a disk-backed source suggestion that updates with your exclusions.
   With no worker setting, Vizzi uses up to four available CPUs.
@@ -60,7 +65,7 @@ remains in Git and the project documentation.
 - Open **Component map** inside an implementation to explore modules,
   packages, files and declarations. Follow imports and possible calls to
   their source, including repeated references and calls within one file.
-- In **Architecture**, choose a service’s **Implementation**.
+- In **Architecture**, select a service and choose **Manage source**.
   Combine captured folders, entry files and
   declarations, preview the source and reuse separate choices for each role.
 - Open **Architecture → Coverage** to see why declarations or connections
@@ -91,6 +96,36 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Pan and zoom Architecture diagrams with the same controls as Browse.
+  Select a service to inspect it and use **+** or **−** to change a branch.
+  **Dependencies** shows Compose `depends_on` connections.
+- Link matching services in one dialog. Opening a service in Explore
+  leaves its code visible until you choose **Calls**.
+
+- Architecture remembers the chosen entry point and lets you change it
+  beside the primary action. Secondary actions share one style. Use
+  **Map tools → Same service on other maps** to link matching entries.
+- Architecture uses consistent colours and line patterns for Compose
+  overlays. Dependencies repeated in both files now appear as **Both files**.
+  Select a highlighted arrow again to collapse its details without losing
+  the pin or trail.
+- Open a service’s starting function directly in **Explore**. Its **Calls**
+  list puts possible project matches first. **Browse source** opens the
+  service’s files in Browse, where you can also choose code for the service.
+- In **Architecture**, **Source** shows the location Browse and Explore use.
+  **Save this folder** marks it as **Saved source**.
+  Saved choices survive reloads in the same tab and capture unless they
+  use a temporary variables file. **Find exits** keeps reverse tracing
+  available for specific requests and writes.
+
+- **Architecture** remembers your map when switching views in the same tab.
+  Filter arrows relative to the selected service and use **?** for examples.
+  **Switch map** lets you narrow the list by method and preview files before
+  opening a map.
+- Compose overlays now show shared names before applying, label services by
+  file and let you inspect both declarations or open the second map separately.
+- Close buttons use **×** with accessible names across views.
+
 - **Architecture** now opens on the map with a single map switcher.
   Select a service to preview its code or an arrow to see why it connects
   two services. **Find matching calls** is available directly on configured
@@ -117,9 +152,21 @@ remains in Git and the project documentation.
 - **Architecture** and **Find in Architecture** appear when discovery
   connects distinct participants. For standalone applications use Browse,
   Dependencies and Explore. Entry files are available through a service’s
-  **View code → Entry files**, with tests, examples and tools opt-in.
+  **Browse source → Entry files**, with tests, examples and tools opt-in.
 
 ### Fixed
+
+- Direction counts cover only the selected service. Inspecting an arrow
+  through several filters keeps a single entry in **Recent**.
+- When two Explore tabs change the same task, a recovered copy protects
+  the second edit. Unchanged tabs no longer overwrite newer work.
+- Returning from a service after moving to another neighbourhood offers
+  the earlier position and a way back to the newer one. A slow preview
+  no longer replaces a newer return from another source tab.
+- **Architecture** in a source tab now returns to the map that opened it,
+  keeping the selected service and pins in place.
+
+- Hiding a service outside the focused branch keeps the diagram in place.
 
 - Architecture warns when a code search only finds calls at other exits.
   Changing filters or closing details keeps unrelated connections in Recent.

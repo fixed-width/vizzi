@@ -64,6 +64,7 @@ impl DocumentColoring {
         }
         match source.read_text(MAX_COLORING_INPUT) {
             Ok(Some(text)) => Some(self.index.get_or_init(|| match self.format {
+                DocumentFormat::Yaml => yaml_styles(&text),
                 DocumentFormat::Toml => toml_styles(&text),
                 DocumentFormat::Markdown => markdown_styles(&text),
                 DocumentFormat::Json => json_styles(&text),
@@ -74,6 +75,68 @@ impl DocumentColoring {
             })),
             _ => None,
         }
+    }
+}
+
+fn yaml_styles(text: &str) -> DocumentStyles {
+    let mut parser = tree_sitter::Parser::new();
+    let Some(tree) = parser
+        .set_language(&tree_sitter_yaml::LANGUAGE.into())
+        .ok()
+        .and_then(|()| parser.parse(text, None))
+    else {
+        return DocumentStyles {
+            coloring: Coloring::limited(),
+            reflow: None,
+        };
+    };
+    // Walk iteratively and consume whole scalars. Their contents can look
+    // like flow collections or mapping keys, especially in shell scripts.
+    let mut cursor = tree.walk();
+    let mut done = false;
+    let spans = std::iter::from_fn(|| {
+        while !done {
+            let node = cursor.node();
+            let style = match node.kind() {
+                "flow_node"
+                    if cursor.field_name() == Some("key")
+                        && node.named_child(0).is_some_and(|n| {
+                            matches!(
+                                n.kind(),
+                                "plain_scalar" | "single_quote_scalar" | "double_quote_scalar"
+                            )
+                        }) =>
+                {
+                    Some(Style::Attribute)
+                }
+                "string_scalar"
+                | "single_quote_scalar"
+                | "double_quote_scalar"
+                | "block_scalar" => Some(Style::String),
+                "integer_scalar" | "float_scalar" => Some(Style::Number),
+                "boolean_scalar" | "null_scalar" => Some(Style::Constant),
+                "anchor" | "alias" | "tag" => Some(Style::Type),
+                "comment" => Some(Style::Comment),
+                _ => None,
+            };
+            if style.is_none() && cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    done = true;
+                    break;
+                }
+            }
+            if let Some(kind) = style {
+                return Some((node.byte_range(), kind));
+            }
+        }
+        None
+    });
+    DocumentStyles {
+        coloring: Coloring::from_spans(spans, INDEX_BYTES),
+        reflow: (!tree.root_node().has_error()).then_some(DocumentReflow::Config),
     }
 }
 

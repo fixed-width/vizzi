@@ -40,3 +40,64 @@ test('clear task discards a live layout that cannot be serialized',()=>{
  document.getElementById('clear-task').onclick();
  assert.deepEqual(failures,[]);assert.equal(replacement.items().length,0);const stored=TaskShelf.restore(values.get(key));assert.equal(stored.current().title,'Large investigation');assert.equal(stored.tasks.find(task=>task.id===other).title,'Other task');
 });
+
+function twoReaders() {
+ const key='vizzi.visual.tasks.v1.source', values=new Map(), failures=[];
+ const storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+ function reader(){
+  let current;
+  const document=controlsDocument();
+  const controls=installTaskControls({read:()=>current,replace:model=>current=model,snapshot:()=>token(1),changed:()=>{},failed:e=>failures.push(e.message),storage,document});
+  current=controls.load('source',token(1));
+  return {save:controls.save,document,edit(n){
+   current.openRoot({id:token(n),name:'fn'+n,kind:'function',parents:[],source:{file:token(90),version:token(91),context:token(92),path:'lib.rs',line:n,end_line:n+1}},'lib.rs');
+   controls.save();
+  }};
+ }
+ const stored=()=>TaskShelf.restore(values.get(key));
+ return {reader,failures,stored,remove(id){
+  const next=stored();
+  next.remove(id);
+  storage.setItem(key,next.serialize());
+ }};
+}
+
+test('an unchanged tab cannot overwrite a newer task, and divergent edits remain recoverable',()=>{
+ const {reader,stored}=twoReaders();
+ const a=reader();a.edit(2);
+ const b=reader();b.edit(3);
+ a.save();
+ assert.equal(JSON.parse(stored().current().layout).views.length,2);
+ a.edit(4);
+ b.save();
+ a.save();
+ const tasks=stored().tasks;
+ assert.equal(tasks.length,2);
+ assert.deepEqual(tasks.map(t=>JSON.parse(t.layout).views.map(v=>v.symbol.name)),[['fn2','fn3'],['fn2','fn4']]);
+ assert.match(tasks[1].title,/Recovered/);
+});
+
+test('edits to different tasks retain both tasks',()=>{
+ const {reader,stored}=twoReaders();
+ const a=reader();a.edit(2);
+ const b=reader();b.document.getElementById('new-workspace').onclick();b.edit(3);
+ a.edit(4);
+ assert.equal(stored().tasks.length,2);
+ b.edit(5);
+ assert.deepEqual(stored().tasks.map(t=>JSON.parse(t.layout).views.length),[2,2]);
+});
+
+test('deleting an open task in another tab never lets an old layout revive that identity',()=>{
+ const {reader,stored,remove}=twoReaders();
+ const a=reader();a.edit(2);
+ const b=reader();b.document.getElementById('new-workspace').onclick();
+ const original=stored().tasks[0].id;
+ assert.notEqual(stored().active,original);
+ remove(original);
+ a.save();
+ assert.equal(stored().tasks.length,1);
+ a.edit(3);
+ assert.ok(stored().tasks.every(t=>t.id!==original));
+ assert.match(stored().current().title,/Recovered/);
+ assert.deepEqual(JSON.parse(stored().current().layout).views.map(v=>v.symbol.name),['fn2','fn3']);
+});

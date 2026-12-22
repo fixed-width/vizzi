@@ -9,34 +9,57 @@ function button(document, text, action) {
  return element;
 }
 
-export function installTaskControls({read, replace, snapshot, changed, failed, storage = localStorage, document = globalThis.document}) {
- let shelf = null, key = null, renameId = null;
+export function installTaskControls({read, replace, snapshot, changed, failed, notice=failed, storage = localStorage, document = globalThis.document}) {
+ let shelf = null, key = null, renameId = null, baseline, lastLayout;
  const el = id => document.getElementById(id);
  const title = () => { el('task-title').textContent = shelf?.current().title ?? 'Untitled task'; };
 
- function write(next) {
+ // A shelf is one document shared by tabs. Apply each edit to its latest
+ // version, retaining a divergent local layout as a separate, named task.
+ function prepare(layout) {
   if (!key) throw new Error('Saved tasks could not be loaded. Existing storage is retained.');
-  storage.setItem(key, next.serialize());
+  const raw = storage.getItem(key);
+  if (raw === null && baseline !== null) throw new Error('Saved tasks were cleared in another tab. This layout is still open.');
+  const next = raw === baseline ? shelf.fork() : TaskShelf.restore(raw);
+  const remote = next.tasks.find(task => task.id === shelf.active);
+  const local = shelf.current();
+  const divergent = !remote || (remote.layout !== local.layout && remote.layout !== layout);
+  if (divergent) {
+   next.create(layout, 'Recovered · ' + local.title.slice(0, 48));
+  } else {
+   next.open(local.id);
+   if (remote.layout !== layout) next.update(layout);
+  }
+  return {next,raw,divergent};
+ }
+
+ function write({next,raw,divergent}) {
+  const text = next.serialize();
+  if (storage.getItem(key)!==raw) throw new Error('Tasks changed during save. Your layout remains open. Retry from the task shelf.');
+  storage.setItem(key, text);
+  baseline = text;
   shelf = next;
+  lastLayout = shelf.current().layout;
   title();
+  if (divergent) notice(new Error('Another tab changed this task. Your changes are in a recovered copy on the task shelf.'));
  }
 
  function save() {
-  if (!shelf || !read()) return;
+  if (!shelf || !read()) return false;
   try {
-   const next = shelf.fork();
-   next.update(read().serialize());
-   write(next);
-  } catch (error) { failed(error); }
+   const layout = read().serialize();
+   if (layout!==lastLayout) write(prepare(layout));
+   return true;
+  } catch (error) { failed(error); return false; }
  }
 
  function transaction(edit, activate = false) {
   try {
-   const next = shelf.fork();
-   next.update(read().serialize());
+   const pending = prepare(read().serialize());
+   const {next} = pending;
    edit(next);
    const model = activate ? TaskWorkspace.restore(next.current().layout, snapshot()) : null;
-   write(next);
+   write(pending);
    if (model) replace(model);
    return true;
   } catch (error) { failed(error); return false; }
@@ -46,10 +69,9 @@ export function installTaskControls({read, replace, snapshot, changed, failed, s
   try {
    const currentSnapshot = snapshot();
    const layout = new TaskWorkspace(currentSnapshot).serialize();
-   const next = shelf.fork();
-   next.update(layout);
+   const pending = prepare(layout);
    const model = TaskWorkspace.restore(layout, currentSnapshot);
-   write(next);
+   write(pending);
    replace(model);
    return true;
   } catch (error) { failed(error); return false; }
@@ -110,7 +132,7 @@ export function installTaskControls({read, replace, snapshot, changed, failed, s
  };
  el('task-name-form').onsubmit = event => {
   event.preventDefault();
-  if (!transaction(next => next.rename(renameId, el('task-name').value))) return;
+  if (!transaction(next => next.rename(renameId===shelf.active ? next.active : renameId, el('task-name').value))) return;
   el('task-name-dialog').close();
   if (el('task-shelf-dialog').open) renderShelf();
  };
@@ -173,11 +195,12 @@ export function installTaskControls({read, replace, snapshot, changed, failed, s
   showGroups,
   load(name, currentSnapshot) {
    key = 'vizzi.visual.tasks.v1.' + name;
-   const raw = storage.getItem(key);
+   const raw = baseline = storage.getItem(key);
    try {
     const legacy = storage.getItem('vizzi.visual.v1.' + name);
     shelf = raw ? TaskShelf.restore(raw) : new TaskShelf(legacy ?? new TaskWorkspace(currentSnapshot).serialize());
     const model = TaskWorkspace.restore(shelf.current().layout, currentSnapshot);
+    lastLayout = raw ? model.serialize() : null;
     title();
     return model;
    } catch (error) {
@@ -210,7 +233,7 @@ export function installTaskGroups(root, {read, changed, edit, failed}) {
      const collapse = button(document, 'Collapse', () => { read().collapseGroup(group.id, !read().group(group.id).collapsed); changed(); });
      const rename = button(document, 'Edit', () => edit(group.id));
      const ungroup = button(document, 'Ungroup', () => { read().ungroup(group.id); changed(); });
-     const close = button(document, 'Close', () => { read().closeGroup(group.id); changed(); });
+     const close = button(document, '×', () => { read().closeGroup(group.id); changed(); });
      header.append(name, collapse, rename, ungroup, close);
      header.addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.target.closest('button')) return;

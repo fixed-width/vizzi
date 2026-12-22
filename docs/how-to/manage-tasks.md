@@ -63,3 +63,8 @@ Keep using the same browser profile, server address and configured repository to
 to a task. A different port or browser has different storage. Current bounds and data
 lifetimes are in [storage and persistence](../reference/storage.md). Visual tasks have no
 export/import interface yet; exporting saved locations is a separate operation.
+
+If two tabs edit the same task, check **Workspace → Task shelf** for a
+**Recovered** copy. Each version preserves its own layout. Open the one
+you want to continue and rename it. If a storage or task limit prevents a
+save, keep the tab open until you have made room and saved the work.

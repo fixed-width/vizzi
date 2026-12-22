@@ -9,13 +9,13 @@ export const endpointAnchor = (kind,{file,version,line,column}) => ({kind,file,v
 // The evidence page remains mounted so backing out restores its filter, row,
 // preview and scroll position, including a preview whose capture has since expired.
 export function operationViewer({panel,evidence,diagram,list,read,preview,displayName,groups,
-    candidates,addresses,qualifiedName,openPeer,explore,centreStep,restoreCamera}) {
+    candidates,addresses,qualifiedName,openPeer,explore,centreStep,restoreCamera,startOn}) {
   const history = [];
   let pending, source, current, origin;
   const name = item => item.entity ? displayName(item) : (item.spelling || item.path);
   const label = step => [
     step.client ? 'Selected client call' : descriptions[step.kind] ?? step.kind,
-    name(step.source),
+    name(step.source) !== descriptions[step.kind] && name(step.source),
     step.target && !name(step.source).split(' · ').includes(name(step.target)) && name(step.target),
     step.cycle && 'Cycle',step.joined && 'Rejoins',step.gap && !step.client && 'Gap',
   ].filter(Boolean).join(' · ');
@@ -60,15 +60,22 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
 
   function heading() {
     const bar=element('div','evidence-heading');
-    bar.append(action('Back to evidence','← Evidence',()=>close()));
+    const back=startOn==='entries'?'entry points':startOn==='exits'?'exits':'evidence';
+    bar.append(action('Back to '+back,'← '+back[0].toUpperCase()+back.slice(1),()=>close()));
     if (history.length) bar.append(action('Previous branch','Previous branch',()=>{
       pending?.abort();
       current=history.pop();
       render();
       panel.querySelector('.trace-steps [aria-pressed=true]').focus({preventScroll:true});
     }));
-    bar.append(element('strong','','Possible path'));
-    for (const dir of ['outgoing','incoming']) {
+    const first=current.data?.steps[0];
+    if (startOn && first) {
+      const incoming=current.direction==='incoming';
+      const start=incoming ? first.source : first.target ?? first.source;
+      const from=incoming?'Possible callers of ':'Possible calls from ';
+      bar.append(element('strong','',from+name(start)));
+    } else if (!startOn) bar.append(element('strong','','Possible path'));
+    if (!startOn) for (const dir of ['outgoing','incoming']) {
       const button=action('Trace ' + dir,dir==='outgoing'?'Outgoing':'Incoming',()=>start(current.start,dir));
       button.setAttribute('aria-pressed',current.direction===dir);
       bar.append(button);
@@ -84,7 +91,8 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
     const note=element('small');
     note.textContent=[data.limited && 'Search limit reached. Narrow the implementation.',
       data.incomplete && 'Some calls or source evidence are missing.',
-      'Branches show possible connections. Execution order is unknown.'].filter(Boolean).join(' ');
+      startOn ? 'Select a step to read its code. The order may vary.'
+        : 'Branches show possible connections. Execution order is unknown.'].filter(Boolean).join(' ');
     bar.append(note);
     if(data.missing)bar.append(element('strong','trace-gap','Gap · The next client call was not reached.'));
     const body=element('div','component-page');
@@ -101,14 +109,16 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
       const group=groups()[step.from];
       const info=element('div','trace-controls');
       const selected=showTarget ? step.target : step.source;
-      info.append(element('strong','',group.qualified));
-      if (step.target && step.target.entity!==step.source.entity) {
-        const switchTo=showTarget?'Show site':'Show declaration';
+      if (!startOn) info.append(element('strong','',group.qualified));
+      else if (step.kind==='candidate') info.append(element('small','','Possible match by name'));
+      const sameEntry = startOn && !index && step.source.file===step.target?.file && step.source.line===step.target?.line;
+      if (step.target && step.target.entity!==step.source.entity && !sameEntry) {
+        const switchTo=showTarget?(startOn?'Show call site':'Show site'):'Show declaration';
         info.append(action(switchTo,switchTo,()=>select(index,!showTarget)));
       }
       const fn=step.target?.kind==='function' ? step.target : step.source.kind==='function' ? step.source : null;
       if (fn) info.append(explore(fn));
-      if (!diagram.querySelector('[data-service="'+step.from+'"]')) {
+      if (!startOn && !diagram.querySelector('[data-service="'+step.from+'"]')) {
         info.append(action('Centre step','Centre step',()=>{centreStep(String(step.from));highlight(data.steps,index);}));
       }
       for (const peer of step.peers) {
@@ -135,10 +145,14 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
 
     for(const [i,step] of data.steps.entries()) {
       const text=label(step);
-      const button=action('Step '+(i+1)+' · '+text,'',()=>select(i));
+      const call=step.kind==='bound'||step.kind==='candidate';
+      const declaration=!!(startOn && call && step.target?.entity && step.target.entity!==step.source.entity);
+      const button=action('Step '+(i+1)+' · '+text,'',()=>select(i,declaration));
       const parent=step.parent==null?'Start': 'From '+(step.parent+1);
-      button.append(element('strong','',(i+1)+' · '+text),
-        element('small','',parent+' · '+step.source.path+' · line '+(step.source.line??'—')));
+      const caption=declaration ? [name(step.target),step.cycle && 'Cycle',step.joined && 'Rejoins'].filter(Boolean).join(' · ') : text;
+      const kind=declaration && step.kind==='candidate'?' · Possible call':'';
+      button.append(element('strong','',(i+1)+' · '+caption),
+        element('small','',parent+kind+' · '+step.source.path+' · line '+(step.source.line??'—')));
       button.classList.toggle('trace-gap',step.gap && !step.client);
       items.append(button);
     }

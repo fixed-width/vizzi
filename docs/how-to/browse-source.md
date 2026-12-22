@@ -4,6 +4,21 @@ Open the address printed when you [start Vizzi](run-workspace.md), or choose
 **Browse** in the header.
 Use the map to explore an area or **Search** to jump to a file or declaration.
 
+## Read code for one service
+
+From Architecture, select a service and choose **Browse source**.
+The file and declaration lists cover that service’s selected source.
+**Show whole repository** restores the usual repository controls.
+Use **Return to … source** to narrow the list again. Widening the search
+leaves the service assignment alone.
+
+Use **Find in Architecture** to see which open maps associate a location
+with a role. **Return to** the named service goes back to the map you left,
+even after following calls in Explore. To change which files belong to a
+role, [manage its source](inspect-services.md#save-or-change-a-link).
+
+## Open a file from your editor
+
 With the VS Code extension, right-click inside a saved project file or on its editor
 tab and choose **Vizzi: Open in Source Browser**. The command starts Vizzi if needed,
 opens that file and reveals the cursor line when its editor is visible. It is also in

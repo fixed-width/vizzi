@@ -29,6 +29,14 @@ belongs beside the controls for the view it describes. Settings always starts wi
 **Theme**. **Code layout** follows it in code views and shares one preference.
 **Module outlines** follows **Code layout** in Explore. **Project setup**
 opens the pre-index configuration page at `/setup` and is omitted on that page.
+In a separate source tab opened from Architecture, the Architecture link
+and the explicit return button both address the originating map. Preserve
+ordinary navigation if that map is gone and for modified clicks. Embedded
+panels continue to use same-tab navigation. Service launches keep the
+departure through Browse and Explore. If the map has moved, offer to resume
+the earlier position while keeping the current one recoverable. Warn before
+leaving when a panel cannot retain the evidence.
+
 View switching and location actions stay outside Settings. Menu exclusivity, outside
 dismissal and Escape/focus return work consistently across views.
 
@@ -42,6 +50,19 @@ the browsing map that clearing a search brings back. Reading positions and loade
 are restored when their captured source still matches. For long result lists, the browser
 resumes at the saved result and loads surrounding matches as needed. A map in fit mode
 refits if the pane size changed while the reader was away.
+
+For every new view, define what a same-tab return restores and test a
+round trip through another header link. The header’s `rememberPosition`
+hook saves a bounded reading position at page hide and returns a one-shot
+reader. Bind the saved position to the workspace or host and revalidate
+its source coordinates before use. The Architecture view tries a smaller
+navigation-only record if the full position exceeds the storage budget.
+Reloading resets the map position. Explicitly saved source assignments use
+a separate tab record for the same host and capture. Keep temporary
+configuration contents and source windows out of both records.
+
+Use the existing **×** close control with a descriptive accessible name
+for dismissing dialogs, panels and choices.
 
 Reuse the existing Noto Sans/DejaVu Sans type and theme variables. The light palette remains
 paper `#ffffff`, background `#f3f6f9`, text `#183044`, muted `#526477`, border `#b8c7d6`

@@ -366,3 +366,135 @@ fn compact_connections_count_each_directed_pair_once_per_participant() {
     assert_eq!(nodes["b"]["connections"], 3);
     assert_eq!(nodes["c"]["connections"], 0);
 }
+
+#[test]
+fn inventory_can_limit_a_search_to_one_discovery_method_before_choosing_a_scope() {
+    let s = capture(&[
+        ("team/compose.yaml", "invalid"),
+        ("k8s/team/a.yaml", "unknown"),
+    ]);
+    let query = |value| paging::systems(&s, providers(), &serde_json::from_value(value).unwrap());
+    let team = query(json!({"provider":"kubernetes","filter":"team"})).unwrap();
+    assert_eq!(team["total"], 1);
+    assert_eq!(team["items"][0]["scope"], "k8s/team");
+    assert_eq!(
+        query(json!({"provider":"compose","filter":"k8s"})).unwrap()["total"],
+        0
+    );
+    assert!(query(json!({"scope":"k8s/team"})).is_err());
+    assert!(query(json!({"provider":"invalid"})).is_err());
+    let limit = "é".repeat(512);
+    assert_eq!(
+        query(json!({"provider":"compose","filter":limit})).unwrap()["total"],
+        0
+    );
+    assert!(query(json!({"provider":"compose","filter":limit + "a"})).is_err());
+}
+
+#[test]
+fn overlay_keeps_shared_dependencies_without_reviving_replaced_destinations() {
+    let s = capture(&[
+        (
+            "compose.yaml",
+            r#"services:
+  worker:
+    depends_on: {db: {condition: service_healthy}}
+    environment: {SAME: "${HOST}", MOVED: 'http://old', REMOVED: 'http://old', MISSING: "${UNKNOWN}"}
+  db: {}
+  old: {}
+  cache: {}
+"#,
+        ),
+        (
+            "compose.test.yml",
+            r#"services:
+  worker:
+    extends: {file: compose.common.yml, service: common}
+    depends_on: [db, cache]
+    environment: {SAME: 'http://db:80', MOVED: 'http://cache', REMOVED: 'http://external', MISSING: 'http://db'}
+  db: {}
+  cache: {}
+"#,
+        ),
+        (
+            "compose.common.yml",
+            "services: {common: {depends_on: [cache], environment: {SAME: 'http://old'}}}",
+        ),
+    ]);
+    let id = |path| s.file_by_path(path).unwrap().id().as_str();
+    let query = || Query {
+        provider: Some("compose"),
+        scope: Some(id("compose.yaml")),
+        overlay: Some(id("compose.test.yml")),
+        bindings: "HOST=http://db:8080",
+    };
+    let view =
+        serde_json::to_value(paging::open(&s, providers(), query(), false).unwrap()).unwrap();
+    let links = view["map"]["links"].as_array().unwrap();
+    assert_eq!(links.len(), 5);
+    assert_eq!(view["map"]["unresolved"], 0);
+    for link in links {
+        assert_ne!(link["to"], "old");
+        assert_eq!(link["overlay"], true);
+        assert_eq!(link["source"]["path"], "compose.test.yml");
+        let shared = link["to"] == "db" && link["label"] != "MISSING";
+        assert_eq!(link["also_in_base"] == true, shared, "{link}");
+    }
+    let page = paging::read(
+        &s,
+        providers(),
+        query(),
+        &serde_json::from_value(json!({
+            "kind":"references", "from":"worker", "to":"db", "filter":"startup"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["also_in_base"], true);
+    assert_eq!(
+        page["items"][0]["evidence"][0]["site"]["path"],
+        "compose.yaml"
+    );
+}
+
+#[test]
+fn overlay_names_have_distinct_origins_and_both_declarations_survive() {
+    let s = capture(&[
+        (
+            "compose.yaml",
+            "services:\n  shared: {depends_on: [base]}\n  base: {}\n",
+        ),
+        (
+            "compose.test.yml",
+            "services:\n  extra: {}\n  shared: {depends_on: [extra]}\n",
+        ),
+    ]);
+    let id = |path| s.file_by_path(path).unwrap().id().as_str();
+    let query = || Query {
+        provider: Some("compose"),
+        scope: Some(id("compose.yaml")),
+        overlay: Some(id("compose.test.yml")),
+        ..Default::default()
+    };
+    for compact in [false, true] {
+        let data =
+            serde_json::to_value(paging::open(&s, providers(), query(), compact).unwrap()).unwrap();
+        let graph = &data[if compact { "index" } else { "map" }];
+        let nodes = &graph["nodes"];
+        assert_eq!(nodes["shared"]["layer"], "both");
+        assert_eq!(nodes["extra"]["layer"], "overlay");
+        assert_eq!(nodes["base"]["layer"], "base");
+        if !compact {
+            assert_eq!(nodes["shared"]["source"]["line"], 2);
+            let extra = &nodes["shared"]["evidence"][0];
+            assert_eq!(extra["label"], "Overlay declaration");
+            assert_eq!(extra["site"]["path"], "compose.test.yml");
+            assert_eq!(extra["site"]["line"], 3);
+            assert_eq!(graph["links"][1]["overlay"], true);
+            assert!(graph["links"][0]["overlay"].is_null());
+        }
+    }
+    let single = open(&s);
+    assert!(single["map"]["nodes"]["shared"]["layer"].is_null());
+}

@@ -4,9 +4,14 @@ export const kinds = {
   command:'Command', public_function:'Public function', handler:'Handler registration',
   subscriber:'Subscription', callback:'Callback registration', hook_contract:'Hook contract',
   hook_implementation:'Hook implementation', registered_target:'Possible registered target',
-  call:'Possible outgoing call', network:'Network request',
+  call:'Call', network:'Network request',
   publication:'Possible publication', data_access:'Possible data access',
 };
+
+export function boundaryLabel(boundary) {
+  if (boundary.kind === 'call' && !boundary.targets.length) return 'Unresolved call';
+  return kinds[boundary.kind];
+}
 
 const targets = {
   candidate:'Possible target', bound:'Bound target', inline:'Inline callback',
@@ -28,13 +33,19 @@ export function categoryFilter(heading, kind, reload) {
   };
 }
 
-export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName,follow,relationships}) {
+export function renderBoundary(reader, entry, {addresses,qualifiedName,openPeer,showSource,displayName,follow,relationships,startOn,nextAction}) {
   const {kind,explanation,targets:choices,additional,peers} = entry.boundary;
-  reader.append(element('small','boundary-note',explanation));
+  const note = kind === 'call' && !choices.length
+    ? 'This call may be local. Vizzi couldn’t match it to one declaration in the selected code.'
+    : explanation;
+  reader.append(element('small','boundary-note',note));
   const controls = element('div','boundary-actions');
   const preview = element('div');
   let choice;
-  controls.append(action('Follow operation','Follow operation',()=>follow(choice)));
+  if (nextAction) {
+    const text=startOn==='entries' ? 'Follow calls' : 'Trace callers';
+    nextAction.replaceChildren(action(text,text,()=>follow(choice)));
+  } else controls.append(action('Follow operation','Follow operation',()=>follow(choice)));
   if(relationships && kind==='handler')controls.append(action('Find callers','Find callers',
     ()=>relationships(entry.boundary.operation??entry.source,'callers')));
   if(relationships && ['publication','subscriber'].includes(kind))controls.append(action('Follow channel','Follow channel',

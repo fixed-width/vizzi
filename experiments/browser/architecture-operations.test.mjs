@@ -32,6 +32,7 @@ async function fixture(t, files, width = 1280) {
   const roots = dialog.getByRole('region', {name:'Selected source'});
   const choose = async name => {
     await click('Focus ' + name);
+    await click('Manage source');
     await page.getByRole('button',{name:/^(Choose source|View code)$/}).click();
   };
   await page.goto(host.url + '/architecture');
@@ -44,11 +45,59 @@ const scripts = {
   'service/router.py':"@api.get('/left')\ndef first():\n    shared()\n    write()\n@api.get('/right')\ndef second():\n    shared()\n    remove()\ndef shared(): pass",
   'service/actions.py':"def write():\n    store()\ndef store():\n    db.query('select')\ndef remove():\n    bus.publish('gone')",
 };
+
+test('following calls keeps the next action in one place and lets the reader pick a handler',async t=>{
+  const {page,dialog,choose,click}=await fixture(t,{
+    'compose.yaml':'services: {api: {build: ./service, depends_on: [db]}, db: {}}',...scripts,
+  });
+  const next=dialog.getByRole('button',{name:'Follow calls',exact:true});
+  await choose('api');
+  const save=await dialog.getByRole('button',{name:'Save & view code'}).boundingBox();
+  const samePlace=async()=>{
+    const box=await next.boundingBox();
+    assert.ok(Math.abs(box.x+box.width-save.x-save.width)<5);
+    assert.ok(Math.abs(box.y-save.y)<12);
+  };
+  await click('Save & view code');
+  await samePlace();
+  await next.click();
+  const entries=dialog.getByRole('region',{name:'Component evidence'});
+  await entries.getByLabel('Filter entry points').waitFor();
+  assert.equal(await dialog.getByRole('region',{name:'Possible operation'}).count(),0);
+  await entries.getByRole('button',{name:/^Inspect Handler registration .*second/}).click();
+  await samePlace();
+  await next.click();
+  const path=dialog.getByRole('region',{name:'Possible operation'});
+  await path.getByRole('button',{name:/^Step .*remove/}).click();
+  await path.locator('.reference-line').getByText(/def remove/).first().waitFor();
+  assert.doesNotMatch(await path.locator('.trace-steps').innerText(),/write/);
+  await page.setViewportSize({width:390,height:820});
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await click('Back to entry points');
+  await entries.locator('.reference-line').getByText(/right/).first().waitFor();
+  await click('Back to source');
+  await next.waitFor();
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+});
+
+test('a selection without entry points offers a way back to the files',async t=>{
+  const {dialog,choose,click}=await fixture(t,{
+    'compose.yaml':'services: {api: {build: ./service, depends_on: [db]}, db: {}}',
+    'service/utils.py':'def _internal(): pass',
+  });
+  await choose('api');
+  await click('Save & view code');
+  await click('Follow calls');
+  await dialog.getByText(/No entry points found/).waitFor();
+  assert.equal(await dialog.getByRole('button',{name:'Follow calls'}).count(),0);
+  await click('Back to source');
+  await dialog.getByRole('button',{name:'Preview service/utils.py'}).waitFor();
+});
 async function serviceTrace(t, files, width) {
   const f=await fixture(t,{'compose.yaml':'services: {api: {depends_on: [db]}, db: {}}',...files},width);
   await f.choose('api');
   await f.click('Add service');
-  await f.click('Open implementation');
+  await f.click('Save & view code');
   await f.click('Component map');
   await f.click('Entry points');
   return f;
@@ -104,7 +153,7 @@ test('Explore keeps the exact helper and returns to the same branch, with every 
     'compose.yaml':'services: {one: {build: ./service, depends_on: [two]}, two: {build: ./service}, three: {build: ./service}}',...scripts,
   });
   for(const role of ['one','two','three']){
-    await choose(role); await click('Open implementation');
+    await choose(role); await click('Save & view code');
     if(role!=='three')await click('Close implementation');
   }
   await click('Component map');await click('Entry points');
@@ -131,7 +180,7 @@ test('Explore keeps the exact helper and returns to the same branch, with every 
   await source.getByRole('button',{name:'Find in Architecture'}).click();
   await source.getByRole('button',{name:/^Open one ·/}).click();
   await page.bringToFront();
-  await dialog.getByText('Implementation · one',{exact:true}).waitFor();
+  await dialog.getByText('Component map · one',{exact:true}).waitFor();
   await dialog.getByRole('region',{name:'Component diagram'}).waitFor();
 });
 
@@ -257,7 +306,7 @@ spec: {containers: [{name: worker, env: [{name: ${key}, value: "${value}"}]}]}`;
   await click('Add hop');
   await trail.getByText(/Possible path through blue/).waitFor();
   await click('Trace middle service');
-  await dialog.getByText(/^Implementation · blue /).first().waitFor();
+  await dialog.getByText(/^Component map · blue /).first().waitFor();
   await dialog.locator('.trace-steps [aria-pressed=true]').getByText(/send/i).first().waitFor();
   await click('Close implementation');
   await click('Inspect workload selection');
@@ -302,7 +351,7 @@ test('Explore can locate the current handler in a temporary code search without 
   await trace.locator('.trace-steps [aria-pressed=true]').getByText(/accept/).first().waitFor();
   await click('Close implementation');
   await choose('cart');
-  await dialog.getByRole('button',{name:'Open implementation'}).waitFor();
+  await dialog.getByRole('button',{name:'Save & view code'}).waitFor();
 });
 
 async function startAtShop({click,page}) {
@@ -334,7 +383,7 @@ test('a declaration elsewhere in the same file does not cover the handler or the
   await choose('cart');
   await click('Declarations');
   await dialog.getByRole('button',{name:/^Use only unrelated · cart/}).click();
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Close implementation');
   await click('Overview');
   await startAtShop(f);
@@ -349,7 +398,7 @@ test('a new variables file isolates Find code and role lookup before the picker 
   const {click,choose,dialog,page,preview}=await fixture(t,system);
   await choose('shop');
   await click('Use only alerts');
-  await click('Open implementation');
+  await click('Save & view code');
   const [browse]=await Promise.all([page.waitForEvent('popup'),preview.getByRole('link',{name:'Open in Browse'}).click()]);
   browse.setDefaultTimeout(5000);
   await page.bringToFront();
@@ -373,10 +422,10 @@ test('a failed role projection leaves matching roles usable with a coverage warn
   const {page,click,choose,preview}=await fixture(t,system);
   await choose('shop');
   await click('Use only .');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Close implementation');
   await choose('cart');
-  await click('Open implementation');
+  await click('Save & view code');
   const [browse]=await Promise.all([page.waitForEvent('popup'),preview.getByRole('link',{name:'Open in Browse'}).click()]);
   browse.setDefaultTimeout(5000);
   await page.route('**/api/architecture/components',route=>{
@@ -425,7 +474,7 @@ test('an exact handler selection stays narrow but a client in another declaratio
   await choose('cart');
   await click('Declarations');
   await dialog.getByRole('button',{name:/^Use only accept · cart/}).click();
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Close implementation');
   await click('Overview');
   await startAtShop(f);
@@ -463,10 +512,11 @@ metadata: {name: alerts}`,
     'cart/api.rs':'#[get("/start")]\nfn accept(){ http::get("http://alerts/send"); }',
   });
   await page.getByRole('button',{name:/^Focus blue /}).click();
-  await click('View code');
+  await click('Manage source');
+  await click('Choose source');
   await click('Files');
   await click('Add cart/api.rs');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Close implementation');
   await click('Overview');
   await mapFormat(page).selectOption('diagram');

@@ -278,8 +278,10 @@ fn markdown_wraps_prose_around_markup_and_preserves_tables_and_fences() {
 }
 
 #[test]
-fn json_and_toml_wrap_at_collection_boundaries_and_protect_strings() {
+fn yaml_json_and_toml_wrap_at_collection_boundaries_and_protect_strings() {
     for (path, text) in [
+        ("compose.yaml", "\"key one\": [\"one, two\", 123, true]"),
+        ("k8s/service.yml", "\"key one\": [\"one, two\", 123, true]"),
         ("package.json", "{\"key one\":[\"one, two\", 123, true]}"),
         ("Cargo.toml", "key = [\"one, two\", 123, true]"),
     ] {
@@ -304,6 +306,7 @@ fn json_and_toml_wrap_at_collection_boundaries_and_protect_strings() {
 #[test]
 fn incomplete_config_tokenization_keeps_original_lines_even_with_coloring() {
     for (path, text) in [
+        ("compose.yaml", "key: [one, two]\nediting: [unfinished"),
         (
             "settings.json",
             "{\n  \"earlier\": true,\n  \"editing\": broken,\n  \"later\": \"one two, three\"\n}",

@@ -168,6 +168,18 @@ impl<'a> Scope<'a> {
     }
 }
 
+/// Files that declare a participant in an explicitly layered configuration.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeclarationLayer {
+    /// Only the base file declares this participant.
+    Base,
+    /// Only the overlay declares this participant.
+    Overlay,
+    /// The same key occurs in both selected files.
+    Both,
+}
+
 /// A source-backed participant, keyed separately from its label in a graph.
 #[derive(Debug, Serialize)]
 pub struct Node {
@@ -177,6 +189,9 @@ pub struct Node {
     pub label: String,
     /// Qualifier for names reused across groups, such as a namespace.
     pub context: Option<String>,
+    /// Present only when an overlay is selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<DeclarationLayer>,
     /// Where this participant is declared.
     pub source: Site,
     /// Suggest the exact source file in the implementation picker.
@@ -198,6 +213,7 @@ impl Node {
             kind,
             label: label.into(),
             context: None,
+            layer: None,
             source: Site::at(doc, line),
             suggest_file: false,
             evidence: Vec::new(),
@@ -281,6 +297,12 @@ pub struct Link {
     pub label: String,
     /// Source of this relationship, potentially in a third document.
     pub source: Site,
+    /// Whether the effective declaration came through the overlay.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overlay: bool,
+    /// The overlay replaces a base reference to the same participant.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub also_in_base: bool,
     /// Indirection or overridden declarations contributing to this occurrence.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
@@ -399,6 +421,8 @@ impl Graph {
             source: Site::at(doc, line),
             evidence: Vec::new(),
             target: None,
+            overlay: false,
+            also_in_base: false,
             operation: None,
             lookup: None,
             transport: None,
@@ -545,6 +569,8 @@ pub struct View<'a> {
     pub grouping: Option<&'static str>,
     /// Bounded examples grouped by reason, including rejected selections.
     pub coverage: Coverage,
+    /// Stable root identity for reader groups across captures.
+    pub workspace: crate::model::WorkspaceId,
     /// Source capture shared by all sites.
     pub snapshot: SnapshotId,
     /// Available discovery methods, including ones with an empty inventory.
@@ -698,6 +724,7 @@ fn selection<'a>(
     let mut view = View {
         grouping: provider.grouping(),
         coverage: Coverage::default(),
+        workspace: snapshot.workspace().clone(),
         snapshot: snapshot.id().clone(),
         providers,
         provider: info.id,

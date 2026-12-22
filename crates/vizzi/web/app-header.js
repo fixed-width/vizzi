@@ -9,6 +9,44 @@ const views = [
  {id: 'locations', label: 'Saved locations', href: '/investigate#saved'},
 ];
 
+// Full-page navigation replaces the document. Each view supplies its own
+// bounded, serializable reading position and checks it against the live host.
+function rememberPosition(win, id, capture, {encode,decode,compact,limit=512*1024}={}) {
+ const key = 'vizzi.view.' + id + '.v1';
+ function storePosition(full) {
+  try {
+   const saved = capture();
+   if (!saved) return false;
+   function write(position) {
+    const json = JSON.stringify(position,encode);
+    if (json.length>limit) return false;
+    try { win.sessionStorage.setItem(key,json); return true; } catch { return false; }
+   }
+   return write(saved) || (!full && compact && write(compact(saved)));
+  } catch { return false; }
+ }
+ win.addEventListener('pagehide', () => {
+  try {
+   win.sessionStorage.removeItem(key);
+   storePosition(false);
+  } catch { /* Storage is optional in embedded and private browsing. */ }
+ });
+ function take() {
+  try {
+   const raw = win.sessionStorage.getItem(key);
+   win.sessionStorage.removeItem(key);
+   if (!raw || raw.length>limit || win.performance.getEntriesByType('navigation')[0]?.type==='reload') return;
+   return JSON.parse(raw,decode);
+  } catch { return undefined; }
+ }
+ take.canRetain = () => {
+  if (!storePosition(true)) return false;
+  win.sessionStorage.removeItem(key);
+  return true;
+ };
+ return take;
+}
+
 // Pages supply their existing controls; common navigation and menu behaviour live here.
 export function installAppHeader(root, onArchitecture = () => {}) {
  const current = root.dataset.appView === 'setup' ? {id:'setup', label:'Project setup'}
@@ -115,6 +153,7 @@ export function installAppHeader(root, onArchitecture = () => {}) {
  });
  return {
   observe,
+  rememberPosition: (capture,options) => rememberPosition(document.defaultView,current.id,capture,options),
   showArchitecture(available) {
    request?.abort();
    checked = undefined;

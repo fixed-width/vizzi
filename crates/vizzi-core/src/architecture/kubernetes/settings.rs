@@ -249,7 +249,7 @@ impl<'a> Settings<'a> {
                     }
                 };
                 let Some(endpoint) = endpoint else {
-                    coverage.record(coverage::NON_ADDRESS, doc, Some(line));
+                    coverage.non_address(doc, line, &setting);
                     continue;
                 };
                 if references.len() >= graph.limits.links {

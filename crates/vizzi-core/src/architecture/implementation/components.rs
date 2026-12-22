@@ -105,7 +105,7 @@ struct Map {
     coverage: Coverage,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Clone, Copy)]
 struct Coverage {
     files: usize,
     partial: usize,
@@ -190,6 +190,8 @@ struct Row {
 #[derive(Serialize)]
 struct Page {
     snapshot: SnapshotId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<Coverage>,
     matching: usize,
     previous: usize,
     next: Option<usize>,
@@ -239,7 +241,7 @@ impl Catalog {
         let Some(detail) = query.detail.as_ref() else {
             return Ok(Reply(Body::Overview(map)));
         };
-        let page = match *detail {
+        let mut page = match *detail {
             Detail::Review { ref members } => {
                 return responsibilities::review(snapshot, &map, members)
                     .map(|result| Reply(Body::Review(result)));
@@ -315,6 +317,11 @@ impl Catalog {
                 })
             }
         };
+        // The service inspector needs coverage to distinguish one known
+        // start from one surviving a partial scan, without loading the graph.
+        if matches!(detail, Detail::Entries { .. }) {
+            page.coverage = Some(map.coverage);
+        }
         Ok(Reply(Body::Details(page)))
     }
 }
@@ -324,6 +331,7 @@ impl Page {
         let offset = offset.min(entries.len());
         let end = (offset + super::PAGE).min(entries.len());
         Self {
+            coverage: None,
             categories: BTreeMap::new(),
             snapshot: snapshot.id().clone(),
             matching: entries.len(),

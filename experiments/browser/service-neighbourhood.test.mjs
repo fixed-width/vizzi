@@ -141,14 +141,13 @@ test('a different occurrence in a branch leaves the original table evidence and 
   assert.deepEqual(reads, []);
 });
 
-test('collapsing keeps the direction and relationship filters', async t => {
+test('selecting a neighbour keeps the direction and relationship filters', async t => {
   const {page, button, enter} = await open(t);
   await enter('Focus gateway');
   await connectionType(page).selectOption('startup');
   const direction = page.getByLabel('Direction');
   await direction.selectOption('out');
   await enter('Explore cart');
-  await enter('Collapse branches');
   assert.equal(await direction.inputValue(), 'out');
   assert.equal(await connectionType(page).inputValue(), 'startup');
   assert.equal(await button('gateway to cart').count(), 0);
@@ -195,11 +194,12 @@ test('expand two branches without moving the first and inspect a declaration by 
   await enter('Explore gateway');
   assert.equal(await node('detached').count(), 0);
   assert.equal(await node('cache').count(), 0);
-  assert.match(await node('cart').getAttribute('aria-description'), /Expand/);
-  assert.match(await page.locator('#declaration').innerText(), /Preview edge\//);
+  assert.equal(await button('Expand cart').count(),1);
+  assert.match(await page.locator('#declaration').innerText(), /^Source · edge\//);
   assert.equal(await page.locator('#count').innerText(), '0 incoming · 2 outgoing');
   const initial = await node('gateway').boundingBox();
   await enter('Explore cart');
+  await enter('Expand cart');
   assert.equal(await page.locator('#count').innerText(), '2 incoming · 1 outgoing');
   assert.equal(await node('mail').count(), 1);
   assert.deepEqual(await node('gateway').boundingBox(), initial);
@@ -210,9 +210,10 @@ test('expand two branches without moving the first and inspect a declaration by 
   assert.match(await page.getByRole('link', {name:'Open declaration'}).getAttribute('href'), /line=6$/);
   const cart = await node('cart').boundingBox();
   await enter('Explore mail');
+  await enter('Expand mail');
   assert.deepEqual(await node('cart').boundingBox(), cart);
   assert.equal(await node('db').count(), 1);
-  assert.doesNotMatch(await node('db').getAttribute('aria-description'), /Expand/);
+  assert.equal(await button('Expand db').count(),0);
   assert.equal(await node('cache').count(), 1);
   assert.equal(await button('gateway to cart').count(), 1);
   await enter('Preview declaration');
@@ -247,14 +248,19 @@ test('returning restores the diagram camera, filters, selected reference and ver
   const original = await pinned.locator('pre').innerText();
   await enter('Zoom in');
   await enter('Zoom in');
-  await graph.evaluate(g => {g.scrollLeft = 28; g.scrollTop = 12;});
+  const area=await graph.boundingBox();
+  await page.mouse.move(area.x+12,area.y+12);
+  await page.mouse.down();
+  await page.mouse.move(area.x+40,area.y+24);
+  await page.mouse.up();
   await node('gateway').focus();
   await paint(page);
   const before = await camera();
-  assert.ok(before.left > 0);
+  assert.ok(before.positions.length>0);
   await page.keyboard.press('Enter');
   await connectionType(page).selectOption('startup');
   await enter('Explore cart');
+  await enter('Expand cart');
   await enter('cart to cache');
   await enter('Pin cart');
   await page.getByRole('article', {name:'Pinned cart'}).waitFor();
@@ -277,8 +283,10 @@ test('fit covers the open branches and a narrow viewport keeps the active servic
   const {page, graph, button, node, enter} = await open(t);
   await enter('Explore gateway');
   await enter('Explore cart');
+  await enter('Expand cart');
   await enter('Explore mail');
-  await enter('Fit');
+  await enter('Expand mail');
+  await enter('Zoom to fit');
   await paint(page);
   const inView = () => graph.evaluate(g => {
     const area = g.getBoundingClientRect();
@@ -300,7 +308,7 @@ test('fit covers the open branches and a narrow viewport keeps the active servic
   assert.equal(await node('db').count(), 0);
   await connectionType(page).selectOption('address');
   assert.equal(await node('mail').count(), 1);
-  await page.getByText(/No matching connections/).waitFor();
+  await page.getByText(/No incoming connections for mail/).waitFor();
 });
 
 test('a Kubernetes address expands to selectors in its own namespace and returns to the table', async t => {
@@ -314,6 +322,7 @@ test('a Kubernetes address expands to selectors in its own namespace and returns
   await enter('Explore ' + gateway);
   assert.equal(await node(cart).count(), 0);
   await enter('Explore ' + service);
+  await enter('Expand ' + service);
   assert.equal(await node(gateway).count(), 1);
   assert.equal(await node(cart).count(), 1);
   assert.equal(await node('cart · stage/Deployment').count(), 0);
@@ -334,6 +343,7 @@ test('a Kubernetes address expands to selectors in its own namespace and returns
   assert.equal(await node('cart · stage/Deployment').count(), 1);
   await enter('Explore ' + gateway);
   await enter('Explore ' + service);
+  await enter('Expand ' + service);
   await switchMap(page,'Discovery method','compose');
   await connectionType(page).locator('option[value=startup]').waitFor({state:'attached'});
   assert.equal(await mapFormat(page).inputValue(), 'diagram');

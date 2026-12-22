@@ -41,9 +41,10 @@ const layered={
 };
 async function inspectRole({click}){
   await click('Focus orders');
-  await click('View code');
+  await click('Manage source');
+  await click('Choose source');
   await click('Add app');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
 }
 const editor=page=>page.getByRole('dialog',{name:'Edit responsibilities'});
@@ -144,8 +145,9 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
     'k8s/s.yaml':'apiVersion: v1\nkind: Pod\nmetadata: {name: api}', 'app/start.go':'package api\nfunc Run(){ save() }\nfunc save(){}'});
   const {page,click,button}=ctx;
   await click('Focus api');
+  await click('Manage source');
   await click('Choose source');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
   await click('Group manually');
   await add(ctx,'Request',['Run ·']);
@@ -154,9 +156,10 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await click('Close implementation');
   await switchMap(page,'Discovery method','kubernetes');
   await click(/^Focus api · default/);
-  await click('View code');
+  await click('Manage source');
+  await click('Choose source');
   await click('Add app');
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
   await click('Group manually');
   assert.equal(await editor(page).getByLabel('Group name').inputValue(),'');
@@ -165,6 +168,7 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await click('Close implementation');
   await switchMap(page,'Discovery method','compose');
   await click('Focus api');
+  await click('Manage source');
   await click('View code');
   await click('Component map');
   await click('By responsibility');
@@ -194,7 +198,7 @@ test('paged member choices remain scoped to exact declarations and edits are tra
   await click('Edit selection');
   await click('Declarations');
   await click(/^Use only job0 ·/);
-  await click('Open implementation');
+  await click('Save & view code');
   await click('Component map');
   await click('Group manually');
   await dialog.getByRole('button',{name:'Files',exact:true}).click();

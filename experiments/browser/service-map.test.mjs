@@ -92,7 +92,7 @@ try {
   for (const name of ['gateway', 'orders', 'queue', 'isolated']) {
     assert.equal(await edge('Explore ' + name).count(), 1, name);
   }
-  assert.equal(await edge('gateway to orders').innerText(), 'Startup + address');
+  assert.equal(await edge('gateway to orders').innerText(), 'Dependency + address');
   assert.equal(await edge('orders to gateway').innerText(), 'RETURN_URL');
   assert.equal(await edge('gateway to queue').count(), 1);
   assert.equal(await edge('orders to queue').count(), 1);
@@ -131,7 +131,7 @@ try {
   assert.equal(await format.locator('option[value=table]').count(), 0);
   assert.equal(await format.inputValue(), 'diagram');
   assert.ok(await page.getByRole('button', {name:'Overview'}).isVisible());
-  await edge('gateway to orders').click();
+  assert.equal(await edge('gateway to orders').getAttribute('aria-pressed'), 'true');
   const browse = evidence.getByRole('link', {name: 'Open in Browse'}).first();
   assert.match(await browse.getAttribute('href'), /snapshot=.+&version=.+&line=6$/);
   const [source] = await Promise.all([page.waitForEvent('popup'), browse.click()]);
@@ -227,10 +227,12 @@ try {
   await click('Cancel');
   const provider = page.getByLabel('Discovery method');
   assert.equal(await provider.inputValue(), 'compose');
-  await switchMap(page,'Discovery method','kubernetes');
-  const folder = page.getByLabel('Manifest folder');
-  await folder.waitFor({state:"attached"});
-  assert.equal(await folder.locator('option').count(), 2);
+  await page.getByRole('button',{name:/^Switch map/}).click();
+  await provider.selectOption('kubernetes');
+  await page.getByRole('button',{name:'Open system k8s/stage'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/^Open system /}).count(), 2);
+  await click('Open system k8s/local');
+  await page.locator('#systems:enabled').waitFor();
   assert.equal(await page.locator('#configure:not([hidden])').count(), 0);
   assert.equal(await connectionType(page).locator('option[value=startup]').count(), 0);
   await click('Focus orders · default/Service');
@@ -273,7 +275,7 @@ try {
   await page.getByRole('table').getByText('isolated').waitFor();
   await format.selectOption('diagram');
   await page.setViewportSize({width: 390, height: 800});
-  await click('Fit');
+  await click('Zoom to fit');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.setViewportSize({width: 1280, height: 800});
   await switchMap(page,'Compose file',{ label: 'dev/docker-compose.yml' });
@@ -284,6 +286,9 @@ try {
   assert.equal(await edge('staging to gateway').count(), 0);
   await switchMap(page,'Compose file',{label: 'compose.yaml'});
   await click('Focus gateway');
+  assert.equal(await edge('gateway to orders').getAttribute('aria-pressed'), 'true');
+  await edge('gateway to orders').click();
+  assert.equal(await evidence.isVisible(),false);
   await edge('gateway to orders').click();
   await browse.waitFor();
   await writeFile(join(input.root, 'compose.yaml'), 'services: {changed: {}}');
