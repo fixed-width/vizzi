@@ -280,6 +280,8 @@ test('reopening a visit with another variables file requires a new association',
   await click('Apply configuration');
   await button('client to staging').waitFor();
   await click('Focus client');
+  const [earlier]=await Promise.all([page.waitForEvent('popup'),page.getByRole('link',{name:'Open declaration'}).click()]);
+  await earlier.locator('#file-title').getByText('compose.yaml',{exact:true}).waitFor();
   await mapTool(page,'Same service on other maps');
   await page.getByText('Create a named link',{exact:true}).click();
   await click('Create link');
@@ -294,6 +296,9 @@ test('reopening a visit with another variables file requires a new association',
   await page.getByLabel('Variables file for compose.yaml').setInputFiles(file('production'));
   await click('Reopen configuration');
   await button('client to production').waitFor();
+  await earlier.getByRole('button',{name:/^Return to /}).click();
+  await page.getByText(/earlier map position has expired/).waitFor();
+  assert.equal(await button('Resume client').count(),0);
   await click('Focus client');
   await mapTool(page,'Same service on other maps');
   await click('Link with client');

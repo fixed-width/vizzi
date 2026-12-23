@@ -469,6 +469,19 @@ const pagedKube={
   'api/routes.py':"@app.get('/list')\ndef orders(): pass",
 };
 
+test('a paged service with no matching workloads can use its own source',async t=>{
+  const {page,click}=await open(t,pagedKube);
+  await page.getByRole('searchbox',{name:/^Find (service|resource)$/}).fill('extra47');
+  await click(/^Focus extra47 ·/);
+  assert.equal(await page.getByRole('button',{name:'Choose workload'}).count(),0);
+  await click('Manage source');
+  await click('Add api');
+  await click('Save & close');
+  await page.getByRole('link',{name:'Browse source'}).waitFor();
+  await mapTool(page,'Code structure');
+  await page.getByRole('dialog',{name:/Code structure · extra47/}).waitFor();
+});
+
 test('setup reaches a later page of workloads and keeps the selector out of the source list',async t=>{
   const {page,click}=await open(t,pagedKube);
   await mapTool(page,'Link service sources');

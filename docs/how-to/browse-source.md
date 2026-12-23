@@ -9,17 +9,20 @@ Use the map to explore an area or **Search** to jump to a file or declaration.
 From Architecture, select a service and choose **Browse source**.
 The file and declaration lists cover that service’s selected source.
 **Show whole repository** restores the usual repository controls.
-Use **Return to … source** to narrow the list again. Widening the search
-leaves the service assignment alone.
+Use **Return to … source** to restore your file, declaration and reading
+position in the same capture. Widening the search leaves the service
+assignment alone.
 
 When you choose **Open full Browse** from the Architecture source picker,
 Browse keeps the service and draft at the top. **Add current location**
 adds the selected file or declaration. **Choose from list** also offers
 folders and entry files. Choose **Save for** the named service to return
-to setup or **Cancel** to keep the original draft.
+to setup or **Cancel** to keep the original draft. In a VS Code panel,
+you can visit Explore and return to Architecture to resume that draft.
 
 Use **Find in Architecture** to see which open maps associate a location
-with a role. **Return to** the named service goes back to the map you left,
+with a role. Check the system and configuration beside each result.
+**Return to** the named service goes back to the map you left,
 even after following calls in Explore. To change which files belong to a
 role, [manage its source](inspect-services.md#save-or-change-a-link).
 

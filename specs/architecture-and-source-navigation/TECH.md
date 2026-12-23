@@ -49,4 +49,4 @@ separates the scripted comparison from pending reader evaluation.
 | 1–5, 12–13, 26 | One command, multiple handlers, incomplete or missing source. Open a late project call beside the caller. Repeat with an existing task and a pinned version. |
 | 6–11, 15, 28 | Change or cancel folder, file and declaration choices. Check shared and overlapping roots, metadata, stale saves, reload and temporary configuration. |
 | 14, 20–25, 27 | Two source tabs, concurrent task saves, changed map and return in either order. Repeat through Browse, a single embedded panel, denied storage and a changed capture. |
-| 16–19, 29–30 | Startup-only map, HTTP candidates, an unmatched exit, inline callbacks, sibling handlers and shared helpers. Keep the fallback available for the unassisted trials in the [plan](../../docs/plans/architecture-and-source-navigation.md). |
+| 16–19, 29–30 | Startup-only map, HTTP candidates, an unmatched exit, inline callbacks, sibling handlers and shared helpers. Check the service overview alongside Explore in the [reader trial](../../docs/plans/architecture-and-source-navigation.md). |

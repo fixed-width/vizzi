@@ -11,10 +11,10 @@ import {
 } from '/service-map-controls.js';
 import { codeSearch } from '/service-operations.js';
 import { relationships, supportsRelationships } from '/service-relationships.js';
-import { implementationPicker, sourceSummary, sourcePath, suggestedSource } from '/service-implementation.js';
+import { implementationPicker, sourceSummary, sourcePath, suggestedSource, workloadSelectors } from '/service-implementation.js';
 import { serviceEntries } from '/service-entries.js';
 import { eligibleLocation, sourceRoot } from '/service-source.js';
-import { architectureHost, departure, takeInlineChoice } from '/architecture-links.js';
+import { architectureHost, departure, sourceAddress, takeInlineChoice } from '/architecture-links.js';
 import { operationTrail } from '/operation-trail.js';
 import { branchConnections, neighbourhood, overviewLayout, touchesBranch } from '/service-overview.js';
 import { visibleMap } from '/service-summary.js';
@@ -56,7 +56,7 @@ installCodeLayout(get('code-layout'), enabled => {
 }, report);
 installWorkspaceDelivery({ mode: 'architecture', ready: () => true, prepare: async () => ({ commit() {} }) });
 
-let latest, view, method, loading, initial, selection, focusId, roles, stream;
+let latest, view, method, selectors, loading, initial, selection, focusId, roles, stream;
 let filter = 'all', overview = true, format = 'diagram';
 let hidden = new Set(), shown, summary = {};
 let scaleGraph, guidance;
@@ -114,7 +114,9 @@ const architectureTab=architectureHost({
   propose:proposeLocation,
   async lookup(source) {
     const result=await implementations.associations(view,bindings,source);
-    return {...result,system:[view.selected.label,view.overlay?.label].filter(Boolean).join(' · ')};
+    const system=[method.label,view.selected.label,view.overlay && 'Overlay · '+view.overlay.label,
+      bindings && 'Temporary configuration '+systems.selection()+' · tab '+architectureTab.slice(0,6)];
+    return {...result,system:system.filter(Boolean).join(' · ')};
   },
   async open({id,selected,view:original,transient}){
     const valid=()=>!loading && view===original && latest===view.snapshot;
@@ -342,6 +344,7 @@ async function load(snapshot, file, overlay, variables, requested = view?.provid
     discardOverview();
     expanded.clear();
     method = selected;
+    selectors = workloadSelectors(view,method);
     provider.replaceChildren(...view.providers.map(item => new Option(item.label, item.id)));
     provider.value = method.id;
     const name = view.selected?.label || method.label;
@@ -476,7 +479,7 @@ function departurePosition() {
   const place={...checkpoint(true),pin:pinnedEvidence};
   const name=overview ? view.selected.label : qualifiedName(focusId);
   const {snapshot,provider,selected,overlay}=view;
-  return {name,snapshot,provider,scope:selected.id,overlay:overlay?.id,system:systems.active(),
+  return {name,snapshot,provider,scope:selected.id,overlay:overlay?.id,system:systems.active(),selection:systems.selection(),
     place:JSON.parse(JSON.stringify(place,mapPositionCodec.encode),mapPositionCodec.decode)};
 }
 
@@ -486,7 +489,7 @@ function offerPosition(saved) {
   const current=departurePosition();
   const dismiss=action('Dismiss return position','×',()=>{bar.hidden=true;});
   const unavailable=()=>!saved || saved.snapshot!==view.snapshot ||
-    (saved.system!==systems.active() && JSON.parse(saved.system)[3]!=null);
+    (saved.selection!=null && (saved.system!==systems.active() || saved.selection!==systems.selection()));
   bar.hidden=false;
   if (unavailable()) {
     bar.replaceChildren(element('span','','The earlier map position has expired or needs its original configuration.'),dismiss);
@@ -993,7 +996,7 @@ function sourceChanged(id,items,temporary) {
 
 function sourceSubject(id,mode) {
   const saved=implementations.selectionFor(view,id,bindings);
-  return {id,mode,stream,system:systems.active(),snapshot:view.snapshot,name:qualifiedName(id),
+  return {id,mode,stream,system:systems.active(),selection:systems.selection(),snapshot:view.snapshot,name:qualifiedName(id),
     declaration:view.map.nodes[id].source,
     config:[view.selected.label,view.overlay?.label].filter(Boolean).join(' · '),
     saved:saved?.map(sourceRoot)??[],items:saved??suggestedSource(view.map.nodes[id])};
@@ -1008,12 +1011,12 @@ async function proposeLocation(site) {
   showProposal();
 }
 
-function showProposal(workload=false) {
+function showProposal() {
   const bar=get('proposed-source');
   bar.hidden=!proposal || proposal.snapshot!==view.snapshot || latest!==proposal.snapshot;
   if (bar.hidden) return;
   const {item}=proposal;
-  const selected=!overview && !workload && view.map.nodes[focusId]?.source;
+  const selected=!overview && !selectors.has(focusId) && view.map.nodes[focusId]?.source;
   const location=item.entity?item.name+' · '+item.path+' · line '+item.line:item.path;
   const cancel=()=>{proposal=null;bar.hidden=true;};
   bar.replaceChildren(element('span','','Link '+location+(selected?'':' · Select a service or workload')));
@@ -1033,7 +1036,8 @@ async function acceptSource(subject,items) {
   function check() {
     if (subject.mode!=='pick' || !Array.isArray(items) || !items.length || items.length>16 ||
         loading || stream!==subject.stream || subject.snapshot!==latest || view.snapshot!==subject.snapshot ||
-        systems.active()!==subject.system || !Object.hasOwn(view.map.nodes,subject.id) ||
+        systems.active()!==subject.system || systems.selection()!==subject.selection ||
+        !Object.hasOwn(view.map.nodes,subject.id) || selectors.has(subject.id) ||
         (subject.editor ? window.parent===window && !implementations.canAccept(subject.editor) : overview || focusId!==subject.id) ||
         JSON.stringify(sourceSubject(subject.id,'pick').saved)!==JSON.stringify(subject.saved)) {
       throw new Error('The map or source choice changed. Return to the service and review the new selection.');
@@ -1069,21 +1073,33 @@ function browseService(label,mode,id=focusId,draft) {
   link.href='/browse#'+new URLSearchParams({architecture:architectureTab,'service-source':mode});
   link.dataset.currentSource=view.snapshot;
   if(window.parent===window){link.target='_blank';link.rel='noopener';}
-  link.onclick=event=>{
-    if ((draft ? !implementations.canAccept(draft.editor) : focusId!==id) || loading || latest!==view.snapshot) {event.preventDefault();return;}
+  function capture(){
+    if (!link.isConnected || (draft ? !implementations.canAccept(draft.editor) : focusId!==id) ||
+        loading || latest!==view.snapshot) return;
     const subject=sourceSubject(id,mode);
     if(draft)Object.assign(subject,{items:draft.items,editor:draft.editor,setup:draft.setup,preview:draft.preview()});
+    return {subject,position:departurePosition()};
+  }
+  sourceAddress(link,qualifiedName(id),capture);
+  function activate(event){
+    const record=capture();
+    if(!record){event.preventDefault();return;}
     try {
       if (window.parent!==window && (bindings || !takePosition.canRetain())) {
         throw new Error('This panel cannot preserve the map. Use the implementation tools to keep the current selection.');
       }
-      departure(link,departurePosition(),subject.name,subject);
+      departure(link,record.position,record.subject.name,record.subject);
     } catch(error) {
       event.preventDefault();
       if(draft)get('impl-status').textContent=error.message;
       else report(error);
     }
-  };
+  }
+  link.onclick=activate;
+  if(window.parent===window){
+    link.onauxclick=event=>{if(event.button===1)activate(event);};
+    link.oncontextmenu=activate;
+  }
   return link;
 }
 
@@ -1104,9 +1120,8 @@ function serviceDetails() {
   const {savedSource}=roles[focusId];
   const linked=implementations.selectionFor(view,focusId,bindings);
   const items=linked??suggestedSource(node);
-  const workload=method.relations.some(rel=>rel.implementation && (view.index && node.kind==='Service' ||
-    view.map.links.some(link=>link.from===focusId && link.kind===rel.id)));
-  showProposal(workload);
+  const workload=selectors.has(focusId);
+  showProposal();
   get('service-analysis').hidden=true;
   if (savedSource || (!workload && items.length)) {
     const hint=element('span','saved-source');
@@ -1248,7 +1263,7 @@ function render({keepDiagramPosition = false, position, landing = false} = {}) {
   filters.value = filter;
   get('service-tools').hidden = overview;
   get('service-analysis').hidden=true;
-  if (overview || view.index) showProposal(true);
+  if (overview || view.index) showProposal();
   get('overview').title = returnView ? 'Return to overview (Escape in the diagram)' : 'Show the full selection';
   get('collapse').hidden = overview || !!view.index || direction.value!=='both' || expanded.size < 2;
   mappings.update();

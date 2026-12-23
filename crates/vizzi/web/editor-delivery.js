@@ -100,9 +100,10 @@ export function installWorkspaceDelivery({
         snapshot: values.get('snapshot'),
         file: values.get('editor-file'),
         version: values.get('version'),
-        line: Number(values.get('line'))
+        line: Number(values.get('line')),
+        ...(values.has('architecture-column') ? {column:Number(values.get('architecture-column'))} : {})
       };
-      keys = ['editor-file', 'snapshot', 'version', 'line'];
+      keys = ['editor-file', 'snapshot', 'version', 'line', 'architecture-column'];
     }
     if (!action) return;
     try {

@@ -42,7 +42,7 @@ export async function eligibleLocation(snapshot,site) {
 
 export const sourceTypes={folders:'Folders',files:'Files',targets:'Entry files',declarations:'Declarations'};
 
-export function startServiceSource({read,open,leave}) {
+export function startServiceSource({read,open,leave,position}) {
   const panel=document.querySelector('.map-panel');
   const scope=element('section');
   scope.id='service-scope';
@@ -105,7 +105,7 @@ export function startServiceSource({read,open,leave}) {
   function toggleRepository(){
     if(!expanded) {
       const {source,selection}=read();
-      reader=source && {file:source.id,version:source.version,entity:selection.entity,path:source.path};
+      reader=source && {file:source.id,version:source.version,entity:selection.entity,position:position()};
     }
     expanded=!expanded;
     panel.classList.toggle('service-scope',!expanded);

@@ -279,7 +279,10 @@ export function createInspector({ source, space, outline, transport, select, onE
         query.cursor_index=restore.cursorIndex;
         query.column_line=restore.columnLine;query.column=restore.column;
       }
-      if(!restore && (!sameDocument || reveal)){delete query.column_line;query.column=0;}
+      if(!restore && (!sameDocument || reveal)){
+        query.column_line=options.column==null ? undefined : sourceLine;
+        query.column=options.column??0;
+      }
       if(!restore && !reveal && !changedFile && view.source.version!==next.source.version) {
         const top=Math.floor(outline.scrollTop/OUTLINE_ROW),anchor=entries.get(top),focus=focused() ?? entries.get(cursor)?.id;
         query.previous_snapshot=view.snapshot;query.cursor=focus;if(anchor){query.anchor=anchor.id;query.anchor_offset=top-query.outline_start;}
@@ -290,8 +293,7 @@ export function createInspector({ source, space, outline, transport, select, onE
       return {...next,inspection:window,inspectionPosition:{sourceTop,sourceByte:reading.sourceByte,sourceLine,
         outlineTop: keepOutline ? undefined : outlineTop,
         sourceLeft:restore?restore.sourceLeft:sameDocument && !reveal?source.scrollLeft:0,
-        columnLine:restore?restore.columnLine:sameDocument && !reveal?columnLine:undefined,
-        column:restore?restore.column:sameDocument && !reveal?column:0}};
+        columnLine:query.column_line,column:query.column}};
     },
     apply(next) {
       const hadFocus=outline.contains(document.activeElement);

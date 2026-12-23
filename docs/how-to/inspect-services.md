@@ -79,7 +79,8 @@ Use the header to visit another view in the same browser tab. Return to
 Vizzi [remembers your position](../reference/storage.md#architecture-navigation),
 rechecks open connections and reads pinned lines again. An earlier
 version may no longer be available. Temporary variables files must be
-selected again. Reloading resets the map and rechecks [saved source links](#save-or-change-a-link).
+selected again. Choosing a replacement file expires earlier return positions,
+even if the file name stays the same. Reloading resets the map and rechecks [saved source links](#save-or-change-a-link).
 
 ### If Architecture is missing
 
@@ -333,6 +334,8 @@ saving a link.
 For a Kubernetes Service, use **Choose workload** to focus a matching
 workload. Each workload has its own source. Hidden workloads remain
 available in the chooser. Use **Next** and **Previous** for large lists.
+If the Service has no matching workload, use **Manage source** on the
+Service itself.
 
 If Vizzi finds no source, check **Open declaration**. A service
 such as a database may come from an external image. Leave the role

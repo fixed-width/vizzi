@@ -164,7 +164,19 @@ remains in Git and the project documentation.
 - Direction counts cover only the selected service. Inspecting an arrow
   through several filters keeps a single entry in **Recent**.
 - When two Explore tabs change the same task, a recovered copy protects
-  the second edit. Unchanged tabs no longer overwrite newer work.
+  the second edit. Switching tasks in an unchanged tab preserves newer
+  work and deletions. Deleting a task can free space for recovery.
+- **Calls** lists each written occurrence once while loading more pages.
+  After a failed read, retry from the last successful page.
+- **Browse source** works in a new tab and restores your reading position
+  after widening to the whole repository. Component links reveal the
+  selected reference even on very long lines.
+- An embedded source draft survives a visit to Explore. Returning from
+  source checks the original variables file selection. **Find in
+  Architecture** identifies the map and configuration for each match.
+- Kubernetes Services with matching workloads link code through those
+  workloads. Services without matches keep their source actions on large
+  maps too.
 - Returning from a service after moving to another neighbourhood offers
   the earlier position and a way back to the newer one. A slow preview
   no longer replaces a newer return from another source tab.

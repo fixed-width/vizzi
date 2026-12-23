@@ -424,8 +424,11 @@ const controller = createController({
     const sameLocation=savedLocation && next.source && next.source.id===savedLocation.file &&
       next.source.version===savedLocation.version && next.selection.entity===savedLocation.entity;
     const restore=navigation.restoration(next,options.intent) ?? (sameLocation ? savedLocation : undefined);
+    const anchor=options.intent?.anchor;
+    const scoped=anchor?.position && next.snapshot===anchor.snapshot && next.source?.id===anchor.file &&
+      next.source.version===anchor.version && next.selection.entity===anchor.entity ? anchor.position : undefined;
     return inspector.prepare(next, {
-      ...options, restore: restore?.position.inspector, line: options.intent?.anchor?.line,
+      ...options, restore: scoped ?? restore?.position.inspector, line:anchor?.line, column:anchor?.column,
       reveal: Boolean(options.intent?.anchor || options.intent?.returning && !restore),
       fromOutline: options.intent?.fromOutline,
     });
@@ -515,13 +518,14 @@ const controller = createController({
     if(first && serviceMode) {
       canLeaveService=startServiceSource({
         read:()=>view,
+        position:()=>inspector.position(),
         leave:()=>returnToMap?.(),
         open(item,snapshot){
           const {file,version,entity=null}=item;
           if(snapshot!==view.snapshot)return messages["navigation-notice"].show('Source changed. Reopen the service from Architecture.');
           editorFiles.manual();
           void navigation.navigate({file,entity,types:'',filter:'',offset:0,directory:'.'},
-            {file,version,entity,snapshot,line:item.line??1},{replaceHistory:false});
+            {file,version,entity,snapshot,line:item.line,position:item.position},{replaceHistory:false});
         },
       });
     }

@@ -122,6 +122,8 @@ function applyLive(data){
  const publicationChanged=model.snapshot!==data.snapshot;clearTimeout(livePendingTimer);model.refresh(data.snapshot,data.views,data.links);callMenu.hide();hideDestinations();
  for(const update of data.views){const r=mounted.get(update.id),v=model.view(update.id);
   r.navigation=(r.navigation??0)+1;r.resolving=false;r.warming=false;r.awaitingLive=false;r.liveReturn=null;r.sourceTicket=(r.sourceTicket??0)+1;
+  const interrupted=Boolean(r.callsRequest || r.callsError);
+  r.callsRequest=null;r.callsError=null;
   if(update.state!=='current'){r.popup.hidden=true;updateFragmentStatus(r);continue;}
   r.adjacent?.abort();r.adjacent=null;
   const p=update.position;
@@ -132,7 +134,7 @@ function applyLive(data){
    setSections(r,r.sections.map(section=>({...section,actions:fresh.get(section.start)??[]})));
    if(!retargetCalls(r.code,before,r.actions))r.sourcePane.rerender();
   }
-  const callsChanged=JSON.stringify(r.sites)!==JSON.stringify(update.calls.items);r.sites=update.calls.items;r.nextCalls=update.calls.next;r.matching=update.calls.matching;r.callsReady=true;if(publicationChanged||update.window)r.popup.hidden=true;if(callsChanged)renderCalls(v.id);
+  const callsChanged=JSON.stringify(r.sites)!==JSON.stringify(update.calls.items);r.sites=update.calls.items;r.nextCalls=update.calls.next;r.matching=update.calls.matching;r.callsReady=true;if(publicationChanged||update.window)r.popup.hidden=true;if(callsChanged || interrupted)renderCalls(v.id);
   updateFragmentHeading(r,v);
   sourceStatus(r,p.reset?'Live · reading reset':'Live');recordReading(r);void prepareDefinitions(v.id);
   if(r.restoreAnchor)void extendSource(r,false);
@@ -426,7 +428,7 @@ async function changeHistory(id,direction,selection){
   const query=new URLSearchParams({token:revision.token,snapshot:revision.snapshot,file:s.file,version:s.version,line_start:String(start),line_count:String(Math.min(96,s.end_line-start+1)),outline_count:'1',reflow:'true'});
   const [data,actions]=await Promise.all([start===s.line?revision.window:transport('/api/function-history/window?'+query,{signal}),capturedActions(next,start,Math.min(96,s.end_line-start+1),signal)]);verify();
   if(data?.snapshot!==revision.snapshot||data.file!==s.file||data.version!==s.version||!Array.isArray(data.lines)||!data.lines.length||data.lines.length>96||data.lines[0].number!==start||revision.origin?.number!==s.line||revision.origin.left||revision.origin.column!==0)throw new Error('Historical source differs from the requested function');
-  r.sourceTicket=(r.sourceTicket??0)+1;model.showHistory(id,revision);r.liveReturn=null;r.historyLoading=false;r.loading=false;r.sites=[];r.callsReady=false;r.actions=[];
+  r.sourceTicket=(r.sourceTicket??0)+1;model.showHistory(id,revision);r.liveReturn=null;r.historyLoading=false;r.loading=false;resetCalls(r);r.actions=[];
   updateFragmentHeading(r,model.view(id));
   applyPreparedSource(id,{data,actions,start,margin:functionIndent(revision.origin)});save();
   if(selection&&!selection.lineage){
@@ -441,7 +443,7 @@ async function changeHistory(id,direction,selection){
 function returnHistoryLive(id){
  const r=mounted.get(id);if(returnPending(r))return;
  editorCalls.manual();callMenu.hide();hideDestinations();r.popup.hidden=true;r.historyController?.abort();r.historyTicket=(r.historyTicket??0)+1;r.sourceTicket=(r.sourceTicket??0)+1;r.navigation=(r.navigation??0)+1;
- model.returnLive(id);r.historyLoading=false;r.loading=false;r.resolving=false;r.actions=[];r.callsReady=false;r.liveReturn='pending';geometry();save();refreshLive();
+ model.returnLive(id);r.historyLoading=false;r.loading=false;r.resolving=false;r.actions=[];resetCalls(r);r.liveReturn='pending';geometry();save();refreshLive();
 }
 const newestHistory=v=>v.history?.index===0&&!v.comparison;
 function shortRevision(label){return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(label)?label.slice(0,8):label;}
@@ -674,7 +676,7 @@ async function compareFunction(id){
   const actionSets=await Promise.all([id,preview.older].map(viewId=>{const view=planned.view(viewId);return capturedActions(view,view.reading.section,Math.min(96,view.symbol.source.end_line-view.reading.section+1),controller.signal);}));
   if(model!==workspace||mounted.get(id)!==r||r.historyTicket!==ticket||JSON.stringify([model.view(id).snapshot,model.view(id).symbol.id,model.view(id).history])!==binding)throw new DOMException('Comparison superseded','AbortError');
   if(r.sourcePane.selected())throw new DOMException('Comparison deferred for selection','AbortError');newer.actions=actionSets[0];older.actions=actionSets[1];
-  const opened=model.openComparison(id,pair);r.historyLoading=r.loading=r.comparing=false;r.liveReturn=null;r.sites=[];r.actions=[];r.callsReady=false;updateFragmentHeading(r,model.view(id));
+  const opened=model.openComparison(id,pair);r.historyLoading=r.loading=r.comparing=false;r.liveReturn=null;r.actions=[];resetCalls(r);updateFragmentHeading(r,model.view(id));
   applyPreparedSource(id,{...newer,openedAtFirstBlock:pair.newer.changes.length>0});
   mount(opened.older,older);focus([id,opened.older]);save();
  }catch(error){if(error.name!=='AbortError'&&model===workspace&&mounted.get(id)===r&&r.historyTicket===ticket)fail(error);}
@@ -976,19 +978,51 @@ async function loadActions(id,start,count,snapshot,record){
   return [];
  }
 }
+function resetCalls(r){
+ r.callsRequest=null;
+ r.callsError=null;
+ r.callsReady=false;
+ r.sites=[];
+ r.matching=0;
+ r.nextCalls=0;
+}
 async function loadCalls(id,offset){
- const r=mounted.get(id);if(!r||!model.navigable(id))return;const v=model.view(id),source=frozenSource(v),expected=source?.snapshot??model.snapshot,binding=JSON.stringify([v.snapshot,v.symbol.id,source]);
- try{const data=source?await post('/api/captured-functions',{source,query:{kind:'calls',offset}},r.controller.signal):await post('/api/structure',{snapshot:expected,path:v.symbol.origin?undefined:v.symbol.source.path,query:{kind:'calls',symbol:v.symbol.id,area:v.area||v.symbol.source.path,offset}},r.controller.signal);if(mounted.get(id)!==r||!model.navigable(id)||JSON.stringify([model.view(id).snapshot,model.view(id).symbol.id,frozenSource(model.view(id))])!==binding)return;if(data.snapshot!==expected||!Array.isArray(data.items)||data.items.length>8)throw new Error('Call response differs');r.sites=offset===0?data.items:[...r.sites,...data.items];r.nextCalls=data.next;r.matching=data.matching;r.callsReady=true;renderCalls(id);if(!source)void prepareDefinitions(id);}catch(error){if(error.name!=='AbortError'){r.callsReady=true;r.popup.replaceChildren(node('p',error.message));}}
+ const r=mounted.get(id);
+ if(!r || !model.navigable(id) || r.callsRequest || offset!==r.nextCalls)return;
+ const v=model.view(id),source=frozenSource(v),expected=source?.snapshot??model.snapshot;
+ const binding=view=>JSON.stringify([view.snapshot,view.symbol.id,frozenSource(view)]);
+ const request=r.callsRequest={binding:binding(v)};
+ const current=()=>mounted.get(id)===r && r.callsRequest===request && model.navigable(id) &&
+  binding(model.view(id))===request.binding;
+ try{
+  const data=source
+   ?await post('/api/captured-functions',{source,query:{kind:'calls',offset}},r.controller.signal)
+   :await post('/api/structure',{snapshot:expected,path:v.symbol.origin?undefined:v.symbol.source.path,
+     query:{kind:'calls',symbol:v.symbol.id,area:v.area||v.symbol.source.path,offset}},r.controller.signal);
+  if(!current())return;
+  if(data.snapshot!==expected || !Array.isArray(data.items) || data.items.length>8 ||
+     (data.next!=null && (!Number.isSafeInteger(data.next) || data.next<=offset)))throw new Error('Call response differs');
+  r.sites=offset===0?data.items:[...r.sites,...data.items];
+  r.nextCalls=data.next;
+  r.matching=data.matching;
+  r.callsError=null;
+ }catch(error){
+  if(error.name==='AbortError' || !current())return;
+  r.callsError=error.message;
+ }finally{
+  if(r.callsRequest===request)r.callsRequest=null;
+ }
+ r.callsReady=true;
+ renderCalls(id);
+ if(!source && !r.callsError)void prepareDefinitions(id);
 }
 function callLine(site){return site.identifier_line??site.source.line;}
 function renderCalls(id){
  const r=mounted.get(id);if(!r)return;
  const view=model.view(id);
- if(!r.popup.hidden && r.nextCalls!=null && r.sites.length<64 && r.nextCalls>0){
-  const offset=r.nextCalls;
-  r.nextCalls=null;
+ if(!r.popup.hidden && !r.callsError && r.sites.length<64 && r.nextCalls>0){
   r.popup.replaceChildren(node('p','Finding written calls…'));
-  void loadCalls(id,offset);
+  void loadCalls(id,r.nextCalls);
   return;
  }
  const local=site=>!!(site.binding || site.candidate_count);
@@ -1002,8 +1036,9 @@ function renderCalls(id){
   row.append(action,button('Look in another file…',`Look for ${site.name} in another file`,()=>void chooseCapturedCall(id,site,{anotherFile:true})));
   r.popup.append(row);
  }
- if(r.nextCalls!=null)r.popup.append(button('More written calls',null,()=>void loadCalls(id,r.nextCalls)));
- if(!r.matching)r.popup.append(node('p','No attributed calls recorded. This does not prove no runtime calls.'));
+ if(r.callsError)r.popup.append(node('p',r.callsError));
+ if(r.nextCalls!=null)r.popup.append(button(r.nextCalls===0?'Retry written calls':'More written calls',null,()=>void loadCalls(id,r.nextCalls)));
+ if(!r.matching && !r.callsError)r.popup.append(node('p','No attributed calls recorded. This does not prove no runtime calls.'));
 }
 function toggleCalls(id){editorCalls.manual();const r=mounted.get(id);if(!r||!model.navigable(id))return;hideDestinations();for(const[other,x]of mounted)if(other!==id)x.popup.hidden=true;r.popup.hidden=!r.popup.hidden;if(!r.callsReady){r.popup.replaceChildren(node('p','Loading written calls…'));void loadCalls(id,0);}else renderCalls(id);}
 function hideDestinations(){el('destination-stack').hidden=true;}
@@ -1046,7 +1081,7 @@ function showDestinations(id,{site,note,semantic,captured}) {
  for(const candidate of candidates){const b=button([...candidate.parents,candidate.name].join('::'),null,()=>captured?captured.open(candidate):follow(id,site,candidate));b.dataset.candidate=candidate.id;b.dataset.path=candidate.source.path;b.append(node('small',`${candidate.origin?originLabel(candidate.origin)+' · ':''}${candidate.source.path}:${candidate.source.line}`));stack.append(b);}
  stack.dataset.caller=id;stack.hidden=false;positionDestinations();
 }
-function follow(parent,site,target){editorCalls.manual();try{const id=model.follow(parent,site,target);hideDestinations();const record=mounted.get(id);mount(id);if(target.origin&&record&&(record.element.classList.contains('is-stale')||!record.lines?.length)){void loadSource(id,model.view(id).reading.section);record.callsReady=false;void loadCalls(id,0);}focus([parent,id]);save();}catch(e){fail(e);}}
+function follow(parent,site,target){editorCalls.manual();try{const id=model.follow(parent,site,target);hideDestinations();const record=mounted.get(id);mount(id);if(target.origin&&record&&(record.element.classList.contains('is-stale')||!record.lines?.length)){void loadSource(id,model.view(id).reading.section);resetCalls(record);void loadCalls(id,0);}focus([parent,id]);save();}catch(e){fail(e);}}
 async function keepLocation(id){
  if(!mounted.has(id)||!board||busy||!model.usable(id))return;
  const {snapshot,symbol}=model.view(id),{file,version,line}=symbol.source;

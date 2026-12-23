@@ -8,29 +8,57 @@ const initial = new URLSearchParams(location.hash.slice(1));
 const origin = initial.get('architecture');
 const visit = initial.get('visit');
 const departures = new Map();
+const sourceLinks = new WeakMap();
 const inlineKey='vizzi.architecture.picker.v1';
 export const serviceMode = initial.get('service-source');
 const embedded=window.parent!==window;
+// Keep the return address independent of the view currently showing the source.
+const pickerReturn=embedded && (serviceMode==='pick' ? visit : initial.get('picker-return'));
 
 // One map may send several tabs to different positions. Only the live
 // owner retains the checkpoints. A temporary configuration has a local ID.
-export function departure(link,position,name,subject) {
+function remember(id,record) {
+  if (departures.size>=24) departures.delete(departures.keys().next().value);
+  departures.set(id,record);
+}
+
+function address(link,name) {
   const id=deliveryId();
-  if (embedded) {
-    if(subject) sessionStorage.setItem(inlineKey,JSON.stringify({id,subject}));
-  } else {
-    if (departures.size>=24) departures.delete(departures.keys().next().value);
-    departures.set(id,{position,subject});
-  }
   const url=new URL(link.href);
   const params=new URLSearchParams(url.hash.slice(1));
   params.set('visit',id);
   if(name) params.set('return-to',name);
   url.hash=params.toString();
   link.href=url.href;
+  return id;
+}
+
+export function departure(link,position,name,subject) {
+  const id=address(link,name);
+  if (embedded) {
+    if(subject) sessionStorage.setItem(inlineKey,JSON.stringify({id,subject}));
+  } else remember(id,{position,subject});
+}
+
+// Native new tabs can request an href without dispatching a click. Give
+// each live link an address without evicting a saved position on every render.
+export function sourceAddress(link,name,capture) {
+  if (embedded) return;
+  link.dataset.sourceVisit=address(link,name);
+  sourceLinks.set(link,capture);
+}
+
+function sourceDeparture(id) {
+  if (!departures.has(id)) {
+    const link=[...document.querySelectorAll('a[data-source-visit]')].find(link=>link.dataset.sourceVisit===id);
+    const record=sourceLinks.get(link)?.();
+    if (record) remember(id,record);
+  }
+  return departures.get(id);
 }
 
 export function carryArchitecture(params) {
+  if(pickerReturn)params.set('picker-return',pickerReturn);
   for(const key of ['architecture','visit','return-to']) if(initial.has(key))params.set(key,initial.get(key));
 }
 
@@ -88,7 +116,7 @@ export function architectureHost({lookup,open,returnTo,saveSource,propose}) {
         if(data.visit) returnTo(departures.get(data.visit)?.position);
         reply({type:'opened'});
       } else if (data.type==='source' && data.to===tab) {
-        const departure=departures.get(data.visit);
+        const departure=sourceDeparture(data.visit);
         const subject=departure?.subject;
         if (!subject) return reply({type:'failed',message:'The original selection expired. Reopen it from the map.'});
         try {
@@ -199,12 +227,12 @@ export function findArchitecture(source) {
       matched ||= data.matches.length>0;
       owners.set(data.from,data.system);
       for(const [index,label] of data.matches.entries()){
-        results.append(button('Open '+label,()=>{
+        results.append(button('Open '+label+' · '+data.system,()=>{
           channel.postMessage({type:'open',from:tab,to:data.from,request:id,index});
         }));
       }
       incomplete ||= data.incomplete;
-      const message=matched ? 'Choose a component and role.' : 'No matching selection in that capture.';
+      const message=matched ? 'Choose a service and map.' : 'No matching selection in that capture.';
       status.textContent=message+(incomplete ? ' Coverage is incomplete. Some selections could not be checked.' : '');
       if(!matched)void suggest();
     } else if(!results.childElementCount || data.type==='failed')status.textContent=data.message;
@@ -225,7 +253,7 @@ export function installArchitectureReturn(beforeReturn=()=>true) {
   let pending=false;
   function returnToOwner(header) {
     if (pending || !beforeReturn()) return;
-    if (embedded) return location.assign(serviceMode==='pick' && visit ? '/architecture#resume-source='+visit : '/architecture');
+    if (embedded) return location.assign(pickerReturn ? '/architecture#resume-source='+encodeURIComponent(pickerReturn) : '/architecture');
     pending=true;
     const request=deliveryId();
     const timeout=setTimeout(()=>{

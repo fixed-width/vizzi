@@ -29,10 +29,10 @@ function evidence(item) {
 
 // Workload selectors are navigation choices. Only their actual implementations
 // can take an assignment. Paged maps carry the same flag in their inventory.
-function linkableRoles(view,provider) {
+export function workloadSelectors(view,provider) {
+  if (view.index) return new Set(Object.keys(view.index.nodes).filter(id=>view.index.nodes[id].has_workloads));
   const relations=new Set(provider.relations.filter(r=>r.implementation).map(r=>r.id));
-  const parents=new Set(view.map.links.filter(l=>relations.has(l.kind)).map(l=>l.from));
-  return Object.keys(view.map.nodes).filter(id=>!parents.has(id) && !view.index?.nodes[id].has_workloads);
+  return new Set((view.map?.links??[]).filter(link=>relations.has(link.kind)).map(link=>link.from));
 }
 
 function participants(view, role, provider) {
@@ -101,7 +101,8 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     const serviceTool=!!jump || destination==='components' || destination==='exits';
     const provider = view.providers.find(p => p.id === view.provider);
     let setup=destination==='setup';
-    const ids=!serviceTool && destination!=='workload' ? linkableRoles(view,provider) : [];
+    const selectors=workloadSelectors(view,provider);
+    const ids=!serviceTool && destination!=='workload' ? Object.keys(view.map.nodes).filter(id=>!selectors.has(id)) : [];
     const savedItems=id=>selectionFor(view,id,bindings);
     if(setup && !ids.includes(origin)){
       origin=ids.find(id=>!savedItems(id) && view.map.nodes[id].root) ?? ids.find(id=>!savedItems(id)) ?? ids[0];
@@ -114,7 +115,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     get('filter-services').value='';
     const trace = jump?.resolve ? jump : null;
     const chooseImplementation = !jump || trace?.start.kind === 'server';
-    const paged = chooseImplementation && !setup && view.index && provider.relations.some(r => r.implementation);
+    const paged = chooseImplementation && !setup && view.index && selectors.has(origin);
     let candidates = !view.index ? participants(view, origin, provider) : new Map();
     let rolePage;
     const context = [

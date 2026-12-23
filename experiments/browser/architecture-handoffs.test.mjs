@@ -1,6 +1,6 @@
 import {after,before,test} from 'node:test';
 import assert from 'node:assert/strict';
-import {browser,buildHost,startHost,workspace} from './support.mjs';
+import {browser,buildHost,repositoryFile,startHost,workspace} from './support.mjs';
 import {mapTool} from './architecture-controls.mjs';
 
 let chrome;
@@ -412,7 +412,7 @@ test('finding an unassigned file offers a reviewed link to an eligible role',asy
 test('embedded Browse can save source for the exact service and return to its pin',async t=>{
   const {page,host}=await fixture(t);
   await page.route(host.url+'/embedded',r=>r.fulfill({contentType:'text/html',body:'<iframe width="1200" height="780" src="/architecture" sandbox="allow-forms allow-scripts allow-same-origin"></iframe>'}));
-  await page.route(url=>url.origin===host.url && ['/architecture','/browse'].includes(url.pathname),async route=>{
+  await page.route(url=>url.origin===host.url && ['/architecture','/browse','/explore'].includes(url.pathname),async route=>{
     const response=await route.fetch(),headers=response.headers();
     headers['content-security-policy']=headers['content-security-policy'].replace(/; frame-ancestors [^;]+/,"; frame-ancestors 'self'");
     await route.fulfill({response,headers});
@@ -427,6 +427,12 @@ test('embedded Browse can save source for the exact service and return to its pi
   await link(frame,'Open full Browse').click();
   await button(frame,'Cancel').click();
   await button(frame,'Remove other').waitFor();
+  await link(frame,'Open full Browse').click();
+  await button(frame,'Choose from list').waitFor();
+  await link(frame.getByRole('navigation',{name:'View modes'}),'Explore').click();
+  await button(frame,'Return to worker').click();
+  await button(frame,'Remove other').waitFor();
+  await button(frame,'Remove worker').waitFor();
   await link(frame,'Open full Browse').click();
   await button(frame,'Choose from list').click();
   await frame.getByRole('combobox',{name:'Source type'}).selectOption('files');
@@ -486,6 +492,26 @@ test('denied session storage offers a safe way to remain on the map',async t=>{
   await link(page.getByRole('navigation',{name:'View modes'}),'Browse').click();
   await click('Stay on map');
   await page.getByRole('article',{name:'Pinned worker'}).waitFor();
+});
+
+test('a source proposal waits for a workload when the focused Service delegates to one',async t=>{
+  const {page,click,context,host}=await fixture(t,{
+    'k8s/system.yaml':'apiVersion: v1\nkind: Service\nmetadata: {name: cart}\nspec: {selector: {app: basket}}\n---\napiVersion: v1\nkind: Pod\nmetadata: {name: blue, labels: {app: basket}}',
+    'basket/run.py':'def run(): pass',
+  });
+  await click(/^Focus cart /);
+  const browse=await context.newPage();
+  await browse.goto(host.url+'/browse');
+  await (await repositoryFile(browse,'basket/run.py')).click();
+  await browse.locator('#file-title').getByText('basket/run.py',{exact:true}).waitFor();
+  await button(browse,'Find in Architecture').click();
+  await button(browse,'Choose a service').click();
+  await page.getByText(/Link basket\/run.py/).waitFor();
+  assert.equal(await button(page,/^Save for cart/).count(),0);
+  await click('Choose workload');
+  await click(/^Inspect blue /);
+  await click(/^Save for blue /);
+  await page.getByText('Saved source · basket/run.py',{exact:true}).waitFor();
 });
 
 test('a Kubernetes workload choice follows the workload before offering a source assignment',async t=>{
@@ -580,4 +606,142 @@ test('a later-page entry follows the service across reloads and stays local to i
   await click('Close implementation');
   await button(page,'Choose entry point').waitFor();
   assert.equal(await entry.count(),0);
+});
+
+test('native new tabs open service links from the address or a middle click',async t=>{
+  const {page,context,click}=await fixture(t);
+  await click('Focus worker');
+  const read=link(page,'Browse source');
+  const copy=await context.newPage();
+  await copy.goto(new URL(await read.getAttribute('href'),page.url()).href);
+  await copy.getByRole('region',{name:'Source for worker'}).waitFor();
+  await copy.close();
+  await click('Manage source');
+  await click('Add other');
+  const [picker]=await Promise.all([context.waitForEvent('page'),link(page,'Open full Browse').click({button:'middle'})]);
+  await button(picker,'Remove other').waitFor();
+  await button(picker,'Cancel').click();
+  await button(page,'Remove other').waitFor();
+});
+
+test('location results distinguish maps and temporary configurations for one saved role',async t=>{
+  const {page,context,host}=await fixture(t);
+  for(const [i,owner] of [page,await context.newPage(),await context.newPage()].entries()){
+    if(i){
+      await owner.goto(host.url+'/architecture');
+      await button(owner,'Focus worker').waitFor();
+      await mapTool(owner,'Configuration');
+      await owner.getByLabel('Variables file').setInputFiles({name:'config.env',mimeType:'text/plain',buffer:Buffer.from('KEY=private-setting'+i)});
+      await button(owner,'Apply configuration').click();
+      await owner.getByText(/Variables · config.env/).waitFor();
+    }
+    await button(owner,'Focus worker').click();
+    await button(owner,'Manage source').click();
+    await button(owner,'Save & close').click();
+  }
+  const browse=await popup(page,link(page,'Browse source'));
+  await browse.locator('#file-title').getByText('worker/main.go',{exact:true}).waitFor();
+  await button(browse,'Find in Architecture').click();
+  const matches=button(browse,/^Open worker ·/);
+  await matches.nth(2).waitFor();
+  const labels=await matches.allInnerTexts();
+  assert.equal(new Set(labels).size,3);
+  assert.ok(labels.every(label=>label.includes('compose.yaml')&&!label.includes('private-setting')));
+  assert.equal(labels.filter(label=>/Temporary/.test(label)).length,2);
+});
+
+test('returning to service source restores the scoped reading position and declaration',async t=>{
+  const {page,click}=await fixture(t,{...files,
+    'worker/main.go':'package main\n'+'// before\n'.repeat(200)+'func persist(){\n'+'  remote()\n'.repeat(130)+'}\n',
+  });
+  await click('Focus worker');
+  const browse=await popup(page,link(page,'Browse source'));
+  const scope=browse.getByRole('region',{name:'Source for worker'});
+  await scope.getByLabel('Source type').selectOption('declarations');
+  await button(scope,/^Open persist /).click();
+  const source=browse.locator('#source');
+  await source.locator('[data-line="202"].active').waitFor();
+  await source.evaluate(el=>el.scrollTop+=770);
+  await source.locator('[data-line="245"]').waitFor();
+  const top=await source.evaluate(el=>el.scrollTop);
+  assert.ok(top>4000);
+  await button(browse,'Show whole repository').click();
+  await (await repositoryFile(browse,'other/run.py')).click();
+  await browse.locator('#file-title').getByText('other/run.py',{exact:true}).waitFor();
+  await button(browse,'Return to worker source').click();
+  await browse.locator('#file-title').getByText('worker/main.go',{exact:true}).waitFor();
+  assert.equal(await source.evaluate(el=>el.scrollTop),top);
+  await source.locator('[data-line="245"].active').waitFor();
+});
+
+test('component references reveal their exact byte columns in Browse, even beyond a fragment',async t=>{
+  const {page,click}=await fixture(t,{...files,
+    'worker/main.go':'package main\nfunc main(){ persist();'+' '.repeat(35000)+'persist() }\nfunc persist(){}',
+  });
+  await click('Focus worker');
+  await mapTool(page,'Code structure');
+  await click('By declaration');
+  await click(/^main .* to persist$/);
+  const links=link(page,/Open .*main.go .*in Browse/);
+  await links.nth(1).waitFor();
+  for(const i of [1,0]){
+    const browse=await popup(page,links.nth(i));
+    await browse.locator('#file-title').getByText('worker/main.go',{exact:true}).waitFor();
+    const line=browse.locator('#source [data-line="2"] .source-text');
+    await browse.getByRole('button',{name:'Earlier text on line 2'}).waitFor();
+    assert.match(await line.textContent(),i?/^…persist\(\) }/:/^…persist\(\);/);
+    await back(browse);
+  }
+});
+
+test('opening Calls while the first page is in flight loads each occurrence once',{timeout:15000},async t=>{
+  const {page,context,click}=await fixture(t);
+  const first=Promise.withResolvers(),release=Promise.withResolvers(),offsets=[];
+  await context.route('**/api/structure',async route=>{
+    const query=route.request().postDataJSON()?.query;
+    if(query?.kind==='calls'){
+      offsets.push(query.offset);
+      if(!query.offset){first.resolve();await release.promise;}
+    }
+    await route.continue();
+  });
+  await click('Focus worker');
+  const explore=await popup(page,link(page,'Explore main'));
+  const main=explore.locator('[data-view][data-name=main]');
+  try {
+    await first.promise;
+    await button(main,'Calls').click();
+  } finally {release.resolve();}
+  const calls=main.locator('.calls-popover');
+  await button(calls,/^persist · line/).waitFor();
+  assert.equal(await button(calls,/^remote · line/).count(),22);
+  assert.deepEqual(offsets,[0,8,16]);
+});
+
+test('a failed automatic Calls page can retry from the same cursor',async t=>{
+  const {page,context,click}=await fixture(t);
+  const offsets=[];
+  await context.route('**/api/structure',async route=>{
+    const query=route.request().postDataJSON()?.query;
+    if(query?.kind==='calls'){
+      offsets.push(query.offset);
+      if(query.offset===8 && offsets.filter(offset=>offset===8).length===1){
+        return route.fulfill({status:400,body:'Test page unavailable'});
+      }
+    }
+    await route.continue();
+  });
+  await click('Focus worker');
+  const explore=await popup(page,link(page,'Explore main'));
+  const main=explore.locator('[data-view][data-name=main]');
+  await main.locator('.code-line').first().waitFor();
+  await button(main,'Calls').click();
+  const calls=main.locator('.calls-popover');
+  await calls.getByText(/Test page unavailable/).waitFor();
+  await button(main,'Calls').click();
+  await button(main,'Calls').click();
+  await button(calls,'More written calls').click();
+  await button(calls,/^persist · line/).waitFor();
+  assert.equal(await button(calls,/^remote · line/).count(),22);
+  assert.deepEqual(offsets,[0,8,8,16]);
 });

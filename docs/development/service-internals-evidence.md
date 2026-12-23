@@ -411,10 +411,10 @@ That example checks the explanation of unavailable trails. The existing
 mixed-language operation fixtures check actual candidate hops.
 
 [Browser regressions](../../experiments/browser/architecture-handoffs.test.mjs)
-cover separate departures, source selection and cancellation, an embedded
-panel, stale choices, shared files, workload identity and denied storage.
-These are scripted checks. The unaided reader comparison and the decision
-about retiring the earlier tools remain open.
+cover separate departures, embedded picker drafts, shared files, workload
+identity and denied storage. They also check returning from the wider
+repository, opening distinct references on one long line, and retrying a
+failed Calls page. The unaided reader comparison remains open.
 
 ## Checks to carry into a reader trial
 
