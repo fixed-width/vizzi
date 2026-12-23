@@ -273,6 +273,8 @@ test('one connection keeps one recent entry across filters',async t=>{
 test('hiding an unrelated service leaves the focused diagram and zoom in place',async t=>{
   const {page,click,graph}=await open(t);
   await click('Focus store');
+  // Native select controls can be shorter than the Restore all button.
+  await page.getByLabel('Direction',{exact:true}).evaluate(select=>select.style.fontFamily='Arial, sans-serif');
   await click('Zoom in');
   const boxes=async()=>{
     await paint(page);

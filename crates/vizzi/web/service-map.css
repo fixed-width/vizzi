@@ -154,6 +154,7 @@ button > .icon:only-child { vertical-align:middle }
 #inventory .service-group { white-space:nowrap }
 #connection-hint:empty { display:none }
 .reading select,.reading button,.legend button { padding:4px 8px }
+.reading select,.reading button { min-height:28px }
 #declaration {
   display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; align-items:center;
   gap:8px; flex:1 1 18rem; min-width:0; min-height:52px;
