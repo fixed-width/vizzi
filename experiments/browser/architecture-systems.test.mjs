@@ -503,19 +503,18 @@ for(const trace of [false,true]){
       await click('Trace handler');
     } else {
       await click('Manage source');
-      await click('Choose source');
     }
     const dialog=page.getByRole('dialog');
     await dialog.getByText('Choose a matching workload').waitFor();
     assert.equal(await dialog.getByRole('button',{name:/^Inspect worker/}).count(),32);
     await click('Next matching roles');
     await click(/^Inspect worker32 /);
-    await dialog.locator('#impl-role').getByText(/^worker32 /).waitFor();
+    await dialog.getByRole('heading',{name:/worker32 /}).first().waitFor();
     if(trace)await dialog.locator('.trace-steps').getByText(/orders/).first().waitFor();
     await click('Change workload');
     await click('Previous matching roles');
     await click(/^Inspect worker00 /);
-    await dialog.locator('#impl-role').getByText(/^worker00 /).waitFor();
+    await dialog.getByRole('heading',{name:/worker00 /}).first().waitFor();
   });
 }
 
@@ -563,10 +562,9 @@ test('paged workload lookup failure never assigns the service as a fallback role
     }else await route.continue();
   });
   await click('Manage source');
-  await click('Choose source');
   const dialog=page.getByRole('dialog');
   await dialog.getByText('Capture expired.').waitFor();
-  assert.equal(await dialog.getByRole('button',{name:'Save & view code'}).count(),0);
+  assert.equal(await dialog.getByRole('button',{name:'Save & close'}).count(),0);
   await page.unroute('**/api/architecture/page');
   await click('Retry matching roles');
   await dialog.getByText('Choose a matching workload').waitFor();

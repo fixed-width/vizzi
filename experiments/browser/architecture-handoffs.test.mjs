@@ -184,6 +184,31 @@ test('Browse keeps the service scope, opens a declaration and carries the return
   assert.equal(await button(page,'Focus worker').getAttribute('aria-pressed'),'true');
 });
 
+test('Manage source edits links only and leaves reading and function navigation in their own views',async t=>{
+  const {page,click}=await fixture(t);
+  await click('Focus worker');
+  await link(page,'Explore main').waitFor();
+  await click('Manage source');
+  const picker=page.getByRole('dialog',{name:'Choose source for worker'});
+  await picker.waitFor();
+  await link(picker,'Open full Browse').waitFor();
+  for(const name of ['View code','Save & view code','Follow calls','Code structure','Requests, messages & data']) {
+    assert.equal(await button(picker,name).count(),0);
+  }
+  await click('Save & close');
+  assert.equal(await page.getByRole('dialog').count(),0);
+  const browse=await popup(page,link(page,'Browse source'));
+  await browse.locator('#file-title').getByText('worker/main.go',{exact:true}).waitFor();
+  await back(browse);
+  const explore=await popup(page,link(page,'Explore main'));
+  await explore.locator('[data-view][data-name=main] .code-line').first().waitFor();
+  await back(explore);
+  await click('Manage source');
+  await button(picker,'Remove worker').waitFor();
+  await click('Close implementation');
+  assert.equal(await page.getByText('Saved source · worker/',{exact:true}).count(),1);
+});
+
 test('Explore uses the detected folder before and after saving a source link',async t=>{
   const {page,click}=await fixture(t);
   await click('Focus worker');
@@ -197,8 +222,8 @@ test('Explore uses the detected folder before and after saving a source link',as
   await back(explore);
   assert.equal(await label.innerText(),'Source · worker/');
   await click('Manage source');
-  assert.equal(await button(page,'Save worker/').locator('code').innerText(),'worker/');
-  await click('Save worker/');
+  assert.equal(await page.locator('#impl-roots code').innerText(),'worker/');
+  await click('Save & close');
   await entry.waitFor();
   assert.equal(await label.innerText(),'Saved source · worker/');
   await click('Preview declaration');
@@ -206,6 +231,7 @@ test('Explore uses the detected folder before and after saving a source link',as
   assert.match(await declaration.innerText(),/Compose build context · worker\//);
   await page.keyboard.press('Escape');
   await click('Manage source');
+  await click('Remove worker');
   await click('Unlink source');
   await entry.waitFor();
   assert.equal(await label.innerText(),'Source · worker/');
@@ -252,6 +278,7 @@ test('one setup pass saves different service folders across a new tab, edits and
   await button(next,'Focus api').click();
   await next.getByText('Saved source · front/',{exact:true}).waitFor();
   await button(next,'Manage source').click();
+  await button(next,'Remove front').click();
   await button(next,'Unlink source').click();
   await next.reload();
   await button(next,'Focus api').click();
@@ -268,7 +295,6 @@ test('a source draft can continue in Browse for another service without moving t
   await click('Pin worker');
   await click('Manage source');
   assert.equal(await link(page,/^(Link source|Choose in Browse|Change source)$/).count(),0);
-  await click('Choose source');
   await click('Set source for other');
   await click('Add other');
   const dialog=page.getByRole('dialog');
@@ -292,15 +318,14 @@ test('another tab cannot overwrite a newer source link from an old picker',async
   const {page,click,host,context}=await fixture(t);
   await click('Focus db');
   await click('Manage source');
-  await click('Choose source');
   await click('Add worker');
   const second=await context.newPage();
   await second.goto(host.url+'/architecture');
-  for(const name of ['Focus db','Manage source','Choose source','Add other','Save & view code','Close implementation']){
+  for(const name of ['Focus db','Manage source','Add other','Save & close']){
     await button(second,name).click();
   }
   await page.bringToFront();
-  await click('Save & view code');
+  await click('Save & close');
   await page.getByRole('dialog').getByText(/changed in another tab/).waitFor();
   await button(page,'Remove worker').waitFor();
   await click('Close implementation');
@@ -314,11 +339,10 @@ test('Browse selection preserves two roots, rejects an outdated draft and clears
   const {click,page}=await fixture(t);
   await click('Focus worker');
   await click('Manage source');
-  await click('Save worker/');
+  await click('Save & close');
   const saved=page.getByText('Saved source · worker/',{exact:true});
   await saved.waitFor();
   await click('Manage source');
-  await click('Change source');
   async function picker(){
     const browse=await popup(page,link(page,'Open full Browse'));
     await button(browse,'Choose from list').click();
@@ -340,6 +364,8 @@ test('Browse selection preserves two roots, rejects an outdated draft and clears
   await scope.getByText('other/run.py',{exact:true}).waitFor();
   await back(reader);
   await click('Manage source');
+  await click('Remove other');
+  await click('Remove worker');
   await click('Unlink source');
   assert.equal(await saved.count(),0);
   await link(page,'Browse source').waitFor();
@@ -349,7 +375,6 @@ test('a deployment declaration cannot be saved as implementation code',async t=>
   const {page,click}=await fixture(t);
   await click('Focus db');
   await click('Manage source');
-  await click('Choose source');
   const browse=await popup(page,link(page,'Open full Browse'));
   await button(browse,'Choose from list').click();
   const scope=browse.getByRole('region',{name:'Choose source for db'});
@@ -398,7 +423,6 @@ test('embedded Browse can save source for the exact service and return to its pi
   await button(frame,'worker to db').click();
   await button(frame,'Pin worker').click();
   await button(frame,'Manage source').click();
-  await button(frame,'Choose source').click();
   await button(frame,'Add other').click();
   await link(frame,'Open full Browse').click();
   await button(frame,'Cancel').click();
@@ -474,7 +498,6 @@ test('a Kubernetes workload choice follows the workload before offering a source
   await click(/^Inspect blue /);
   await page.locator('#inventory [aria-pressed=true]').getByText('blue',{exact:true}).waitFor();
   await click('Manage source');
-  await click('Choose source');
   const browse=await popup(page,link(page,'Open full Browse'));
   await button(browse,'Choose from list').click();
   await button(browse,'Add basket').click();
@@ -489,7 +512,6 @@ test('source selection distinguishes a declaration in a shared file and supports
   const {page,click}=await fixture(t);
   await click('Focus worker');
   await click('Manage source');
-  await click('Choose source');
   const browse=await popup(page,link(page,'Open full Browse'));
   await button(browse,'Choose from list').click();
   const type=browse.getByRole('combobox',{name:'Source type'});
@@ -509,7 +531,6 @@ test('source selection distinguishes a declaration in a shared file and supports
   assert.equal(await button(scope,/^Open save /).count(),0);
   await back(reader);
   await click('Manage source');
-  await click('Change source');
   const changed=await popup(page,link(page,'Open full Browse'));
   await button(changed,'Choose from list').click();
   await button(changed,'Add other').click();
@@ -552,7 +573,6 @@ test('a later-page entry follows the service across reloads and stays local to i
   await mapTool(page,'Clear configuration');
   await entry.waitFor();
   await click('Manage source');
-  await click('Choose source');
   const picker=await popup(page,link(page,'Open full Browse'));
   await button(picker,'Choose from list').click();
   await button(picker,'Use only alternate').click();

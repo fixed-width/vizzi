@@ -65,8 +65,8 @@ Main → UpdateVote**.
    Starts after        redis   db
    ```
 
-   **Manage source** beside the folder offers **Save `worker/`** or
-   **Choose source**. Neither is required to start reading. Select a
+   **Manage source** opens a picker with `worker/` selected. **Save & close**
+   links that folder. You can start reading without saving. Select a
    dependency arrow to inspect its declaration.
 2. **Explore Main** opens [the worker entry point][main]. Select
    **Calls** to inspect possible destinations. In the earlier build [UpdateVote at line 53][call]
@@ -114,18 +114,18 @@ start a trail, explain what the rule establishes and keep its evidence
 pinnable and revisitable. Exercise actual hops separately with a supported
 HTTP or gRPC example.
 
-## What happens to today's implementation dialog?
+## Where each service task belongs
 
-| Current capability | Proposed destination | Preserve before retiring the old control |
+| Capability | Destination | What the reader needs |
 | --- | --- | --- |
 | Source suggestion, linked path and saved indicator | Service details on the map | Provenance, explicit acceptance, changes, removal and per-workload choices. |
 | Folder, file, entry-file and declaration picker | Architecture setup with optional full Browse | Multiple roots, one declaration in a shared file, support-file filters, cancellation and previous selections. |
 | General preview and file reader | Scoped Browse | Exact file version, line and column, search and a route back. Keep short evidence excerpts on the map. |
-| **Follow calls**, local callers and function definitions | Explore | Start at the correct function or call site, retain candidates and ambiguity, preserve task layout and return. |
-| **Requests, messages & data**, **Find matching calls**, channel and peer actions | Service or connection details | Prioritise requests, messages and data access. Keep unresolved calls available separately. Distinguish callers across services from callers of a function. |
+| Local calls, callers and function definitions | Explore | Start at the correct function or call site, retain candidates and ambiguity, preserve task layout and return. |
+| **Requests, messages & data**, **Find matching calls**, channel and peer actions | Service or connection details | Keep outgoing operations, handler registrations and subscriptions together. Distinguish callers across services from callers of a function. |
 | Multi-hop operations | Architecture with individual steps in Explore | Branches, exact matching exits, alternate targets, unsupported steps, pins and return to a particular hop. |
-| Module and responsibility overview | **Map tools → Code structure** | Group boundaries, shared helpers, unassigned members and the ability to compare incoming and outgoing operations. Keep manual groups editable. |
-| Declaration graph, module imports and file counts | Evaluate against Explore and Dependencies | A graph of all declarations and a small call trail answer different questions. Keep any unique overview reachable until its replacement is demonstrated. |
+| Module and responsibility overview | **Map tools → Code structure** | Group boundaries, shared helpers, unassigned members and the ability to compare incoming and outgoing references. Keep manual groups editable. |
+| Declaration graph and module imports | Code structure | Select connections to see the exact references. Open the source in Browse or the target function in Explore. File and folder counts belong in Dependencies. |
 
 The existing [component research](../explanation/service-internals.md) shows
 why a single file can contain several responsibilities. Moving everything
@@ -173,8 +173,8 @@ replacement works in the browser and embedded workspace.
    Carry the return route through Browse → Explore. Once those journeys
    work, retire the dialog's general file reader.
 4. **Set up service links on the map.** Keep the picker open across services.
-   Let Browse continue a selection and return it to the same service. Keep one-click acceptance on
-   the map. Allow the reverse journey from an existing file or function.
+   Let Browse continue a selection and return it to the same service.
+   Preselect detected folders in the picker. Allow the reverse journey from an existing file or function.
    Reopen existing saved choices, verify cancel, unlink, shared code,
    switches and stale captures. Offer eligible implementation source only.
    Check deployment metadata and eligible files without an analyser separately.
@@ -189,22 +189,28 @@ replacement works in the browser and embedded workspace.
 6. **Evaluate the remaining component tools.** Compare the responsibility
    overview with scoped Browse, Explore and Dependencies on the [existing
    reader questions](../development/service-internals-evidence.md#checks-to-carry-into-a-reader-trial).
-   Keep or simplify the overview based on evidence. Remove the implementation
-   dialog shell once every retained task has a home. Update user guidance
-   and the changelog with each shipped behaviour change.
+   Keep the overview focused on relationships and custom groups.
+   Update user guidance and the changelog with each shipped behaviour change.
 
 The first reader trial covers increments 1 and 2. Ask an unfamiliar reader
 to locate the write and return with the pin intact, without naming the
-controls. Repeat with Main already open. Keep the fallback until this works.
+controls. Repeat with Main already open.
 
 ## Migration status
 
 The direct routes, Browse selection and return controls are available for
 the [first trial](../development/service-internals-evidence.md#architecture-and-source-navigation).
-Architecture owns source setup. **Manage source → Choose source** and
+Architecture owns source setup. **Manage source** on a selected service and
 **Map tools → Link service sources** use the same picker. **Save & next**
 saves each service independently. **Open full Browse** continues the
-selection in the full repository when more context is needed.
+selection in the full repository when more context is needed. **Save & close**
+returns to the map.
+
+The standalone source reader and local call dialog have been retired.
+Use **Browse source** for reading and **Explore** for following functions.
+The component diagram links to those views from individual references.
+Service traces start from a request, message, data operation, registration
+or a selected hop. **Find in Architecture** focuses the matching service.
 
 For a setup trial, open `docker-compose.images.yml` in the Voting App.
 This file has no build paths. Link `result`, `vote` and `worker` to their

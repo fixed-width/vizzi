@@ -99,12 +99,7 @@
       <button id="overview" aria-label="Overview">← Overview</button>
       <strong id="service-name" tabindex="-1"></strong>
       <span id="declaration"></span>
-      <button id="manage-source" popovertarget="source-menu" disabled>Manage source</button>
-      <div id="source-menu" popover aria-label="Manage source">
-        <div id="source-choices"></div>
-        <button id="role-implementation" aria-haspopup="dialog" disabled>Choose source</button>
-        <div id="source-preview"></div>
-      </div>
+      <button id="manage-source" aria-haspopup="dialog" disabled>Manage source</button>
     </div>
     <div class="reading">
       <div id="layer-key" role="group" aria-label="Connection origins" hidden>Connections</div>
@@ -154,18 +149,11 @@
       <div>
         <strong id="impl-role"></strong>
         <span id="impl-state" role="status"></span>
-        <button id="impl-save" hidden>Save source</button>
-        <button id="impl-edit">Edit selection</button>
         <section id="impl-roots" aria-label="Selected source"></section>
       </div>
       <div class="impl-actions" role="group" aria-label="Source actions">
-        <button id="impl-cancel">Cancel changes</button>
+        <button id="impl-apply">Save &amp; close</button>
         <button id="impl-next-service" hidden>Save &amp; next</button>
-        <button id="impl-apply">Save &amp; view code</button>
-        <button id="impl-toggle-map" hidden>Code structure</button>
-        <button id="impl-exits" hidden>Requests, messages &amp; data</button>
-        <button id="impl-entries" hidden>Follow calls</button>
-        <div id="impl-continue"></div>
       </div>
     </div>
     <section id="impl-map" aria-label="Internal components" hidden>
@@ -176,10 +164,6 @@
           <button id="by-responsibility">My groups</button>
           <button id="manual-grouping" aria-haspopup="dialog">Group code</button>
           <button id="edit-responsibilities" aria-haspopup="dialog" hidden>Edit groups</button>
-        </div>
-        <div role="group" aria-label="Across this implementation">
-          <button id="component-entries" aria-label="Entry points" disabled>Entry points</button>
-          <button id="component-exits" aria-label="Interactions" disabled>Interactions</button>
         </div>
         <label><input id="component-candidates" type="checkbox" checked> Show call candidates</label>
         <span id="component-status" role="status"></span>

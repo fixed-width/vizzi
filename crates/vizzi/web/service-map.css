@@ -168,10 +168,6 @@ button > .icon:only-child { vertical-align:middle }
 }
 #service-tools > button:hover,#declaration :is(a,button):hover { background:var(--hover) }
 .service-site button { max-width:100% }
-#manage-source::after {
-  content:""; display:inline-block; margin:0 1px 3px 8px; width:5px; height:5px;
-  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg)
-}
 .entry-action { display:flex; min-width:0; max-width:25ch; overflow-wrap:anywhere }
 #declaration .entry-action :is(a,button),#declaration .choose-workload,
 #declaration:not(:has(.entry-action :is(a,button))) .browse-service,
@@ -474,7 +470,6 @@ dialog::backdrop { background:#10203070 }
 #impl-service-list .review-needed small { color:var(--warning-text) }
 #impl-service-list > small { padding:10px }
 #impl-service-list .catalog-actions { margin:8px 12px }
-#implementation[data-setup] #impl-next-service { order:2 }
 #implementation[data-setup]:has(#impl-next-service:not([hidden])) #impl-apply { color:var(--text); background:var(--paper); border-color:var(--border); font-weight:400 }
 #implementation[data-setup] #impl-next-service { color:var(--on-accent); background:var(--accent-fill); border-color:var(--accent-fill); font-weight:600; padding:8px 12px }
 @media(max-width:840px) {
@@ -484,17 +479,14 @@ dialog::backdrop { background:#10203070 }
 }
 #impl-roots,.impl-actions { flex-wrap:wrap }
 .impl-selection .impl-actions { justify-content:flex-end }
-#impl-edit,#impl-save { border:0; background:none; color:var(--link); padding:2px 5px }
-#impl-edit:hover,#impl-save:hover { text-decoration:underline }
-#impl-continue:empty,#implementation:has(#component-operation:not([hidden])) #impl-continue { display:none }
 #impl-roots { margin-top:5px; max-height:18vh; overflow:auto; font-size:12px }
 .impl-chip { background:var(--active-bg); padding:5px 9px; border-radius:6px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 8px }
 .impl-chip button { grid-area:1/2/3; align-self:center; padding:1px 5px; border:0; background:transparent }
 .impl-chip small { grid-column:1 }
-#impl-apply,#impl-entries,#impl-continue button,#impl-confirm [value=save] {
+#impl-apply,#impl-confirm [value=save] {
   color:var(--on-accent); background:var(--accent-fill); border-color:var(--accent-fill); font-weight:600;
 }
-#impl-entries,#impl-continue button,#impl-apply { min-width:9rem; padding:8px 12px }
+#impl-apply { min-width:9rem; padding:8px 12px }
 .impl-actions button:hover:not(:disabled) { filter:brightness(.94) }
 #impl-confirm { overflow-wrap:anywhere }
 #impl-confirm form { float:none; justify-content:end }
@@ -540,11 +532,7 @@ button.impl-name code { color:var(--link); font-weight:600 }
   .impl-selection > div { max-width:100% }
   .impl-selection .impl-actions { width:100%; gap:5px }
   .impl-selection .impl-actions button { padding:6px 8px; min-width:0 }
-  #impl-entries,#impl-apply,#impl-continue button { min-width:0 }
-  .impl-actions:has(#impl-entries:not([hidden])) {
-    display:grid; grid-template-columns:1fr 1.6fr 1fr; align-items:stretch;
-  }
-  .impl-actions:has(#impl-entries:not([hidden])) button { white-space:normal; overflow-wrap:anywhere }
+  #impl-apply { min-width:0 }
   .impl-layout { display:block; height:auto }
   .impl-library { border:none }
   #impl-results { flex:auto; max-height:30dvh }
@@ -713,13 +701,3 @@ button.impl-name code { color:var(--link); font-weight:600 }
 .direct-operation { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; font-size:12px }
 .direct-operation button { color:var(--link) }
 [data-kind=http] { --ink:var(--type) }
-
-#source-menu {
-  position:fixed; margin:0; padding:10px; width:min(270px,calc(100vw - 16px)); max-height:calc(100dvh - 16px);
-  overflow:auto; background:var(--paper); color:var(--text); border:1px solid var(--border);
-  border-radius:7px; box-shadow:0 8px 24px #10203025;
-}
-#source-menu :is(a,button,small,strong) { display:block; max-width:100%; padding:7px; overflow-wrap:anywhere; text-align:left; font-size:12px }
-#source-menu :is(a,button) { width:100%; color:var(--link); background:none; border:0; text-decoration:none }
-#source-menu :is(a,button):hover { background:var(--hover) }
-#source-preview:not(:empty) { border-top:1px solid var(--border); margin-top:6px; padding-top:5px }

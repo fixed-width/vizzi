@@ -82,7 +82,6 @@ test('entry files and manifest evidence are available through a service implemen
     'work/send.rs':'fn run(){}'},390);
   await click('Focus orders');
   await click('Manage source');
-  await click('Choose source');
   await page.getByRole('combobox',{name:'Source type'}).selectOption('targets');
   await button('Add cmd/app.go').waitFor();
   await button('Add work/send.rs').waitFor();
@@ -93,9 +92,9 @@ test('entry files and manifest evidence are available through a service implemen
   await page.getByLabel('Include tests, examples and tools').check();
   for (const path of ['examples/demo.rs','tests/demo.py','build.rs','tools/__main__.py'])await button('Add '+path).waitFor();
   await click('Add cmd/app.go');
-  await click('Save & view code');
-  await page.getByRole('region',{name:'Source preview'}).getByText(/func main/).first().waitFor();
-  await click('Code structure');
+  await click('Save & close');
+  await page.getByText(/Saved source · cmd\/app.go/).first().waitFor();
+  await mapTool(page,'Code structure');
   assert.equal(await button('My groups').count(),0);
   await button('Group code').waitFor();
 });
@@ -106,8 +105,7 @@ test('a deployment without links keeps access to implementations without an auto
   assert.equal(await page.locator('#graph .node').count(),0);
   await click('Focus web');
   await click('Manage source');
-  await click('Choose source');
-  await button('Save & view code').waitFor();
+  await button('Save & close').waitFor();
 });
 
 test('a direct source match opens its exact evidence and handler without deployment setup',async t=>{
@@ -132,7 +130,6 @@ test('a direct source match opens its exact evidence and handler without deploym
   assert.equal(await source.innerText(),'Source · apps/shop/');
   assert.match(await source.getAttribute('title'),/HTTP evidence/);
   await click('Manage source');
-  await click('Choose source');
   await button('Remove apps/shop').waitFor();
 });
 
@@ -176,11 +173,9 @@ test('one component can link to two deployments, a workload and a source target 
   await method(page,'kubernetes');
   await add('default/Pod/api');
   await click('Manage source');
-  await click('Choose source');
   await page.getByRole('combobox',{name:'Source type'}).selectOption('targets');
   await click('Add cmd/app.go');
-  await click('Save & view code');
-  await click('Close implementation');
+  await click('Save & close');
   await page.setViewportSize({width:390,height:850});
   await mapTool(page,'Same service on other maps');
   assert.equal(await dialog.getByRole('button',{name:/^Unlink /}).count(),4);
@@ -253,12 +248,10 @@ test('a declaration stays attached to its role when revisiting an association',a
   await method(page,'compose');
   await click('Focus api');
   await click('Manage source');
-  await click('Choose source');
   await page.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   await page.getByRole('dialog').getByRole('searchbox',{name:'Filter source'}).fill('shared.py');
   await click(/^Add f · shared.py/);
-  await click('Save & view code');
-  await click('Close implementation');
+  await click('Save & close');
   await method(page,'compose');
   await click('Focus api');
   await mapTool(page,'Same service on other maps');
@@ -273,7 +266,6 @@ test('a declaration stays attached to its role when revisiting an association',a
   await click('Open api · Docker Compose · compose.yaml');
   await page.getByRole('button',{name:/Switch map · compose.yaml/}).waitFor();
   await click('Manage source');
-  await click('View code');
   await page.getByRole('region',{name:'Selected source'}).getByText(/f · shared.py/).waitFor();
 });
 

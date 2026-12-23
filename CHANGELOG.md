@@ -53,19 +53,17 @@ remains in Git and the project documentation.
 - Explore larger systems through a searchable inventory and pages of
   neighbours and references. Refresh after edits to recheck open evidence,
   keep your place and read pins from their original capture.
-- Follow a possible operation in **Architecture** from a handler to its
-  helpers or back from an exit. Inspect a step in Explore, find the roles
-  sharing its source and return to the same branch.
+- Inspect a step of a service trace in Explore, find the roles sharing
+  its source and return to the same branch in Architecture.
 - Build a branching trail from HTTP and gRPC candidates. Revisit a hop
   with its selected source and pin, and check where the middle service
   connects two hops or leaves a gap.
-- In **Architecture → Map tools → Code structure**, inspect entry points and exits for
-  an implementation or one component. Compare registered callbacks with
-  possible targets and follow a matched network request back to the
-  configured service address.
-- Open **Code structure** inside an implementation to explore modules,
-  packages, files and declarations. Follow imports and possible calls to
-  their source, including repeated references and calls within one file.
+- In **Architecture → Map tools → Requests, messages & data**, inspect
+  handler and subscription registrations, compare possible targets and
+  follow a matched request to its configured service address.
+- **Code structure** maps modules, declarations and custom groups across a
+  service. Select an arrow to open its references in Browse or its target
+  function in Explore.
 - In **Architecture**, select a service and choose **Manage source**.
   Combine captured folders, entry files and
   declarations, preview the source and reuse separate choices for each role.
@@ -119,10 +117,10 @@ remains in Git and the project documentation.
 - Use **Map tools → Link service sources** and **Save & next** to assign
   different folders in one pass. Links survive restarts in the same browser
   and are checked against the current source when the map opens.
-- **Map tools → Requests, messages & data** groups possible interactions
-  separately from other calls. Trace callers from an exact site. **Code
-  structure** shows calls inside small modules and supports custom code groups.
-
+- **Save & close** returns to the map after linking source. Use **Browse
+  source** to read files and **Explore** to follow calls. **Requests,
+  messages & data** traces an interaction to possible callers or a handler
+  to the requests, messages and data operations it may trigger.
 - **Architecture** remembers your map when switching views in the same tab.
   Filter arrows relative to the selected service and use **?** for examples.
   **Switch map** lets you narrow the list by method and preview files before

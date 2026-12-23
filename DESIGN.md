@@ -196,14 +196,19 @@ changed task in another tab must remain recoverable. Retain the scoped
 operation tools for exact exits, inline callbacks and service boundaries.
 See the [transition plan](docs/plans/architecture-and-source-navigation.md).
 
-**Manage source** shows the path being saved. Browse has one source type
-selector. **Map tools** contains the service analysis tools for the
-selected source. The [Code structure diagram](docs/how-to/inspect-services.md#inspect-the-component-map)
+**Manage source** opens the picker directly. **Save & close** returns
+to the map. Use previews to confirm an assignment, **Browse source** to
+read the selected files and **Explore** to follow functions.
+
+**Map tools** offers two ways to examine a service. The [Code structure diagram](docs/how-to/inspect-services.md#inspect-the-component-map)
 projects that selection by language module, with a file fallback, or by
 declaration. It reuses module identities, written source references and call
 facts. Each relationship retains its source occurrences. Candidate matches
-stay distinct from source-local call bindings. This projection is independent
-of the file and directory axes in Dependencies.
+stay distinct from source-local call bindings. A selected component shows
+its relationships. A selected arrow links to precise sites in Browse and
+function targets in Explore. Keep file lists and call traversal in those
+views. This projection is independent of the file and directory axes
+in Dependencies.
 
 A [responsibility view](docs/how-to/inspect-services.md#group-code-by-responsibility)
 is a reader projection over the same resolved component facts. Group membership
@@ -219,8 +224,10 @@ stay attached to the selected implementation and its source evidence. A
 registration, a declaration and a possible target have distinct roles.
 **Requests, messages & data** initially shows network requests, message
 publications and data access with the containing declaration where known.
-Keep other calls separately selectable. Network sites can refer back to
-the selected deployment's address evidence.
+The same tool shows handler, subscription and callback registrations.
+Offer a trace from an exact site to possible callers or from a registration
+to reachable interactions. Leave general call navigation in Explore.
+Network sites can refer back to the selected deployment's address evidence.
 Neither a role assignment nor a configured address proves execution.
 
 An address can seed a [search for operations](docs/how-to/inspect-services.md#follow-an-address-into-code).
@@ -250,6 +257,7 @@ keeps the reader's choices and the configuration evidence for each hop.
 Joining two hops requires a possible path from the middle handler to the
 selected client site in the same capture. A live Architecture tab owns
 the trail and answers source location lookups from Browse and Explore.
+Opening a matching location focuses its service on the map.
 
 The [systems inventory](docs/how-to/inspect-services.md#switch-between-systems)
 uses provider metadata before reading another scope. A group partitions

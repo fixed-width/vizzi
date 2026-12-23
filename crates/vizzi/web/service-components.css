@@ -1,7 +1,6 @@
-/* Keep component exploration inside the implementation selection. */
+/* Service structure and interaction evidence share a dialog shell. */
 #implementation:has(#impl-map:not(.direct,[hidden])) { width:min(1350px,96vw) }
-#impl-toggle-map { color:var(--link) }
-.component-toolbar,.component-toolbar > div,.component-counts,.evidence-heading,.component-paging {
+.component-toolbar,.component-toolbar > div,.evidence-heading,.component-paging {
   display:flex; align-items:center; gap:6px; flex-wrap:wrap;
 }
 .component-toolbar { justify-content:space-between; padding:8px 14px; border-bottom:1px solid var(--border) }
@@ -34,11 +33,10 @@
 .component[open] summary { background:var(--active-bg); color:var(--selected-text) }
 .component summary small { display:block; margin-left:14px }
 .boundary { display:block; margin:6px 14px }
-.component-counts { margin:8px 12px }
-.component-links { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; margin:8px 12px }
-.component-links button { text-align:left; overflow-wrap:anywhere; color:var(--ink) }
-.component-inspector { display:grid; grid-template-rows:minmax(0,42%) minmax(0,1fr); min-height:0 }
-#implementation[data-service-tool] .component-inspector { grid-template-rows:minmax(0,62%) minmax(0,1fr) }
+.component-inspector { display:grid; grid-template-rows:minmax(0,62%) minmax(0,1fr); min-height:0; min-width:0 }
+.component-sites a { overflow-wrap:anywhere; padding:4px }
+.component-sites a + a { border-left:1px solid var(--border); padding-left:10px }
+.component-sites .component-paging { position:sticky; bottom:0; background:var(--paper) }
 #component-diagram {
   overflow:auto; position:relative; display:flex; flex-direction:column;
   background:radial-gradient(var(--faint-border) .85px, transparent 1px) 0 0/16px 16px var(--background);
@@ -80,8 +78,6 @@
   .component-preview { max-height:40dvh }
 }
 
-#component-entries,.component-counts [data-list=entries] { color:var(--link) }
-#component-exits,.component-counts [data-list=exits] { color:var(--type) }
 .boundary-note { display:block; margin-bottom:6px; font-size:12px }
 .boundary-actions { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; font-size:12px }
 .boundary-actions select,.evidence-heading select { max-width:100%; min-width:0; padding:4px 6px }
@@ -99,14 +95,6 @@
 .trace-controls button { overflow-wrap:anywhere }
 .trace-steps button.ancestor:not([aria-pressed=true]) { box-shadow:inset 3px 0 var(--link) }
 .trace-gap { color:var(--error-text) }
-#component-diagram.tracing .node:not(.on-path),
-#component-diagram.tracing .edge:not(.on-path),
-#component-diagram.tracing .wires g:not(.on-path) { opacity:.38 }
-#component-diagram.tracing .node.at-step { outline:3px solid var(--focus); outline-offset:2px }
-#component-diagram.tracing .wires g.on-path path:not(.hit) { stroke-width:3 }
-#component-groups .on-path { border-left:3px solid var(--link) }
-.component-preview > a { display:inline-block; margin:0 8px 6px; font-size:12px }
-/* Following calls from the source reader needs just the step list and code. */
 #impl-map.direct :is(.component-toolbar,.component-library,#component-diagram),
 #impl-map.direct #component-coverage:empty { display:none }
 #impl-map.direct .component-workspace { display:flex; height:clamp(345px,60dvh,640px) }
@@ -175,7 +163,3 @@
   .responsibility-edit { padding:0; flex:none }
   .responsibility-choices { flex:none; height:24dvh }
 }
-
-.retained-source { padding:0 12px 8px; border-bottom:1px solid var(--border) }
-.retained-source .evidence-heading { padding-inline:0; border:0 }
-.retained-source pre { max-height:14dvh }

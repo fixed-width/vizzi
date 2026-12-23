@@ -399,11 +399,9 @@ test('switching views restores expanded branches, recent maps, user links and zo
   await click('Explore worker');
   await click('Expand worker');
   await click('Manage source');
-  await click('Choose source');
   await click('Add src');
-  await click('Save & view code');
-  await page.getByRole('dialog').getByText(/private_body/).first().waitFor();
-  await click('Close implementation');
+  await click('Save & close');
+  await page.getByText('Saved source · src/',{exact:true}).waitFor();
   await mapTool(page,'Same service on other maps');
   await page.getByText('Create a named link',{exact:true}).click();
   await click('Create link');
@@ -420,8 +418,7 @@ test('switching views restores expanded branches, recent maps, user links and zo
   await paint(page);
   assert.deepEqual(await button('Explore worker').boundingBox(),before);
   await click('Manage source');
-  await click('View code');
-  await button('Edit selection').waitFor();
+  await button('Remove src').waitFor();
   await click('Close implementation');
   await mapTool(page,'Same service on other maps');
   await button('Delete link worker').waitFor();
@@ -694,6 +691,15 @@ test('Map tools shows the internal calls of a single module and separates intera
   assert.notEqual(await zoom.innerText(),fitted);
   await zoom.getByRole('button',{name:'Zoom to fit'}).click();
   assert.equal(await zoom.innerText(),fitted);
+  await click('main to persist');
+  const evidence=dialog.getByRole('region',{name:'Component evidence'});
+  const site=evidence.getByRole('link',{name:/Open .*app.py.* in Browse/});
+  await site.waitFor();
+  assert.equal(await evidence.getByRole('button',{name:/× 1/}).count(),0);
+  assert.match(await site.getAttribute('href'),/^\/browse#.*line=42/);
+  assert.match(await evidence.getByRole('link',{name:'Explore persist'}).getAttribute('href'),/^\/explore#.*saved-bubble=/);
+  assert.equal(await dialog.getByRole('article').count(),0);
+  assert.equal(await dialog.getByRole('button',{name:/Follow|Entry points|Interactions|declarations in|files in/}).count(),0);
   await click('Group code');
   const groups=page.getByRole('dialog',{name:'Edit code groups'});
   assert.match(await groups.innerText(),/only this diagram/i);
@@ -705,7 +711,8 @@ test('Map tools shows the internal calls of a single module and separates intera
   await mapTool(page,'Requests, messages & data');
   const filter=dialog.getByLabel('Filter interactions');
   await dialog.getByRole('button',{name:/^Inspect Possible data access/}).waitFor();
-  assert.equal(await filter.inputValue(),'interactions');
+  assert.equal(await filter.count(),0);
+  await dialog.getByText('Possible data access · 1',{exact:true}).waitFor();
   const preview=dialog.getByRole('article',{name:'execute',exact:true});
   await preview.locator('.reference-line').getByText(/db.execute/).first().waitFor();
   assert.match(await preview.innerText(),/query = "insert"/);
@@ -714,14 +721,13 @@ test('Map tools shows the internal calls of a single module and separates intera
   await click('Trace callers');
   await dialog.getByRole('region',{name:'Possible operation'}).getByText(/persist/).first().waitFor();
   await click('Back to interactions');
-  await filter.selectOption('call');
-  await dialog.getByRole('button',{name:/^Inspect Unresolved call/}).first().waitFor();
+  assert.equal(await filter.count(),0);
   await click('Close implementation');
   await click('Manage source');
-  await button('Save worker/').waitFor();
+  await button('Save & close').waitFor();
 });
 
-test('one start opens its calls directly and selecting a call shows its code without map controls',async t=>{
+test('ordinary calls belong to Explore and stay out of service interactions',async t=>{
   const {page,button,click}=await open(t,{
     'compose.yaml':'services:\n  worker: {build: ./worker, depends_on: [db]}\n  db: {image: postgres}',
     'worker/main.go':'package main\nfunc main(){ save() }\nfunc save(){ log.Print("saved") }',
@@ -729,43 +735,18 @@ test('one start opens its calls directly and selecting a call shows its code wit
   const dialog=page.getByRole('dialog');
   await click('Focus db');
   await click('Manage source');
-  await click('Choose source');
   assert.match(await dialog.innerText(),/No source folder.*db/);
   await dialog.getByText(/image: postgres/).first().waitFor();
   await click('Close implementation');
   await click('Focus worker');
   await click('Manage source');
-  await click('Preview worker/');
-  await dialog.getByText(/func main/).first().waitFor();
-  const primary=await button('Follow calls').boundingBox();
-  const secondary=await button('Code structure').boundingBox();
-  assert.ok(Math.abs(primary.y+primary.height/2-secondary.y-secondary.height/2)<2);
-  await click('Follow calls');
-  const path=dialog.getByRole('region',{name:'Possible operation'});
-  await path.getByRole('button',{name:/^Step .*save/}).click();
-  await path.locator('.reference-line').getByText(/func save/).first().waitFor();
-  assert.equal(await dialog.getByRole('region',{name:'Component diagram'}).count(),0);
-  assert.equal(await button('Group code').count(),0);
-  await click('Show call site');
-  await path.locator('.reference-line').getByText(/func main/).first().waitFor();
-  await click('Back to entry points');
-  await dialog.getByLabel('Filter entry points').waitFor();
-  await click('Back to source');
-  assert.ok(await button('Follow calls').evaluate(el=>el===document.activeElement));
-  await dialog.getByText(/func main/).first().waitFor();
-  await click('Requests, messages & data');
+  await button('Save & close').waitFor();
+  assert.equal(await dialog.getByRole('button',{name:/Follow calls|Code structure|Requests, messages & data/}).count(),0);
+  await click('Close implementation');
+  await page.getByRole('link',{name:'Explore main'}).waitFor();
+  await mapTool(page,'Requests, messages & data');
   await dialog.getByText(/No requests, messages or data access identified/).first().waitFor();
   assert.equal(await button('Trace callers').count(),0);
-  await dialog.getByLabel('Filter interactions').selectOption('call');
-  await button('Trace callers').waitFor();
-  assert.match(await dialog.innerText(),/save → Print/);
-  assert.match(await dialog.innerText(),/Unresolved call/);
-  assert.match(await dialog.innerText(),/may be local/);
-  await click('Trace callers');
-  await path.getByText(/save/).first().waitFor();
-  assert.match(await path.innerText(),/Possible callers of Print/);
-  await click('Back to source');
-  await click('Code structure');
-  await dialog.getByRole('region',{name:'Component diagram'}).getByRole('button',{name:/Explore/}).first().waitFor();
-  await button('Group code').waitFor();
+  assert.equal(await dialog.getByLabel('Filter interactions').count(),0);
+  assert.doesNotMatch(await dialog.innerText(),/log.Print|Other calls|Follow calls/);
 });

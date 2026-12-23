@@ -1,3 +1,4 @@
+import {mapTool} from './architecture-controls.mjs';
 import {after, before, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
@@ -111,12 +112,9 @@ test('source evidence alone enables the service workflow without a standalone pi
   await page.getByRole('button',{name:'Focus shop',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Open application'}).count(),0);
   await page.getByRole('button',{name:'Manage source'}).click();
-  await page.getByRole('button',{name:'Choose source',exact:true}).click();
   await page.getByText('Choose source for shop',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Save & view code'}).click();
-  await page.getByRole('button',{name:'Code structure'}).click();
-  await page.getByRole('button',{name:'Entry points',exact:true}).click();
-  await page.getByLabel('Filter entry points').selectOption('handler');
+  await page.getByRole('button',{name:'Save & close'}).click();
+  await mapTool(page,'Requests, messages & data');
   await page.locator('#component-evidence').getByText(/items/).first().waitFor();
   assert.equal(await page.getByRole('button',{name:'Find callers'}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Find messages'}).count(),0);

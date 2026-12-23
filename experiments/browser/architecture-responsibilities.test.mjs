@@ -1,4 +1,4 @@
-import { switchMap } from './architecture-controls.mjs';
+import { mapTool, switchMap } from './architecture-controls.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -39,13 +39,12 @@ const layered={
   'app/logic/bills.py':'def charge():\n    store()',
   'app/data/db.py':'def store():\n    save_to_disk()',
 };
-async function inspectRole({click}){
+async function inspectRole({page,click}){
   await click('Focus orders');
   await click('Manage source');
-  await click('Choose source');
   await click('Add app');
-  await click('Save & view code');
-  await click('Code structure');
+  await click('Save & close');
+  await mapTool(page,'Code structure');
 }
 const editor=page=>page.getByRole('dialog',{name:'Edit code groups'});
 async function add({page,click},name,members,shared=false){
@@ -58,7 +57,7 @@ async function add({page,click},name,members,shared=false){
   }
 }
 
-test('split a file across responsibilities, follow a shared call, switch views and remove a group',async t=>{
+test('split a file across responsibilities, inspect a shared connection, switch views and remove a group',async t=>{
   const ctx=await open(t,layered);
   const {page,click,button}=ctx;
   await inspectRole(ctx);
@@ -66,8 +65,7 @@ test('split a file across responsibilities, follow a shared call, switch views a
   const diagram=page.getByRole('region',{name:'Component diagram'});
   const reader=page.getByRole('region',{name:'Component evidence'});
   await diagram.getByRole('button',{name:'Explore db',exact:true}).click();
-  await reader.locator('.reference-line').getByText(/store/).first().waitFor();
-  const original=await reader.getByRole('link',{name:'Open in Browse'}).getAttribute('href');
+  await reader.getByText(/Connections for db/).waitFor();
   await click('Group code');
   await add(ctx,'Orders',['order ·','app/logic/items.py']);
   await click('New group');
@@ -75,26 +73,19 @@ test('split a file across responsibilities, follow a shared call, switch views a
   await click('New group');
   await add(ctx,'Database',['app/data/db.py'],true);
   await click('Apply to diagram');
-  await reader.getByText('Previous source').waitFor();
-  assert.equal(await reader.getByRole('link',{name:'Open in Browse'}).getAttribute('href'),original);
   await click('Explore Database');
-  await reader.locator('.reference-line').getByText(/store/).first().waitFor();
-  assert.equal(await reader.getByRole('link',{name:'Open in Browse'}).getAttribute('href'),original);
+  await reader.getByText(/Connections for Database/).waitFor();
   await list.getByText('Shared code').waitFor();
   await click('Orders to Database');
   await reader.getByText('Call candidate × 2',{exact:true}).waitFor();
-  await click('Target declaration');
-  await reader.locator('.reference-line').getByText(/store/).first().waitFor();
-  await click('Explore Orders');
-  await click(/^Inspect price · app\/logic/);
-  await click('Follow operation');
-  const trace=page.getByRole('region',{name:'Possible operation'});
-  await trace.getByText(/store/).first().waitFor();
-  assert.doesNotMatch(await trace.innerText(),/charge/);
+  const sites=reader.getByRole('link',{name:/Open .*app\/logic\/items.py .* in Browse/});
+  await sites.nth(1).waitFor();
+  assert.equal(await reader.getByRole('link',{name:'Explore store'}).count(),2);
+  assert.doesNotMatch(await reader.innerText(),/bills.py/);
   await click('By module');
   await page.locator('#component-diagram').getByRole('button',{name:'Explore db',exact:true}).waitFor();
   assert.equal(await diagram.getByRole('button',{name:'Explore Database'}).count(),0);
-  await reader.getByText('Previous source').waitFor();
+  assert.equal(await sites.count(),0);
   await click('By declaration');
   await button('Explore price').waitFor();
   await click('My groups');
@@ -120,9 +111,7 @@ test('refresh holds moved and missing members for review and preserves unchanged
   await click('Close implementation');
   await edit('app/web/orders.py','\n\ndef order():\n    price()\ndef refund(): pass');
   await click('Focus orders');
-  await click('Manage source');
-  await click('View code');
-  await click('Code structure');
+  await mapTool(page,'Code structure');
   await click('My groups');
   const dialog=editor(page);
   await dialog.getByText(/Missing.*pay/).waitFor();
@@ -133,10 +122,8 @@ test('refresh holds moved and missing members for review and preserves unchanged
   await click(/^Remove member pay/);
   await click('Apply to diagram');
   await click('Explore Checkout');
-  await click('2 declarations in Checkout');
-  const members=page.locator('#component-evidence');
-  await members.getByText(/orders.py · line 3/).waitFor();
-  assert.doesNotMatch(await members.innerText(),/refund/);
+  await page.locator('details[open]').getByText(/2 declarations/).waitFor();
+  await page.locator('#component-evidence').getByText(/Connections for Checkout/).waitFor();
   await click('Edit code groups');
   await click('Remove group');
   await click('Apply to diagram');
@@ -149,9 +136,8 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   const {page,click,button}=ctx;
   await click('Focus api');
   await click('Manage source');
-  await click('Choose source');
-  await click('Save & view code');
-  await click('Code structure');
+  await click('Save & close');
+  await mapTool(page,'Code structure');
   await click('Group code');
   await add(ctx,'Request',['Run ·']);
   await click('Apply to diagram');
@@ -160,10 +146,9 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await switchMap(page,'Discovery method','kubernetes');
   await click(/^Focus api · default/);
   await click('Manage source');
-  await click('Choose source');
   await click('Add app');
-  await click('Save & view code');
-  await click('Code structure');
+  await click('Save & close');
+  await mapTool(page,'Code structure');
   await click('Group code');
   assert.equal(await editor(page).getByLabel('Group name').inputValue(),'');
   await add(ctx,'Kube only',['app/start.go']);
@@ -171,9 +156,7 @@ test('role choices stay separate on Compose and Kubernetes, including cancellati
   await click('Close implementation');
   await switchMap(page,'Discovery method','compose');
   await click('Focus api');
-  await click('Manage source');
-  await click('View code');
-  await click('Code structure');
+  await mapTool(page,'Code structure');
   await click('My groups');
   await button('Explore Request').waitFor();
   assert.equal(await button('Explore Kube only').count(),0);
@@ -192,42 +175,38 @@ test('paged member choices remain scoped to exact declarations and edits are tra
   await dialog.getByRole('checkbox',{name:/Assign job0 ·/}).check();
   await click('Apply to diagram');
   await click('Explore Daily');
-  await button('2 declarations in Daily').waitFor();
+  await page.locator('details[open]').getByText(/2 declarations/).waitFor();
   await click('Edit code groups');
   await dialog.getByLabel('Group name').fill('Cancelled');
   await click('Cancel code groups');
   await button('Explore Daily').waitFor();
-  await click('Back to source');
-  await click('Edit selection');
+  await click('Close implementation');
+  await click('Manage source');
   await page.getByRole('combobox',{name:'Source type'}).selectOption('declarations');
   await click(/^Use only job0 ·/);
-  await click('Save & view code');
-  await click('Code structure');
+  await click('Save & close');
+  await mapTool(page,'Code structure');
   await click('Group code');
   await dialog.getByRole('button',{name:'Files',exact:true}).click();
   assert.equal(await dialog.getByRole('checkbox',{name:'Assign app/worker.js'}).isDisabled(),true);
   assert.equal(await dialog.getByLabel('Group name').inputValue(),'');
 });
 
-test('regrouping after leaving an operation keeps the restored evidence source',async t=>{
+test('regrouping clears the old arrow and keeps the exact source destination on its new arrow',async t=>{
   const ctx=await open(t,{'app/tasks.py':'def launch():\n    deliver()\ndef deliver(): pass'});
   const {page,click}=ctx;
   await inspectRole(ctx);
   await click('By module');
-  await click('Explore tasks');
   const evidence=page.locator('#component-evidence');
-  await evidence.locator('.reference-line').getByText(/def launch/).waitFor();
-  const original=await evidence.getByRole('link',{name:'Open in Browse'}).getAttribute('href');
-  await click('Follow operation');
-  await click(/^Step .*deliver/);
-  await click('Show declaration');
-  await page.locator('#component-operation .reference-line').getByText(/def deliver/).waitFor();
-  await click('Back to evidence');
-  await evidence.locator('.reference-line').getByText(/def launch/).waitFor();
+  const site=evidence.getByRole('link',{name:/Open .*tasks.py .* in Browse/});
+  await evidence.getByRole('button',{name:/^Inspect .*tasks to tasks/}).click();
+  const original=await site.getAttribute('href');
   await click('By declaration');
-  await evidence.getByText('Previous source').waitFor();
-  assert.equal(await evidence.getByRole('link',{name:'Open in Browse'}).getAttribute('href'),original);
-  await evidence.locator('.reference-line').getByText(/def launch/).waitFor();
+  await page.getByRole('button',{name:'launch to deliver',exact:true}).waitFor();
+  assert.equal(await site.count(),0);
+  await click('launch to deliver');
+  assert.equal(await site.getAttribute('href'),original);
+  await evidence.getByRole('link',{name:'Explore deliver'}).waitFor();
 });
 
 test('a Java type overrides its file for imports and retains the import site',async t=>{
@@ -245,9 +224,9 @@ test('a Java type overrides its file for imports and retains the import site',as
   await click('Apply to diagram');
   await click('front to Configuration');
   const reader=page.locator('#component-evidence');
-  await reader.locator('.reference-line').getByText(/import back.Flag/).waitFor();
-  await click('Target declaration');
-  await reader.locator('.reference-line').getByText(/@interface Flag/).waitFor();
-  await click('Import site');
-  await reader.locator('.reference-line').getByText(/import back.Flag/).waitFor();
+  const site=reader.getByRole('link',{name:/Open .*Client.java .* in Browse/});
+  const target=reader.getByRole('link',{name:'Open Flag in Browse'});
+  await site.waitFor();
+  assert.match(await target.getAttribute('title'),/app\/back\/Flag.java/);
+  assert.notEqual(await site.getAttribute('href'),await target.getAttribute('href'));
 });

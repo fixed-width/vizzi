@@ -37,7 +37,7 @@ below are proposed labels.
    | Several plausible starts | **Choose entry point** | Show a short list by role, route or command with file and line. The reader chooses the destination. |
    | Source with no confirmed starting function, or an incomplete search | **Browse source** | Open the selected code in Browse. Show any coverage limit. |
    | Several matching workloads | **Choose workload** | Show all matching workloads with namespace, declaration and source choice, including hidden or paged matches. |
-   | No linked or suggested code | **Open declaration** | Show how the role is configured. Offer **Choose source** if the reader knows where its code lives. |
+   | No linked or suggested code | **Open declaration** | Show how the role is configured. Offer **Manage source** if the reader knows where its code lives. |
 
 4. Resolve the workload before offering its implementation. Prefer the
    reader's saved choice over a suggestion. A single public helper, a
@@ -60,9 +60,10 @@ below are proposed labels.
 6. **Source** shows the location used for Browse and Explore. Explain how
    it was detected in **Manage source** and the source tooltip. Show **Saved
    source** with the chosen path or selection count after an explicit save.
-   **Save** includes the detected folder or file path in the button.
-   **Choose source** or **Change source** opens the in-map picker.
-7. **Map tools → Link service sources** starts setup from any map.
+   **Manage source** opens the picker directly with that location selected.
+   **Save & close** returns to the map. Removing the last linked location
+   makes **Unlink source** available.
+7. **Map tools → Link service sources** starts setup from Overview.
    Show each service's link state and a running count. **Save & next**
    records one service and advances to an unlinked role. Changing services
    never copies one selection onto another. Keep earlier saves on close.
@@ -102,7 +103,8 @@ below are proposed labels.
     List all compatible matches by system, role and configuration, including
     a clearly marked temporary selection when available. An unaccepted build
     hint alone establishes no match. Explain missing or incomplete results.
-    Choosing a result never changes ownership or erases the starting trail.
+    Choosing a result focuses that service on the map. Preserve ownership and
+    the starting trail.
     If no map is open, offer to open Architecture. If no link exists, allow
     the reader to pick a role and review the current location as a proposed
     source. Use the same explicit save as a selection begun on the map.
@@ -129,13 +131,14 @@ below are proposed labels.
     another call matches. Reader choices and static candidates never prove
     runtime execution, ordering or message delivery.
 19. Offer **Code structure** and **Requests, messages & data** under
-    **Map tools** for the selected service. Default to recognised
-    interactions with a separate **Other calls** filter. **Group code**
-    changes the service diagram in this tab. Preserve reader groupings,
-    shared and unassigned members and their evidence. Open members in Browse
-    and calls in Explore. File and directory reference counts and cycles
-    remain in Dependencies, independent of deployments and responsibility
-    groups.
+    **Map tools** for the selected service. Code structure shows relationships
+    by module, declaration or custom group. Preserve shared and unassigned
+    members. Select an arrow to open a reference in Browse or its target
+    function in Explore. Leave general file reading and call traversal to
+    those views. Keep file and directory reference counts in Dependencies.
+    Requests, messages & data shows outgoing interactions and registrations.
+    Trace callers from a specific site or trace interactions from a handler.
+    Show a filter only when it can change the results.
 
 ### Leave and return safely
 

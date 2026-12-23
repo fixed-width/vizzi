@@ -1,7 +1,5 @@
 import { editResponsibilities, partition } from '/service-responsibilities.js';
 import { overviewLayout } from '/service-overview.js';
-import { boundaryLabel, categoryFilter, renderBoundary } from '/service-boundaries.js';
-import { operationViewer, declarationAnchor } from '/service-trace.js';
 
 const labels = {
   import:'Import', re_export:'Re-export', include:'Include', require:'Require', module:'Module',
@@ -52,8 +50,7 @@ function connections(groups, edges, visible) {
   return [...pairs.values()];
 }
 
-export function componentMap(root, {camera,snapshot,roots,book,transport,preview,displayName,position,addresses,qualifiedName,openPeer,explore,jump,startOn,nextAction,relationships}) {
-  const peers = addresses.slice(0,128).map(link=>link.lookup);
+export function componentMap(root, {camera,snapshot,roots,book,transport,preview,displayName,position,explore,browse,read:request}) {
   const get = name => root.querySelector('#component-' + name);
   const diagram = get('diagram'), list = get('groups'), search = get('search');
   const evidence = get('evidence'), status = get('status');
@@ -75,48 +72,15 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
   candidates.checked = true;
   const visibleEdge = edge => candidates.checked || edge.kind !== 'candidate';
   let groups, edges, pairs, visible, roles, active, byDeclaration, compact;
-  let loading, detail, fragment;
-  let previousCamera, previous, tracePreview;
-  function rememberSource(name,item,signal,cache={}) {
-    previous={name,item,cache};
-    return preview(name,item,signal,cache);
-  }
-  const operation=operationViewer({panel:get('operation'),evidence,diagram,list,read,displayName,groups:()=>groups,startOn,
-    preview(name,item,signal,cache){
-      tracePreview={name,item,cache};
-      return preview(name,item,signal,cache);
-    },
-    candidates,addresses,qualifiedName,openPeer,explore,
-    centreStep(id){
-      previousCamera ??= {active,position:camera.position()};
-      select(id,false);
-    },
-    restoreCamera(){
-      tracePreview=null;
-      if (!previousCamera || !groups) return;
-      active=previousCamera.active;
-      draw(previousCamera.position);
-      select(active,true);
-      previousCamera=null;
-    },
-  });
+  let loading, detail;
 
   function read(signal, params = {}) {
-    return transport('/api/architecture/components', {
-      method:'POST', signal, headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({snapshot, roots, peers, by_declaration:byDeclaration,
-        responsibilities:custom?partition(book.saved.groups):undefined, ...params}),
-    }).then(data => {
-      if (data.snapshot !== snapshot) throw new Error('Component evidence belongs to a different capture.');
-      return data;
-    });
+    return request(signal,{by_declaration:byDeclaration,
+      responsibilities:custom?partition(book.saved.groups):undefined,...params});
   }
 
   function resetEvidence() {
-    operation.close(false);
-    nextAction?.replaceChildren();
     detail?.abort();
-    fragment?.abort();
     evidence.replaceChildren();
   }
 
@@ -153,7 +117,7 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     }
   }
 
-  function expand(id, fromDiagram, members = true) {
+  function expand(id, fromDiagram, showConnections = true) {
     const row = list.children[Number(id)];
     if (row.hidden) {
       search.value = '';
@@ -161,12 +125,10 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     }
     select(id,fromDiagram);
     fillGroup(row, Number(id));
+    for (const other of list.querySelectorAll('details[open]')) if (other!==row) other.open=false;
     row.open = true;
     row.querySelector('summary').scrollIntoView({block:'nearest',inline:'nearest'});
-    if (members) {
-      const group = groups[id];
-      openMembers(Number(id),group.declarations ? 'declarations' : 'files');
-    }
+    if (showConnections) connectionList(id);
   }
 
   function filterList() {
@@ -182,36 +144,12 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
   search.oninput = filterList;
   function fillGroup(row, index) {
     if (row.childElementCount > 1) return;
-    const group = groups[index], id = String(index);
-    const basis = element('div','boundary',group.root);
-    const counts = element('div','component-counts');
-    for (const [kind,one,many] of [['entries','entry point','entry points'],['exits','interaction','interactions'],
-      ['files','file','files'],['declarations','declaration','declarations'],['types','type or interface','types & interfaces']]) {
-      if (!group[kind]) continue;
-      const text = describe(group[kind],one,many);
-      const button = action(text + ' in ' + group.qualified,text,() => {
-        select(id,false);
-        openMembers(index,kind);
-      });
-      button.dataset.list = kind;
-      counts.append(button);
-    }
-    row.append(basis,counts);
-    const related = element('div','component-links');
-    for (const [n,edge] of edges.entries()) {
-      if (!visibleEdge(edge) || (edge.from !== index && edge.to !== index)) continue;
-      const incoming = edge.from !== index;
-      const peer = incoming ? edge.from : edge.to;
-      const name = peer == null ? 'No match' : peer === index ? 'Internal' : groups[peer].qualified;
-      const text = title(edge) + (incoming ? ' ← ' : ' → ') + name;
-      const button = action(text,text,() => {
-        select(id,false);
-        openPair([n]);
-      });
-      button.dataset.kind = edge.kind;
-      related.append(button);
-    }
-    row.append(related.childElementCount ? related : element('small','boundary','No visible relationships'));
+    const group = groups[index];
+    const counts = [['files','file','files'],['declarations','declaration','declarations'],
+      ['types','type or interface','types & interfaces']]
+      .filter(([key])=>group[key]).map(([key,one,many])=>describe(group[key],one,many));
+    if (group.root!==groupDescription(group)) row.append(element('div','boundary',group.root));
+    if (counts.length) row.append(element('small','boundary',counts.join(' · ')));
   }
 
   function renderGroups() {
@@ -227,7 +165,10 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
       summary.append(name,element('small','',groupDescription(group)));
       row.append(summary);
       summary.onclick = event => {
-        if (row.open) return;
+        if (row.open && active===id) {
+          connectionList();
+          return;
+        }
         event.preventDefault();
         expand(id,false);
       };
@@ -235,11 +176,12 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     }
   }
 
-  function connectionList() {
+  function connectionList(id) {
     resetEvidence();
-    const heading = visible.length ? 'Connections in this diagram' : 'No visible connections. Open a group to inspect its members.';
-    evidence.append(element('strong','evidence-heading',heading));
-    for (const pair of visible) {
+    const scoped=id!=null;
+    const connections=scoped ? pairs.filter(pair=>pair.from===id || pair.to===id) : visible;
+    evidenceHeading(scoped ? 'Connections for '+groups[id].qualified : 'Connections in this diagram',scoped);
+    for (const pair of connections) {
       const row = element('div','component-pair');
       const endpoints=element('span');
       endpoints.append(element('code','',groups[pair.from].qualified),' → ',element('code','',groups[pair.to].qualified));
@@ -255,27 +197,25 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
       }
       evidence.append(row);
     }
-    evidence.scrollTop = 0;
+    // A written reference with no destination has no arrow to select.
+    if (scoped) for (const [index,edge] of edges.entries()) {
+      if (edge.to!=null || String(edge.from)!==id || !visibleEdge(edge)) continue;
+      const row=element('div','component-pair');
+      const button=action('Inspect '+title(edge)+' · No match',title(edge),()=>openPair([index]));
+      button.dataset.kind=edge.kind;
+      row.append(element('span','','No match in selection'),button);
+      evidence.append(row);
+    }
+    if (evidence.childElementCount===1) evidence.append(element('p','boundary','No visible connections.'));
   }
 
-  function evidenceHeading(text) {
+  function evidenceHeading(text,back=true) {
     const heading = element('div','evidence-heading');
     heading.append(element('strong','',text));
-    if (!startOn && visible.length) heading.append(action('Show diagram connections','Connections',connectionList));
+    if (back) heading.append(action('Show diagram connections','Diagram connections',()=>connectionList()));
     evidence.append(heading);
     evidence.scrollTop = 0;
     return heading;
-  }
-
-  function openMembers(index,kind) {
-    resetEvidence();
-    const title = {entries:'Entry points',exits:'Interactions',files:'Files', declarations:'Declarations', types:'Types & interfaces'}[kind];
-    const heading = evidenceHeading(startOn ? kind==='entries' ? 'Choose a starting point' : 'Show'
-      : title + ' · ' + (groups[index]?.qualified ?? 'All components'));
-    if (kind === 'entries' || kind === 'exits') {
-      const populate = categoryFilter(heading,kind,category=>loadPage({kind,index,category}));
-      loadPage({kind,index,category:kind==='exits'?'interactions':undefined},0,populate,startOn==='entries');
-    } else loadPage({kind,index});
   }
 
   function openPair(indices,chosen = indices[0]) {
@@ -294,6 +234,10 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     }
     for (const index of indices) {
       const text = title(edges[index]);
+      if (indices.length===1) {
+        heading.append(element('span','',text));
+        break;
+      }
       const button = action(text,text,() => activate(index));
       button.dataset.edge = index;
       heading.append(button);
@@ -302,97 +246,43 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     activate(chosen);
   }
 
-  async function loadPage(query,offset = 0,populate,followSingle=false) {
+  async function loadPage(query,offset = 0) {
     detail?.abort();
-    fragment?.abort();
-    nextAction?.replaceChildren();
     detail = new AbortController();
     const {signal} = detail;
-    evidence.querySelector('.component-page')?.remove();
-    const body = element('div','component-page','Reading evidence…');
+    evidence.querySelector('.component-sites')?.remove();
+    const body = element('div','component-sites','Reading references…');
     evidence.append(body);
     try {
       const page = await read(signal,{detail:query,offset});
       if (signal.aborted) return;
-      populate?.(page.categories ?? {});
-      if (!page.items.length) {
-        body.textContent=query.category==='interactions'
-          ? 'No requests, messages or data access identified.'+(page.categories?.call?' Choose Other calls to inspect the remaining sites.':'')
-          : 'No entries for this selection.';
-        return;
+      body.replaceChildren();
+      for (const {source,target} of page.items) {
+        const row=element('div','component-pair');
+        const location=position(source);
+        const repeat=page.items.some(other=>other.source!==source && other.source.file===source.file && other.source.line===source.line);
+        const site=browse('Open in Browse',source.line,source);
+        site.setAttribute('aria-label','Open '+location+' in Browse');
+        const text=element('span');
+        text.append(element('code','',source.spelling),' · ',repeat ? location : source.path+' · line '+source.line);
+        row.append(text,site);
+        if (target) {
+          const name=displayName(target);
+          const link=target.kind==='function' ? explore(target) : browse('Open '+name+' in Browse',target.line,target);
+          if (target.kind==='function') link.textContent='Explore '+name;
+          link.title=position(target);
+          row.append(link);
+        }
+        body.append(row);
       }
-      const members = element('div','component-members');
-      const reader = element('div','component-preview');
-      const items = element('div','component-items');
-      const paging = element('div','component-paging');
-      const hidden = page.matching - page.items.length;
-      paging.append(element('small','', (offset+1) + '–' + (offset+page.items.length) + ' of ' + page.matching + (hidden ? ' · ' + hidden + ' hidden' : '')));
-      if (offset) paging.append(pageAction('Previous members','previous',() => loadPage(query,page.previous)));
-      if (page.next != null) paging.append(pageAction('Next members','next',() => loadPage(query,page.next)));
-      members.append(items,paging);
-      body.replaceChildren(members,reader);
-      const name = item => item.entity ? displayName(item) : (item.spelling || item.path);
-      const showSource = (container,item) => {
-        fragment?.abort();
-        fragment = new AbortController();
-        container.replaceChildren(item.encoding === 'unsupported'
-          ? element('p','','Source is not UTF-8. Text preview is unavailable.')
-          : rememberSource(name(item),item,fragment.signal));
-      };
-      const show = (entry,i,target=false) => {
-        for (const [n,row] of [...items.children].entries()) row.setAttribute('aria-pressed',n===i);
-        const item = target ? entry.target : entry.source;
-        reader.replaceChildren();
-        reader.scrollTop = 0;
-        if (entry.boundary) {
-          if (!startOn) select(String(entry.boundary.group),false);
-          const {group,index}=entry.boundary;
-          renderBoundary(reader,entry,{addresses,qualifiedName,openPeer,showSource,displayName,relationships,startOn,nextAction,
-            follow:choice=>operation.start({kind:query.kind,group,index,choice},query.kind==='entries'?'outgoing':'incoming')});
-          return;
-        }
-        if (entry.target) {
-          const site = edges[query.index]?.kind==='import' ? 'Import site' : 'Call site';
-          const switchTo = target ? site : 'Target declaration';
-          reader.append(action(switchTo,switchTo,() => show(entry,i,!target)));
-        }
-        const container = element('div');
-        if (item.kind==='function') {
-          reader.append(action('Follow operation','Follow operation',()=>operation.start(declarationAnchor(item),'outgoing')),explore(item));
-        }
-        reader.append(container);
-        showSource(container,item);
-      };
-      for (const [i,entry] of page.items.entries()) {
-        const item = entry.source;
-        const site = item.column == null ? item.language : position(item);
-        const kind = entry.boundary && boundaryLabel(entry.boundary);
-        const label = kind && kind !== name(item) ? kind + ' · ' + name(item) : name(item);
-        const owner=query.kind==='exits' && entry.boundary?.owner;
-        const button = action('Inspect ' + label + (owner?' in '+owner:'') + ' · ' + site,'',() => show(entry,i));
-        const title=element('strong');
-        if(owner)title.append(element('code','',owner),' → ');
-        else if(kind && kind!==name(item))title.append(kind+' · ');
-        title.append(element('code','',name(item)));
-        const location=element('small');
-        if(owner)location.append(kind+' · ');
-        if(item.kind)location.append(item.kind+' · ');
-        if(item.path && item.line) {
-          location.append(element('code','',item.path),' · line '+item.line);
-          if(item.column!=null && page.items.some(other=>other!==entry && other.source.file===item.file && other.source.line===item.line)) {
-            location.append(' · byte '+(item.column+1));
-          }
-        } else location.append(site);
-        button.append(title,location);
-        items.append(button);
+      if (offset || page.next!=null) {
+        const paging=element('div','component-paging');
+        paging.append(element('small','',(offset+1)+'–'+(offset+page.items.length)+' of '+page.matching));
+        if (offset) paging.append(pageAction('Previous references','previous',()=>loadPage(query,page.previous)));
+        if (page.next!=null) paging.append(pageAction('Next references','next',()=>loadPage(query,page.next)));
+        body.append(paging);
       }
-      show(page.items[0],0);
-      const first=page.items[0].boundary;
-      // Only the initial unfiltered list can establish a single starting point.
-      if (followSingle && page.matching===1 && !first.additional &&
-          (first.targets.length===1 || ['command','public_function','hook_implementation'].includes(first.kind))) {
-        operation.start({kind:'entries',group:first.group,index:first.index},'outgoing');
-      } else if (offset || startOn && populate) items.firstChild.focus({preventScroll:true});
+      evidence.scrollTop=0;
     } catch (error) {
       if (!signal.aborted) body.textContent = error.message;
     }
@@ -421,8 +311,6 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
 
   async function load(expandDeclarations,byResponsibility=false,verified,initial=false) {
     loading?.abort();
-    // Back to evidence restores the mounted source without another preview call.
-    if (!get('operation').hidden && tracePreview) previous=tracePreview;
     resetEvidence();
     byDeclaration = expandDeclarations;
     custom=byResponsibility;
@@ -439,13 +327,11 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     list.replaceChildren();
     active = null;
     candidates.disabled = true;
-    for (const kind of ['entries','exits']) get(kind).disabled = true;
     search.value = '';
     search.disabled = true;
     list.classList.remove('no-match');
     get('coverage').textContent = '';
     status.textContent = 'Reading component boundaries…';
-    if (startOn) evidence.textContent = startOn==='entries' ? 'Finding starting points…' : 'Finding requests, messages and data access…';
     loading = new AbortController();
     const {signal} = loading;
     try {
@@ -455,8 +341,8 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
       ({groups,edges} = data);
       if (!groups.length) throw new Error('No groups in this selection.');
       // A small service can collapse to a single module with one self-loop.
-      // Open the calls behind it once. Explicit views and trace coordinates win.
-      if (initial && !startOn && !jump && !custom && groups.length===1 &&
+      // Open the declarations behind it once and respect explicit grouping choices.
+      if (initial && !custom && groups.length===1 &&
           groups[0].declarations>1 && groups[0].declarations<=diagramGroupLimit &&
           edges.some(edge=>edge.from===edge.to && ['bound','candidate'].includes(edge.kind))) {
         return load(true);
@@ -468,60 +354,25 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
       }
       for (const group of groups) group.qualified = duplicates.has(group.label) ? group.label + ' · ' + group.root : group.label;
       roles = diagramRoles(groups);
-      if (!startOn) project();
-      if (previous && !jump) {
-        // Numeric group and edge indices are local to a projection. Carry
-        // only the selected immutable source window across a regrouping.
-        const {name,item,cache}=previous;
-        const heading=element('div','evidence-heading');
-        heading.append(element('strong','','Previous source'),
-          action('Dismiss previous source','Dismiss',()=>{previous=null;connectionList();}));
-        if(item.kind==='function'){
-          heading.append(action('Follow operation','Follow operation',()=>operation.start(declarationAnchor(item),'outgoing')),explore(item));
-        }
-        fragment=new AbortController();
-        const card=element('div','retained-source');
-        card.append(heading,preview(name,item,fragment.signal,cache));
-        evidence.prepend(card);
-      }
+      project();
       candidates.disabled = false;
       search.disabled = false;
-      for (const kind of ['entries','exits']) {
-        const count = groups.reduce((sum,group) => sum + group[kind],0);
-        get(kind).textContent = kind==='entries' ? 'Entry points · '+count : 'Interactions';
-        get(kind).disabled = !count;
-        get(kind).onclick = () => openMembers(undefined,kind);
-      }
-      const {partial, unavailable, calls_limited, imports_limited,boundaries_limited} = data.coverage;
+      const {partial, unavailable, calls_limited, imports_limited} = data.coverage;
       get('coverage').textContent = [
-        !startOn && stale && 'Review earlier memberships before using this view.',
-        !startOn && custom && 'Ungrouped code keeps its original module or file.',
-        !startOn && edges.some(edge=>edge.kind==='candidate') && 'Call candidates match by name. Runtime targets may differ.',
+        stale && 'Review earlier memberships before using this view.',
+        custom && 'Ungrouped code keeps its original module or file.',
+        edges.some(edge=>edge.kind==='candidate') && 'Call candidates match by name. Runtime targets may differ.',
         partial && 'Some syntax is incomplete.',unavailable && 'Some files lack syntax.',
         calls_limited && 'Some call evidence is missing.',imports_limited && 'Some import scans are incomplete.',
-        boundaries_limited && 'Some entry and exit evidence is missing.',
-        addresses.length > peers.length && 'Only the first 128 configured addresses were checked.',
       ].filter(Boolean).join(' ');
-      if (startOn) {
-        if (get(startOn).disabled) {
-          evidence.textContent = startOn==='entries' ? 'No entry points found in this source.'
-            : 'No requests, messages or data access identified.';
-        } else openMembers(undefined,startOn);
-      }
-      if (jump) {
-        const destination=jump;
-        jump=null;
-        if (destination.group!=null && groups[destination.group]) expand(String(destination.group),false);
-        if (destination.start) operation.start(destination.start,destination.direction,destination.focus);
-      }
     } catch (error) {
-      if (!signal.aborted) (startOn ? evidence : status).textContent = error.message;
+      if (!signal.aborted) status.textContent = error.message;
     }
   }
 
   modules.onclick = () => load(false);
   declarations.onclick = () => load(true);
-  const restoreGroups=!jump && !startOn && book.saved?.snapshot===snapshot;
+  const restoreGroups=book.saved?.snapshot===snapshot;
   load(false,restoreGroups,undefined,true);
   return () => {
     closeEditor?.();
@@ -532,6 +383,5 @@ export function componentMap(root, {camera,snapshot,roots,book,transport,preview
     list.replaceChildren();
     diagram.replaceChildren();
     modules.onclick = declarations.onclick = search.oninput = candidates.onchange = null;
-    get('entries').onclick = get('exits').onclick = null;
   };
 }

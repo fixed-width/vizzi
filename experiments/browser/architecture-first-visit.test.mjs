@@ -71,15 +71,12 @@ test('the first connection offers both reasons and a direct path to matching cod
   await details.getByText(/http.Get/).waitFor();
   await graph.getByRole('button',{name:'Explore gateway'}).click();
   await button('Manage source').click();
-  await button('Preview web/').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText(/http.Get/).waitFor();
-  await dialog.getByRole('button',{name:'Edit selection'}).click();
+  await dialog.getByRole('button',{name:'Remove web'}).waitFor();
   await dialog.getByRole('button',{name:'Add api'}).waitFor();
   await page.keyboard.press('Escape');
   await button('Manage source').click();
-  await button('Choose source').click();
-  await dialog.getByRole('button',{name:'Save & view code'}).waitFor();
+  await dialog.getByRole('button',{name:'Save & close'}).waitFor();
 });
 
 test('keyboard access to a busy summary does not traverse every row',async t=>{

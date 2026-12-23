@@ -3,6 +3,7 @@ import { responsibilityLibrary } from '/service-responsibilities.js';
 import { supportsRelationships } from '/service-relationships.js';
 import { diagramCamera } from '/service-map-controls.js';
 import { componentMap } from '/service-components.js';
+import { serviceInteractions } from '/service-trace.js';
 import {sourceRoot as root, sourceTypes} from '/service-source.js';
 
 // Saved roots are resolved against each capture. Previews and entry points stay separate.
@@ -43,7 +44,7 @@ function participants(view, role, provider) {
   return matches;
 }
 
-export function implementationPicker({transport, qualifiedName, preview, openPeer, explore, readPage, relationships, onChange, focusWorkload, browsePicker, currentCapture}) {
+export function implementationPicker({transport, qualifiedName, preview, openPeer, explore, readPage, relationships, onChange, focusWorkload, browsePicker, browse, currentCapture}) {
   const dialog = document.getElementById('implementation');
   const confirm = get('confirm');
   const camera=diagramCamera(document.getElementById('component-diagram'),
@@ -85,21 +86,22 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
           queried.set(key,[]);
         }
       }
-      for(const match of queried.get(key)){
-        const name=qualifiedName(id);
-        const label=[name,match.label,match.root,transient && 'Temporary search folder'].filter(Boolean).join(' · ');
-        results.push({id,selected,view,match,transient,label});
-      }
+      // Opening a location focuses the service. Multiple matching declarations
+      // in a file or a temporary trace should not offer that same destination twice.
+      const [match]=queried.get(key);
+      if (!match || transient && results.some(result=>result.id===id)) continue;
+      const label=[qualifiedName(id),match.root,transient && 'Temporary search folder'].filter(Boolean).join(' · ');
+      results.push({id,selected,view,transient,label});
     }
     return {results,incomplete};
   }
 
-  function inspect(view, origin, bindings, jump, previewSuggested = false, destination, draft) {
+  function inspect(view, origin, bindings, {destination, jump, draft}) {
     const capture=view.snapshot;
-    const serviceTool=destination==='components' || destination==='exits';
+    const serviceTool=!!jump || destination==='components' || destination==='exits';
     const provider = view.providers.find(p => p.id === view.provider);
     let setup=destination==='setup';
-    const ids=!serviceTool && !jump && destination!=='workload' ? linkableRoles(view,provider) : [];
+    const ids=!serviceTool && destination!=='workload' ? linkableRoles(view,provider) : [];
     const savedItems=id=>selectionFor(view,id,bindings);
     if(setup && !ids.includes(origin)){
       origin=ids.find(id=>!savedItems(id) && view.map.nodes[id].root) ?? ids.find(id=>!savedItems(id)) ?? ids[0];
@@ -120,14 +122,14 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       view.overlay?.label, bindings?.name,
     ];
     const title = document.getElementById('implementation-title');
-    const taskTitle=task=>title.replaceChildren(task+' · ',element('code','',qualifiedName(origin)));
     title.textContent = 'Choose a workload for ' + qualifiedName(origin);
     get('purpose').hidden = true;
     get('context').removeAttribute('title');
-    get('context').textContent = [...context.filter(Boolean), 'Capture ' + capture.slice(0,8)].join(' · ');
+    const description=[...context.filter(Boolean),'Capture '+capture.slice(0,8)].join(' · ');
+    get('context').textContent=description;
 
-    let roleKey, saved, selection, editing, kind, request, source, timer, page, within, current;
-    let disposeMap, role, original, returnFocus, roleRead, nextId, previewItem;
+    let roleKey, selection, kind, request, source, timer, page, within, current;
+    let disposeTool, role, original, roleRead, nextId, previewItem;
     const roster=get('services'), serviceList=get('service-list'), serviceFilter=get('filter-services');
     const nextService=get('next-service');
     function drawRoster(offset) {
@@ -175,22 +177,19 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       origin=id;
       setup=true;
       dialog.toggleAttribute('data-setup',true);
-      chooseRole(id,true);
+      chooseRole(id);
     }
     function pickerControls() {
-      roster.hidden=!editing || !multiService;
+      roster.hidden=!multiService;
       dialog.toggleAttribute('data-linking',!roster.hidden);
       nextService.hidden=roster.hidden || !nextId;
       nextService.disabled=!selection.length;
       nextService.title=nextId?'Save and continue to '+qualifiedName(nextId):'';
       const browse=get('browse');
       browse.replaceChildren();
-      editor=null;
-      if(!editing)return;
       const token=++sequence;
       editor={token,apply(items){
-        saved=items;
-        setMode(true,items);
+        setSelection(items);
         input.focus();
       }};
       if(view.snapshot===currentCapture() && (window.parent===window || !bindings)){
@@ -200,91 +199,69 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     nextService.onclick=()=>{
       if(nextId && selection.length && saveSource())switchRole(nextId);
     };
-    const toggle = get('toggle-map');
     function changed() {
-      return editing && (selection.length || !!savedItems(role)) &&
+      return original && (selection.length || savedItems(role)) &&
         (selection.length!==original.length || selection.some((item,i)=>key(item)!==original[i]));
     }
     function sourceHeading() {
-      title.textContent = (editing ? 'Choose source for ' : 'Source · ') + qualifiedName(role);
-      get('purpose').hidden = editing;
-      get('purpose').textContent = editing ? ''
-        : 'Follow calls to see what a command or request handler might do.';
-      get('entries').hidden = get('exits').hidden = editing;
-      get('hint').hidden = !editing;
+      title.textContent = 'Choose source for ' + qualifiedName(role);
+      get('purpose').hidden = true;
       get('role').textContent = role !== origin ? qualifiedName(role) : '';
-      const assigned = !!savedItems(role);
-      const state = get('state');
+      const assigned=!!savedItems(role);
+      const state=get('state');
       dialog.toggleAttribute('data-draft',!!changed());
       const savedState=persisted(roleKey)?'Saved in this browser':'Saved until reload';
-      if (editing) {
-        state.textContent = changed() ? 'Unsaved changes' : assigned ? savedState :
-          needsReview(roleKey) ? 'Review link' : selection.length ? 'Detected source' : 'Select source';
-      } else if (saved !== savedItems(role)) {
-        state.textContent = 'Temporary preview';
-      } else {
-        state.textContent=savedState;
-      }
+      state.textContent = changed() ? 'Unsaved changes' : assigned ? savedState :
+        needsReview(roleKey) ? 'Review link' : selection.length ? 'Detected source' : 'Select source';
       const apply=get('apply');
-      apply.hidden = !editing;
-      get('save').hidden = editing || !previewSuggested || assigned;
       const removable=assigned || needsReview(roleKey);
-      apply.disabled = !selection.length && !removable;
-      apply.textContent = !selection.length && removable ? 'Clear saved source' : setup?'Save & close':'Save & view code';
+      apply.disabled=!selection.length && !removable;
+      apply.textContent = !selection.length && removable ? 'Unlink source' : 'Save & close';
       pickerControls();
     }
-    function returnToSource() {
-      temporary=null;
-      disposeMap?.();
-      disposeMap = null;
-      get('map').hidden = true;
-      dialog.querySelector('.impl-layout').hidden = false;
-      toggle.textContent = 'Code structure';
-    }
-    function openMap(startOn) {
-      returnFocus = startOn ? get(startOn) : toggle;
-      taskTitle(startOn==='entries' ? 'Follow calls' : startOn==='exits' ? 'Requests, messages & data' : 'Code structure');
-      get('purpose').hidden = false;
-      get('purpose').textContent = startOn==='entries'
-        ? 'Inspect possible calls in the selected code.'
-        : startOn==='exits' ? 'Trace a request, message or data access back to its callers.'
-        : 'See which parts of this service import or call each other.';
-      if(serviceTool) {
-        const path=sourcePath(selection[0]);
-        get('context').replaceChildren(element('code','',path),selection.length>1?' + '+(selection.length-1)+' more':'');
-        get('context').title=selection.map(sourcePath).join('\n');
+
+    function openTool(items) {
+      const structure=destination==='components';
+      const map=get('map');
+      const tool=structure?'Code structure':jump?'Service trace':'Requests, messages & data';
+      map.setAttribute('aria-label',tool);
+      title.replaceChildren(tool+' · ',
+        element('code','',qualifiedName(role)));
+      const saved=items===savedItems(role);
+      get('context').replaceChildren(saved?'Saved source · ':jump?'Temporary source · ':'Source · ',
+        element('code','',items.map(sourcePath).join(', ')));
+      get('purpose').hidden=!jump?.route;
+      get('purpose').textContent=jump?.route??'';
+      map.classList.toggle('direct',!structure);
+      map.hidden=false;
+      dialog.querySelector('.impl-layout').hidden=true;
+      if (!saved) temporary={id:role,view,selected:items,transient:true};
+      const addresses=view.map.links.filter(link=>link.from===role && link.lookup);
+      const roots=items.map(root);
+      const read=async(signal,query={})=>{
+        const result=await transport('/api/architecture/components',{
+          method:'POST',signal,headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({snapshot:capture,roots,peers:addresses.slice(0,128).map(link=>link.lookup),...query}),
+        });
+        signal.throwIfAborted();
+        if (result.snapshot!==capture) throw Error('Evidence belongs to a different capture.');
+        return result;
+      };
+      const options={read,displayName,preview,explore};
+      if(structure) {
+        disposeTool=componentMap(map,{...options,camera,browse,position,roots,snapshot:capture,transport,
+          book:plans(roleKey,roots,capture)});
+      } else {
+        disposeTool=serviceInteractions(map,{...options,addresses,qualifiedName,jump,
+          relationships:supportsRelationships(view) ? (site,mode)=>relationships({target:role,site,mode,
+            roots:items.length===1 && !items[0].file?{[role]:items[0].path}:undefined}) : null,
+          openPeer(link,site) {
+            dialog.close();
+            openPeer(view,link,site);
+          },
+        });
       }
-      get('save').hidden = get('entries').hidden = get('exits').hidden = true;
-      get('map').classList.toggle('direct',!!startOn);
-      get('map').hidden = false;
-      dialog.querySelector('.impl-layout').hidden = true;
-      toggle.textContent = 'Back to source';
-      const addresses = view.map.links.filter(link => link.from === role && link.lookup);
-      if (saved && saved!==savedItems(role)) {
-        temporary={id:role,view,selected:saved,transient:true};
-      }
-      disposeMap = componentMap(get('map'), {
-        camera, transport, preview, displayName, position, snapshot:capture, roots:selection.map(root),
-        addresses, qualifiedName,explore,jump,startOn, nextAction:startOn ? get('continue') : null,
-        book:plans(roleKey,selection.map(root),capture),
-        relationships:supportsRelationships(view) ? (site,mode)=>relationships({target:role,site,mode,roots:selection.length===1 && !selection[0].file?
-          {[role]:selection[0].path}:undefined}) : null,
-        openPeer(link,site) {
-          dialog.close();
-          openPeer(view,link,site);
-        },
-      });
-      jump=null;
-      if (startOn && !serviceTool) toggle.focus({preventScroll:true});
     }
-    toggle.onclick = () => {
-      if (!disposeMap) return openMap();
-      returnToSource();
-      sourceHeading();
-      returnFocus.focus({preventScroll:true});
-    };
-    get('entries').onclick = () => openMap('entries');
-    get('exits').onclick = () => openMap('exits');
     function clearPreview() {
       source?.abort();
       current = null;
@@ -292,13 +269,23 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       get('preview').replaceChildren();
     }
     function cancel() {
-      returnToSource();
+      editor=null;
+      original=null;
+      temporary=null;
+      disposeTool?.();
+      disposeTool=null;
+      get('map').hidden=true;
+      dialog.querySelector('.impl-layout').hidden=false;
+      cancelSearch();
+    }
+
+    function cancelSearch() {
       clearTimeout(timer);
       request?.abort();
       clearPreview();
     }
 
-    async function chooseRole(id,edit=false) {
+    async function chooseRole(id) {
       if (destination==='workload' && id!==origin) {
         dialog.close();
         focusWorkload(id);
@@ -321,7 +308,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
           view.map.nodes[id]=response.node;
         } catch(error) {
           if(!signal.aborted)get('roles').replaceChildren(element('p','',error.message),
-            action('Retry service','Retry',()=>chooseRole(id,edit)));
+            action('Retry service','Retry',()=>chooseRole(id)));
           return;
         }
       }
@@ -340,28 +327,21 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
           return;
         }
       }
-      saved = jump?.selection ?? savedItems(role);
       get('switch').hidden = !candidates.size;
       get('roles').hidden = true;
       get('body').hidden = false;
-      const node = view.map.nodes[id];
-      const initial = suggestedSource(node);
-      // Previewing a build folder should not assign it to this service.
-      if (previewSuggested && !saved && id === origin && initial.length) saved = initial;
-      if (serviceTool && saved) {
-        // Direct analysis needs only the roots. Don't also open a file reader.
-        selection=[...saved];
-        openMap(destination==='exits'?'exits':undefined);
+      const items=jump?.selection ?? savedItems(role) ?? suggestedSource(view.map.nodes[id]);
+      if(serviceTool) {
+        openTool(items);
         return;
       }
-      setMode(setup || edit || destination==='edit' || !saved, saved ?? initial);
+      setSelection(items);
       if (draft) {
         selection=draft;
         draft=undefined;
         renderSelection();
       }
-      if (jump) openMap();
-      else if (dialog.open) input.focus();
+      if (dialog.open) input.focus();
     }
 
     async function loadCandidates(offset) {
@@ -391,10 +371,10 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
 
     function chooseCandidate() {
       cancel();
-      editing = false;
       dialog.removeAttribute('data-draft');
       get('purpose').hidden = true;
       title.textContent = 'Choose a workload for ' + qualifiedName(origin);
+      get('context').textContent=description;
       get('switch').hidden = get('body').hidden = true;
       get('roles').hidden = false;
       get('roles').replaceChildren(element('strong', '', 'Choose a matching workload'));
@@ -423,22 +403,17 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       else chooseRole(origin);
     }
 
-    function setMode(edit, items) {
-      editing = edit;
+    function setSelection(items) {
       within = null;
-      if (multiService && edit) {
+      if (multiService) {
         const index=ids.indexOf(role);
         nextId=ids.slice(index+1).concat(ids.slice(0,index)).find(id=>!savedItems(id));
       }
       selection = [...items];
       original = items.map(key);
-      get('edit').hidden = edit;
-      toggle.hidden = edit;
-      get('cancel').hidden = !edit || !saved || setup;
-      kinds.options[0].hidden = kinds.options[0].disabled = !edit;
       renderSelection();
-      if(edit)drawRoster();
-      changeKind(edit ? 'folders' : items.every(item => item.entity) ? 'declarations' : 'files');
+      drawRoster();
+      changeKind('folders');
     }
 
     function renderSelection() {
@@ -448,14 +423,14 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       for (const item of selection) {
         const chip = element('div','impl-chip');
         chip.append(element('code','',sourcePath(item)),element('small','',evidence(item)));
-        if (editing) chip.append(action('Remove ' + label(item), '×', () => {
+        chip.append(action('Remove ' + label(item), '×', () => {
           selection = selection.filter(entry => key(entry) !== key(item));
           updateSelection(item);
         }));
         roots.append(chip);
       }
       sourceHeading();
-      if (editing && kind === 'folders') folderHint();
+      if (kind === 'folders') folderHint();
     }
 
     function updateSelection(item) {
@@ -508,26 +483,24 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         if (item.entity) text.append(element('span','',position(item)));
         if (item.type!=='folder') text.append(element('small','',evidence(item)));
         row.append(text);
-        if (editing) {
-          const added = selection.some(entry => key(entry) === key(item));
-          const plus = action((added?'Deselect ':'Add ') + name, added ? '✓' : '+', () => {
-            if (added) selection = selection.filter(entry=>key(entry)!==key(item));
-            else selection.push(item);
+        const added = selection.some(entry => key(entry) === key(item));
+        const plus = action((added?'Deselect ':'Add ') + name, added ? '✓' : '+', () => {
+          if (added) selection = selection.filter(entry=>key(entry)!==key(item));
+          else selection.push(item);
+          updateSelection(item);
+        });
+        plus.className = 'impl-include-item';
+        plus.setAttribute('aria-pressed',added);
+        plus.title = (added?'Remove from selection · ':'Add to selection · ') + name;
+        plus.disabled = !added && selection.length >= 16;
+        row.prepend(plus);
+        if (selection.length && (!added || selection.length > 1)) {
+          const only=action('Use only ' + name, 'Use only', () => {
+            selection = [item];
             updateSelection(item);
           });
-          plus.className = 'impl-include-item';
-          plus.setAttribute('aria-pressed',added);
-          plus.title = (added?'Remove from selection · ':'Add to selection · ') + name;
-          plus.disabled = !added && selection.length >= 16;
-          row.prepend(plus);
-          if (selection.length && (!added || selection.length > 1)) {
-            const only=action('Use only ' + name, 'Use only', () => {
-              selection = [item];
-              updateSelection(item);
-            });
-            only.className='impl-only';
-            row.append(only);
-          }
+          only.className='impl-only';
+          row.append(only);
         }
         results.append(row);
       }
@@ -567,14 +540,14 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         files:'Select a name to preview the file. Use + to include it.',
         declarations:'Choose a named function, class or type to narrow the selection.',
       };
-      if (editing && kind === 'folders') folderHint();
+      if (kind === 'folders') folderHint();
       else get('hint').textContent = hints[kind] ?? '';
       search();
     }
 
     function search(offset = 0, delay = 0) {
-      cancel();
-      if (editing && kind === 'folders' && offset === 0 && !input.value) previewDeclaration();
+      cancelSearch();
+      if (kind === 'folders' && offset === 0 && !input.value) previewDeclaration();
       page = null;
       results.replaceChildren();
       get('coverage').textContent = '';
@@ -584,7 +557,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
       const {signal} = request;
       const query = {snapshot:capture, kind, offset, filter:input.value.trim(),
         include_support:kind==='targets' && get('support').checked,
-        roots: editing ? (within ? [root(within)] : []) : selection.map(root)};
+        roots: within ? [root(within)] : []};
       timer = setTimeout(async () => {
         try {
           const response = await transport('/api/architecture/sources', {
@@ -595,7 +568,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
           page = response;
           const {files, partial, unavailable, matching, next, items} = page;
           get('coverage').textContent = [
-            editing ? (within ? 'Folder' : 'Workspace') : 'Selection', files + (files === 1 ? ' source file' : ' source files'),
+            within ? 'Folder' : 'Workspace', files + (files === 1 ? ' source file' : ' source files'),
             partial && partial + ' with partial syntax', unavailable && unavailable + ' without syntax',
             response.hidden_support && response.hidden_support+' support targets hidden',
             response.target_omissions && response.target_omissions+' manifest omissions',
@@ -608,7 +581,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
           get('next').onclick = () => { search(next); input.focus(); };
           renderRows();
           results.scrollTop = 0;
-          if (kind !== 'folders' && items.length && (!editing || items.length === 1)) {
+          if (kind !== 'folders' && items.length === 1) {
             show(items[0], results.querySelector('button'));
           }
         } catch (error) {
@@ -622,7 +595,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
         get('state').textContent='Source changed. Refresh the map before saving.';
         return false;
       }
-      try {saved=assign(view,role,bindings,selection);}
+      try {assign(view,role,bindings,selection);}
       catch(error) {get('state').textContent=error.message;return false;}
       temporary=null;
       return true;
@@ -652,19 +625,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     kinds.onchange=()=>changeKind(kinds.value);
     input.oninput = () => search(0, 160);
     get('support').onchange=()=>search();
-    get('edit').onclick = () => { setMode(true, selection); input.focus(); };
-    get('cancel').onclick = () => setMode(false, saved);
-    get('save').onclick = () => {
-      if(!saveSource())return;
-      sourceHeading();
-      get('entries').focus();
-    };
-    get('apply').onclick = () => {
-      if(!saveSource())return;
-      if (!saved || setup) return dialog.close();
-      setMode(false, saved);
-      get('entries').focus();
-    };
+    get('apply').onclick = () => {if (saveSource()) dialog.close();};
     dialog.onclose = () => {
       editor=null;
       roleRead?.abort();
@@ -677,7 +638,7 @@ export function implementationPicker({transport, qualifiedName, preview, openPee
     if (paged) void loadCandidates(0);
     else startSelection(candidates.size);
     dialog.showModal();
-    if(editing && multiService)revealService();
+    if(multiService)revealService();
   }
   function positions() {
     return {groups:permanent(groups)};
