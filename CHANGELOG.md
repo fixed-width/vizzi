@@ -6,6 +6,13 @@ remains in Git and the project documentation.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-23
+
+**Breaking change to `vizzi.toml`**. Before upgrading, move launch settings
+into named sections and give each language server its own table. For example,
+move `workers` under `[limits]`. CLI flags are unchanged. See the
+[flag and key mapping](docs/reference/configuration.md#cli-and-toml-correspondence).
+
 ### Added
 
 - Captured YAML uses syntax colours and smart wrapping in Browse and
@@ -138,11 +145,6 @@ remains in Git and the project documentation.
   arrow keys.
 - Large Architecture maps rank services by distinct connections. Repeated
   references to the same destination count once in that ranking.
-
-- **Breaking change to `vizzi.toml`**. Move launch settings into named sections
-  and give each language server its own table. Shared resource controls now
-  live under `[limits]`. CLI flags are unchanged. See the
-  [flag and key mapping](docs/reference/configuration.md#cli-and-toml-correspondence).
 
 - **Dependencies** now scans the visible page first and continues across the
   project by default. Pause background work, see coverage totals and check
