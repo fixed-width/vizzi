@@ -143,22 +143,20 @@ test('a matched gateway forwards to the selected backend and its own implementat
   await click('Forwarding address');
   await page.getByRole('article',{name:'shop'}).getByText(/list_items/).first().waitFor();
   await click('Trace handler');
-  await page.getByRole('dialog').getByText('Implementation · shop',{exact:true}).waitFor();
+  await page.getByRole('dialog').getByText('Service trace · shop',{exact:true}).waitFor();
   await page.locator('.trace-steps').getByText(/read/).first().waitFor();
 });
 
-test('reverse search starts at a component handler and flags skipped files',async t=>{
+test('reverse search starts at a service handler and flags skipped files',async t=>{
   const {page,click}=await open(t,{
     'compose.yaml':"services: {ui: {build: ./ui, environment: {API: 'http://backend'}}, backend: {build: ./api}}",
     'ui/large.ts':' '.repeat(262145),
     'api/handler.py':"@app.get('/items')\ndef items(): pass",
   });
   await click('Focus backend');
-  await click('Choose source');
-  await click('Open implementation');
-  await click('Component map');
-  await click('Entry points');
-  await page.getByLabel('Filter entry points').selectOption('handler');
+  await click('Manage source');
+  await click('Save & close');
+  await mapTool(page,'Requests, messages & data');
   await click('Find callers');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.getByText(/Partial results/).waitFor();
@@ -186,15 +184,13 @@ test('Kubernetes uses role folder choices for the same broker and channel at nar
   assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
 });
 
-test('a component publication starts on its own channel and leaves the implementation open on return',async t=>{
+test('a publication opens its own channel and returns to the selected interaction',async t=>{
   const {page,click}=await open(t,{...messages,'ui/main.py':"bus=connect(os.getenv('BUS'))\nbus.publish('aaa', ping)\nbus.publish('orders', OrderPlaced())"});
   await click('Focus checkout');
-  await click('Choose source');
-  await click('Open implementation');
-  await click('Component map');
-  await click('Exits');
-  await page.getByLabel('Filter exits').selectOption('publication');
-  await page.locator('#component-evidence .component-items button').nth(1).click();
+  await click('Manage source');
+  await click('Save & close');
+  await mapTool(page,'Requests, messages & data');
+  await page.getByRole('button',{name:/^Inspect Possible publication .*ui\/main.py · line 3/}).click();
   await click('Follow channel');
   const dialog=page.getByRole('dialog',{name:'System relationships'});
   await dialog.locator('.channel-topic').getByText(/orders on bus/).waitFor();
@@ -263,7 +259,7 @@ test('forwarded handler traces retain the selected backend folder across trail v
   await click(/^Revisit hop 1 /);
   await click('Trace handler');
   await page.locator('.trace-steps').getByText(/data access/i).first().waitFor();
-  assert.equal(await page.locator('#impl-roots strong').innerText(),'custom');
+  assert.equal(await page.locator('#impl-context code').innerText(),'custom/');
 });
 
 test('a Kubernetes selector bridges an incoming request and a publication in its workload',async t=>{
@@ -303,11 +299,10 @@ test('channel navigation and tracing use a decorated subscription invocation',as
   const {page,click}=await open(t,{...messages,'audit/main.js':'',
     'audit/worker.py':"q=connect(os.getenv('BUS'))\n@q.subscribe('orders')\ndef record(evt): db.query(evt)"});
   await click('Focus audit');
-  await click('Choose source');
-  await click('Open implementation');
-  await click('Component map');
-  await click('Entry points');
-  await page.getByLabel('Filter entry points').selectOption('subscriber');
+  await click('Manage source');
+  await click('Save & close');
+  await mapTool(page,'Requests, messages & data');
+  await page.getByLabel('Filter interactions').selectOption('subscriber');
   await click('Follow channel');
   await page.getByRole('article',{name:'Subscription · audit'}).waitFor();
   await click('Follow to audit');

@@ -37,6 +37,11 @@ you already know.
 Once two locations exist, **Explain a connection** lets you record why they matter
 together. These connections are your assertions, not analysed calls or proof of impact.
 
+To remove a location, choose the trash icon at the top right of its card.
+Check the path and line, then choose **Remove**. This deletes the saved
+excerpt, its note and any connections to that location. Your source files
+and other saved locations stay unchanged.
+
 **Locations → Export locations** downloads the current saved-location record, including
 notes and reader connections. There is no general import UI or visual-task export yet.
 For normal persistence, keep using the same configured state file.

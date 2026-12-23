@@ -10,12 +10,12 @@ and [Explore](follow-captured-calls.md) follows calls between declarations.
 Choose **Architecture** in the workspace header. Start with one question.
 
 - **What does this service do?** Select its name on the map or in the
-  list. If Vizzi suggests a source folder, choose **Preview** to look
-  inside. Use **Choose source** to change the suggestion. Otherwise,
-  use [View code](#choose-an-implementation) to find the implementation.
+  list. **Explore** opens the starting function. Choose **Calls** there to see what it calls. **Browse
+  source** opens the service’s files. Both work as soon as Vizzi finds source.
+  [Manage source](#choose-an-implementation) changes the link.
 - **Why are these services connected?** Select the arrow. For example,
-  **Startup + address** means one service names the other as a startup
-  dependency and has a setting pointing to it. Choose either reason to
+  **Dependency + address** means one service lists the other in
+  `depends_on` and also has a setting pointing to it. Choose either reason to
   see its line and the destination side by side. For an address, use
   [Find matching calls](#follow-an-address-into-code) to look for a
   request and a possible handler.
@@ -27,19 +27,60 @@ Small maps open as a diagram. Busy maps open as a
 [searchable summary](#read-a-busy-map). Use the **Map format** selector
 to change views. **Table** lists outgoing connections. **Groups**
 shows connections between groups. A focused service turns blue.
+The server icon changes to `</>` when you save a source link.
+An automatically detected folder keeps the server icon. A coloured dot and label
+identify a group you created.
 Choose **← Overview** to return.
 
-The **All connections** filter includes every kind of link. Each
-direction counts once, even when several lines support the same arrow.
-**Addresses** shows settings such as `BROKER=kafka:9092`. **Startup order**
-shows Compose `depends_on` rules. **Selectors** shows Kubernetes label
-matches. Filter changes leave the diagram positions in place.
+### Read the arrows
+
+Select **?** beside the connection filter for the rules that apply to
+the current map. There are two independent choices.
+
+- **Connection type** chooses what the arrow means. **All connections**
+  shows every reason, counting each direction once. **Dependencies**
+  shows Compose `depends_on` entries. **Addresses** shows settings that
+  point to another service. **Selectors** shows Kubernetes label matches.
+  A connection can appear in more than one category.
+- **Direction** counts direct connections to the selected item. **Incoming
+  only** shows arrows ending there. **Outgoing only** shows arrows starting
+  there. **Both directions** counts each direct arrow once. A self-reference
+  appears in both one-way counts.
+
+For example, suppose `worker` lists `db` under `depends_on`. The arrow
+`worker → db` means Compose starts `db` first. It’s outgoing for `worker`
+and incoming for `db`. If every arrow points at `db`, choosing **Incoming
+only** there leaves the picture unchanged. If there are no matching
+address settings, **Addresses** shows zero connections even if the
+application uses the database.
+
+**Both directions** restores earlier branches. For example, select `db`
+in the Voting App, then select `worker` on the diagram and press its **+**. Two arrows leave `worker`, one to `db` and
+one to `redis`. The third arrow, `result → db`, belongs to the open
+`db` branch. Choose **Collapse branches** to see only `worker`’s neighbours.
+The connection-type menu counts the entire visible neighbourhood.
+Paged maps load counts for the selected view on demand.
 
 Choose **Pin** to keep a snippet visible while inspecting another
-connection. **Back to map** closes the current details. Choose an earlier
-connection in **Recent** to reopen it. After a saved edit,
+connection. Select the highlighted arrow again or use the back arrow
+to collapse the details. **Recent** keeps one entry for each direction
+between two services. Use the up arrow beside it to show a pin or operation
+trail again. After a saved edit,
 [refresh the map](#refresh-after-edits) to check for changes. Browse
 links are available for the current version only.
+
+### Leave the map and return
+
+If a declaration or code preview opened a [separate source tab](#return-from-explore-or-browse),
+choose **Architecture** there to return to the original map and its pins.
+
+Use the header to visit another view in the same browser tab. Return to
+**Architecture** to resume the map, search, filters, zoom and open branches.
+Vizzi [remembers your position](../reference/storage.md#architecture-navigation),
+rechecks open connections and reads pinned lines again. An earlier
+version may no longer be available. Temporary variables files must be
+selected again. Choosing a replacement file expires earlier return positions,
+even if the file name stays the same. Reloading resets the map and rechecks [saved source links](#save-or-change-a-link).
 
 ### If Architecture is missing
 
@@ -65,8 +106,8 @@ to select a different map, supply a configuration or inspect
    **Trace handler** to follow calls in the corresponding implementation.
    For other requests to this service, focus it and select **Incoming only**.
    **Find callers** requires a deployment with configured addresses.
-3. Select a service folder and choose **Preview** to read the suggested
-   source or **Choose source** to select different files.
+3. Select a service folder and choose **Browse source** to read it or
+   **Manage source** to select different files.
 
 This search only shows folders participating in a match. It uses sibling
 folders, project and entry locations, and conventional layouts such as
@@ -77,18 +118,16 @@ gaps. Use a deployment method for those configuration references.
 
 ## Discover programs
 
-1. Select a service, choose **View code** or **Choose source**, then
-   select **Entry files**.
-   Use a folder or path filter to narrow the selection.
-2. Check the entry location and any manifest evidence. A nearby manifest
-   gives context. A **Declared binary path** comes from an explicit Cargo
-   `[[bin]]` path or a `package.json` `bin` entry. Each evidence button
-   opens the line containing the path value.
+1. Select a service. Choose **Browse source** and set **Show** to **Entry
+   files** to read the programs in its source.
+2. To change which programs belong to the service, open **Manage source**
+   on the map and set **Show** to **Entry files**. Select a file name to
+   check startup code or the manifest that declares it, such as a Cargo
+   `[[bin]]` path or a `package.json` `bin` entry.
 3. **Include tests, examples and tools** brings back files hidden by
-   path conventions. These hints can be wrong. The **Files** and
-   **Declarations** lists always include the full source selection.
-4. Choose **Add** or **Use only**, then **Open implementation**. Add
-   supporting folders if needed. **Component map** opens only on request.
+   path conventions. The **Files** and **Declarations** lists include
+   the full source selection.
+4. Use **+** or **Use only**, then **Save & close** to return to the map.
 
 Entry files include [Browse landmarks](../reference/languages.md#execution-entry-point-landmarks).
 An entry signature with a partially parsed body carries a separate warning.
@@ -111,35 +150,39 @@ outside this selection.
 
 ## Associate participants across systems
 
-1. Focus a participant. Choose **Link across maps**, give the logical service a
-   name and choose **Start association**. Close the dialog.
-2. Switch systems and focus the corresponding role or workload. Choose
-   **Link across maps** and **Add to** the named service. Repeat for another
-   deployment. Identical names in other environments stay separate.
-3. Choose **View code** or **Choose source** to associate a folder, entry
-   file or declaration with that role. Reopen **Link across maps** to see its
-   selected source alongside the role.
-4. Open a member to revisit its system and focus it. Use **View code**
-   to return to its source selection. A configuration using temporary variables
-   asks for its file again. Each file selection gets a separate number,
-   even if the filename is unchanged. Explicitly add the participant again
-   to associate the new configuration. Check the provider, scope, supporting declaration
-   and **Reader choice** label before treating roles as related.
-5. **Unlink** removes one member. **Remove association** removes the whole
-   set. Both operations leave the original graphs and their evidence intact.
+Use **Map tools → Same service on other maps** to jump between different
+descriptions of one service. For example, a Compose service called `worker`
+and a Kubernetes workload called `vote-processor` may run the same code.
+You decide which entries belong together. A link leaves each map's
+connections and source choices independent.
 
-Use **Map tools → Linked maps** to revisit links from the overview.
+1. Select `worker` and choose **Map tools → Same service on other maps**.
+2. Choose the Kubernetes map. Find `vote-processor` and select **Link**.
+   The Compose map stays in view.
+3. Select **Open vote-processor** to visit its map. The current service
+   is labelled **Current**. **Link another service** adds a third entry.
+4. Use the unlink icon to remove one entry or **Delete link** to remove
+   the set.
+
+To include a configuration with temporary variables, open it on the map,
+select the service and choose **Link with** followed by the link name.
+**Create a named link** lets you start with just the current service.
+Reopening a temporary configuration requires selecting the file and
+confirming the link again.
+
+Use **Map tools → Same service on other maps** to revisit links from the overview.
 Associations belong to this tab and capture. Refreshing to a different
 capture clears them so a reused name cannot inherit an old mapping.
 
 ## Switch between systems
 
-1. Select the map name above the diagram to see deployments, catalogues and the
-   workspace HTTP search. Filter by discovery method or path. **Unexplored**
-   means you haven't opened this scope in this tab. Select its input count
-   to list the captured paths without loading a map.
-2. Select a scope. You can switch again even if a file is unreadable. A service named `orders` in staging has a separate identity
-   from one named `orders` in production.
+1. Select the map name above the diagram. **Discovery method** narrows
+   the list. You can also search by path. **Unexplored** means you
+   haven’t opened this map in the tab.
+2. Select a source to open its map, or choose the file count to inspect
+   the files first. **Preview** shows the first lines, and a file path
+   opens Browse. **Open map** confirms the switch. Close the dialog
+   with **×** or **Escape** to stay on the current map.
 3. Select the map name again to resume the earlier selection. A base
    file, its overlays and configurations using temporary variables are
    separate choices. For **Variables required**, supply the appropriate
@@ -157,6 +200,10 @@ group. Sharing an image or source folder leaves services separate.
 Choose **New group**, enter a name, select members and choose **Save group**.
 Use **Find members** to narrow the list. Adding a member to another reader
 group moves it there. Expand a group to see its members or edit it.
+The diagram and inventory show each custom group’s name and colour.
+Vizzi [saves groups in this browser](../reference/storage.md#architecture-navigation)
+for this workspace, map and overlay, including across restarts.
+Groups made with a temporary variables file stay on the open map.
 Large groups show 32 members at a time. Returning to Overview restores
 the member page and keyboard focus on the participant you opened.
 Removing a reader group reveals each member's original group or returns it to
@@ -201,19 +248,20 @@ candidates match the saved locations, choose the contract again.
 A pin marked **Earlier capture** still shows the original source, even if
 the service was removed or its name reused. Compare it with the current
 reference before replacing it. Reloading or closing the Architecture tab
-discards its groups, positions and pins.
+discards its position and pins. Saved groups remain available.
 
 ## Read a busy map
 
-Choose **Summary** in Overview or in an open neighbourhood. **Fit** switches
-to Summary if fitting the diagram would shrink node names below 12 pixels.
-Choose **Diagram** to go back to individual arrows and zoom or scroll manually.
-The first populated map uses the same size check, even if the selection
-was previously empty or invalid. Later refreshes keep your chosen format.
+Choose **Summary** in Overview or in an open neighbourhood. Busy maps
+open in Summary if the names would be too small to read. Choose
+**Diagram** to inspect individual arrows. Drag the background or use
+Alt + scroll to pan. Scroll or pinch to zoom around the pointer. Use the
+**Zoom to fit** icon or press **Home** with the diagram focused to see
+the entire diagram. Zooming keeps the current format.
 
 In a neighbourhood, the focused service stays highlighted at the top of
-Summary even when it has no matching connections. Select its name in the
-toolbar to bring it back into view.
+Summary even when it has no matching connections. Use the crosshair beside the zoom
+controls to bring the selection back into view.
 
 1. Find a busy service. Each row groups its incoming and outgoing neighbours
    by relationship. For example, **100 incoming Addresses** on a collector
@@ -225,7 +273,8 @@ toolbar to bring it back into view.
 3. To set aside a collector, database or other shared service, select the
    eye beside its name in the list. Its connections disappear from all three
    formats. Use the same control to restore it or select **Restore all**.
-   Hidden services stay searchable in the inventory.
+   Hidden services stay searchable in the inventory. Hiding a service
+   outside the current branch leaves the diagram in place.
 
 Use the connection total above the map. Summary
 counts can overlap when both endpoints have a row or the same pair has
@@ -238,13 +287,12 @@ the evidence filter, unresolved references and other omissions.
 1. In **Overview**, select a service in any format. The file and
    line above the graph open a declaration preview. Press **Escape** to close
    it. **Open declaration** takes you to the same location in Browse.
-   A suggested folder, when available, gives you a starting point for
+   A detected folder, when available, gives you a starting point for
    [finding code](#follow-an-address-into-code).
-2. Select a neighbour marked **+** to reveal its connections in place.
-   The plus appears when there is more to show under the current filters.
-   The new focus turns blue. Previously expanded services stay highlighted,
-   so you can open another branch from the same starting point.
-3. Use **Fit** to see all open branches. Select an arrow to inspect the
+2. Select a neighbour to see its declaration and source actions. Press
+   **+** on the node to reveal more connections. Press **−** to collapse
+   just that branch. Other expanded services keep their positions.
+3. Use **Zoom to fit** to see all open branches. Select an arrow to inspect the
    reference. Its tab below the map lets you revisit the branches
    that were open when you first inspected the pair. **Collapse branches**
    keeps just the current service and its immediate neighbours under the
@@ -266,100 +314,140 @@ the visibility control. Press **Enter** on an arrow to inspect it.
 
 ## Choose an implementation
 
-Select an item in the list or diagram. **Preview** opens a suggested
-folder without saving it as your choice. Use **Choose source** beside
-the preview to change or save the suggestion. When there’s no suggestion
-or you already saved a selection, choose **View code** above the map. For a Kubernetes Service with selector
-matches, choose a matching workload. Use **Change workload** to inspect another match. On paged maps,
-**View code** and **Trace handler** check all selector matches, even
-when a workload is hidden or the current filter excludes selectors. Use
-**Next** and **Previous** to see more than 32 matches.
+**Source** shows the location Vizzi uses for Browse and Explore. In the
+Voting App, Compose sets the build context to `worker/`. Vizzi finds
+`Main` there, so **Explore Main** is ready to use. Hover over the source
+label or open **Manage source** to see how Vizzi found the folder.
 
-1. Review any suggested folder. Compose uses the Dockerfile directory or
-   build context when it contains captured code. A build may include shared
-   files. Remove an unsuitable suggestion with **×**.
-2. Select a folder name to look inside it, or choose **Add** to include the
-   entire subtree. **All folders** returns to the workspace. Combine up to
-   16 choices. **Use only** replaces the current selection with one choice.
-3. To narrow the selection, use **Entry files**, **Files** or **Declarations**.
-   Filter by path or declaration name. Select a result to preview its source.
-   [Entry files](#discover-programs) are entry files suggested by source or project metadata.
-   Vizzi does not build or run the program. For several commands in one
-   file, add the specific declarations you want.
-4. Choose **Open implementation**. Switch between files, entry files and
-   declarations within the selection. Overlapping folders count each file
-   once. A declaration alone includes only that declaration in the list.
-   Adding its whole file or a containing folder includes the other declarations too.
-   For declarations on the same line, compare the byte positions. The first
-   byte is 1. An ellipsis marks a shortened label. Filtering still searches
-   the complete name.
-5. Choose **Open in Browse** to read the surrounding code, or **Edit selection**
-   to change what you included. Press **Escape** to return to the map.
+**Saved source** marks a location you explicitly chose for the service.
+Saving is optional. You can open code and choose an entry point without
+saving a link.
 
-Files without a language analyzer remain selectable, though declaration
-results can be incomplete. For a file with **Unsupported encoding**, use
-a UTF-8 copy to enable previews.
+| Question | Starting point |
+| --- | --- |
+| Where does work start? | **Explore** opens a named function. **Choose entry point** lists possible starts with their files and lines. |
+| Which files belong to the service? | **Browse source** shows the selected files, entry files and declarations in Browse. |
+| What can lead to a request, message or database write? | Open **Map tools → Requests, messages & data**. Choose the site, then **Trace callers**. |
+| Which parts of this service call each other? | Open **Map tools → Code structure**. Choose **Group code** to organise files and functions by what they do. |
+| Why does this service depend on another one? | Select the arrow and check the supporting declarations. |
 
-Reopening the same role in this tab and capture restores its selection.
-Roles can share source. Each provider, scope, overlay and selected variables
-file keeps separate choices.
-Changing captures or reloading the page clears them. If newer source arrives,
-close the dialog and refresh Architecture before opening the new version in Browse.
+For a Kubernetes Service, use **Choose workload** to focus a matching
+workload. Each workload has its own source. Hidden workloads remain
+available in the chooser. Use **Next** and **Previous** for large lists.
+If the Service has no matching workload, use **Manage source** on the
+Service itself.
+
+If Vizzi finds no source, check **Open declaration**. A service
+such as a database may come from an external image. Leave the role
+unlinked unless the repository actually contains its code. If analysis
+is incomplete, use **Browse source** to inspect the files directly.
+
+### Link several services in one pass
+
+Open **Map tools → Link service sources** from Overview. The list on the
+left shows which services have links and which folders Vizzi detected.
+Use the search box or page through the list to find a service. A
+Kubernetes Service with matching workloads lists those workloads as
+the places to link code.
+
+1. Select a service. For a practice run, open `docker-compose.images.yml`
+   in Docker’s Voting App. Select `result` and use **+** beside `result/`.
+   This configuration uses prebuilt images, so you supply the source paths.
+2. If the folder is correct, choose **Save & next**. Otherwise, use **+**
+   to add a folder, **×** to remove one, or **Use only** to replace the
+   selection. The selection belongs to the service named in the heading.
+3. Choose **Save & next** to save immediately and advance to another
+   unlinked service. Link `vote` to `vote/` and `worker` to `worker/`.
+   You can also select any service in the list. If you have unsaved changes,
+   choose whether to save them, discard them or keep editing.
+4. Choose **Save & close** for the last service. You can leave external
+   services such as `db` unlinked. Closing the dialog keeps previous saves
+   and leaves the original map position, connections and pins in place.
+
+### Save or change a link
+
+Select the service and open **Manage source**. The picker starts with
+its current source. If Vizzi detected the right folder, **Save & close**
+links it and takes you back to the map.
+
+- Set **Show** to **Folders**, **Files**, **Entry files** or **Declarations**.
+  Switching lists keeps the selection. Select a folder name to look inside.
+  Combine up to 16 items, then use **Save & close** or **Save & next**.
+- For the whole repository, choose **Open full Browse**. The current draft
+  stays visible. Use repository search and **Add current location** or
+  **Choose from list**. **Save for** the named service returns to the
+  picker with its new selection. **Cancel** leaves the map draft intact.
+  A newer assignment or a different service invalidates an older draft.
+- To unlink a service, remove its selected locations with **×** and choose
+  **Unlink source**. An automatically detected folder remains available.
+- To read the linked files, choose **Browse source** on the map.
+
+Saved links [survive restarts](../reference/storage.md#architecture-navigation)
+in the same browser and at the same address. A folder stays linked as you
+edit the code inside it. If a folder disappears or a selected file changes,
+look for **Review link** in the picker and select the source again. Temporary
+variable configurations keep links only in the live map.
 
 ## Inspect the component map
 
-After [opening an implementation](#choose-an-implementation), choose
-**Component map**. Start with **By module** for a package spread across
-files. Try **By declaration** to see the functions of a single-file
-application and the calls between them.
+Choose **Map tools → Code structure** after selecting a service. Use this
+diagram to compare the parts of the service, including branches you
+haven’t visited in Explore. It shows imports and possible calls in your
+current source selection. Opening it leaves your saved source and the
+deployment map unchanged.
+
+In the Voting App, select `worker`. The diagram shows how `Main` can reach
+`UpdateVote` and the two connection helpers. A small service with a single
+module and internal calls opens **By declaration**. Choose **By module**
+to see the package or file boundaries instead.
 
 1. Select a node or expand its name in the list. Each group explains its
    boundary and shows the source root or declaration location. **Captured
    file** groups code without a known module and references to an entire
    file that spans several groups. For example, a top-level Ruby call can
    belong to the file while its possible target belongs to a module.
-2. Select a file, declaration or type count to inspect its members. **Types
-   & interfaces** includes classes, traits, type aliases, C# delegates and
-   Java annotation interfaces.
-   Use **Next** and **Previous** to see the members beyond the current page.
-   Select a row to preview its source or **Open in Browse** for more context.
-3. Follow an arrow from the referring group to its destination. A loop stays
-   inside one group. The list below the diagram breaks down **Mixed**
-   connections by evidence kind. Select a count, then an occurrence. For a
-   matched call, switch between **Call site** and **Target declaration**.
-   Choose **Connections** to return to the list.
-4. Use **Find component** to locate a shared helper or an isolated file.
+2. Check the connections below the diagram. Selecting a group shows
+   incoming and outgoing connections, including references that have no
+   matching destination. **Diagram connections** returns to the overview.
+3. Select an arrow to see the exact references. A loop stays inside one
+   group. On a **Mixed** arrow, choose a reference kind to separate
+   imports from possible calls.
+4. For example, select `Main → UpdateVote`. **Open in Browse** shows
+   the call in `Main`. **Explore UpdateVote** opens the possible target
+   so you can follow its calls. Close the diagram to return to the map.
+5. Use **Find component** to locate a shared helper or an isolated file.
    Busy diagrams focus on one group and up to twelve connections. The
-   list includes every group and its incoming, outgoing and unmatched
-   references. Select another group to bring it into view.
-5. Choose **Back to source** to return to your files. If a selection is too
-   large, choose **Edit selection** and narrow it to a folder or a few files.
+   list includes every group. Select one to see all its connections.
 
 **Call candidate** means exactly one compatible declaration name matched
 within the selection. Other code or a different receiver can change the
 answer. Clear **Show call candidates** to hide these links while keeping
-the other evidence. **Bound call** has source-local binding evidence. Neither establishes
-that a call ran. File-level imports appear **By module** and **By
-responsibility** when the referring file is in scope. For a Java import
-with one matching type, switch between **Import site** and **Target
-declaration**. Selecting one declaration from a file
-includes its own calls. A missing match can reflect an ambiguous name,
-an external target or incomplete analysis.
+the other evidence. **Bound call** has source-local binding evidence.
+Both describe possible calls. Actual behaviour depends on runtime state.
+
+File-level imports appear **By module** and in **My groups** when the
+referring file is in scope. For a Java import with one matching type,
+open the import or its target in Browse. A missing match can reflect an
+ambiguous name, an external target or incomplete analysis.
 
 ## Group code by responsibility
 
-Use this when the folders tell you about technical layers but you want to
-see how a task spans them. For example, two HTTP handlers can live in one
-file, use different business logic and both call a database helper.
+A code group is a name you give to files or declarations that do a job
+together. In the Voting App you can group `OpenDbConnection` and
+`UpdateVote` as **Database** to see which other code uses that group.
+This changes only the service’s code diagram in this tab. It leaves the
+repository, service links and deployment groups alone.
+
+For a larger service, try grouping two HTTP handlers and their shared helper.
 
 1. [Open an implementation](#choose-an-implementation) covering those
-   layers. Choose **Component map → Group manually**.
+   layers. Choose **Map tools → Code structure → Group code**.
 2. Enter a **Group name**, such as Orders. In **Declarations**, select
    the order handler. Choose **Files** and select the file containing
    the order logic. Select a name to preview source and use its checkbox
    to assign it. A file can be selected as a whole only if the original
    selection includes the whole file.
-3. Choose **New responsibility**. Enter Payment and select the payment
+3. Choose **New group**. Enter Payment and select the payment
    handler and its supporting code. Selecting a member already assigned
    elsewhere moves it. An explicit declaration always takes precedence
    over its file. Removing that declaration's assignment reveals the
@@ -367,13 +455,11 @@ file, use different business logic and both call a database helper.
 4. Add a Repository group, select **Shared code** and add the database
    helper. This marks a single group as shared. Each caller still needs
    its own supporting reference.
-5. Choose **Apply view**. Select an arrow to compare the written sites
-   and targets. You can [trace an operation](#follow-an-operation) from
-   the same declarations and inspect framework registrations separately.
-   A path through a group alone does not establish a call.
-6. Switch to **By module** or **By declaration**. **Previous source**
-   keeps the last preview available across the switch. Return with
-   **By responsibility**. To change or remove a group, choose **Edit
+5. Choose **Apply to diagram**. Select an arrow to compare the written sites
+   and targets. A path through a group alone does not establish a call.
+6. Switch to **By module** or **By declaration**. Select an arrow in
+   the new grouping to compare its references. Return with
+   **My groups**. To change or remove a group, choose **Edit
    groups**, select it and apply the changes. Removing the final group
    returns to the structural map. **Cancel** discards the draft.
 
@@ -389,10 +475,10 @@ A name can contain up to 128 UTF-8 bytes.
 
 ### Review memberships after edits
 
-The tab remembers groups separately for each role, configuration and
-implementation selection. After **Refresh to latest**, select the source
-again and open **Component map → Review groups**. If you had to select
-different roots, choose **Group manually → Review earlier groups** to
+The tab remembers code groups separately for each role, configuration and
+implementation selection. After **Refresh to latest**, check that the source
+link is still valid and open **Code structure → Review groups**. If you had to select
+different roots, choose **Group code → Review earlier groups** to
 check the last plan for the same role. Reopening with a replacement
 variables file starts a separate configuration.
 
@@ -401,32 +487,32 @@ keep a matching declaration or file. When an item is missing, renamed
 or outside the selection, remove its old entry with **×** and choose
 the replacement yourself. A moved declaration in another file never
 inherits an assignment by name. Remove groups left empty, then choose
-**Apply view**. Closing or reloading the tab discards these choices.
+**Apply to diagram**. Closing or reloading the tab discards these choices.
 
 ## Locate entry points and exits
 
-Open the [component map](#inspect-the-component-map). **Entry points** and
-**Exits** above the diagram cover the selected implementation. Expand a
-group and choose its own entry or exit count to inspect just that group.
+Select a service and choose **Map tools → Requests, messages & data**.
+Vizzi shows outgoing requests, possible publications and data access
+first. If it finds only registrations, it opens the first available kind.
+**Show** appears when there are different kinds to choose from.
 
-1. Choose **Entry points** and filter by kind. For a command, look for an
-   execution landmark. For a worker without an HTTP listener, try
-   **Subscription** or **Callback registration**. The preview shows the
-   written registration and the reason it was included. When several HTTP
-   methods share a route, select each method to inspect its own handler.
+1. To find where a service receives work, choose **Handler registration**,
+   **Subscription** or **Callback registration**. Check the written
+   registration. When several HTTP methods share a route, select each
+   method to inspect its own handler.
 2. Use **Related source** to switch between the registration and an inline
    callback, a marked implementation or a possible target. Compare all the
    alternatives before attributing behaviour to a plugin. For example, a
    Python **Hook contract** can have several marked implementations. Which
    plugins are active depends on the running application.
 3. If a registration refers to code in another group by name, look for
-   **Possible registered target** in that group to return to the registration.
+   **Possible registered target** to return to the registration.
    **Unresolved callback** means the registration is visible but Vizzi
    couldn't identify its implementation in the selection.
-4. Choose **Exits**. Filter for network requests, possible publications,
-   data access or possible outgoing calls. Check the highlighted expression.
-   A method named `publish` is a clue. An address for a broker alone provides
-   no publication evidence. Unresolved calls may turn out to be local.
+4. To see what a service sends or stores, select a request, publication
+   or data access. Check the highlighted expression before following it.
+   A method named `publish` is a clue. A broker address alone provides
+   no publication evidence. For ordinary function calls, open Explore.
 5. For a deployed role, **Open peer** returns to the system map and selects
    the specific address setting that matched the request. For a Kubernetes
    Service, the chosen workload supplies the outgoing settings.
@@ -445,40 +531,66 @@ outside that set. If scans reached a limit, try a smaller selection.
 
 ## Follow an operation
 
-1. In **Component map**, select an [entry point or exit](#locate-entry-points-and-exits)
-   and choose **Follow operation**. You can also start on a function in
-   **Declarations**. An entry starts **Outgoing**. An exit starts **Incoming**.
-   Switch direction to explore the other side.
-2. Choose a step to see its source beside the map. **From** identifies
-   the preceding step on that branch. Use **Show declaration** to check
-   the other end of a call. **Centre step** brings a group outside a busy
-   diagram into view. The highlights show possible calls within the selection.
-   Step numbers help you follow branches and do not give execution order.
-3. At a gap, check the source and choose a possible target if one is
-   available. **Previous branch** returns to the earlier choice. A **Cycle**
-   leads back to an ancestor. **Rejoins** points to a function already
-   reached on another branch. Vizzi expands each function once and stops
-   after 128 steps. Narrow the selection if you reach the limit.
-4. **Open peer** takes a matched request to its configured address.
+For local calls, open a starting function directly in Explore. In Docker’s
+Voting App, open the root Compose map, select `worker`, then choose
+**Explore Main**. Select **UpdateVote** in the Calls list. Its definition
+opens beside the caller. **Return to worker** takes you back to the map.
+
+For several starting points, use **Choose entry point** to pick one.
+When you return, the primary action reopens that exact location. Use
+the arrow beside it to **Change entry point**. A check mark identifies
+your choice. It belongs to this service, configuration, source selection
+and capture. Choosing an entry point leaves the source link unchanged.
+An inline registration can open at its source line in Browse. A name-only
+match is a possibility. Inspect the call and definition before drawing
+conclusions about runtime behaviour.
+
+To work backwards from a database write, select `worker` and choose
+**Map tools → Requests, messages & data**. Find `UpdateVote → ExecuteNonQuery`
+at line 146 of `worker/Program.cs` in the example version. Check the
+`UPDATE` statement above the call. Choose **Trace callers**, then select
+`Main` to see the possible caller. This preserves
+the exact site, including a callback within a larger function.
+
+To work forward from a handler or subscription, select its registration
+in the same tool and choose **Trace interactions**. Look for a path to a
+request, publication or data operation.
+
+1. Select a step to check its source. **From** identifies the preceding
+   step on that branch. Use **Show declaration** or **Show call site**
+   to compare the two ends. Execution order is unknown.
+2. At a gap, check the source and choose a possible target if one is
+   available. **Previous branch** returns to the earlier choice. Vizzi
+   expands each function once and stops after 128 steps. Narrow the
+   selection if you reach the limit.
+3. **Open peer** takes a matched request to its configured address.
    Use **Find matching calls** there to check a possible [next hop](#build-a-trail-across-services).
-   To keep reading in the same component map, choose **← Evidence**.
+   **← Interactions** returns to the same filter and selected site.
 
 ## Return from Explore or Browse
 
 Choose **Open in Explore** on a function to inspect its calls or **Open in
 Browse** on a source fragment to read the surrounding file. Keep Architecture
-open. In the new browser tab, choose **Return to Architecture** to continue
-at the same step, even after following a call in Explore.
+open. In a browser tab opened by **Open declaration**, **Open in Browse**
+or **Open in Explore**, select **Architecture** in the header or choose
+the return button. A service visit names its origin, such as **Return to
+worker**. If you moved on in the original map, choose **Resume** to revisit
+the earlier position. A second **Resume** restores the newer position.
+If the original tab was closed, the return button offers a fresh map.
+The Architecture header link opens a fresh map directly.
+
 In the VS Code workspace, the links open inside the editor panel. Use
 the **Architecture** navigation link when available, or open
-`/architecture` directly. The original
-tab and trail stay available only in the separate browser tab workflow.
+`/architecture` directly. The panel uses the [same-tab return](#leave-the-map-and-return).
 
 When the workspace has a discovered connection, choose **Find in Architecture** from a function's actions
 in Explore or beside the file name in Browse. This checks implementation
 selections in open Architecture tabs for the same workspace and capture.
-If several roles use the same code, choose the one to open. The other
-selections remain available. A suggested build folder alone assigns no role.
+If several roles use the same code, choose one to focus on the map.
+The other selections remain available. A suggested build folder alone
+assigns no role. For an eligible location without a match, use **Choose
+a service** to propose a link. Select a role
+and review the file or declaration before saving.
 An open map from a **Find matching calls** search also offers its temporary folder.
 Closing that map leaves the saved implementation unchanged.
 If one selection exceeds the map limits, the lookup flags incomplete
@@ -531,7 +643,8 @@ resolved. Source previews still show captured text.
 
 1. Select **Addresses** and choose a connection. If it has several written
    references, select the environment key you want to follow. A startup
-   prerequisite alone supplies no client address.
+   prerequisite alone supplies no client address. Pin the rule and use
+   **Recent** to revisit it. A matching operation is required to start a trail.
 2. Expand **Search folders** to check **Client folder** and **Server folder**. Vizzi suggests captured
    folders from Compose build contexts or the directory containing a named
    Dockerfile. When a build omits its context, Dockerfile paths start at
@@ -594,8 +707,8 @@ instance received the request.
 ## Find possible callers
 
 1. In **Find matching calls**, choose **Find callers of handler** or **Callers of contract**.
-   You can also choose **Find callers** on a handler in a deployed
-   implementation's component map. For a broader search, choose
+   You can also choose **Find callers** on a handler in
+   **Requests, messages & data**. For a broader search, choose
    **Map tools → Find callers** and select a destination.
 2. Open **Source folders**. Vizzi starts with a single saved selection
    or a build suggestion for each role, including roles you haven't opened.
@@ -618,7 +731,7 @@ that reach it through the gateway.
 ## Follow a message
 
 1. Open **Map tools → Find messages**, or choose **Follow channel** on
-   a publication or subscription in a deployed implementation. Check
+   a publication or subscription in **Requests, messages & data**. Check
    **Source folders** for the participating roles.
 2. Select the topic **on the intended broker**. Two brokers can have the
    same topic. Inspect a **Publication**, its binding and the configured
@@ -689,10 +802,13 @@ paths outside the capture, cycles and limits.
 If a service passes through `PAYMENT_ADDR` or uses a placeholder such as
 `http://payment:${PORT}`, open **Map tools → Configuration**.
 
-1. Optionally choose a second captured Compose file in **Overlay**. New
-   service keys join the map. For an existing service the overlay takes
-   precedence for the same environment key or named prerequisite. If the new
-   address cannot be resolved, the previous address disappears.
+1. To combine two files, choose a second Compose file in **Overlay**. Check the shared service
+   names before applying. If the files describe separate deployments, use
+   **Open separately** to switch to the other file. Otherwise, applying
+   the overlay combines services with the same key. New keys join the map.
+   An overlay setting or startup rule takes precedence over a matching
+   base entry. If a replacement address can’t be resolved, the original
+   address disappears.
 2. Optionally choose a **Variables file**. Use a sanitised copy with only the
    settings you need. Vizzi sends the entire selected file to its local process
    when you apply, refresh, request a detail page or search relationships.
@@ -700,12 +816,38 @@ If a service passes through `PAYMENT_ADDR` or uses a placeholder such as
    with the active configuration in this tab. The host looks
    up values for that request only. It never loads your shell environment or
    automatically opens a nearby `.env`.
-3. Choose **Apply configuration**, then **Addresses**. Inspect a connection to
-   see the contributing Compose files, line numbers in the variables file and
-   whether Vizzi used a default. The file links open the Compose source.
+3. Choose **Apply configuration**. The header shows the active overlay.
+   **Base**, **Overlay** and **Both files** show where each service is
+   declared. Select a shared service, then its file and line, to compare
+   both declarations. Inspect a connection to see which file supplied the
+   setting, the contributing variables file lines and any defaults. The file links open the Compose source.
 4. Use **Map tools → Clear configuration** to compare with the base file alone. Switching
    the base file or reloading the page also clears the temporary file. Each
    configuration has its own open pairs and pin.
+
+A service’s label tells you which files define it. The **Connections**
+legend and the badge on each arrow tell you where the displayed relationship
+comes from. In Summary, **Mixed** means the group contains connections with
+different origins. Expand it to check individual arrows.
+
+| Badge | Line | Meaning |
+| --- | --- | --- |
+| **Added** | Dashed teal | The overlay supplies this connection. |
+| **Both** | Dotted purple | Both files contribute to the connection. Their settings can differ. |
+| **Base** | Solid orange | Only the base file supplies the connection. |
+
+In the Voting App, apply `result/docker-compose.test.yml` over
+`docker-compose.yml`. Both files define `vote` and `result` and repeat
+`vote → redis` and `result → db`. The overlay adds `vote → db` and
+`result → redis`. A filter such as **Addresses** narrows each badge to
+the displayed reasons.
+
+If both files say `worker` depends on `db`, the arrow is
+purple even if the overlay changes the startup condition. Select it to
+see the overlay rule and open **Overridden setting** to compare the base
+rule. A repeated address setting also counts as shared if it still points
+to the same service. If the overlay redirects it to another service, the
+new address appears in teal and the old setting no longer adds an arrow.
 
 For example, given a service named `payment`, the following two lines resolve a
 bare `PAYMENT_ADDR` entry under another service's `environment` to that service.
@@ -725,6 +867,9 @@ fallback in `${NAME:-fallback}` applies when the variable is absent or empty.
 
 Open **Coverage** below the graph or beside the empty selection message.
 The skipped count includes unresolved references and other omissions.
+Ordinary environment variables such as log levels do not count as skipped.
+If you expected a value to identify a service, open **How Vizzi builds this
+map → Other environment variables** to check the setting name and location.
 Check the selected inputs and capture, then expand a reason to see what to
 try next. Each reason has a count and up to eight distinct example locations.
 Several entries can share a line. **Open in Browse** takes you to a line in
@@ -740,7 +885,6 @@ skipped before analysis has a path only.
 | Compose `env_file` or unavailable Kubernetes `envFrom` | Inspect the referenced configuration separately. Check that a ConfigMap is captured in the selected folder and namespace. |
 | No destination in this selection | Check the declared name and scope, including the Kubernetes namespace. The destination may be outside the selection or missing from the capture. Its location is unknown. |
 | Conflicting declarations | Inspect both declarations and select one environment. A duplicate identity prevents the map from loading. A selector matching several workloads is valid and keeps all matches. |
-| Setting has no recognised address | Ordinary settings also appear here. Check the format only if you expect a network address. |
 | Input limit reached | Check which file, folder or expansion reached its allowance. Narrow the selection or split large inputs before refreshing. |
 
 Compose counts unavailable expansions as unresolved. A resolved address that

@@ -1,44 +1,34 @@
-import { kinds } from '/service-boundaries.js';
+import { kinds, interactionList } from '/service-boundaries.js';
 
 const descriptions = {...kinds, declaration:'Declaration', bound:'Source-local call', candidate:'Call candidate',
   hidden_candidate:'Candidate hidden', unresolved_call:'Unresolved call'};
 
-export const declarationAnchor = ({file,version,entity}) => ({kind:'declaration',file,version,entity});
+const declarationAnchor = ({file,version,entity}) => ({kind:'declaration',file,version,entity});
 export const endpointAnchor = (kind,{file,version,line,column}) => ({kind,file,version,line,column});
 
 // The evidence page remains mounted so backing out restores its filter, row,
 // preview and scroll position, including a preview whose capture has since expired.
-export function operationViewer({panel,evidence,diagram,list,read,preview,displayName,groups,
-    candidates,addresses,qualifiedName,openPeer,explore,centreStep,restoreCamera}) {
+export function serviceInteractions(root,options) {
+  const {read,preview,displayName,addresses,qualifiedName,openPeer,explore,jump}=options;
+  const panel=root.querySelector('#component-operation');
+  const evidence=root.querySelector('#component-evidence');
+  const coverage=root.querySelector('#component-coverage');
+  coverage.textContent='';
   const history = [];
   let pending, source, current, origin;
   const name = item => item.entity ? displayName(item) : (item.spelling || item.path);
   const label = step => [
     step.client ? 'Selected client call' : descriptions[step.kind] ?? step.kind,
-    name(step.source),
+    name(step.source) !== descriptions[step.kind] && name(step.source),
     step.target && !name(step.source).split(' · ').includes(name(step.target)) && name(step.target),
     step.cycle && 'Cycle',step.joined && 'Rejoins',step.gap && !step.client && 'Gap',
   ].filter(Boolean).join(' · ');
 
-  function highlight(steps = [], focus = -1) {
-    const ids = new Set(), pairs = new Set(), branch = new Set();
-    for (let i=focus; i!=null && i>=0; i=steps[i].parent) branch.add(i);
-    for (const step of steps) {
-      ids.add(String(step.from));
-      if (step.to != null) {
-        ids.add(String(step.to));
-        if (step.kind==='bound'||step.kind==='candidate') pairs.add(step.from + '/' + step.to);
-      }
-    }
-    diagram.classList.toggle('tracing',steps.length>0);
-    for (const node of diagram.querySelectorAll('.node,[data-key]')) {
-      const {service,key} = node.dataset;
-      node.classList.toggle('on-path',service != null ? ids.has(service) : pairs.has(key));
-      node.classList.toggle('at-step',focus>=0 && (service === String(steps[focus].from) ||
-        (key && key === steps[focus].from + '/' + steps[focus].to)));
-    }
-    for (const row of list.children) row.classList.toggle('on-path',ids.has(row.dataset.id));
-    for (const [i,button] of [...panel.querySelectorAll('.trace-steps button')].entries()) {
+  function highlight(steps,focus) {
+    const branch = new Set();
+    for (let i=focus; i!=null; i=steps[i].parent) branch.add(i);
+    for (const button of panel.querySelectorAll('.trace-steps button')) {
+      const i=Number(button.dataset.index);
       button.setAttribute('aria-pressed',i===focus);
       button.classList.toggle('ancestor',branch.has(i));
     }
@@ -48,30 +38,31 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
     if (panel.hidden) return;
     pending?.abort();
     source?.abort();
-    highlight();
     panel.replaceChildren();
     panel.hidden=true;
     evidence.hidden=false;
     history.length=0;
     current=null;
-    restoreCamera();
     if (focus && origin?.isConnected) origin.focus({preventScroll:true});
   }
 
   function heading() {
     const bar=element('div','evidence-heading');
-    bar.append(action('Back to evidence','← Evidence',()=>close()));
+    if (!jump) bar.append(action('Back to interactions','← Interactions',()=>close()));
     if (history.length) bar.append(action('Previous branch','Previous branch',()=>{
       pending?.abort();
       current=history.pop();
       render();
       panel.querySelector('.trace-steps [aria-pressed=true]').focus({preventScroll:true});
     }));
-    bar.append(element('strong','','Possible path'));
-    for (const dir of ['outgoing','incoming']) {
-      const button=action('Trace ' + dir,dir==='outgoing'?'Outgoing':'Incoming',()=>start(current.start,dir));
-      button.setAttribute('aria-pressed',current.direction===dir);
-      bar.append(button);
+    const first=current.data?.steps[0];
+    if (first) {
+      const incoming=current.direction==='incoming';
+      const start=incoming ? first.source : first.target ?? first.source;
+      const from=incoming?'Possible callers of ':'Possible interactions from ';
+      const title=element('strong','',from);
+      title.append(element('code','',name(start)));
+      bar.append(title);
     }
     panel.replaceChildren(bar);
     return bar;
@@ -98,19 +89,16 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
       current.target=showTarget;
       const step=data.steps[index];
       highlight(data.steps,index);
-      const group=groups()[step.from];
       const info=element('div','trace-controls');
       const selected=showTarget ? step.target : step.source;
-      info.append(element('strong','',group.qualified));
-      if (step.target && step.target.entity!==step.source.entity) {
-        const switchTo=showTarget?'Show site':'Show declaration';
+      if (step.kind==='candidate') info.append(element('small','','Possible match by name'));
+      const sameEntry = !index && step.source.file===step.target?.file && step.source.line===step.target?.line;
+      if (step.target && step.target.entity!==step.source.entity && !sameEntry) {
+        const switchTo=showTarget?'Show call site':'Show declaration';
         info.append(action(switchTo,switchTo,()=>select(index,!showTarget)));
       }
       const fn=step.target?.kind==='function' ? step.target : step.source.kind==='function' ? step.source : null;
       if (fn) info.append(explore(fn));
-      if (!diagram.querySelector('[data-service="'+step.from+'"]')) {
-        info.append(action('Centre step','Centre step',()=>{centreStep(String(step.from));highlight(data.steps,index);}));
-      }
       for (const peer of step.peers) {
         const link=addresses[peer];
         if (link) info.append(action('Open peer '+qualifiedName(link.to)+' · '+link.lookup.setting,
@@ -133,12 +121,33 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
       reader.scrollTop=0;
     }
 
+    // Keep the route to each service interaction or ambiguous branch. Ordinary
+    // local calls can be followed in Explore. Preserve exact trail coordinates.
+    const visible=new Set([0]);
+    if (direction==='outgoing' && !jump) {
+      for (const [index,step] of data.steps.entries()) {
+        if (!['network','publication','data_access'].includes(step.kind) && !step.alternatives.length) continue;
+        for (let i=index;i!=null && !visible.has(i);i=data.steps[i].parent) visible.add(i);
+      }
+      if (visible.size===1 && !data.steps[0].alternatives.length) {
+        bar.append(element('strong','','No further service interactions identified on this path.'));
+      }
+    } else data.steps.forEach((_,i)=>visible.add(i));
+    const numbers=new Map();
     for(const [i,step] of data.steps.entries()) {
+      if (!visible.has(i)) continue;
+      const number=numbers.size+1;
+      numbers.set(i,number);
       const text=label(step);
-      const button=action('Step '+(i+1)+' · '+text,'',()=>select(i));
-      const parent=step.parent==null?'Start': 'From '+(step.parent+1);
-      button.append(element('strong','',(i+1)+' · '+text),
-        element('small','',parent+' · '+step.source.path+' · line '+(step.source.line??'—')));
+      const call=step.kind==='bound'||step.kind==='candidate';
+      const declaration=!!(call && step.target?.entity && step.target.entity!==step.source.entity);
+      const button=action('Step '+number+' · '+text,'',()=>select(i,declaration));
+      button.dataset.index=i;
+      const parent=step.parent==null?'Start': 'From '+numbers.get(step.parent);
+      const caption=declaration ? [name(step.target),step.cycle && 'Cycle',step.joined && 'Rejoins'].filter(Boolean).join(' · ') : text;
+      const kind=declaration && step.kind==='candidate'?' · Possible call':'';
+      button.append(element('strong','',number+' · '+caption),
+        element('small','',parent+kind+' · '+step.source.path+' · line '+(step.source.line??'—')));
       button.classList.toggle('trace-gap',step.gap && !step.client);
       items.append(button);
     }
@@ -158,11 +167,10 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
     evidence.hidden=true;
     const status=element('small','','Following written calls…');
     heading().append(status);
-    highlight();
     pending=new AbortController();
     const {signal}=pending;
     try {
-      const data=await read(signal,{detail:{kind:'operation',start:anchor,direction,candidates:candidates.checked}});
+      const data=await read(signal,{detail:{kind:'operation',start:anchor,direction,candidates:true}});
       if(signal.aborted)return;
       if(data.direction!==direction || !data.steps?.length)throw new Error('No trace for this selection.');
       current.data=data;
@@ -181,5 +189,13 @@ export function operationViewer({panel,evidence,diagram,list,read,preview,displa
       if(!signal.aborted) status.textContent='Gap · '+error.message;
     }
   }
-  return {start,close};
+  let dispose;
+  if (jump) start(jump.start,jump.direction,jump.focus);
+  else dispose=interactionList(evidence,coverage,options,start);
+  return ()=>{
+    dispose?.();
+    close(false);
+    evidence.replaceChildren();
+    coverage.textContent='';
+  };
 }

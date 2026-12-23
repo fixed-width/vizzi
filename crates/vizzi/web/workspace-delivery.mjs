@@ -46,12 +46,15 @@ export function deliveryAction(value) {
     line: value.line,
     declaration: value.declaration
   };
-  if (value.kind === 'file' && fields(value, ['kind', 'snapshot', 'file', 'version', 'line']) && [value.snapshot, value.file, value.version].every(captured) && Number.isSafeInteger(value.line) && value.line >= 1) return {
+  if (value.kind === 'file' && fields(value, ['kind', 'snapshot', 'file', 'version', 'line', 'column']) &&
+      [value.snapshot, value.file, value.version].every(captured) && Number.isSafeInteger(value.line) && value.line >= 1 &&
+      (value.column === undefined || (Number.isSafeInteger(value.column) && value.column >= 0))) return {
     kind: 'file',
     snapshot: value.snapshot,
     file: value.file,
     version: value.version,
-    line: value.line
+    line: value.line,
+    ...(value.column === undefined ? {} : {column:value.column})
   };
   throw new Error('Invalid captured workspace destination');
 }

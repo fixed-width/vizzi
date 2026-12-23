@@ -217,6 +217,11 @@ must end with `.k8s` or `.kubernetes` or be one of `k8s`, `kubernetes`,
 the same lowercase YAML extensions. Compose and catalogue descriptors
 keep their own classifications inside Kubernetes folders.
 
+Captured YAML uses the same syntax colours and smart wrapping in Browse,
+declarations and pinned excerpts. Wrapping favours collection boundaries,
+keeping quoted values and block scalars intact. Invalid YAML retains
+its original lines.
+
 These rules apply before opening the service map. Captured YAML is browsable
 even when it contains resources that discovery skips, including Secrets.
 Use `--exclude-source` to omit sensitive files or directories before capture.

@@ -1,4 +1,4 @@
-//! Discovery explanations contain fixed guidance and captured coordinates only.
+//! Explanations may include captured setting names, never resolved values.
 use crate::model::{Document, DocumentVersion, FileId, Snapshot};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -30,6 +30,8 @@ struct Location {
     version: DocumentVersion,
     path: String,
     line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setting: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,7 +71,7 @@ impl Coverage {
 
     /// Count one occurrence. Pass no line for whole files skipped before parsing.
     pub fn record(&mut self, reason: Reason, doc: &Document, line: Option<usize>) {
-        self.push(reason, doc.id(), doc.version(), doc.path(), line);
+        self.push(reason, doc.id(), doc.version(), doc.path(), line, None);
     }
 
     pub(super) fn record_site(&mut self, reason: Reason, site: &super::Site) {
@@ -79,6 +81,18 @@ impl Coverage {
             &site.version,
             &site.path,
             Some(site.line),
+            None,
+        );
+    }
+
+    pub(super) fn non_address(&mut self, doc: &Document, line: usize, name: &str) {
+        self.push(
+            NON_ADDRESS,
+            doc.id(),
+            doc.version(),
+            doc.path(),
+            Some(line),
+            Some(name),
         );
     }
 
@@ -89,16 +103,20 @@ impl Coverage {
         version: &DocumentVersion,
         path: &str,
         line: Option<usize>,
+        setting: Option<&str>,
     ) {
         let locations = &mut self.increment(reason).locations;
         if locations.len() < MAX_LOCATIONS
-            && !locations.iter().any(|s| &s.file == file && s.line == line)
+            && !locations
+                .iter()
+                .any(|s| &s.file == file && s.line == line && s.setting.as_deref() == setting)
         {
             locations.push(Location {
                 file: file.clone(),
                 version: version.clone(),
                 path: path.to_owned(),
                 line,
+                setting: setting.map(str::to_owned),
             });
         }
     }
@@ -147,6 +165,6 @@ pub(super) const UNKNOWN: Reason = Reason::new(
 );
 pub(super) const NON_ADDRESS: Reason = Reason::new(
     "non_address",
-    "Setting has no recognised address",
-    "Ordinary settings also appear here. For network settings check for a URL or a host and port.",
+    "Environment variables without a service address",
+    "Vizzi looks for a URL or host and port. Ordinary settings like log levels can be ignored.",
 );

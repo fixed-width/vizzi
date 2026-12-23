@@ -216,6 +216,7 @@ pub(crate) fn is_readme(filename: &str) -> bool {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DocumentFormat {
+    Yaml,
     Toml,
     Markdown,
     Json,
@@ -242,11 +243,16 @@ impl DocumentFormat {
         if stem.is_empty() {
             return None;
         }
+        // Style any captured YAML without broadening default discovery.
+        if extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml") {
+            return Some(Self::Yaml);
+        }
         Self::from_extension(extension)
     }
 
     fn language(self) -> &'static str {
         match self {
+            Self::Yaml => "yaml",
             Self::Toml => "toml",
             Self::Markdown => "markdown",
             Self::Json => "json",

@@ -13,7 +13,25 @@ try{
  await inspectArrowBand();for(let i=0;i<8;i++)await page.getByRole('button',{name:'Zoom out',exact:true}).click();await inspectArrowBand();await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();for(let i=0;i<2;i++)await page.getByRole('button',{name:'Zoom in',exact:true}).click();await inspectArrowBand();await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();
  await page.locator('.brand').hover();await paint(page);assert.equal(await page.locator('.is-linked-call,.is-related,.is-linked-edge').count(),0);await root.locator('[data-line="2"] .code-text').hover();await paint(page);assert.equal(await child.evaluate(n=>n.classList.contains('is-related')),true);assert.equal(await page.locator('#workspace-links .is-linked-edge').count(),1);
  const other=await open('other');await other.getByRole('button',{name:'Actions for child',exact:true}).click({modifiers:['Control']});await page.getByRole('button',{name:'Zoom to fit',exact:true}).click();await child.locator('.fragment-header').hover();await paint(page);assert.equal(await root.locator('.is-linked-call').count(),2);assert.equal(await other.locator('.is-linked-call').count(),1);assert.equal(await page.locator('#workspace-links .is-linked-edge').count(),2);
- const edge=page.locator('#workspace-links path.link-stroke').first(),point=await edge.evaluate(n=>{const m=n.getScreenCTM();for(let i=1;i<20;i++){const p=n.getPointAtLength(n.getTotalLength()*i/20),x=m.a*p.x+m.c*p.y+m.e,y=m.b*p.x+m.d*p.y+m.f;if(document.elementFromPoint(x,y)===n)return {x,y};}return null;});assert.ok(point,'the painted arrow has a hover target');await page.mouse.move(point.x,point.y);await paint(page);assert.equal(await edge.evaluate(n=>n.classList.contains('is-linked-edge')),true);assert.equal(await child.evaluate(n=>n.classList.contains('is-related')),true);
+ const edge=page.locator('#workspace-links path.link-stroke').first();
+ // Geometry updates replace the SVG paths. Sample the current stroke and hit
+ // test it in the same frame so a detached path cannot be the expected target.
+ const point=await (await page.waitForFunction(()=>{
+  const path=document.querySelector('#workspace-links path.link-stroke');
+  const m=path?.getScreenCTM();
+  if(!m)return false;
+  for(let i=1;i<20;i++){
+   const p=path.getPointAtLength(path.getTotalLength()*i/20);
+   const {x,y}=p.matrixTransform(m);
+   if(document.elementFromPoint(x,y)===path)return {x,y,id:path.dataset.linkId};
+  }
+  return false;
+ },null,{timeout:3000})).jsonValue();
+ await page.mouse.move(point.x,point.y);
+ await paint(page);
+ assert.equal(await edge.getAttribute('data-link-id'),point.id);
+ assert.equal(await edge.evaluate(n=>n.classList.contains('is-linked-edge')),true);
+ assert.equal(await child.evaluate(n=>n.classList.contains('is-related')),true);
  const dimensions=v=>v.evaluate(n=>({x:n.style.left,y:n.style.top,w:parseFloat(n.style.width),h:parseFloat(n.style.height)}));const origin=await dimensions(child),neighbour=await dimensions(other),zoom=await page.locator('.map-zoom-level').textContent(),count=reads.length;const grip=child.getByRole('button',{name:'Resize bubble',exact:true});await grip.focus();for(let i=0;i<20;i++)await grip.press('ArrowRight');for(let i=0;i<10;i++)await grip.press('ArrowDown');await child.getByRole('button',{name:'Fit width',exact:true}).click();await child.getByRole('button',{name:'Fit height',exact:true}).click();await paint(page);const fitted=await dimensions(child);assert.ok(fitted.w<origin.w+320);assert.ok(fitted.h<origin.h+160);assert.equal(fitted.x,origin.x);assert.equal(fitted.y,origin.y);assert.deepEqual(await dimensions(other),neighbour);assert.equal(await page.locator('.map-zoom-level').textContent(),zoom);assert.equal(reads.length,count);assert.equal(await child.evaluate(n=>n.querySelector('.fragment-footer').getBoundingClientRect().bottom<=n.getBoundingClientRect().bottom+1),true);
  const rootBefore=await dimensions(root),rootGrip=root.getByRole('button',{name:'Resize bubble',exact:true});await rootGrip.focus();for(let i=0;i<10;i++)await rootGrip.press('ArrowRight');await root.getByRole('button',{name:'Fit width',exact:true}).click();await root.getByRole('button',{name:'Fit height',exact:true}).click();await paint(page);assert.ok((await dimensions(root)).w<rootBefore.w);assert.equal(reads.length,count,'fitting an overlapped selected bubble uses no source reads');
  await page.locator('.brand').hover();const call=root.getByRole('button',{name:'Actions for child',exact:true});await call.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await paint(page);assert.equal(await child.evaluate(n=>n.classList.contains('is-related')),true);await page.getByRole('banner').getByRole('button',{name:'Add function',exact:true}).focus();await paint(page);assert.equal(await page.locator('.is-linked-call,.is-related,.is-linked-edge').count(),0);

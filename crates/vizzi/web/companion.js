@@ -41,7 +41,7 @@ const returnLabel=evidence=>({source_browser:'Open in Browse',call_workspace:'Op
 async function transport(uri,options){const response=await fetch(uri,options);if(!response.ok){let message=await response.text();try{message=JSON.parse(message).message ?? message;}catch{}throw Object.assign(new Error(message),{status:response.status});}return response.json();}
 function setBusy(value){
  busy=value;
- const controls=document.querySelectorAll('button[type="submit"],#add-source,#remove-evidence,#detail-editor,.add-notes,form input,form textarea,form select');
+ const controls=document.querySelectorAll('button[type="submit"],#add-source,.remove-location,#detail-editor,.add-notes,form input,form textarea,form select');
  for(const control of controls)control.disabled=value;
  if(view && view.board.evidence.length<2)element('connection-form').querySelector('button').disabled=true;
  updateSourceControls();
@@ -57,7 +57,14 @@ function render(){
  element('show-saved').textContent=`Saved locations (${board.evidence.length})`;element('connection-tools').hidden=board.evidence.length<2;element('connection-list-panel').hidden=board.connections.length===0;
  const cards=element('evidence-cards');cards.replaceChildren();element('empty-investigation').hidden=board.evidence.length>0;
  for(const evidence of board.evidence){
-  const card=node('article','');card.className='evidence-card';card.dataset.evidence=evidence.id;card.append(node('h2',evidence.title));
+  const card=node('article','');card.className='evidence-card';card.dataset.evidence=evidence.id;
+  const heading=node('div','');heading.className='detail-heading';
+  const remove=element('remove-location-button').content.firstElementChild.cloneNode(true);
+  remove.setAttribute('aria-label','Remove location · '+evidence.title);
+  remove.disabled=busy;
+  remove.onclick=()=>confirmRemoval(evidence);
+  heading.append(node('h2',evidence.title),remove);
+  card.append(heading);
   const path=node('p',`${evidence.source.path}:${evidence.source.line}`);path.className='evidence-path';
   const state=node('span','');state.className='source-freshness';
   const summary=node('p',evidence.note);summary.className='evidence-summary';
@@ -81,7 +88,7 @@ function render(){
  if(board.evidence.length>1 && element('connection-from').value===element('connection-to').value)element('connection-to').selectedIndex=1;
  element('connection-form').querySelector('button').disabled=board.evidence.length<2;
  const list=element('connection-list');list.replaceChildren();for(const link of board.connections){const from=board.evidence.find(e=>e.id===link.from),to=board.evidence.find(e=>e.id===link.to);const item=node('li',`${from.title} → ${to.title}: ${link.explanation}`);const marker=node('span','Your assertion · locations remain separately inspectable');marker.className='reader-assertion';item.append(marker);const remove=node('button','Remove connection');remove.type='button';remove.onclick=()=>mutate('/api/investigation',{action:'disconnect',revision:view.board.revision,from:link.from,to:link.to});item.append(remove);list.append(item);}
- if(selected && !board.evidence.some(e=>e.id===selected)){selected=undefined;element('evidence-detail').hidden=true;savedSource.set(null);}if(selected)renderDetail();renderFreshness();requestAnimationFrame(drawConnections);
+ if(selected && !board.evidence.some(e=>e.id===selected)){selected=undefined;noteDirty=false;element('evidence-detail').hidden=true;savedSource.set(null);}if(selected)renderDetail();renderFreshness();requestAnimationFrame(drawConnections);
 }
 function renderFreshness(){const states=fresh();for(const card of element('evidence-cards').children){const state=states.get(Number(card.dataset.evidence));card.dataset.sourceState=state;card.querySelector('.source-freshness').textContent=stateText(state);}if(selected)element('detail-freshness').textContent=stateText(states.get(selected));}
 function openDetail(id,{focusNote=false}={}){
@@ -159,7 +166,27 @@ element('source-form').addEventListener('submit',async event=>{
 });
 element('note-form').addEventListener('submit',async event=>{event.preventDefault();if(!selected)return;const result=await mutate('/api/investigation',{action:'annotate',revision:view.board.revision,id:selected,note:element('evidence-note').value});if(result){noteDirty=false;renderDetail();}});
 element('connection-form').addEventListener('submit',async event=>{event.preventDefault();const result=await mutate('/api/investigation',{action:'connect',revision:view.board.revision,from:Number(element('connection-from').value),to:Number(element('connection-to').value),explanation:element('connection-text').value});if(result)element('connection-text').value='';});
-element('remove-evidence').addEventListener('click',async()=>{if(!selected)return;const result=await mutate('/api/investigation',{action:'remove',revision:view.board.revision,id:selected});if(result)noteDirty=false;});
+function confirmRemoval({id,title,source,note}){
+ const {revision,connections,evidence}=view.board;
+ const index=evidence.findIndex(item=>item.id===id);
+ const count=connections.filter(link=>link.from===id||link.to===id).length;
+ const extras=[];
+ if(note || (selected===id && noteDirty))extras.push('its note');
+ if(count)extras.push(count===1?'1 connection':count+' connections');
+ const dialog=element('remove-location-dialog');
+ element('remove-target').textContent=title+' · '+source.path+':'+source.line;
+ element('remove-impact').textContent=(extras.length?'This also removes '+extras.join(' and ')+'. ':'')+'Your source files stay unchanged.';
+ dialog.returnValue='cancel';
+ dialog.onclose=async()=>{
+  if(dialog.returnValue!=='remove')return;
+  const result=await mutate('/api/investigation',{action:'remove',revision,id});
+  if(!result)return;
+  const cards=element('evidence-cards').children;
+  const next=cards[index]??cards[index-1];
+  (next?.querySelector('.card-actions button')??element('empty-add-source')).focus();
+ };
+ dialog.showModal();
+}
 element('close-detail').addEventListener('click',()=>{if(noteDirty){notice.show('Save the current note before closing its detail.');return;}selected=undefined;element('evidence-detail').hidden=true;savedSource.set(null);});element('detail-editor').addEventListener('click',()=>openEditor(selected));
 element('add-source').addEventListener('click',addSource);element('cancel-source').addEventListener('click',()=>element('source-dialog').close());
 element('export').addEventListener('click',()=>{if(!view)return;const url=URL.createObjectURL(new Blob([JSON.stringify(view.board,null,2)+'\n'],{type:'application/json'}));const link=node('a','');link.href=url;link.download='investigation.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),0);});

@@ -73,6 +73,64 @@ if __name__ == "__main__":
 }
 
 #[test]
+fn repeated_interactions_identify_their_own_caller_without_guessing_top_level_owners() {
+    for (path, text) in [
+        (
+            "worker.py",
+            "db.query('test')\ndef init(): db.query('test')\ndef save(): db.query('test')",
+        ),
+        (
+            "worker.js",
+            "db.query('test'); function init(){db.query('test')} function save(){db.query('test')}",
+        ),
+    ] {
+        let result = rows(&capture(&[(path, text)]), "exits");
+        let queries = of_kind(&result, "data_access");
+        assert_eq!(queries.len(), 3, "{path}");
+        assert!(queries[0]["boundary"].get("owner").is_none());
+        assert_eq!(queries[1]["boundary"]["owner"], "init");
+        assert_eq!(queries[2]["boundary"]["owner"], "save");
+    }
+}
+
+#[test]
+fn service_interactions_filter_before_paging_and_keep_exact_site_indices() {
+    let source = format!(
+        "def handle():\n{}    requests.get('http://api/items')\n    db.query('sql')\n    bus.publish('items', 1)\n",
+        "    log.debug('test')\n".repeat(40)
+    );
+    let snapshot = capture(&[("worker.py", &source)]);
+    let catalog = Catalog::default();
+    let detail = |kind, category, offset| {
+        read(
+            &catalog,
+            &snapshot,
+            json!({"detail":{"kind":kind,"category":category},"offset":offset}),
+        )
+    };
+    let result = detail("exits", "interactions", 0);
+    let all = detail("exits", "call", 0);
+    assert_eq!(result["matching"], 3);
+    assert_eq!(result["next"], Value::Null);
+    assert_eq!(result["categories"], all["categories"]);
+    assert_eq!(all["matching"], 40);
+    for (index, kind) in ["network", "data_access", "publication"].iter().enumerate() {
+        assert_eq!(result["items"][index], detail("exits", kind, 0)["items"][0]);
+        assert_eq!(result["items"][index]["boundary"]["index"], 40 + index);
+        assert_eq!(result["items"][index]["boundary"]["owner"], "handle");
+        assert!(
+            result["items"][index]["target"].is_null(),
+            "the containing function is not the destination of an outgoing call"
+        );
+    }
+    assert_eq!(detail("entries", "interactions", 0)["matching"], 0);
+    assert_eq!(
+        detail("exits", "interactions", 2)["items"][0],
+        result["items"][2]
+    );
+}
+
+#[test]
 fn replaceable_hooks_keep_contract_and_all_implementations_including_named_aliases() {
     let snapshot = capture(&[
         ("contract.py", "@hookspec\ndef collect(item): pass"),
@@ -277,6 +335,12 @@ fn commands_public_functions_subscriptions_and_exits_cover_every_analyzer() {
             "{path}: {subscription}"
         );
         let exits = rows(&snapshot, "exits");
+        let interactions = read(
+            &Catalog::default(),
+            &snapshot,
+            json!({"detail":{"kind":"exits","category":"interactions"}}),
+        );
+        assert_eq!(interactions["matching"], 2, "{path}");
         for expected in ["publication", "data_access"] {
             assert_eq!(
                 of_kind(&exits, expected).len(),
@@ -329,6 +393,13 @@ fn annotated_routes_and_subscribers_link_to_the_declaration_they_mark() {
         assert_eq!(row["source"]["line"], 1);
         assert_eq!(row["boundary"]["targets"][0]["kind"], "implementation");
         assert_eq!(row["boundary"]["targets"][0]["source"]["line"], 2);
+        if path == "app.py" {
+            let operation = &row["boundary"]["operation"];
+            assert_eq!(operation["file"], row["source"]["file"]);
+            assert_eq!(operation["version"], row["source"]["version"]);
+            assert_eq!(operation["line"], 1);
+            assert_eq!(operation["column"], source.find("post").unwrap());
+        }
     }
 }
 
@@ -383,6 +454,14 @@ fn right() {}
         assert_eq!(site["source"]["line"], line);
         assert_eq!(site["source"]["column"], 9);
     }
+    let program = capture(&[(
+        "main.go",
+        "package main\nfunc main() { run() }\nfunc run() {}",
+    )]);
+    let commands = rows(&program, "entries");
+    let command = of_kind(&commands, "command")[0];
+    assert_eq!(command["target"]["name"], "main");
+    assert_eq!(command["target"]["line"], 2);
     let guards = capture(&[("tool/__main__.py", "run()")]);
     assert_eq!(
         of_kind(&rows(&guards, "entries"), "command")[0]["source"]["line"],

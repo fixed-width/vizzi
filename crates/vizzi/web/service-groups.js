@@ -20,12 +20,44 @@ export function partition(nodes,ids,custom,basis) {
   return {list,byId};
 }
 
+// Group names belong to this root and configuration. A capture change may
+// remove participants, so only restore assignments present in this projection.
+export function readerGroups(view, temporary) {
+  const key='vizzi.architecture.groups.v1.'+JSON.stringify([
+    view.workspace,view.provider,view.selected.id,view.overlay?.id,
+  ]);
+  const limit=512*1024;
+  return {
+    load() {
+      if(temporary)return;
+      try {
+        const text=localStorage.getItem(key);
+        if(!text || text.length>limit)return;
+        const entries=JSON.parse(text);
+        if(!Array.isArray(entries) || entries.length>4096)return;
+        return new Map(entries.filter(item=>Array.isArray(item) && item.length===2 &&
+          Object.hasOwn(view.map.nodes,item[0]) && typeof item[1]==='string' && item[1].length<=80));
+      } catch { return; }
+    },
+    save(groups) {
+      if(temporary)return false;
+      try {
+        const text=JSON.stringify([...groups]);
+        if(text.length>limit)return false;
+        if(groups.size)localStorage.setItem(key,text);
+        else localStorage.removeItem(key);
+        return true;
+      } catch { return false; }
+    },
+  };
+}
+
 function pager(parent,count,offset,step,go) {
   if(count<=step)return;
   const bar=element('div','catalog-actions');
   bar.append(element('small','',(offset+1)+'–'+Math.min(count,offset+step)+' of '+count));
-  if(offset)bar.append(action('Previous page','Previous',()=>go(offset-step)));
-  if(offset+step<count)bar.append(action('Next page','Next',()=>go(offset+step)));
+  if(offset)bar.append(pageAction('Previous page','previous',()=>go(offset-step)));
+  if(offset+step<count)bar.append(pageAction('Next page','next',()=>go(offset+step)));
   parent.append(bar);
 }
 
@@ -110,7 +142,7 @@ function pairRows(container,items,roles,inspect,navigate) {
   }
 }
 
-export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,focus,inspect,read,signal}) {
+export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,focus,inspect,highlight,markSource,read,signal}) {
   const {list,byId}=partition(nodes,ids,custom,basis);
   const bar=element('div','catalog-heading');
   bar.append(element('h2','',list.length===1 && !list[0].source ? 'Group this map' : list.length+' group'+(list.length===1?'':'s')),action('New group','New group',()=>editor(custom,null,roles,save,signal)));
@@ -137,6 +169,7 @@ export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,
           const label=roles[id].qualified;
           const button=action('Explore '+label,label,()=>focus(id));
           button.dataset.service=id;
+          markSource(button);
           children.append(button);
         }
         pager(children,group.members.length,start,32,expand);
@@ -181,7 +214,10 @@ export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,
       if(offset && !data.items.length)return connections(between);
       if(!data.total){status.textContent='No matching connections.';return;}
       status.remove();
-      if(between)pairRows(links,data.items,roles,inspect);
+      if(between){
+        pairRows(links,data.items,roles,inspect);
+        highlight();
+      }
       else for(const pair of data.items){
         const from=list[pair.from].label,to=list[pair.to].label;
         const button=action(from+' to '+to,'',()=>connections([pair.from,pair.to]));
@@ -196,7 +232,7 @@ export async function drawGroups(graph,{nodes,ids,custom,basis,roles,state,save,
   await connections(between?.includes(-1)?undefined:between,state.connections);
 }
 
-export async function drawIndex(graph,{view,ids,roles,overview,focus,focusId,inspect,read,signal,state,details,direction,filter}) {
+export async function drawIndex(graph,{view,ids,roles,overview,focus,focusId,inspect,highlight,markSource,read,signal,state,details,direction,filter}) {
   const heading=element('h2');
   const body=element('section','index-list');
   graph.append(heading,body);
@@ -211,7 +247,8 @@ export async function drawIndex(graph,{view,ids,roles,overview,focus,focusId,ins
         const node=view.index.nodes[id];
         const button=action('Explore '+roles[id].qualified,'',()=>focus(id));
         button.dataset.service=id;
-        button.append(element('strong','',roles[id].qualified),element('small','',node.incoming+' incoming · '+node.outgoing+' outgoing references'));
+        markSource(button);
+        button.append(element('strong','',roles[id].qualified),element('small','',(node.layer ? roles[id].detail+' · ' : '')+node.incoming+' incoming · '+node.outgoing+' outgoing references'));
         body.append(button);
       }
       pager(body,ids.length,offset,64,render);
@@ -234,6 +271,7 @@ export async function drawIndex(graph,{view,ids,roles,overview,focus,focusId,ins
       heading.textContent+=' · '+data.total+' connection'+(data.total===1?'':'s');
       body.textContent=data.total?'':'No matching connections.';
       pairRows(body,data.items,roles,inspect,overview?null:{id:focusId,focus});
+      highlight();
       pager(body,data.total,offset,64,neighbours);
       graph.scrollTop=0;
     }catch(error){if(!signal.aborted && request===current)body.textContent=error.message;}

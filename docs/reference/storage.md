@@ -5,6 +5,9 @@ For users checking what will remain after navigation, reload or a server restart
 | Data | Stored where | Lifetime and limits |
 | --- | --- | --- |
 | Visual tasks | Browser local storage | Same browser profile and origin; task/source bindings may become unavailable |
+| [Architecture groups](../how-to/inspect-services.md) | Browser local storage | Same browser profile, origin, workspace, map and overlay across restarts |
+| [Architecture map position](../how-to/inspect-services.md#leave-the-map-and-return) | Browser session storage | Same tab and running host, up to 524,288 UTF-16 code units. Reloading resets the position. |
+| [Service source links](../how-to/inspect-services.md#link-several-services-in-one-pass) | Browser local storage | Same profile, origin, workspace, map and overlay across restarts. Up to 524,288 UTF-16 code units per configuration. |
 | Theme and display preferences | Browser local storage | Shared across views at the same origin |
 | Saved locations, notes and reader connections | Server memory, or `--state-file` | Session-only without a file; persisted with a configured file |
 | Captured source and pinned views | Native retained source/session data | Older captures can expire; pinning is not permanent storage |
@@ -19,6 +22,42 @@ An origin includes scheme, hostname and port. `127.0.0.1:7474`, `localhost:7474`
 `127.0.0.1:7475` have different browser storage. Returning to a visual task therefore
 requires the same address/profile as well as the intended repository. Clearing site
 data removes browser tasks and preferences.
+
+## Architecture navigation
+
+Saving a group stores its name and participant identifiers, up to 524,288
+UTF-16 code units per map configuration. Vizzi restores only identifiers
+present in the current map. Groups created with temporary variable files
+stay in memory. If browser storage is unavailable, Vizzi warns when saving.
+A server using a different port has a different browser origin.
+
+When you leave Architecture, Vizzi keeps a bounded record of the map,
+source coordinates, searches, groups and recent connections. On return it
+reopens the selected map and checks the source locations. If the full
+record is too large, Vizzi tries to retain the current navigation alone.
+If the browser denies storage, returning opens the default map.
+
+This record excludes source excerpts and temporary variables files. A map
+that uses a variables file retains only navigation. Select the file again
+to reapply its settings.
+
+An open map keeps up to 24 source departure positions in memory. Each
+source tab addresses its own departure. An embedded panel uses a temporary
+session record to send a selection back to the map. This route requires
+storage and excludes temporary variables.
+
+Saved source links contain the service identity, declaration file identifier
+and selected folder paths or versioned file and declaration identifiers.
+When a map opens, Vizzi rechecks these against the current capture. A link
+is usable only if the service is still declared in the same file and all
+selected items are valid. Files and declarations require the saved version.
+Folders require at least one eligible source file. A failed check for one
+service leaves other services available.
+
+The current tab also remembers up to 64 recent entry points for the same
+running host and capture. Source records exclude code excerpts and choices
+made with a temporary variables file. If browser storage is unavailable
+or full, a change lasts only while the current map is open.
 
 ## Cache location
 

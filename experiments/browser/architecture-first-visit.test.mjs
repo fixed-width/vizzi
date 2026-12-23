@@ -47,10 +47,10 @@ test('the first connection offers both reasons and a direct path to matching cod
   const {page,button,graph} = await open(t,shop);
   const details = page.getByRole('region',{name:'Source evidence'});
   assert.equal(await details.isVisible(),false);
-  assert.equal(await button(/Link across maps/).isVisible(),false);
+  assert.equal(await button('Same service on other maps').isVisible(),false);
   assert.equal(await button('Find messages').isVisible(),false);
   const edge = button('gateway to orders');
-  assert.equal(await edge.innerText(),'Startup + address');
+  assert.equal(await edge.innerText(),'Dependency + address');
   await edge.press('Enter');
   await details.getByText(/depends_on/).first().waitFor();
   await details.getByText(/ORDERS_URL/).first().waitFor();
@@ -70,14 +70,13 @@ test('the first connection offers both reasons and a direct path to matching cod
   await button('Overview').click();
   await details.getByText(/http.Get/).waitFor();
   await graph.getByRole('button',{name:'Explore gateway'}).click();
-  await button('Preview web/').click();
+  await button('Manage source').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText(/http.Get/).waitFor();
-  await dialog.getByRole('button',{name:'Edit selection'}).click();
+  await dialog.getByRole('button',{name:'Remove web'}).waitFor();
   await dialog.getByRole('button',{name:'Add api'}).waitFor();
   await page.keyboard.press('Escape');
-  await button('Choose source').click();
-  await dialog.getByRole('button',{name:'Open implementation'}).waitFor();
+  await button('Manage source').click();
+  await dialog.getByRole('button',{name:'Save & close'}).waitFor();
 });
 
 test('keyboard access to a busy summary does not traverse every row',async t=>{
@@ -148,7 +147,7 @@ test('suggested folder and adjacent service controls never overlap',async t=>{
   for(const width of [940,980,1000,1024,1050,1100,1140,1180,1220,1280,390]){
     await page.setViewportSize({width,height:800});
     const controls = [button('Preview declaration'),page.getByRole('link',{name:'Open declaration'}),
-      button('Preview web/'),button('Choose source'),button('Link across maps')];
+      page.getByRole('link',{name:'Browse source'}),button('Manage source')];
     const boxes=await Promise.all(controls.map(control=>control.boundingBox()));
     for(const [i,a] of boxes.entries()){
       assert.ok(a.x>=0 && a.x+a.width<=width, 'offscreen control at '+width+'px');

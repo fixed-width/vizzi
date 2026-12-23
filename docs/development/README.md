@@ -10,6 +10,9 @@ For people extending Vizzi or investigating its implementation. The
 - [Domain language](../../CONTEXT.md) and [contributor standards](../../AGENTS.md)
 - [Dependency matrix behaviour](../visual/DEPENDENCY_MATRIX_PRODUCT.md) and [architecture](../visual/DEPENDENCY_MATRIX_TECH.md)
 - [Architecture view backlog](../plans/architecture-view.md)
+- [Architecture and source navigation plan](../plans/architecture-and-source-navigation.md),
+  [behaviour](../../specs/architecture-and-source-navigation/PRODUCT.md)
+  and [implementation](../../specs/architecture-and-source-navigation/TECH.md)
 - [Add an architecture discovery provider](architecture-discovery.md)
 - [Visual workspace behaviour](../visual/PRODUCT.md) and [architecture](../visual/TECH.md)
 - [Live source](../visual/LIVE_TECH.md), [Rust navigation](../visual/SEMANTIC_TECH.md),

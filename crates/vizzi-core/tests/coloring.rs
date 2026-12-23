@@ -66,6 +66,36 @@ fn document_coloring_invalidates_legacy_versions_for_eligible_files() {
 }
 
 #[test]
+fn yaml_windows_style_keys_values_and_block_scalars_in_context() {
+    let text = "services:\n  web: {port: 8080, ready: true, 'name': \"猫\"} # note\n  original: &defaults local\n  copy: *defaults\n  script: |\n    key: false\n";
+    for path in ["compose.yaml", "k8s/test.yml", "catalog-info.yaml"] {
+        let window = source_window(
+            path,
+            text.as_bytes(),
+            WindowQuery {
+                line_start: Some(2),
+                ..Default::default()
+            },
+        );
+        let tokens = styled_text(&window);
+        for token in [
+            ("&defaults", Style::Type),
+            ("*defaults", Style::Type),
+            ("web", Style::Attribute),
+            ("port", Style::Attribute),
+            ("8080", Style::Number),
+            ("true", Style::Constant),
+            ("'name'", Style::Attribute),
+            ("\"猫\"", Style::String),
+            ("# note", Style::Comment),
+            ("    key: false", Style::String),
+        ] {
+            assert!(tokens.contains(&token), "{path} {tokens:?}");
+        }
+    }
+}
+
+#[test]
 fn toml_manifests_and_config_files_color_keys_tables_and_values() {
     let text = "[[package.example]]\r\n\"true\".name = \"hi🙂#\" # note\r\nvalues = [true, -2.5, 0xff, 2026-11-24]\r\n";
     let expected = [

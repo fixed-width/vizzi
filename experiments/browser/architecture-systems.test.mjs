@@ -47,6 +47,9 @@ test('reader groups keep each directed pair and evidence independent',async t=>{
   await click('Ungrouped to Workers');
   await page.locator('#graph').getByText('a → x',{exact:true}).waitFor();
   assert.equal(await button('a to b').count(),0);
+  assert.equal(await button('a to x').getAttribute('aria-pressed'),'true');
+  await click('a to x');
+  assert.equal(await page.getByRole('region',{name:'Source evidence'}).isVisible(),false);
   await click('a to x');
   await page.getByRole('article',{name:'a'}).getByText(/depends_on/).first().waitFor();
   await click('Group connections');
@@ -70,7 +73,7 @@ test('systems list includes unopened and broken scopes, with independent names a
   await connectionType(page).selectOption('startup');
   await page.getByRole('button',{name:/^Switch map/}).click();
   await button('Inputs for k8s/staging').click();
-  await page.getByText('k8s/staging/map.yaml',{exact:true}).waitFor();
+  await page.getByRole('link',{name:'k8s/staging/map.yaml',exact:true}).waitFor();
   await click('All systems');
   await click('Open system k8s/staging');
   await mapFormat(page).selectOption('groups');
@@ -222,7 +225,7 @@ test('unchanged evidence, groups, hidden participants and the table camera survi
   await button('Restore y').waitFor();
   await page.getByRole('article',{name:'Pinned worker79'}).getByText(/Earlier capture/).waitFor();
   await mapFormat(page).selectOption('groups');
-  await page.getByText('Dispatch',{exact:true}).waitFor();
+  await page.locator('.group-block').getByText('Dispatch',{exact:true}).waitFor();
 });
 
 test('a pin remains readable when the last role disappears', async t=>{
@@ -328,7 +331,7 @@ test('a stale group editor cannot save into a replacement scope with the same na
     await route.fulfill({response});
   });
   await page.getByRole('button',{name:/^Switch map/}).click();
-  await page.getByLabel('Compose file').selectOption({label:'dev/compose.yaml'});
+  await click('Open system dev/compose.yaml');
   await waiting;
   const dialog=page.getByRole('dialog',{name:'Edit group'});
   try {
@@ -466,8 +469,38 @@ const pagedKube={
   'api/routes.py':"@app.get('/list')\ndef orders(): pass",
 };
 
+test('a paged service with no matching workloads can use its own source',async t=>{
+  const {page,click}=await open(t,pagedKube);
+  await page.getByRole('searchbox',{name:/^Find (service|resource)$/}).fill('extra47');
+  await click(/^Focus extra47 ·/);
+  assert.equal(await page.getByRole('button',{name:'Choose workload'}).count(),0);
+  await click('Manage source');
+  await click('Add api');
+  await click('Save & close');
+  await page.getByRole('link',{name:'Browse source'}).waitFor();
+  await mapTool(page,'Code structure');
+  await page.getByRole('dialog',{name:/Code structure · extra47/}).waitFor();
+});
+
+test('setup reaches a later page of workloads and keeps the selector out of the source list',async t=>{
+  const {page,click}=await open(t,pagedKube);
+  await mapTool(page,'Link service sources');
+  const dialog=page.getByRole('dialog',{name:/Choose source for/});
+  const search=dialog.getByRole('searchbox',{name:'Find a service to link'});
+  await search.fill('orders');
+  await dialog.getByText('No matching services').waitFor();
+  await search.fill('worker32');
+  await click(/^Set source for worker32/);
+  await click('Add api');
+  await click('Save & close');
+  await page.reload();
+  await page.getByRole('searchbox',{name:'Find resource'}).fill('worker32');
+  await click(/^Focus worker32/);
+  await page.getByText('Saved source · api/',{exact:true}).waitFor();
+});
+
 for(const trace of [false,true]){
-  test('paged workload choices for '+(trace?'Trace handler':'View code')+' include hidden and later matches',async t=>{
+  test('paged workload choices for '+(trace?'Trace handler':'Choose source')+' include hidden and later matches',async t=>{
     const {page,click}=await open(t,pagedKube);
     const search=page.getByRole('searchbox',{name:/^Find (service|resource)$/});
     await search.fill('worker32');
@@ -481,18 +514,20 @@ for(const trace of [false,true]){
       await page.getByRole('textbox',{name:'Server folder'}).fill('api');
       await click('Find matching calls');
       await click('Trace handler');
-    } else await click('View code');
+    } else {
+      await click('Manage source');
+    }
     const dialog=page.getByRole('dialog');
     await dialog.getByText('Choose a matching workload').waitFor();
     assert.equal(await dialog.getByRole('button',{name:/^Inspect worker/}).count(),32);
     await click('Next matching roles');
     await click(/^Inspect worker32 /);
-    await dialog.locator('#impl-role').getByText(/^worker32 /).waitFor();
+    await dialog.getByRole('heading',{name:/worker32 /}).first().waitFor();
     if(trace)await dialog.locator('.trace-steps').getByText(/orders/).first().waitFor();
     await click('Change workload');
     await click('Previous matching roles');
     await click(/^Inspect worker00 /);
-    await dialog.locator('#impl-role').getByText(/^worker00 /).waitFor();
+    await dialog.getByRole('heading',{name:/worker00 /}).first().waitFor();
   });
 }
 
@@ -539,10 +574,10 @@ test('paged workload lookup failure never assigns the service as a fallback role
       await route.fulfill({status:409,body:'Capture expired.'});
     }else await route.continue();
   });
-  await click('View code');
+  await click('Manage source');
   const dialog=page.getByRole('dialog');
   await dialog.getByText('Capture expired.').waitFor();
-  assert.equal(await dialog.getByRole('button',{name:'Open implementation'}).count(),0);
+  assert.equal(await dialog.getByRole('button',{name:'Save & close'}).count(),0);
   await page.unroute('**/api/architecture/page');
   await click('Retry matching roles');
   await dialog.getByText('Choose a matching workload').waitFor();

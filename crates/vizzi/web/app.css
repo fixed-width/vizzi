@@ -177,3 +177,29 @@ a { color:var(--link); }
 .scope-depth { flex:none;font-size:8px;color:var(--subdued); }
 .scope-parent { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0; }
 #map-notice { padding:8px 24px; }
+
+/* Browse owns the inspector and reading history in both scopes. */
+.map-panel.service-scope > :not(#service-scope) { display:none !important }
+#service-scope { min-height:0; display:flex; flex-direction:column; gap:10px; padding-bottom:14px; overflow:auto; overflow-wrap:anywhere }
+#service-scope.expanded { flex:none; max-height:36vh; border-bottom:1px solid var(--border); margin-bottom:10px }
+#service-scope h2 { margin:0; font-size:17px }
+#service-scope small { color:var(--muted) }
+#service-scope [role=status]:empty, #service-scope .scope-controls:empty { display:none }
+#service-scope [role=status] { font-size:12px; color:var(--muted) }
+#service-scope .scope-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+#service-scope .scope-controls span { background:var(--active-bg); color:var(--selected-text); padding-left:8px; border-radius:6px; max-width:100% }
+#service-scope .scope-controls span button { border:0; background:transparent; color:inherit }
+#service-scope button { font-size:12px; padding:6px 8px; max-width:100% }
+#service-scope .save-service { color:var(--on-accent); background:var(--accent-fill); font-weight:600 }
+#service-scope .scope-type { display:flex; gap:8px; align-items:center; font-size:12px }
+#service-scope .scope-type select { flex:1; min-width:0; padding:6px; color:var(--text); background:var(--paper); border:1px solid var(--border); border-radius:5px }
+#service-scope code { font-size:12px; overflow-wrap:anywhere }
+#service-scope input[type=checkbox] { width:auto; padding:0; accent-color:var(--accent-fill); vertical-align:middle }
+#service-scope input[type=search] { width:100%; padding:7px }
+#service-scope .scope-results { min-height:140px; overflow:auto; flex:auto }
+#service-scope .scope-results > div { display:flex; align-items:center; gap:4px; border-top:1px solid var(--faint-border); padding:4px 0 }
+#service-scope .scope-item { flex:1; min-width:0; text-align:left; color:var(--link); overflow-wrap:anywhere; border-color:transparent; background:none }
+#service-scope .scope-item:hover { background:var(--active-bg) }
+#service-scope [aria-label^="Use only"] { flex:none }
+@media(hover:hover) { #service-scope .scope-results > div:not(:hover,:focus-within) button[aria-label^="Use only"] { opacity:0 } }
+@media(max-width:740px) { #service-scope { max-height:60vh } .map-panel.service-scope { min-height:0 } }

@@ -8,6 +8,12 @@ Start Vizzi [on your project](run-workspace.md), or use the guided
 
 ## Open a function
 
+From Architecture, select a service and use the named action, such as
+**Explore Main**. For multiple starts, open **Choose entry point** and
+check the file and line. The starting function opens in the active task
+with the code visible. Choose **Calls** to see possible project matches first. A name match
+still needs checking. Use the named return action to revisit the service.
+
 Choose **Explore** in the header, then select **Add function**, enter a function
 or qualified name, and wait for the matches. Results update after a short pause while
 you type; press Enter or select **Find functions** to search immediately.
@@ -48,7 +54,10 @@ Hover a destination bubble to highlight its source call lines; hovering the line
 highlights opened destinations and arrows.
 
 **Calls** lists written calls when their names cannot be decorated in the current source
-section. Scroll inside a bubble to continue reading a long function. Use **Previous section**
+section. If a later page fails to load, use **More written calls** to retry
+from the last page you received.
+
+Scroll inside a bubble to continue reading a long function. Use **Previous section**
 or **Next section** to jump, or use [layout controls](manage-tasks.md) to make room.
 
 ## Find callers or other references

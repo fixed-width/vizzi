@@ -35,6 +35,10 @@ the other saved tasks. It does not serialize the discarded working set first, so
 arrangement that exceeds persistence allowances can still be cleared. Failure to save
 the empty replacement retains the visible arrangement.
 
+An unchanged tab leaves a newer save intact. When another tab changes the
+same task, keep a divergent edit as a named recovery copy on the task shelf
+and tell the reader. Preserve unrelated tasks and respect the storage limits.
+
 The first implementation uses explicit group membership and a browser-local task shelf.
 It admits 12 tasks, four result stacks per task and eight task groups. The source working
 set retains its existing 24-bubble bound. Each result query is paged and bounded. Saved

@@ -58,7 +58,7 @@ export function relationships(dialog,{current,read,qualifiedName,selected,previe
     let mode=options.mode??(options.target?'callers':'messages'),site=options.site,request,fragment;
     const head=element('div','catalog-heading');
     head.append(element('h2','','System relationships'),
-      button('Close relationships',()=>dialog.close(),'Close'));
+      button('Close relationships',()=>dialog.close(),'×'));
     const note=element('small','',[view.selected.label,view.overlay?.label,'Capture '+view.snapshot.slice(0,8)].filter(Boolean).join(' · '));
     const tools=element('div','relationship-tools');
     const target=selector('Destination',ids,qualifiedName);

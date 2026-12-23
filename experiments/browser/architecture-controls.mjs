@@ -1,7 +1,13 @@
 // Shared user actions for the map switcher and its secondary controls.
 export async function switchMap(page, label, choice) {
   await page.getByRole('button', {name:/^Switch map/}).click();
-  await page.getByRole('dialog').getByLabel(label).selectOption(choice);
+  const dialog=page.getByRole('dialog');
+  if (label==='Discovery method') {
+    await dialog.getByLabel(label).selectOption(choice);
+    await dialog.getByRole('button',{name:/^Open system /}).first().click();
+  } else {
+    await dialog.getByRole('button',{name:'Open system '+choice.label,exact:true}).click();
+  }
   await page.getByRole('button', {name:/^Switch map/,disabled:false}).waitFor();
 }
 

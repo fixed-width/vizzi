@@ -71,6 +71,9 @@ pub struct ServiceMap {
     pub unresolved: usize,
     /// Service names first declared by the overlay.
     pub overlay_services: BTreeSet<String>,
+    /// Overlay declaration lines for keys already present in the base.
+    #[serde(skip)]
+    pub shared_services: BTreeMap<String, usize>,
     /// Suggested folders from build declarations, restricted to captured source directories.
     pub source_roots: BTreeMap<String, String>,
     /// Evidence for suggested folders, separate from the legacy response.
@@ -125,18 +128,43 @@ impl History {
     }
 }
 
+// Keep only the last base value across any further overrides in the overlay.
+// Startup rules are keyed by destination, addresses by variable name.
+enum BaseReference<'a> {
+    Prerequisite,
+    Setting(&'a str, Option<&'a str>),
+}
+
+impl BaseReference<'_> {
+    fn points_to(&self, target: &str, variables: &Variables) -> bool {
+        match self {
+            Self::Prerequisite => true,
+            Self::Setting(name, raw) => variables
+                .resolve(name, *raw)
+                .is_ok_and(|value| address(&value.text) == Some(target)),
+        }
+    }
+}
+
 struct Declaration<'a> {
     doc: Option<&'a Document>,
     history: History,
+    base: Option<BaseReference<'a>>,
     overlay: bool,
     offset: usize,
     line: usize,
     value: Option<&'a str>,
 }
 
+struct Origin {
+    site: Site,
+    evidence: Vec<Evidence>,
+    also_in_base: bool,
+}
+
 struct Sources<'a> {
     routing: &'a mut Vec<super::Routing>,
-    origins: &'a mut Vec<(Site, Vec<Evidence>)>,
+    origins: &'a mut Vec<Origin>,
     definitions: &'a mut BTreeMap<String, Vec<Evidence>>,
     library: &'a extends::Library<'a>,
     base: &'a Document,
@@ -273,11 +301,20 @@ impl<'a> Model<'a> {
             };
             let doc = self.document(overlay);
             let mut history = History::default();
-            if let Some(previous) = self.declarations.remove(&(from, field.clone()))
-                && let Some(doc) = previous.doc
-            {
+            let mut base = None;
+            if let Some(previous) = self.declarations.remove(&(from, field.clone())) {
+                base = if overlay && !previous.overlay {
+                    Some(match field {
+                        Field::Prerequisite(_) => BaseReference::Prerequisite,
+                        Field::Setting(name) => BaseReference::Setting(name, previous.value),
+                    })
+                } else {
+                    previous.base
+                };
                 history = previous.history;
-                history.replace(doc, previous.line);
+                if let Some(doc) = previous.doc {
+                    history.replace(doc, previous.line);
+                }
             }
             for item in &self.chain {
                 if !history
@@ -293,6 +330,7 @@ impl<'a> Model<'a> {
                 Declaration {
                     doc,
                     history,
+                    base,
                     overlay,
                     offset: node.start_byte(),
                     line: node.start_position().row + 1,
@@ -369,6 +407,8 @@ impl<'a> Model<'a> {
                 if overlay {
                     self.map.overlay_services.insert(name.into());
                 }
+            } else if overlay {
+                self.map.shared_services.insert(name.into(), line);
             }
             let Some(fields) = pair.child_by_field_name("value").and_then(mapping) else {
                 self.omit(overlay, pair)?;
@@ -428,12 +468,19 @@ impl<'a> Model<'a> {
                 }
             };
             let Some(to) = target.filter(|to| self.map.services.contains_key(*to)) else {
-                let reason = if target.is_some() {
-                    coverage::UNKNOWN
+                if let (None, Some(name)) = (target, setting) {
+                    if let (Some(doc), Some(sources)) =
+                        (self.document(declaration.overlay), &mut self.sources)
+                    {
+                        sources.coverage.non_address(doc, declaration.line, name);
+                    }
                 } else {
-                    coverage::NON_ADDRESS
-                };
-                self.record(reason, declaration.overlay, Some(declaration.line));
+                    self.record(
+                        coverage::UNKNOWN,
+                        declaration.overlay,
+                        Some(declaration.line),
+                    );
+                }
                 self.map.omissions += 1;
                 continue;
             };
@@ -453,10 +500,13 @@ impl<'a> Model<'a> {
                 self.map.omissions += 1;
             }
             if let (Some(sources), Some(doc)) = (&mut self.sources, declaration.doc) {
-                sources.origins.push((
-                    Site::at(doc, declaration.line),
-                    declaration.history.evidence(),
-                ));
+                sources.origins.push(Origin {
+                    site: Site::at(doc, declaration.line),
+                    evidence: declaration.history.evidence(),
+                    also_in_base: declaration
+                        .base
+                        .is_some_and(|base| base.points_to(to, variables)),
+                });
             }
             self.map.links.push(Link {
                 from: from.into(),
@@ -559,11 +609,11 @@ impl Provider for Compose {
             id: "compose",
             label: "Docker Compose",
             scope_label: "Compose file",
-            help: "Startup order follows depends_on. Addresses follow environment settings matching a service key. Unresolved references count settings that could not be expanded. Unmatched destinations count as other omissions. Named extends definitions use captured files only. Includes and YAML aliases are not expanded.",
+            help: "Service dependencies follow depends_on. Addresses follow environment settings matching a service key. Unresolved references count settings that could not be expanded. Unmatched destinations count as other omissions. Named extends definitions use captured files only. Includes and YAML aliases are not expanded.",
             empty: "No Compose files in this capture. Look for compose.yaml, docker-compose.yml or a named variant.",
             relations: const {
                 &[
-                    Relation::new("startup", "Startup order", "Startup"),
+                    Relation::new("startup", "Dependencies", "Dependency"),
                     Relation::new("address", "Addresses", "Address"),
                 ]
             },
@@ -644,12 +694,26 @@ impl Provider for Compose {
                 line,
             );
             node.evidence = definitions.remove(&id).unwrap_or_default();
+            if let Some(overlay) = overlay {
+                use super::DeclarationLayer;
+                node.layer = Some(if let Some(line) = map.shared_services.get(&id) {
+                    node.evidence.push(Evidence {
+                        label: "Overlay declaration",
+                        site: Site::at(overlay, *line),
+                    });
+                    DeclarationLayer::Both
+                } else if map.overlay_services.contains(&id) {
+                    DeclarationLayer::Overlay
+                } else {
+                    DeclarationLayer::Base
+                });
+            }
             node.root = map.source_roots.remove(&id);
             node.root_reason = map.root_reasons.remove(&id);
             graph.add_node(id, node)?;
         }
         let mut routing = routing.into_iter();
-        for (reference, (site, evidence)) in map.links.into_iter().zip(origins) {
+        for (reference, source) in map.links.into_iter().zip(origins) {
             let kind = if reference.setting.is_some() {
                 "address"
             } else {
@@ -663,8 +727,10 @@ impl Provider for Compose {
                 origin(reference.overlay),
                 reference.line,
             )?;
-            link.source = site;
-            link.evidence = evidence;
+            link.overlay = reference.overlay;
+            link.also_in_base = source.also_in_base;
+            link.source = source.site;
+            link.evidence = source.evidence;
             if let Some(setting) = reference.setting {
                 link.address(
                     setting,

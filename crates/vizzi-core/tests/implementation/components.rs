@@ -16,6 +16,42 @@ fn all(snapshot: &Snapshot) -> Value {
     .unwrap()
 }
 
+#[test]
+fn entry_page_reports_incomplete_source_without_fetching_the_diagram() {
+    let available = capture(&[
+        ("app/main.go", "package main\nfunc main() { send() }"),
+        ("app/util.py", "def job(): pass"),
+    ]);
+    let missing = without_analyzers(&[("app/main.py", b"print(5)")]);
+    for (snapshot, unavailable) in [(&available, 0), (&missing, 1)] {
+        let page = read(
+            &Catalog::default(),
+            snapshot,
+            json!({"roots":[{"folder":"app"}],"detail":{"kind":"entries"}}),
+        )
+        .unwrap();
+        assert_eq!(page["coverage"]["unavailable"], unavailable);
+        assert!(page.get("groups").is_none() && page.get("edges").is_none());
+        if unavailable == 0 {
+            let command = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["boundary"]["kind"] == "command")
+                .unwrap();
+            assert_eq!(command["target"]["name"], "main");
+            assert_eq!(command["target"]["path"], "app/main.go");
+            let exits = read(
+                &Catalog::default(),
+                snapshot,
+                json!({"roots":[{"folder":"app"}],"detail":{"kind":"exits"}}),
+            )
+            .unwrap();
+            assert!(exits["items"][0]["target"].is_null());
+        }
+    }
+}
+
 fn group(map: &Value, label: &str) -> usize {
     map["groups"]
         .as_array()

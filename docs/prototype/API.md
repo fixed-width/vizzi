@@ -27,7 +27,7 @@ strings. HTTP responses disable caching. The host serves `/`, `/app.js`, `/contr
 | `GET /api/service-map` | Required `snapshot`, optional `provider`, `scope`, `overlay` and `projection` | Provider metadata, available scopes, selected graph, compact index or diagnostic |
 | `POST /api/service-map` | Same query with explicit scope, raw UTF-8 dotenv body up to 256 KiB | Configurable providers only, using request-local bindings |
 | `GET /api/service-map/code` | Required `snapshot`, `from_root`, `to_root`, `host` and `setting` | Candidate operations, captured source locations and independent client, server and schema coverage |
-| `GET /api/architecture/systems` | Required `snapshot`, optional `filter`, `offset`, or `provider` and `scope` together | Metadata for up to 64 systems or their input documents |
+| `GET /api/architecture/systems` | Required `snapshot`, optional `filter`, `offset`, `provider` and a `scope` within that provider | Metadata for up to 64 systems or their input documents |
 | `POST /api/architecture/page` | JSON with `snapshot`, explicit `provider`, `scope` and `detail`. Optional `overlay` and transient `bindings` | Group counts, directed pairs or source occurrences |
 | `POST /api/architecture/relationships` | Same configuration, `detail` and optional `roots` mapping role IDs to source folders | Operation evidence, possible callers or broker-scoped message channels |
 | `POST /api/architecture/sources` | JSON with required `snapshot` and `kind`, optional `filter`, `roots` and `offset` | One page of captured implementation choices and syntax coverage |
@@ -59,23 +59,33 @@ share the per-host check. The cache retains the latest successful capture
 ID and boolean only. Compare observes live workspace status independently
 of comparison events and does not start indexing for navigation.
 
-Systems inventory searches method and scope labels. It returns `snapshot`,
+Systems inventory searches method and scope labels. A `provider` alone
+restricts the search to one method. It returns `snapshot`,
 `items`, `total` and `next`. Offsets are zero-based and null `next` ends the
 list. Each system gives the `provider` and `scope` IDs, display names
 `method` and `label`, and an `inputs` count. Supplying both IDs instead
 lists input paths, file IDs and versions. This request reads no manifest
 contents and has no bindings parameter.
 
+The `workspace` identifier scopes reader groups to the source root across captures.
 With an explicit provider, `projection=adaptive` returns the usual `map`
 up to 512 nodes and 4,096 references. Above either threshold it returns
 `map: null` and an `index` with a keyed `nodes` inventory, distinct directed
 `pairs` count, `references` count, `omissions` and `unresolved`. Each entry
 gives its kind, label, context, incoming and outgoing reference counts,
 and `connections`, the number of distinct directed pairs involving that
-entry. A self-reference contributes one pair. Opposite directions count
+entry. Nodes with implementation candidates carry `has_workloads: true`. A self-reference contributes one pair. Opposite directions count
 separately.
 `projection=compact` requests this form even for a small map. The optional
 `grouping` names the declared basis for grouping node contexts.
+When a Compose overlay is active, both projections include a `layer`
+on each node (`base`, `overlay` or `both`). A shared node retains the base
+source and provides the overlay declaration in its supporting evidence.
+An effective link supplied by the overlay carries `overlay: true`.
+It also carries `also_in_base: true` when it repeats a base prerequisite
+or replaces an address setting that resolved to the same service. The
+link retains one effective source and the earlier location in its evidence.
+This applies to full maps and paged references.
 Both modes reject graphs over 4,096 nodes or 32,768 references. Omitting
 `projection` preserves the original full-response limits.
 
@@ -92,6 +102,7 @@ participant IDs and `offset` selects a page.
 | --- | --- |
 | `groups` | Supply `groups`, a map from visible IDs to local group numbers. Up to 64 ordered group pairs give distinct `pairs` and occurrence `count`. |
 | `pairs` | Optional `focus` with `direction` of `in`, `out` or `both`, or `groups` with `between` set to two group numbers. Up to 64 directed pairs give `from`, `to` and `count`. The focused `node` includes its declaration. |
+| `source_links` | Supply `links` keyed by up to 4,096 participant IDs. Each has a `declaration` file ID and 1–16 `roots` as in the source query. The `items` object contains only complete selections revalidated in this capture. Roles with implementation candidates must be linked on the workload. |
 | `implementations` | Required `focus`. Returns up to 32 outgoing links to distinct implementation candidates, with `previous` and `next` offsets. Only provider relations marked `implementation` qualify. Display filters, groups and hidden IDs do not narrow this selection. |
 | `references` | Supply `from` and `to` participant IDs. Up to 32 written links include endpoint evidence, with both declarations outside the array. Optional `locate` with `path`, `kind` and `label` selects the page containing a unique match. The actual `offset` and nullable `selected` index are absolute. |
 
@@ -99,8 +110,12 @@ With an explicit provider (including `auto`), `coverage` is a top-level object
 keyed by stable reason code. Each group contains a fixed `label`, a suggested
 `action`, a total `count` and up to eight distinct `locations`. Locations
 carry `file`, `version`, `path` and a one-based `line` or `null` for a whole
-file. A reason concerning only transient bindings has no source location.
+file. For `non_address` the location also gives the environment variable name
+in `setting`. A reason concerning only transient bindings has no source location.
 Groups never include submitted binding values or raw source text.
+
+The Architecture badge excludes `non_address` from its skipped count.
+The response retains those entries for troubleshooting.
 
 On success the counts explain `map.omissions`, including the subset
 `map.unresolved`. Compose counts failed setting expansion in that subset.
@@ -189,13 +204,20 @@ Source coordinates work with the same pinned windows as the picker.
 Each group also reports `entries` and `exits`. Use `"detail":{"kind":"entries"}`
 or `"detail":{"kind":"exits"}` for the entire selection. Set `detail.index`
 to a group index to narrow the list. Optional `detail.category` filters the
-page by evidence kind. The `categories` object gives counts before category
-filtering and is absent when there are no results.
+page by evidence kind. For exits, `"category":"interactions"` combines
+`network`, `publication` and `data_access` before paging. Use `call` for
+the remaining call sites. The `categories` object gives counts before category
+filtering and is absent when there are no results. An entry page includes
+the selection’s `coverage` so a caller can detect a partial scan without
+requesting the diagram. A command with an owning declaration supplies that
+declaration in `item.target`. A file-level command can have a null target.
 
 For these pages, `item.boundary` gives `group` and the zero-based `index`
 within that group's unfiltered entries or exits, plus kind, explanation,
 `targets`, the number of `additional` matches and `peers`. Each target
 includes its own source and role. The maximum is eight targets per site.
+Optional `boundary.owner` is the containing declaration’s display name.
+Use the original group and index to trace a site even when names repeat.
 The projection admits up to 131,072 entry and exit records in total.
 `coverage.boundaries_limited` counts unavailable scans and a reached record
 limit. Syntax scans share the byte allowances below with import discovery.

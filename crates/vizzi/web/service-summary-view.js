@@ -1,12 +1,27 @@
 import {summarise} from '/service-summary.js';
+import {connectionLayer, connectionOrigins} from '/service-map-controls.js';
 
 // Like the diagram, use the shared service and evidence actions. Only the
 // open group needs member controls, even for a hub with hundreds of peers.
-export function drawSummary(container, {ids, pairs, focus, roles, relations, state, navigate, inspect, highlight}) {
+export function drawSummary(container, {ids, pairs, focus, roles, relations, state, navigate, inspect, highlight, markSource}) {
   const {rows, isolated} = summarise(ids, pairs, focus);
   const name = id => roles[id].qualified;
   const labels = new Map(relations.map(r => [r.id, r]));
   let active;
+  function markLayer(button, groupPairs, kind) {
+    if (!groupPairs[0]?.layer) return;
+    const layers=new Set(groupPairs.map(pair=>connectionLayer(pair.links.filter(link=>link.kind===kind))));
+    if(layers.size>1) {
+      button.dataset.layer='mixed';
+      button.setAttribute('aria-description','Mixed connection origins');
+      return 'Mixed';
+    }
+    const [layer]=layers;
+    const origin=connectionOrigins[layer];
+    button.dataset.layer=layer;
+    button.setAttribute('aria-description',origin.label);
+    return origin.badge;
+  }
   if (rows.length > 1 || pairs.some(p => p.kind === 'both')) {
     container.append(element('p', 'summary-note',
       'Counts show neighbours. The same connection may appear in several counts.'));
@@ -16,9 +31,11 @@ export function drawSummary(container, {ids, pairs, focus, roles, relations, sta
     const button = action('Explore ' + name(id), '', () => navigate(id, button));
     button.className = 'participant';
     button.dataset.service = id;
+    if (roles[id].layer) button.dataset.layer = roles[id].layer;
     if (member) button.dataset.member = '';
     button.append(icon(), element('strong', '', roles[id].name), element('small', '', roles[id].detail));
     button.title = name(id);
+    markSource(button);
     return button;
   }
 
@@ -45,8 +62,10 @@ export function drawSummary(container, {ids, pairs, focus, roles, relations, sta
         const link = action(pair.name, labels.get(group.kind).label, () => inspect(pair, group.kind));
         link.dataset.key = pair.id;
         link.dataset.kind = group.kind;
+        const badge=markLayer(link,[pair],group.kind);
+        if(badge)link.prepend(element('span','connection-origin',badge));
         link.dataset.direction = group.direction;
-        link.title = pair.name + ' · ' + link.textContent;
+        link.title = [pair.name,labels.get(group.kind).label,link.getAttribute('aria-description')].filter(Boolean).join(' · ');
         const endpoint = element('span', 'endpoint', name(id));
         const neighbour = participant(peer, true);
         if (group.direction === 'outgoing') row.append(endpoint, link, neighbour);
@@ -96,10 +115,11 @@ export function drawSummary(container, {ids, pairs, focus, roles, relations, sta
       });
       button.className = 'neighbour-group';
       button.dataset.kind = kind;
+      const badge=markLayer(button,pairs,kind);
       button.dataset.direction = direction;
       button.setAttribute('aria-expanded', 'false');
       const label = direction === 'incoming' ? 'Incoming' : direction === 'outgoing' ? 'Outgoing' : 'Self-reference';
-      button.append(element('small', '', label), element('strong', '', String(pairs.length)), element('span', '', type));
+      button.append(element('small', '', badge?label+' · '+badge:label), element('strong', '', String(pairs.length)), element('span', '', type));
       (direction === 'incoming' ? incoming : outgoing).append(button);
       function reveal() {
         active = {button, panel};

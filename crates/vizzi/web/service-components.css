@@ -1,7 +1,6 @@
-/* Keep component exploration inside the implementation selection. */
-#implementation:has(#impl-map:not([hidden])) { width:min(1350px,96vw) }
-#impl-toggle-map { color:var(--link) }
-.component-toolbar,.component-toolbar > div,.component-counts,.evidence-heading,.component-paging {
+/* Service structure and interaction evidence share a dialog shell. */
+#implementation:has(#impl-map:not(.direct,[hidden])) { width:min(1350px,96vw) }
+.component-toolbar,.component-toolbar > div,.evidence-heading,.component-paging {
   display:flex; align-items:center; gap:6px; flex-wrap:wrap;
 }
 .component-toolbar { justify-content:space-between; padding:8px 14px; border-bottom:1px solid var(--border) }
@@ -10,7 +9,14 @@
 #component-status,#component-coverage,.boundary { font-size:12px; color:var(--muted) }
 #component-status { flex:1; min-width:180px }
 #component-coverage { padding:8px 14px; border-top:1px solid var(--border) }
-#impl-map button:not(.node,.edge) { padding:4px 8px }
+#impl-map button:not(.node,.edge,.map-zoom button) { padding:4px 8px }
+#component-zoom { width:160px; max-width:100% }
+#component-coverage:empty { display:none }
+#component-diagram .node { padding:5px 6px; grid-template-columns:22px minmax(0,1fr); align-items:center }
+#component-diagram .node strong { font:600 12px/1.25 ui-monospace,monospace; white-space:normal; overflow-wrap:anywhere; max-height:2.5em }
+#component-diagram .node:has(small:empty) { grid-template-rows:1fr }
+#component-diagram .node small:empty { display:none }
+#component-diagram .node .icon { grid-row:1/-1; width:17px }
 .component-workspace {
   display:grid; grid-template-columns:clamp(230px,25%,325px) minmax(0,1fr);
   height:clamp(430px,62dvh,740px);
@@ -27,10 +33,10 @@
 .component[open] summary { background:var(--active-bg); color:var(--selected-text) }
 .component summary small { display:block; margin-left:14px }
 .boundary { display:block; margin:6px 14px }
-.component-counts { margin:8px 12px }
-.component-links { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; margin:8px 12px }
-.component-links button { text-align:left; overflow-wrap:anywhere; color:var(--ink) }
-.component-inspector { display:grid; grid-template-rows:minmax(0,42%) minmax(0,1fr); min-height:0 }
+.component-inspector { display:grid; grid-template-rows:minmax(0,62%) minmax(0,1fr); min-height:0; min-width:0 }
+.component-sites a { overflow-wrap:anywhere; padding:4px }
+.component-sites a + a { border-left:1px solid var(--border); padding-left:10px }
+.component-sites .component-paging { position:sticky; bottom:0; background:var(--paper) }
 #component-diagram {
   overflow:auto; position:relative; display:flex; flex-direction:column;
   background:radial-gradient(var(--faint-border) .85px, transparent 1px) 0 0/16px 16px var(--background);
@@ -72,8 +78,6 @@
   .component-preview { max-height:40dvh }
 }
 
-#component-entries,.component-counts [data-list=entries] { color:var(--link) }
-#component-exits,.component-counts [data-list=exits] { color:var(--type) }
 .boundary-note { display:block; margin-bottom:6px; font-size:12px }
 .boundary-actions { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; font-size:12px }
 .boundary-actions select,.evidence-heading select { max-width:100%; min-width:0; padding:4px 6px }
@@ -91,15 +95,25 @@
 .trace-controls button { overflow-wrap:anywhere }
 .trace-steps button.ancestor:not([aria-pressed=true]) { box-shadow:inset 3px 0 var(--link) }
 .trace-gap { color:var(--error-text) }
-#component-diagram.tracing .node:not(.on-path),
-#component-diagram.tracing .edge:not(.on-path),
-#component-diagram.tracing .wires g:not(.on-path) { opacity:.38 }
-#component-diagram.tracing .node.at-step { outline:3px solid var(--focus); outline-offset:2px }
-#component-diagram.tracing .wires g.on-path path:not(.hit) { stroke-width:3 }
-#component-groups .on-path { border-left:3px solid var(--link) }
-.component-preview > a { display:inline-block; margin:0 8px 6px; font-size:12px }
+#impl-map.direct :is(.component-toolbar,.component-library,#component-diagram),
+#impl-map.direct #component-coverage:empty { display:none }
+#impl-map.direct .component-workspace { display:flex; height:clamp(345px,60dvh,640px) }
+#impl-map.direct .component-inspector { display:flex; flex:1; min-width:0 }
+#impl-map.direct :is(#component-evidence,#component-operation) { flex:1; min-width:0; border:0 }
+#impl-map.direct #component-evidence:not(:has(*)) { padding:18px; color:var(--muted) }
+#impl-map.direct .component-page { grid-template-columns:minmax(0,34%) minmax(0,1fr) }
+#impl-map.direct .evidence-heading { padding:9px 14px; gap:10px }
+#impl-map.direct .evidence-heading small { flex:1 1 240px; text-align:right }
+#impl-map.direct .component-items button { padding:10px 14px; border-bottom:1px solid var(--faint-border) }
+#impl-map.direct .component-items button[aria-pressed=true] { box-shadow:inset 3px 0 var(--accent-fill) }
+#impl-map.direct .component-preview { padding:14px }
+#impl-map.direct .trace-controls small { flex:1 1 auto; text-align:right; order:1 }
 @media (max-width:850px) {
   .component-inspector #component-operation { display:block }
+  #impl-map.direct .component-workspace { display:block; height:auto }
+  #impl-map.direct .evidence-heading small { text-align:left }
+  #impl-map.direct .component-items { max-height:26dvh }
+  #impl-map.direct .component-preview { padding:10px; max-height:44dvh }
 }
 
 /* Membership editing is a draft over the same captured selection. */
@@ -134,6 +148,7 @@
 .responsibility-choices { flex:1; min-height:94px; border-block:1px solid var(--border) }
 .responsibility-choice { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; border-bottom:1px solid var(--faint-border) }
 .responsibility-choice:has(:checked) button { color:var(--link) }
+.responsibility-choice code { font-weight:600 }
 .responsibility-choice > small { max-width:18ch }
 .responsibility-choice input { width:16px; height:16px; cursor:pointer }
 .responsibility-preview:empty { display:none }
@@ -148,7 +163,3 @@
   .responsibility-edit { padding:0; flex:none }
   .responsibility-choices { flex:none; height:24dvh }
 }
-
-.retained-source { padding:0 12px 8px; border-bottom:1px solid var(--border) }
-.retained-source .evidence-heading { padding-inline:0; border:0 }
-.retained-source pre { max-height:14dvh }

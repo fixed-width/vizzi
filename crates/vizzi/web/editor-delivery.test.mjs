@@ -55,3 +55,15 @@ test('valid legacy calls use native identities and are consumed without losing t
 test('disposed page adapters cannot consume another legacy action',async()=>{
  const f=fixture();f.page.dispose();f.navigate(file(3));await turn();assert.deepEqual(f.opened,[]);assert.deepEqual(f.errors,[]);
 });
+
+test('Architecture file links carry only valid byte offsets into the captured destination',async t=>{
+ const f=fixture({hash:file(3)+'&architecture-column=35002'});
+ t.after(()=>f.page.dispose());
+ await turn();
+ assert.equal(f.opened[0].action.column,35002);
+ assert.equal(f.window.location.hash,'');
+ f.navigate(file(4)+'&architecture-column=-3');
+ await turn();
+ assert.equal(f.opened.length,1);
+ assert.equal(f.errors.length,1);
+});
