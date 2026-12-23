@@ -16,30 +16,38 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
 
  // A shelf is one document shared by tabs. Apply each edit to its latest
  // version, retaining a divergent local layout as a separate, named task.
- function prepare(layout) {
+ function prepare(layout, remove) {
   if (!key) throw new Error('Saved tasks could not be loaded. Existing storage is retained.');
   const raw = storage.getItem(key);
   if (raw === null && baseline !== null) throw new Error('Saved tasks were cleared in another tab. This layout is still open.');
   const next = raw === baseline ? shelf.fork() : TaskShelf.restore(raw);
   const remote = next.tasks.find(task => task.id === shelf.active);
   const local = shelf.current();
-  const divergent = !remote || (remote.layout !== local.layout && remote.layout !== layout);
-  if (divergent) {
-   next.create(layout, 'Recovered · ' + local.title.slice(0, 48));
-  } else {
-   next.open(local.id);
-   if (remote.layout !== layout) next.update(layout);
+  const changed = layout !== lastLayout;
+  const stale = !remote || remote.layout !== local.layout;
+  const divergent = changed && stale && remote?.layout !== layout;
+
+  // Delete on the private copy first so it can free both a slot and bytes.
+  if (remote) next.open(local.id);
+  if (remove) {
+   if (!remote && next.active === remove) {
+    const other = next.tasks.find(task=>task.id!==remove);
+    if (other) next.open(other.id);
+   }
+   next.remove(remove);
   }
-  return {next,raw,divergent};
+  if (divergent) next.create(layout, 'Recovered · ' + local.title.slice(0, 48));
+  else if (changed && remote && remote.layout !== layout) next.update(layout);
+  return {next,raw,divergent,reload:stale && !changed};
  }
 
- function write({next,raw,divergent}) {
+ function write({next,raw,divergent},acceptedLayout=next.current().layout) {
   const text = next.serialize();
   if (storage.getItem(key)!==raw) throw new Error('Tasks changed during save. Your layout remains open. Retry from the task shelf.');
   storage.setItem(key, text);
   baseline = text;
   shelf = next;
-  lastLayout = shelf.current().layout;
+  lastLayout = acceptedLayout;
   title();
   if (divergent) notice(new Error('Another tab changed this task. Your changes are in a recovered copy on the task shelf.'));
  }
@@ -48,18 +56,18 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
   if (!shelf || !read()) return false;
   try {
    const layout = read().serialize();
-   if (layout!==lastLayout) write(prepare(layout));
+   if (layout!==lastLayout || (baseline===null && storage.getItem(key)===null)) write(prepare(layout));
    return true;
   } catch (error) { failed(error); return false; }
  }
 
- function transaction(edit, activate = false) {
+ function transaction({edit, activate = false, remove}) {
   try {
-   const pending = prepare(read().serialize());
+   const pending = prepare(read().serialize(),remove);
    const {next} = pending;
-   edit(next);
-   const model = activate ? TaskWorkspace.restore(next.current().layout, snapshot()) : null;
-   write(pending);
+   edit?.(next,pending.divergent);
+   const model = activate || pending.reload ? TaskWorkspace.restore(next.current().layout, snapshot()) : null;
+   write(pending,model?.serialize());
    if (model) replace(model);
    return true;
   } catch (error) { failed(error); return false; }
@@ -70,8 +78,8 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
    const currentSnapshot = snapshot();
    const layout = new TaskWorkspace(currentSnapshot).serialize();
    const pending = prepare(layout);
-   const model = TaskWorkspace.restore(layout, currentSnapshot);
-   write(pending);
+   const model = TaskWorkspace.restore(pending.next.current().layout, currentSnapshot);
+   write(pending,model.serialize());
    replace(model);
    return true;
   } catch (error) { failed(error); return false; }
@@ -92,7 +100,7 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
    const row = document.createElement('div');
    row.className = 'task-row';
    const open = button(document, task.title, () => {
-    if (task.id === shelf.active || transaction(next => next.open(task.id), true)) el('task-shelf-dialog').close();
+    if (task.id === shelf.active || transaction({edit:next=>next.open(task.id),activate:true})) el('task-shelf-dialog').close();
    });
    open.dataset.task = task.id;
    if (task.id === shelf.active) open.setAttribute('aria-current', 'true');
@@ -101,7 +109,7 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
    const rename = button(document, 'Rename', () => showRename(task.id));
    rename.setAttribute('aria-label', 'Rename task ' + task.title);
    const remove = button(document, 'Delete', () => {
-    transaction(next => next.remove(task.id));
+    transaction({remove:task.id});
     renderShelf();
    });
    remove.setAttribute('aria-label', 'Delete task ' + task.title);
@@ -113,7 +121,7 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
 
  el('new-workspace').onclick = () => {
   el('workspace-actions').open = false;
-  transaction(next => next.create(new TaskWorkspace(snapshot()).serialize()), true);
+  transaction({edit:next=>next.create(new TaskWorkspace(snapshot()).serialize()),activate:true});
  };
  el('clear-task').onclick = () => {
   el('workspace-actions').open = false;
@@ -132,7 +140,7 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
  };
  el('task-name-form').onsubmit = event => {
   event.preventDefault();
-  if (!transaction(next => next.rename(renameId===shelf.active ? next.active : renameId, el('task-name').value))) return;
+  if (!transaction({edit:(next,recovered)=>next.rename(recovered && renameId===shelf.active ? next.active : renameId, el('task-name').value)})) return;
   el('task-name-dialog').close();
   if (el('task-shelf-dialog').open) renderShelf();
  };
@@ -200,7 +208,7 @@ export function installTaskControls({read, replace, snapshot, changed, failed, n
     const legacy = storage.getItem('vizzi.visual.v1.' + name);
     shelf = raw ? TaskShelf.restore(raw) : new TaskShelf(legacy ?? new TaskWorkspace(currentSnapshot).serialize());
     const model = TaskWorkspace.restore(shelf.current().layout, currentSnapshot);
-    lastLayout = raw ? model.serialize() : null;
+    lastLayout = model.serialize();
     title();
     return model;
    } catch (error) {
