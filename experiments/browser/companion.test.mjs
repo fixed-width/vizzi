@@ -19,6 +19,9 @@ try{
  const splitter=page.getByRole('separator',{name:'Saved locations and inspector widths',exact:true});
  assert.equal(await splitter.isVisible(),false);
  const entryCard=page.locator('.evidence-card').filter({hasText:'Entry point'});
+ const removeEntry=entryCard.getByRole('button',{name:/^Remove location .*Entry point/});
+ assert.ok(await removeEntry.isVisible(),'a location can be removed directly from its card');
+ const removal=page.getByRole('dialog',{name:'Remove saved location?'});
  await entryCard.getByRole('button',{name:'Add notes',exact:true}).click();
  const inspector=page.getByRole('complementary',{name:'Location details'});
  const notes=inspector.getByRole('textbox',{name:'Notes',exact:true});
@@ -134,6 +137,12 @@ try{
  await inspector.getByRole('button',{name:'Close location',exact:true}).click();
  const launched=await readFile(record,'utf8');assert.equal(launched,`--reuse-window\n--goto\n${join(input.root,'src/entry.rs')}:1:1\n`);
  const saved=JSON.parse(await readFile(state,'utf8'));assert.equal(saved.evidence.length,2);assert.equal(saved.connections.length,1);await page.reload();await page.waitForFunction(()=>document.querySelectorAll('.evidence-card').length===2);assert.equal(await page.locator('#investigation-title').textContent(),'Saved locations');assert.equal(saved.question,legacyQuestion);
+ await removeEntry.click();
+ assert.match(await removal.innerText(),/src\/entry.rs:1/);
+ assert.match(await removal.innerText(),/note.*1 connection/i);
+ await page.keyboard.press('Escape');
+ assert.ok(await removeEntry.evaluate(button=>button===document.activeElement));
+ assert.deepEqual(JSON.parse(await readFile(state,'utf8')),saved);
  await entryCard.getByRole('button',{name:'Inspect location',exact:true}).click();
  assert.equal(await width(),resizedWidth,'clicking a clamped splitter preserves the saved width after reload');
  await close.click();
@@ -231,8 +240,11 @@ try{
  assert.equal(await callCardTitle.textContent(),bubbleTitle);
  assert.equal(await callCardTitle.evaluate(heading=>heading.scrollWidth<=heading.clientWidth),true);
  const removedId=await otherCard.getAttribute('data-evidence');
- await otherCard.getByRole('button',{name:'Inspect location',exact:true}).click();
- await other.getByRole('button',{name:'Remove location and its connections',exact:true}).click();
+ await other.setViewportSize({width:320,height:568});
+ await otherCard.getByRole('button',{name:/^Remove location/}).click();
+ const confirmRemoval=other.getByRole('dialog',{name:'Remove saved location?'});
+ assert.ok(await confirmRemoval.evaluate(el=>el.scrollWidth<=el.clientWidth));
+ await confirmRemoval.getByRole('button',{name:'Remove',exact:true}).click();
  await otherCard.waitFor({state:'detached'});
  await other.close();
 
@@ -282,5 +294,41 @@ try{
  await close.click();
  assert.deepEqual(errors,[]);
  if(process.argv.includes('--screenshots')){const dir=process.argv[process.argv.indexOf('--screenshots')+1];await mkdir(dir,{recursive:true});await page.setViewportSize({width:1600,height:1000});await callCard.getByRole('button',{name:'Inspect location',exact:true}).click();await page.screenshot({path:join(dir,'investigation.png'),fullPage:true});}
+ await page.setViewportSize({width:1600,height:1000});
+ await page.getByText('Explain a connection',{exact:true}).click();
+ await page.getByLabel('From',{exact:true}).selectOption('1');
+ await page.getByLabel('To',{exact:true}).selectOption('2');
+ await page.getByLabel('What connects them?',{exact:true}).fill('Uses the reader.');
+ await page.getByRole('button',{name:'Connect evidence'}).click();
+ await page.getByRole('button',{name:'Remove connection'}).waitFor();
+ await readerNotes.click();
+ await notes.fill('Unfinished note on a different location');
+ await removeEntry.click();
+ await removal.getByRole('button',{name:'Remove',exact:true}).click();
+ await entryCard.waitFor({state:'detached'});
+ assert.equal(await notes.inputValue(),'Unfinished note on a different location');
+ await close.click();
+ assert.ok(await inspector.isVisible(),'removing another card preserves the unsaved note guard');
+ await page.reload();
+ await readerNotes.waitFor();
+ assert.equal(await entryCard.count(),0);
+ assert.equal(await page.getByRole('button',{name:'Remove connection'}).count(),0);
+ const remaining=JSON.parse(await readFile(state,'utf8'));
+ assert.equal(remaining.connections.length,0);
+ assert.ok(remaining.evidence.some(item=>item.id===2));
+ assert.ok(remaining.evidence.every(item=>item.id!==1));
+ await readerNotes.click();
+ await notes.fill('Unsaved note');
+ const removeReader=page.getByRole('button',{name:/^Remove location .*Reader contract/});
+ await removeReader.click();
+ assert.match(await removal.innerText(),/its note/);
+ await removal.getByRole('button',{name:'Cancel'}).click();
+ assert.equal(await notes.inputValue(),'Unsaved note');
+ await removeReader.click();
+ await removal.getByRole('button',{name:'Remove',exact:true}).click();
+ await inspector.waitFor({state:'hidden'});
+ await plainCard.getByRole('button',{name:'Add notes'}).click();
+ assert.equal(await notes.inputValue(),'');
+ assert.deepEqual(errors,[]);
  console.log('companion browser: saved source colors, smart wrapping and exact copying, inspector controls, saved locations, and verified editor handoff passed');
 }finally{await chromium?.close();await host?.close();await input.close();}

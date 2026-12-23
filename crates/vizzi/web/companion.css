@@ -24,6 +24,9 @@
 .evidence-card .add-notes { font:inherit;padding:0;border:0;background:transparent;color:var(--link);text-decoration:underline; }
 .evidence-card .card-actions { display:flex;gap:6px;flex-wrap:wrap;margin-top:14px; }
 .evidence-card button { font-size:10px;padding:5px 7px; }
+.evidence-card .remove-location { display:grid;place-items:center;flex:none;width:32px;height:32px;margin:-5px -6px 4px 0;padding:0;border:0;color:var(--muted); }
+.evidence-card .remove-location:is(:hover,:focus-visible),#remove-location-dialog [value=remove] { background:var(--error-bg);color:var(--error-text); }
+#remove-location-dialog [value=remove] { border-color:var(--error-border); }
 .evidence-card .source-freshness { display:block;color:var(--muted);font-size:10px;margin:7px 0; }
 .evidence-card[data-source-state="changed"],.evidence-card[data-source-state="missing"] { border-top-color:var(--warning-text); }
 #evidence-links { position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none; }
@@ -55,12 +58,13 @@
 #detail-excerpt .saved-source-line { display:block; }
 #detail-excerpt .reflow-marker { left:-13px; }
 #detail-excerpt .source-chunk > span { font-weight:inherit;font-style:inherit; }
-#remove-evidence { margin-top:22px;font-size:10px;color:var(--error-text); }
-#source-dialog { background:var(--paper);color:var(--text);border:1px solid var(--border);border-radius:5px;max-width:min(520px,90vw);width:520px;padding:24px; }
-#source-dialog::backdrop { background:#0006; }
-#source-form { display:flex;flex-direction:column;gap:16px; }
-#source-form h2 { font:650 18px "Noto Sans",sans-serif; }
-#source-form p { font-size:12px;color:var(--muted);line-height:1.7; }
+#source-dialog,#remove-location-dialog { background:var(--paper);color:var(--text);border:1px solid var(--border);border-radius:5px;max-width:min(520px,90vw);width:520px;padding:24px; }
+.companion-page dialog::backdrop { background:#0006; }
+#source-form,#remove-location-dialog form { display:flex;flex-direction:column;gap:16px; }
+#source-form h2,#remove-title { font:650 18px "Noto Sans",sans-serif; }
+#source-form p,#remove-impact { font-size:12px;color:var(--muted);line-height:1.7; }
+#remove-location-dialog { width:400px;overflow-wrap:anywhere; }
+#remove-location-dialog :is(h2,p) { margin:0; }
 #source-form #source-dialog-error { color:var(--error-text); }
 #source-form input { width:100%;flex:auto; }
 .dialog-actions { display:flex;justify-content:end;gap:8px; }

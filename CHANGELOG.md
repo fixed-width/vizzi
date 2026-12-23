@@ -95,6 +95,8 @@ remains in Git and the project documentation.
 
 ### Changed
 
+- Remove a saved location directly from its card. Confirm which note and
+  connections will be removed before saving the change.
 - Pan and zoom Architecture diagrams with the same controls as Browse.
   Select a service to inspect it and use **+** or **−** to change a branch.
   **Dependencies** shows Compose `depends_on` connections.
